@@ -135,3 +135,31 @@ describe("resolveStation()", () => {
     expect(suggestStations("%%")).toEqual([]);
   });
 });
+
+describe("departures in the past", () => {
+  it("boardingTime is the IST departure from the boarding station", async () => {
+    const { boardingTime } = await import("../../server/domain/dates");
+    expect(boardingTime("2026-11-06", 1000)).toBe(Date.parse("2026-11-06T16:40:00+05:30"));
+  });
+
+  it("search leaves out trains that already left today", async () => {
+    const { searchWithSeats } = await import("../../server/domain/search.server");
+    // 12951 leaves BCT at 16:40 IST.
+    const before = searchWithSeats(
+      "BCT",
+      "NDLS",
+      "2026-11-06",
+      "GN",
+      Date.parse("2026-11-06T16:00:00+05:30"),
+    );
+    const after = searchWithSeats(
+      "BCT",
+      "NDLS",
+      "2026-11-06",
+      "GN",
+      Date.parse("2026-11-06T16:41:00+05:30"),
+    );
+    expect(before.map((o) => o.number)).toContain("12951");
+    expect(after.map((o) => o.number)).not.toContain("12951");
+  });
+});

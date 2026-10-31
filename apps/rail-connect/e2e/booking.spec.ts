@@ -65,3 +65,25 @@ test.describe("booking", () => {
     await expect(page.getByTestId("booking-row").first()).toContainText("12952");
   });
 });
+
+test.describe("payment webhook", () => {
+  test("an unsigned or wrongly signed webhook is refused", async ({ request }) => {
+    const body = JSON.stringify({
+      id: "evt_x",
+      type: "payment.succeeded",
+      intent: "pi_00000000000000000000",
+      reference: "1",
+      amount: 1,
+    });
+    const unsigned = await request.post("/api/v1/webhooks/payments", {
+      data: body,
+      headers: { "content-type": "application/json" },
+    });
+    expect(unsigned.status()).toBe(401);
+    const forged = await request.post("/api/v1/webhooks/payments", {
+      data: body,
+      headers: { "content-type": "application/json", "x-sim-signature": "00".repeat(32) },
+    });
+    expect(forged.status()).toBe(401);
+  });
+});

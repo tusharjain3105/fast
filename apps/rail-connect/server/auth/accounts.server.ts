@@ -51,7 +51,9 @@ export function accountById(id: number): Account | null {
 export async function createAccount(input: {
   mobile: string;
   name: string;
-  password: string;
+  /** A plain password, or `passwordHash` from Bun.password.hash. */
+  password?: string;
+  passwordHash?: string;
   email?: string;
   role?: Role;
   zone?: string;
@@ -59,7 +61,7 @@ export async function createAccount(input: {
   const mobile = normaliseMobile(input.mobile);
   if (mobile === null) return null;
   const email = input.email === undefined ? null : normaliseEmail(input.email);
-  const hash = await Bun.password.hash(input.password);
+  const hash = input.passwordHash ?? (await Bun.password.hash(input.password ?? ""));
   try {
     const row = db._db
       .query(

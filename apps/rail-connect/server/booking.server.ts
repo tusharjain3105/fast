@@ -8,7 +8,7 @@ import { booking } from "../flows/booking.flow";
 import { payment } from "../flows/payment.flow";
 import { payments } from "./adapters/payments/index.server";
 import { currentUser } from "./auth/session.server";
-import { addDays, todayInIndia, validateJourneyDate } from "./domain/dates";
+import { addDays, boardingTime, todayInIndia, validateJourneyDate } from "./domain/dates";
 import { fareFor } from "./domain/fares";
 import { trainsBetween } from "./domain/search.server";
 import { bookingWindow } from "./domain/tatkal";
@@ -34,6 +34,16 @@ export const HoldInput = z.object({
   passengers: z.array(PassengerInput).min(1).max(railConfig.maxPassengers),
 });
 
+/** Bookings one passenger may hold unpaid at once: enough to compare, too few to hoard. */
+export const MAX_ACTIVE_HOLDS = 2;
+
+export function activeHolds(userId: number): number {
+  const { n } = db._db
+    .query("SELECT count(*) AS n FROM bookings WHERE user_id = ? AND status IN ('HELD', 'PAYING')")
+    .get(userId) as { n: number };
+  return n;
+}
+
 function newPnr(): string {
   for (;;) {
     const pnr = String(1_000_000_000 + Math.floor(Math.random() * 9_000_000_000));
@@ -47,6 +57,9 @@ export const holdBooking = rpc(
   async (input) => {
     const user = currentUser();
     if (user === null) throw error(401, "Sign in to book.");
+    if (activeHolds(user.id) >= MAX_ACTIVE_HOLDS) {
+      throw error(429, "You already have seats held. Pay for them or let them lapse first.");
+    }
     const check = validateJourneyDate(input.date, todayInIndia());
     if (!check.ok) throw error(400, "Pick a journey date within the next 120 days.");
     const option = trainsBetween(input.from, input.to, input.date).find(
@@ -54,6 +67,9 @@ export const holdBooking = rpc(
     );
     if (option === undefined)
       throw error(404, "This train does not run between these stations on that date.");
+    if (boardingTime(input.date, option.dep.min) <= Date.now()) {
+      throw error(409, "This train has already left.");
+    }
     if (!option.classes.includes(input.cls))
       throw error(400, `Train ${input.train} has no ${input.cls} class.`);
     const runDate = addDays(input.date, 1 - option.dep.day);

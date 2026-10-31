@@ -7,6 +7,8 @@ import { z } from "zod";
 import { payments } from "../server/adapters/payments/index.server";
 import { booking } from "./booking.flow";
 
+const Paid = z.object({ amount: z.number(), reference: z.string() });
+
 export const payment = flow("payment", {
   data: z.object({ intent: z.string(), pnr: z.string(), amount: z.number() }),
   per: ({ intent }: { intent: string }) => intent,
@@ -33,33 +35,40 @@ export const payment = flow("payment", {
   states: {
     created: {
       // Ignored here, not handled: an event the initial state accepts can start a run, and a
-      // resent webhook for an ended run would then try to start one (docs/gaps.md).
+      // resent webhook for an ended run would then try to start one (docs/gaps.md). Nothing
+      // can pay an intent before it opens: its checkout page is only shown after.
       on: { open: "pending", succeeded: ignore, failed: ignore },
     },
     pending: {
       after: { "15m": "timed_out" },
       on: {
-        succeeded: { input: z.object({ providerRef: z.string() }).partial(), handle: "succeeded" },
-        failed: { input: z.object({ reason: z.string() }).partial(), handle: "failed" },
+        succeeded: {
+          input: Paid,
+          // Money that is not exactly this booking's fare is never accepted: it goes back.
+          handle: ({ input, data, to }) =>
+            input.amount === data.amount && input.reference === data.pnr
+              ? to("succeeded")
+              : to("refunded"),
+        },
+        failed: "failed",
       },
     },
     succeeded: {
       enter: ({ data, effect }) => effect("confirmBooking", { pnr: data.pnr, intent: data.intent }),
       on: { refund: "refunded", succeeded: ignore, failed: ignore },
     },
-    timed_out: {
-      // Money can still arrive after the booking gave up its seats: refund it.
-      after: { "7d": "closed" },
+    // Neither state is final: money can still arrive after a decline or a timeout, and it is
+    // refunded however late it comes.
+    failed: {
+      enter: ({ data, effect }) => effect("failBooking", { pnr: data.pnr, intent: data.intent }),
       on: { succeeded: "refunded", failed: ignore },
     },
-    failed: {
-      final: true,
-      enter: ({ data, effect }) => effect("failBooking", { pnr: data.pnr, intent: data.intent }),
+    timed_out: {
+      on: { succeeded: "refunded", failed: ignore },
     },
     refunded: {
       final: true,
       enter: ({ data, effect }) => effect("refund", { intent: data.intent, amount: data.amount }),
     },
-    closed: { final: true },
   },
 });

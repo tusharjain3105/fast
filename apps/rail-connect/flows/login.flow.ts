@@ -2,7 +2,8 @@
 // starter's login flow, identified by mobile number.
 //
 // identify -> password -> done           (a known account)
-//          -> create -> otp -> done      (a new mobile: the code proves the number)
+//          -> create -> otp -> done      (a new mobile: the account is created only once the
+//                                         code proves the number, so nobody can squat one)
 // password -> otp (a code instead)
 // 5 wrong passwords or codes for an identifier in 15 minutes -> locked
 import { flow } from "@fast/core/flow";
@@ -42,12 +43,15 @@ export const login = flow("login", {
     name: z.string().default(""),
     userId: z.number().optional(),
     codeNonce: z.string().optional(),
+    // Sign-up: the chosen password's hash, kept until the code proves the number.
+    passwordHash: z.string().optional(),
+    creating: z.boolean().default(false),
   }),
   from: "page",
   per: "visitor",
   idle: "30m",
   initial: "identify",
-  secret: ["password", "code"],
+  secret: ["password", "code", "passwordHash"],
 
   effects: {
     sendCode: ({ to, code }: { to: string; code: string }, { key }) =>
@@ -58,10 +62,8 @@ export const login = flow("login", {
       ),
   },
 
-  view: ({ data }) => ({
-    mobile: data.mobile === "" ? null : maskMobile(data.mobile),
-    name: data.name === "" ? null : data.name,
-  }),
+  // Never the account's name: anyone can type a number, and a name must not answer it.
+  view: ({ data }) => ({ mobile: data.mobile === "" ? null : maskMobile(data.mobile) }),
 
   states: {
     identify: {
@@ -83,13 +85,18 @@ export const login = flow("login", {
                   identifier: "No account uses this email. Sign up with your mobile number.",
                 });
               }
-              return to("create", { identifier: key, mobile: key, name: "", userId: undefined });
+              return to("create", {
+                identifier: key,
+                mobile: key,
+                userId: undefined,
+                creating: true,
+              });
             }
             const patch = {
               identifier: key,
               mobile: account.mobile,
-              name: account.name,
               userId: account.id,
+              creating: false,
             };
             if (limits.isLocked(key)) return to("locked", patch);
             return to("password", patch);
@@ -107,16 +114,15 @@ export const login = flow("login", {
             password: z.string().min(6, "A password needs 6 or more characters.").max(200),
           }),
           async handle({ input, data, to, fail }) {
-            const account = await createAccount({
-              mobile: data.mobile,
-              name: input.name,
-              password: input.password,
-            });
-            if (account === null) {
+            if (findAccount(data.identifier) !== null) {
               return fail({ name: "That number was just registered. Sign in instead." });
             }
             if (!limits.claimCode(data.identifier)) return fail({ name: TOO_MANY_CODES });
-            return to("otp", { userId: account.id, name: account.name, codeNonce: newCodeNonce() });
+            return to("otp", {
+              name: input.name,
+              passwordHash: await Bun.password.hash(input.password),
+              codeNonce: newCodeNonce(),
+            });
           },
         },
         back: "identify",
@@ -176,7 +182,16 @@ export const login = flow("login", {
             if (tried.kind === "busy") return fail({ code: BUSY });
             if (await limits.checkTry(tried, () => codeMatches(data.codeNonce, input.code))) {
               limits.releaseTry(tried);
-              return to("done");
+              if (!data.creating) return to("done");
+              const account = await createAccount({
+                mobile: data.mobile,
+                name: data.name,
+                passwordHash: data.passwordHash ?? "",
+              });
+              if (account === null) {
+                return fail({ code: "That number was registered meanwhile. Sign in instead." });
+              }
+              return to("done", { userId: account.id, passwordHash: undefined });
             }
             const failures = limits.failTry(tried);
             if (failures >= MAX_FAILURES) return to("locked");

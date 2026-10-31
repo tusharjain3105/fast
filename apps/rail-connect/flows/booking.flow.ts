@@ -1,7 +1,7 @@
 // One booking (one PNR) from seats held to booked, or to lapsed when nobody pays.
 //
 // new --hold--> held --pay--> paying --paid--> booked (CNF, RAC or WL per passenger)
-//               held --10m--> lapsed      paying --15m--> lapsed
+//               held --10m--> lapsed      paying --10m--> lapsed (the hold: 10 minutes)
 //                                         paying --payment_failed--> failed
 //
 // Seats are allocated inside the hold step's transaction and released inside the step that
@@ -198,7 +198,7 @@ export const booking = flow("booking", {
 
     paying: {
       title: "Waiting for payment",
-      after: { "15m": "lapsed" },
+      after: { "10m": "lapsed" },
       on: {
         paid: {
           input: PaidInput,

@@ -65,6 +65,14 @@ describe("booking flow: hold", () => {
 });
 
 describe("booking flow: payment", () => {
+  it("seats are held for 10 minutes while paying, not longer", async () => {
+    const { t, data } = await held();
+    await t.send("pay", { intent: "pi_hold" });
+    await t.advance("10m");
+    expect(t.state).toBe("lapsed");
+    expect(heldPlaces(t, data.pnr)).toBe(0);
+  });
+
   it("paid while paying confirms, and each passenger keeps a berth", async () => {
     const { t, data } = await held();
     await t.send("pay", { intent: "pi_1" });
@@ -115,7 +123,7 @@ describe("payment flow", () => {
       key: { intent: "pi_10" },
     });
     await t.send("open");
-    await t.send("succeeded", { providerRef: "sim_1" }, { eventId: "w1" });
+    await t.send("succeeded", { amount: 100, reference: "4999999999" }, { eventId: "w1" });
     expect(t.state).toBe("succeeded");
     expect(t.effects.names()).toContain("confirmBooking");
   });
@@ -128,7 +136,7 @@ describe("payment flow", () => {
     await t.send("open");
     await t.advance("15m");
     expect(t.state).toBe("timed_out");
-    await t.send("succeeded", { providerRef: "sim_2" }, { eventId: "w2" });
+    await t.send("succeeded", { amount: 100, reference: "4999999998" }, { eventId: "w2" });
     expect(t.state).toBe("refunded");
     expect(t.effects.names()).toContain("refund");
   });
@@ -142,6 +150,42 @@ describe("payment flow", () => {
     await t.send("failed", { reason: "declined" }, { eventId: "w3" });
     expect(t.state).toBe("failed");
     expect(t.effects.names()).toContain("failBooking");
+  });
+});
+
+describe("payment flow: money is never dropped", () => {
+  const start = async (intent: string) => {
+    const t = testFlow(payment, {
+      data: { intent, pnr: "4999999990", amount: 100 },
+      key: { intent },
+    });
+    await t.send("open");
+    return t;
+  };
+
+  it("money after a declined payment is refunded", async () => {
+    const t = await start("pi_20");
+    await t.send("failed", { reason: "declined" }, { eventId: "x1" });
+    await t.send("succeeded", { amount: 100, reference: "4999999990" }, { eventId: "x2" });
+    expect(t.state).toBe("refunded");
+  });
+
+  it("money long after the payment timed out is still refunded", async () => {
+    const t = await start("pi_21");
+    await t.advance("15m");
+    await t.advance("30d");
+    await t.send("succeeded", { amount: 100, reference: "4999999990" }, { eventId: "x3" });
+    expect(t.state).toBe("refunded");
+  });
+
+  it("a payment of the wrong amount or for another booking is refunded, not accepted", async () => {
+    const short = await start("pi_22");
+    await short.send("succeeded", { amount: 99, reference: "4999999990" }, { eventId: "x4" });
+    expect(short.state).toBe("refunded");
+    expect(short.effects.names()).not.toContain("confirmBooking");
+    const other = await start("pi_23");
+    await other.send("succeeded", { amount: 100, reference: "1111111111" }, { eventId: "x5" });
+    expect(other.state).toBe("refunded");
   });
 });
 

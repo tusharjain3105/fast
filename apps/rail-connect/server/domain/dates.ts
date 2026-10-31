@@ -31,3 +31,9 @@ export function validateJourneyDate(date: string, today: string): DateCheck {
   if (day > start + railConfig.arpDays * DAY_MS) return { ok: false, reason: "beyond-arp" };
   return { ok: true };
 }
+
+/** Epoch ms of a departure at `minutes` past midnight IST on `date`. */
+export function boardingTime(date: string, minutes: number): number {
+  const hours = String(Math.floor(minutes / 60)).padStart(2, "0");
+  return Date.parse(`${date}T${hours}:${String(minutes % 60).padStart(2, "0")}:00+05:30`);
+}

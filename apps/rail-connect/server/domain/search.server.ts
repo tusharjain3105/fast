@@ -2,7 +2,7 @@ import type { ClassCode, QuotaCode, TrainType } from "../../configs/rail.config"
 import db from "../../db";
 import { normaliseCode } from "../repo/stations.server";
 import { classesOf } from "../repo/trains.server";
-import { addDays, parseDay } from "./dates";
+import { addDays, boardingTime, parseDay } from "./dates";
 import { fareFor } from "./fares";
 import { type Availability, availability } from "./inventory.server";
 
@@ -100,8 +100,13 @@ export function searchWithSeats(
   to: string,
   date: string,
   quota: QuotaCode,
+  now: number = Date.now(),
 ): BookableOption[] {
-  return trainsBetween(from, to, date).map((option) => {
+  // A train that has already left the boarding station cannot be booked from it.
+  const upcoming = trainsBetween(from, to, date).filter(
+    (option) => boardingTime(date, option.dep.min) > now,
+  );
+  return upcoming.map((option) => {
     const runDate = addDays(date, 1 - option.dep.day);
     return {
       ...option,

@@ -354,7 +354,10 @@ Each gap hit gets a line in `apps/rail-connect/docs/gaps.md` (date, symptom, wor
 - Fares are rounded up to the next 5 rupees; catering on Rajdhani, Shatabdi and Duronto.
 - RAC is offered on the general quota only. Ladies and senior quotas take lower berths first; Tatkal takes places from the end of the train.
 - A public PNR exists only once ticketed (confirmed, RAC, waitlisted, cancelled).
-- PNR lookups: 30 per 10 minutes per client address (x-forwarded-for until PRD-146).
+- PNR lookups: 30 per 10 minutes per client address. Production assumption: rail-connect runs behind one trusted proxy that sets `x-forwarded-for`; without one every visitor shares a bucket. PRD-146 (client IP behind a proxy) replaces this.
+- Sign-up creates the account only after the SMS code proves the number; the login step never shows the account's name.
+- At most 2 unpaid bookings per passenger at a time; a train that already left the boarding station is neither listed nor bookable.
+- A payment of the wrong amount or for another booking, or money after a decline or timeout, is refunded, never accepted or dropped.
 - Zod runs `jitless` in the browser to stay inside Fast's default CSP.
 
 ## 21. Left to the builder

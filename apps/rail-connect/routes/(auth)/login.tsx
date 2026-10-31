@@ -3,13 +3,9 @@ import { compute, Match, searchParam, Show, Switch } from "@fast/core";
 import { login } from "../../flows/login.flow";
 import { Card, inputClass, Label } from "../../ui/primitives";
 import { Button } from "../../ui/primitives/button";
+import { safeNext } from "../../ui/safe-next";
 
 export const title = "Sign in";
-
-// Only a path on this site: an absolute or protocol-relative URL here would be an open redirect.
-function safeNext(value: string | null): string {
-  return value !== null && value.startsWith("/") && !value.startsWith("//") ? value : "/";
-}
 
 function FieldError(props: { text: JSX.MaybeReactive<string | undefined> }): Node {
   return (
@@ -88,9 +84,7 @@ export default function Login(): Node {
         <Match is="password">
           <section className="grid gap-4">
             <div className="grid gap-1">
-              <h1 className="font-display text-3xl font-bold">
-                Welcome back{run.view.name === null ? "" : `, ${run.view.name.split(" ")[0]}`}
-              </h1>
+              <h1 className="font-display text-3xl font-bold">Welcome back</h1>
               <p className="text-sm text-muted">Signing in as {run.view.mobile}.</p>
             </div>
             <form action={run.event("submit")} className="grid gap-2">

@@ -20,13 +20,24 @@ export default function PnrLookup(): Node {
       <Card className="p-4">
         <form method="get" action="/pnr" className="grid gap-2">
           <Label for="pnr">PNR number</Label>
-          <input id="pnr" name="pnr" inputmode="numeric" maxlength={10} required pattern="\d{10}" className={`${inputClass} tabular font-mono text-xl tracking-widest`} />
+          <input
+            id="pnr"
+            name="pnr"
+            inputmode="numeric"
+            maxlength={10}
+            required
+            pattern="\d{10}"
+            className={`${inputClass} tabular font-mono text-xl tracking-widest`}
+          />
           <Button type="submit" size="lg">
             Check status
           </Button>
         </form>
       </Card>
-      <p className="text-sm text-muted">The 10-digit number on your ticket. Anyone with it sees the journey and seat status, never names.</p>
+      <p className="text-sm text-muted">
+        The 10-digit number on your ticket. Anyone with it sees the journey and seat status, never
+        names.
+      </p>
     </div>
   );
 }

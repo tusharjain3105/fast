@@ -5,10 +5,10 @@ import { z } from "zod";
 import db from "../../../db";
 import { publicPnr, type PublicPnr } from "../../../server/domain/pnr.server";
 import { clientKey, rateLimit } from "../../../server/domain/rate-limit.server";
+import { cx } from "../../../ui/cx";
 import { formatDate } from "../../../ui/format";
 import { Card } from "../../../ui/primitives";
 import { ClassChip } from "../../../ui/rail/class-chip";
-import { cx } from "../../../ui/cx";
 
 const LOOKUPS = 30;
 const WINDOW_MS = 10 * 60_000;
@@ -34,7 +34,9 @@ const PublicPnrJson = z.object({
   quota: z.string(),
   status: z.string(),
   chart: z.string(),
-  passengers: z.array(z.object({ number: z.number(), bookingStatus: z.string(), currentStatus: z.string() })),
+  passengers: z.array(
+    z.object({ number: z.number(), bookingStatus: z.string(), currentStatus: z.string() }),
+  ),
 });
 
 // Export-based routing: one URL, HTML for a browser, JSON for an API client. The response
@@ -69,7 +71,8 @@ export default function PnrStatus({ data }: PageProps<typeof loader>): Node {
           {data.from} <span className="text-muted">→</span> {data.to}
         </h1>
         <p className="text-muted">
-          <span className="font-mono">{data.train}</span> {data.trainName}, {formatDate(data.journeyDate)}
+          <span className="font-mono">{data.train}</span> {data.trainName},{" "}
+          {formatDate(data.journeyDate)}
         </p>
       </div>
       <Card className="grid gap-3 p-4">
@@ -90,7 +93,12 @@ export default function PnrStatus({ data }: PageProps<typeof loader>): Node {
               <tr data-testid="pnr-passenger">
                 <td className="py-2">Passenger {passenger.number}</td>
                 <td className="tabular py-2 font-mono">{passenger.bookingStatus}</td>
-                <td className={cx("tabular py-2 font-mono font-semibold", tone(passenger.currentStatus))}>
+                <td
+                  className={cx(
+                    "tabular py-2 font-mono font-semibold",
+                    tone(passenger.currentStatus),
+                  )}
+                >
                   {passenger.currentStatus}
                 </td>
               </tr>

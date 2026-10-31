@@ -61,3 +61,11 @@ test.describe("sign in", () => {
     expect(again.headers()["x-fast-cache"]).toBe("HIT");
   });
 });
+
+test("typing someone's number never reveals their name", async ({ page }) => {
+  await page.goto("/login");
+  await page.getByLabel("Mobile number or email").fill("9000000010");
+  await page.getByRole("button", { name: "Continue" }).click();
+  await expect(page.getByLabel("Password")).toBeVisible();
+  expect(await page.content()).not.toContain("Asha");
+});

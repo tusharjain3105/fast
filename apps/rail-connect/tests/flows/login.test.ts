@@ -5,7 +5,7 @@ import { withRequestContext } from "@fast/core/server";
 import { testFlow } from "@fast/core/testing";
 
 import { login } from "../../flows/login.flow";
-import { createAccount } from "../../server/auth/accounts.server";
+import { createAccount, findAccount } from "../../server/auth/accounts.server";
 import { signInCode } from "../../server/auth/codes.server";
 
 // Signing in sets a cookie on the response, so a step that signs in needs a request around it.
@@ -48,6 +48,27 @@ describe("login flow: sign up", () => {
       const t = testFlow(login);
       const result = await t.send("submit", { identifier: "12345" });
       expect(result.errors?.identifier).toBeDefined();
+    }),
+  );
+});
+
+describe("login flow: the number is proved before the account exists", () => {
+  it(
+    "an abandoned sign-up leaves no account, so the number's owner can still sign up",
+    inRequest(async () => {
+      const squatter = testFlow(login);
+      await squatter.send("submit", { identifier: "9810000099" });
+      await squatter.send("submit", { name: "Squatter", password: "attacker1" });
+      expect(squatter.state).toBe("otp");
+      expect(findAccount("9810000099")).toBeNull();
+
+      const owner = testFlow(login, { key: { visitor: "owner" } });
+      await owner.send("submit", { identifier: "9810000099" });
+      expect(owner.state).toBe("create");
+      await owner.send("submit", { name: "Real Owner", password: "owner-pass" });
+      await owner.send("verify", { code: codeFrom(owner) });
+      expect(owner.state).toBe("done");
+      expect(findAccount("9810000099")?.name).toBe("Real Owner");
     }),
   );
 });

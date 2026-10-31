@@ -37,5 +37,9 @@ export function publicPnr(pnr: string): PublicPnr | null {
     )
     .all(pnr) as PublicPnr["passengers"];
   const { runStatus, ...journey } = row;
-  return { ...journey, chart: runStatus === "charted" ? "Chart prepared" : "Chart not prepared", passengers };
+  return {
+    ...journey,
+    chart: runStatus === "charted" ? "Chart prepared" : "Chart not prepared",
+    passengers,
+  };
 }

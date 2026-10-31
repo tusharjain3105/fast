@@ -7,7 +7,8 @@ async function watch(page: Page): Promise<string[]> {
   await page.exposeFunction("__reportViolation", (text: string) => violations.push(text));
   await page.addInitScript(() => {
     document.addEventListener("securitypolicyviolation", (event) => {
-      const report = (window as unknown as { __reportViolation: (text: string) => void }).__reportViolation;
+      const report = (window as unknown as { __reportViolation: (text: string) => void })
+        .__reportViolation;
       report(`${event.effectiveDirective} blocked ${event.blockedURI || "inline"}`);
     });
   });

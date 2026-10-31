@@ -4,10 +4,21 @@
 // applies each event once.
 import { timingSafeEqual } from "node:crypto";
 
+import { z } from "zod";
+
 import db from "../../../db";
 import type { PaymentsAdapter, WebhookEvent } from "./index.server";
 
 const DEV_SECRET = "dev-only-rail-connect-payment-webhook-secret";
+
+// A signed body is still checked: an unknown event type is never read as a failure.
+const WebhookEventSchema = z.object({
+  id: z.string().min(1),
+  type: z.enum(["payment.succeeded", "payment.failed"]),
+  intent: z.string(),
+  reference: z.string(),
+  amount: z.number().int(),
+});
 
 export function webhookSecret(): string {
   const secret = process.env.PAYMENT_WEBHOOK_SECRET;
@@ -78,6 +89,7 @@ export const simulatedGateway: PaymentsAdapter = {
     const expected = Buffer.from(sign(body), "hex");
     // Constant time, so response timing reveals nothing about the expected signature.
     if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
-    return JSON.parse(body) as WebhookEvent;
+    const parsed = WebhookEventSchema.safeParse(JSON.parse(body));
+    return parsed.success ? parsed.data : null;
   },
 };

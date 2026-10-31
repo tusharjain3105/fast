@@ -1,10 +1,9 @@
 import "../helpers/db";
-
 import { describe, expect, it } from "bun:test";
 
-import { db } from "../helpers/db";
 import { publicPnr } from "../../server/domain/pnr.server";
 import { rateLimit } from "../../server/domain/rate-limit.server";
+import { db } from "../helpers/db";
 
 function seedBooking(pnr: string): void {
   db._db.run(
@@ -57,7 +56,9 @@ describe("publicPnr()", () => {
 describe("rateLimit()", () => {
   it("allows the limit in the window, refuses the next, and forgets old hits", () => {
     let now = 10_000_000;
-    const allowed = Array.from({ length: 31 }, () => rateLimit(db._db, "pnr:1.2.3.4", 30, 600_000, now));
+    const allowed = Array.from({ length: 31 }, () =>
+      rateLimit(db._db, "pnr:1.2.3.4", 30, 600_000, now),
+    );
     expect(allowed.filter(Boolean)).toHaveLength(30);
     expect(allowed.at(-1)).toBe(false);
     now += 600_001;
