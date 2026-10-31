@@ -5,6 +5,7 @@ import { z } from "zod";
 import { type Preference, planner } from "./adapters/ai/index.server";
 import { devToolsEnabled } from "./dev";
 import { addDays } from "./domain/dates";
+import { cachedPlan } from "./domain/planner/cached.server";
 import { connectionOptions } from "./domain/planner/connections.server";
 import { legOf, trainCache } from "./domain/planner/legs.server";
 import { splitOptions } from "./domain/planner/split.server";
@@ -57,7 +58,7 @@ function direct(plan: Plan): Itinerary[] {
       plan.cls,
       plan.quota,
     );
-    return leg === null ? [] : [itinerary("direct", [leg])];
+    return leg === null || leg.departs <= Date.now() ? [] : [itinerary("direct", [leg])];
   });
 }
 
@@ -73,8 +74,8 @@ export const planSplit = rpc(z.tuple([PlanInput]), async (plan) => {
 
 export const planConnections = rpc(z.tuple([PlanInput]), async (plan) => {
   failIfAsked(plan, "connections");
-  return ranked(
-    connectionOptions(plan.from, plan.to, plan.date, plan.cls, plan.quota),
-    plan.prefer,
+  const key = [plan.from, plan.to, plan.date, plan.cls, plan.quota, plan.prefer].join(":");
+  return cachedPlan(`connections:${key}`, async () =>
+    ranked(connectionOptions(plan.from, plan.to, plan.date, plan.cls, plan.quota), plan.prefer),
   );
 });

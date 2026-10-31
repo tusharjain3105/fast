@@ -107,7 +107,18 @@ export function ItineraryCard({ option }: { option: PlannedOption }): Node {
         >
           {option.kind === "direct" ? "Book" : "Book this trip"}
         </a>
-        <span className="text-sm font-semibold text-cnf">{option.reason}</span>
+        <span
+          className={cx(
+            "text-sm font-semibold",
+            option.risks.includes("waitlisted-leg")
+              ? "text-wl"
+              : option.risks.includes("rac-leg")
+                ? "text-rac"
+                : "text-cnf",
+          )}
+        >
+          {option.reason}
+        </span>
         {option.risks.map((risk) => (
           <span className="rounded border border-line px-1.5 text-xs text-muted">{RISK[risk]}</span>
         ))}

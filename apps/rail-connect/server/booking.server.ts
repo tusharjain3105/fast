@@ -14,6 +14,7 @@ import { payments } from "./adapters/payments/index.server";
 import { currentUser } from "./auth/session.server";
 import { addDays, boardingTime, todayInIndia, validateJourneyDate } from "./domain/dates";
 import { fareFor } from "./domain/fares";
+import { checkTrip } from "./domain/planner/trip-check.server";
 import { refundFor } from "./domain/refunds";
 import { trainsBetween } from "./domain/search.server";
 import { bookingWindow } from "./domain/tatkal";
@@ -41,6 +42,8 @@ export const HoldInput = z.object({
 
 /** Bookings one passenger may hold unpaid at once: enough to compare, too few to hoard. */
 export const MAX_ACTIVE_HOLDS = 2;
+/** Unpaid tickets in all, a trip's legs included: a three-leg trip fits, hoarding does not. */
+export const MAX_UNPAID_TICKETS = 3;
 
 export function activeHolds(userId: number): number {
   const { n } = db._db
@@ -326,71 +329,73 @@ export const holdTrip = rpc(
   async (input) => {
     const user = currentUser();
     if (user === null) throw error(401, "Sign in to book.");
-    if (activeHolds(user.id) + input.legs.length > MAX_ACTIVE_HOLDS + 1) {
+    // A trip's legs count as unpaid tickets like any other: the same cap applies.
+    if (activeHolds(user.id) + input.legs.length > MAX_UNPAID_TICKETS) {
       throw error(429, "You already have seats held. Pay for them or let them lapse first.");
     }
-    const tripId = `trip_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
-    const shares: { pnr: string; amount: number }[] = [];
-    const release = async (): Promise<void> => {
-      for (const share of shares) await booking.send({ pnr: share.pnr }, "release");
-    };
-    for (const leg of input.legs) {
-      const option = trainsBetween(leg.from, leg.to, leg.date).find((o) => o.number === leg.train);
-      if (option === undefined || !option.classes.includes(input.cls)) {
-        await release();
-        throw error(409, `Train ${leg.train} cannot carry this trip any more. Plan again.`);
-      }
-      if (boardingTime(leg.date, option.dep.min) <= Date.now()) {
-        await release();
-        throw error(409, `Train ${leg.train} has already left.`);
-      }
-      const pnr = newPnr();
-      const fare = fareFor({
-        distanceKm: option.distanceKm,
-        cls: input.cls,
-        quota: input.quota,
-        trainType: option.type,
-        passengers: input.passengers.length,
-      }).total;
-      await booking.start({
-        pnr,
-        userId: user.id,
-        tripId,
-        train: option.number,
-        runDate: addDays(leg.date, 1 - option.dep.day),
-        journeyDate: leg.date,
-        departsAt: boardingTime(leg.date, option.dep.min),
-        fromSeq: option.fromSeq,
-        toSeq: option.toSeq,
-        fromCode: leg.from,
-        toCode: leg.to,
-        cls: input.cls,
-        quota: input.quota,
-        fare,
-        passengers: input.passengers,
-      });
-      let held: Awaited<ReturnType<typeof booking.send>> | null = null;
-      try {
-        held = await booking.send({ pnr }, "hold");
-      } catch {
-        held = null;
-      }
-      if (held === null || !held.applied || held.errors !== undefined) {
-        await release();
-        throw error(
-          409,
-          `No seats left on ${leg.train} from ${leg.from} to ${leg.to}. Plan again.`,
-        );
-      }
-      shares.push({ pnr, amount: fare });
+    // Everything checkable is checked before any seat is held.
+    const checked = checkTrip(input.legs, input.quota, Date.now());
+    if (!checked.ok) throw error(409, `${checked.reason} Plan again.`);
+    if (checked.legs.some((leg) => !leg.option.classes.includes(input.cls))) {
+      throw error(409, `A train on this trip has no ${input.cls} class. Plan again.`);
     }
 
-    const total = shares.reduce((sum, share) => sum + share.amount, 0);
-    const { intent } = await payments().createIntent({ reference: tripId, amount: total });
-    await payment.start({ intent, pnr: tripId, amount: total, bookings: shares });
-    await payment.send({ intent }, "open");
-    for (const share of shares) await booking.send({ pnr: share.pnr }, "pay", { intent });
-    return { tripId, intent };
+    const tripId = `trip_${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
+    const shares: { pnr: string; amount: number }[] = [];
+    // Lets go of every leg held so far; one leg that will not let go does not stop the rest.
+    const release = async (): Promise<void> => {
+      for (const share of shares) {
+        await booking.send({ pnr: share.pnr }, "release").catch((cause: unknown) => {
+          console.error(`[trip] could not release ${share.pnr}`, cause);
+        });
+      }
+    };
+    try {
+      for (const { ref: leg, option } of checked.legs) {
+        const pnr = newPnr();
+        const fare = fareFor({
+          distanceKm: option.distanceKm,
+          cls: input.cls,
+          quota: input.quota,
+          trainType: option.type,
+          passengers: input.passengers.length,
+        }).total;
+        await booking.start({
+          pnr,
+          userId: user.id,
+          tripId,
+          train: option.number,
+          runDate: addDays(leg.date, 1 - option.dep.day),
+          journeyDate: leg.date,
+          departsAt: boardingTime(leg.date, option.dep.min),
+          fromSeq: option.fromSeq,
+          toSeq: option.toSeq,
+          fromCode: leg.from,
+          toCode: leg.to,
+          cls: input.cls,
+          quota: input.quota,
+          fare,
+          passengers: input.passengers,
+        });
+        const held = await booking.send({ pnr }, "hold").catch(() => null);
+        if (held === null || !held.applied || held.errors !== undefined) {
+          throw error(
+            409,
+            `No seats left on ${leg.train} from ${leg.from} to ${leg.to}. Plan again.`,
+          );
+        }
+        shares.push({ pnr, amount: fare });
+      }
+      const total = shares.reduce((sum, share) => sum + share.amount, 0);
+      const { intent } = await payments().createIntent({ reference: tripId, amount: total });
+      await payment.start({ intent, pnr: tripId, amount: total, bookings: shares });
+      await payment.send({ intent }, "open");
+      for (const share of shares) await booking.send({ pnr: share.pnr }, "pay", { intent });
+      return { tripId, intent };
+    } catch (cause) {
+      await release();
+      throw cause;
+    }
   },
   { response: z.object({ tripId: z.string(), intent: z.string() }) },
 );

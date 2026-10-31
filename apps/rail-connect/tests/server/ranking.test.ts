@@ -84,3 +84,14 @@ describe("rules planner: explain()", () => {
     expect(rulesPlanner.explain(waitlisted)).toMatch(/waitlist/i);
   });
 });
+
+describe("rules planner: RAC is never presented as a sure seat", () => {
+  it("an option whose leg is RAC says so in its reason", () => {
+    const rac = itinerary("connection", [
+      leg("7", "PA", "PB", T0, T0 + HOUR, 10_000),
+      leg("8", "PB", "PC", T0 + 2 * HOUR, T0 + 3 * HOUR, 10_000, { kind: "RAC", position: 2 }),
+    ]);
+    const [first] = rulesPlanner.rank([rac], { prefer: "fastest" });
+    expect(first?.reason).toMatch(/RAC/);
+  });
+});

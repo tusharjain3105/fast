@@ -16,6 +16,7 @@ export function splitOptions(
   date: string,
   cls: ClassCode,
   quota: QuotaCode,
+  now: number = Date.now(),
 ): Itinerary[] {
   const train = trainCache();
   const options: Itinerary[] = [];
@@ -25,7 +26,7 @@ export function splitOptions(
     if (found === null) continue;
     const runDate = addDays(date, 1 - direct.dep.day);
     const through = legOf(found, direct.fromSeq, direct.toSeq, runDate, cls, quota);
-    if (through === null || through.seats.kind === "AVAILABLE") continue;
+    if (through === null || through.seats.kind === "AVAILABLE" || through.departs <= now) continue;
 
     // Of every halt where both legs have seats, the one with the most seats on its tighter leg;
     // a second leg that is only RAC is a fallback, flagged.

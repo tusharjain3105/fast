@@ -16,11 +16,14 @@ const ROAD_KMH = 15;
 const ROAD_BUFFER_MIN = 30;
 const TIGHT_MIN = 90;
 const MAX_OPTIONS = 20;
+/** Legs priced per request at most: each costs a query, and the planner is public. */
+const MAX_PRICED = 80;
 const MINUTE = 60_000;
 
 interface FirstRow {
   train: string;
   fromSeq: number;
+  depMin: number;
   depDay: number;
   xSeq: number;
   x: string;
@@ -65,6 +68,7 @@ export function connectionOptions(
   cls: ClassCode,
   quota: QuotaCode,
   limits: ConnectionLimits = {},
+  now: number = Date.now(),
 ): Itinerary[] {
   const from = normaliseCode(fromInput);
   const to = normaliseCode(toInput);
@@ -75,7 +79,7 @@ export function connectionOptions(
   // Every halt reachable from `from`, and every halt from which `to` is reachable.
   const firsts = db._db
     .query(
-      `SELECT a.train, a.seq AS fromSeq, a.dep_day_offset AS depDay, b.seq AS xSeq, b.station AS x,
+      `SELECT a.train, a.seq AS fromSeq, a.dep_min AS depMin, a.dep_day_offset AS depDay, b.seq AS xSeq, b.station AS x,
          b.arr_min AS arrMin, b.day_offset AS arrDay
        FROM train_stops a JOIN train_stops b ON b.train = a.train AND b.seq > a.seq
        WHERE a.station = ? AND a.dep_min IS NOT NULL AND b.arr_min IS NOT NULL AND b.station != ?`,
@@ -111,6 +115,8 @@ export function connectionOptions(
   const candidates: Candidate[] = [];
   for (const first of firsts) {
     const firstRunDate = addDays(date, 1 - first.depDay);
+    // A train that has already left cannot start the journey.
+    if (boardingTime(date, first.depMin) <= now) continue;
     const arrives1 = boardingTime(addDays(firstRunDate, first.arrDay - 1), first.arrMin);
     const changes = [{ y: first.x, road: null as { km: number; minutes: number } | null }].concat(
       neighboursOf(first.x).map((pair) => ({
@@ -147,8 +153,13 @@ export function connectionOptions(
   const train = trainCache();
   const options: Itinerary[] = [];
   const seen = new Set<string>();
+  let priced = 0;
   for (const candidate of candidates) {
-    if (options.length >= MAX_OPTIONS) break;
+    if (options.length >= MAX_OPTIONS || priced >= MAX_PRICED) break;
+    const key = `${candidate.first.train}+${candidate.second.train}@${candidate.first.x}/${candidate.second.y}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    priced++;
     const firstTrain = train(candidate.first.train);
     const secondTrain = train(candidate.second.train);
     if (firstTrain === null || secondTrain === null) continue;
@@ -170,9 +181,6 @@ export function connectionOptions(
     );
     if (firstLeg === null || secondLeg === null) continue;
     if (firstLeg.seats.kind === "REGRET" || secondLeg.seats.kind === "REGRET") continue;
-    const key = `${firstLeg.train}+${secondLeg.train}@${firstLeg.toCode}/${secondLeg.fromCode}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
 
     const layover =
       (secondLeg.departs - firstLeg.arrives) / MINUTE - (candidate.road?.minutes ?? 0);

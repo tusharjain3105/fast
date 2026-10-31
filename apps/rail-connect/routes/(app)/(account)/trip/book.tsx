@@ -5,9 +5,9 @@ import { currentUser } from "../../../../server/auth/session.server";
 import { holdTrip } from "../../../../server/booking.server";
 import { addDays } from "../../../../server/domain/dates";
 import { legOf, trainCache } from "../../../../server/domain/planner/legs.server";
+import { checkTrip } from "../../../../server/domain/planner/trip-check.server";
 import { decodeLegs } from "../../../../server/domain/planner/trip-link";
 import type { Leg } from "../../../../server/domain/planner/types";
-import { trainsBetween } from "../../../../server/domain/search.server";
 import { formatRupees } from "../../../../ui/format";
 import { Card } from "../../../../ui/primitives";
 import { statusLabel } from "../../../../ui/rail/availability-strip";
@@ -29,13 +29,15 @@ interface TripData {
 export function loader({ query }: LoaderArgs<"/trip/book">): TripData {
   const refs = decodeLegs(query.legs ?? "");
   const cls = (CLASSES.includes(query.cls ?? "") ? query.cls : "3A") as ClassCode;
-  const quota: QuotaCode = query.quota === "TQ" ? "TQ" : "GN";
+  const quota: QuotaCode = "GN";
   if (refs === null) throw error(404, "No such trip");
+  // The same checks the hold makes: a trip that cannot be booked is not offered a form.
+  const checked = checkTrip(refs, quota, Date.now());
+  if (!checked.ok) throw error(404, checked.reason);
   const train = trainCache();
-  const legs = refs.map((ref) => {
-    const option = trainsBetween(ref.from, ref.to, ref.date).find((o) => o.number === ref.train);
+  const legs = checked.legs.map(({ ref, option }) => {
     const found = train(ref.train);
-    if (option === undefined || found === null) return null;
+    if (found === null) return null;
     return legOf(
       found,
       option.fromSeq,

@@ -22,6 +22,7 @@ function score(option: Itinerary, prefer: Preference): number {
 
 function reasonFor(option: Itinerary, prefer: Preference, best: boolean): string {
   if (option.risks.includes("waitlisted-leg")) return "Only if you can wait for a waitlisted leg";
+  if (option.risks.includes("rac-leg")) return "RAC on one leg: a shared berth until it confirms";
   if (best)
     return prefer === "cheapest"
       ? "Cheapest with seats"
