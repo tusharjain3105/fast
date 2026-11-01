@@ -21,7 +21,9 @@ afterAll(() => {
 
 describe("appUsesPersist() (PRD-140)", () => {
   it("finds persist: in any of the app's modules", () => {
-    expect(appUsesPersist(app({ "stores/recent.ts": 'state([], { persist: "recent" });' }))).toBe(true);
+    expect(appUsesPersist(app({ "stores/recent.ts": 'state([], { persist: "recent" });' }))).toBe(
+      true,
+    );
     expect(
       appUsesPersist(app({ "routes/index.tsx": "store(x, {\n  persist: { key: 'k' } })" })),
     ).toBe(true);

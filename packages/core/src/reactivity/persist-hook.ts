@@ -4,8 +4,8 @@
 // source uses `persist:`, and otherwise it is fetched the first time a state asks for it.
 
 import { _readBootState, isHydrating } from "./env";
-import { currentRequestKey, insideRequest } from "./request-scope";
 import type { Persist, Persisted } from "./persist";
+import { currentRequestKey, insideRequest } from "./request-scope";
 
 /** Where the server lists the persisted cookies it rendered from, in the page's state. */
 export const PERSISTED_COOKIES_KEY = "__fastPersisted";
