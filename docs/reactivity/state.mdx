@@ -159,6 +159,14 @@ export const theme = state<"light" | "dark">("light", {
 - **Keys.** Each persisted state needs its own key: two made at different places with the same key
   log an error in dev. The same state made again from one place (a component rendered twice, a module
   reloaded in dev) is fine.
+- **Writing before the restore.** The stored value is applied right after hydration, so a write made
+  in an `onMount` (which runs during hydration) is replaced by it. Write a tick later
+  (`setTimeout`) when the new value should build on the stored one, such as adding to a list.
+- **What it costs.** Every page carries a small hook (about 1 KB gzipped). The rest of persist's code
+  ships only with an app whose source contains `persist:`: `fast build` adds it to the client entry
+  then, and `fast dev` always loads it. A `persist` option the build cannot see (one put together at
+  runtime) still works: the code is fetched the first time a state asks for it, the state starts
+  from its initial value meanwhile, and a write made before it arrives is kept and saved.
 - **On the server** a persisted state is still a constant (writes are ignored), except that cookie
   storage reads each request's own cookie. A cached page (`static`, `isr`, a `ppr` shell) is filled
   once for every visitor, so it renders the initial value and the browser applies the cookie after
