@@ -34,14 +34,14 @@ All taken as the recommended option on the owner's "continue"; owner may overrid
 | 3 | Database | SQLite via Fast `createDb`, typed SQL repositories, WAL; flows share the same database |
 | 4 | Auth | The blog starter's pattern: `@fast/session` + a `login.flow` (phone OTP or password). `@fast/auth` deferred until PRD-100 |
 | 5 | Operator scope | Zone-scoped |
-| 6 | AI | Claude behind the `ai` adapter; key from the owner at M5; rules-only adapter works without it |
+| 6 | AI | A language model behind the `ai` adapter over any OpenAI-compatible endpoint (owner uses OpenRouter, 2026-11-01: "no vendor lock in"); rules-only adapter works without it and is the fallback |
 | 7 | Timetable | datameet seed now, Trains at a Glance 2026 importer later |
 | 8 | Cache | `@fast/cache` memory adapter, Redis by config |
 | 9 | Background work | Flow timers and effects; a gap PRD for absolute-time and recurring timers (section 11) |
 | 10 | UI | Tailwind + own `ui/` kit, own visual identity (designed in M0) |
 | 11 | Framework gaps | Log each; fix in `packages/` in its own PR with a PRD; app uses a workaround meanwhile |
 | 12 | Collaboration | Claude writes spec and plan; owner builds each task; Claude reviews and pairs |
-| 13 | Browser persistence | `preference()` (shipped, PRD-144) for theme, density, font scale; PRD-140 `persist` for recent searches and drafts, built in the framework before M1 needs it |
+| 13 | Browser persistence | `preference()` (shipped, PRD-144) for theme, density, font scale; PRD-140 `persist` for recent searches and drafts, built in the framework (done 2026-11-01, PR #21) |
 | 14 | Schema library | Zod 4 for `route()`, `rpc()`, flow `data` and `input` schemas (what the blog starter uses) |
 
 ## 3. Users and roles
@@ -190,7 +190,7 @@ Engine (`server/domain/planner/`), inputs: from, to, date, window (+/- 1 day), c
 - Each itinerary: legs, times, duration, fare, availability per leg, risk flags, score.
 - Delivered in three batches (direct, split, connecting/transfer) so the page fills progressively.
 
-AI (`server/adapters/ai`): `parseTripQuery`, `rankItineraries`, `explain`. Implementations `claude` (model `claude-sonnet-5-5`, structured output, `ANTHROPIC_API_KEY`) and `rules`. Output validated against engine ids; anything else dropped.
+AI (`server/adapters/ai`): one `judge()` that ranks and explains a batch. Implementations `llm` (any OpenAI-compatible chat-completions endpoint: `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL`; 10 s timeout) and `rules`. Output validated against engine ids; unknown ids dropped, missing ones appended in the rules' order; any failure falls back to `rules`. Free-text trip queries (`parseTripQuery`) were not built.
 
 ## 9. Adapters
 
@@ -250,7 +250,7 @@ Gap logged for a framework PRD: absolute-time timers (`at`) and recurring schedu
 - `form()` for booking passengers (array field 1..6), dispute form, admin edit forms. Flow-driven steps (login, booking review, pay) use the flow handle's forms (`run.event(...)`, work without JavaScript).
 - `store()`: booking draft, berth-map selection. `compute()`: fare breakdown. `batch()`: swap from/to. `query()` with stable keys for availability, PNR, planner batches; component queries stop when their part of the page goes.
 - `preference()` (configured in `fast.config.ts`): `theme` (light/dark/system), `density` (comfortable/compact, admin tables), `fontScale`. Correct on first paint in every render mode.
-- PRD-140 `persist`: `recent.store.ts` (last 10 searches, recent stations) with `persist: "recent"`; booking draft with `persist: { key: "draft", storage: "session" }` (survives reload during payment, never stores payment data); last class/quota. PRD-140 is approved but not started: it is built in the framework first (decision 13). If it slips, M1 ships without persistence rather than a hand-rolled workaround.
+- PRD-140 `persist` (built): `stores/recent-searches.ts` keeps the last 5 searches (`persist: "recent-searches"`, listed on the home page); `stores/booking-draft.ts` keeps the passenger form per journey (`storage: "session"`, cleared once seats are held, never payment data). Not built: recent stations and last class/quota.
 - Components: `Show`, `For` (keyed), `Switch on/is` for statuses, `ErrorBoundary` per panel, `lazy()` for berth map and admin charts, `Portal` for dialogs/toasts/pickers, `Dynamic` in PPR pages, `~icons/lucide`, flow `run.Screen` with screens from `ui/screens`.
 - Events: `onDebouncedChange` (station autocomplete), `onClickOutside`, `onVisible` (more results), `onResize` (berth map), `onFocusWithin`; `onMount` on SSR'd rows works (PRD-87).
 
@@ -262,7 +262,7 @@ Fast defaults kept on: strict CSP with nonces/hashes, HSTS, nosniff, referrer an
 - Payment webhook HMAC-verified; once-only via flow event ids.
 - Passenger data: name, age, gender, berth preference only; Tatkal ID type + last 4 digits. Flow `secret` masks OTPs and passwords in history.
 - Audit log on every operator/admin write. Rate limits in a DB table (PNR, OTP send, login) until PRD-146; flow `cooldown` on resend events.
-- Secrets from env (`SESSION_SECRET`, `ANTHROPIC_API_KEY`, `PAYMENT_WEBHOOK_SECRET`); production refuses to start with missing or default values.
+- Secrets from env (`SESSION_SECRET`, `PAYMENT_WEBHOOK_SECRET`, `LLM_API_KEY`); production refuses to start with missing or default values (the LLM key is optional: without it the rules planner ranks).
 
 ## 15. UI quality bar
 
@@ -295,8 +295,8 @@ state, store, compute, batch, snapshot/peek, query (with dispose), form, bind, s
 | Gap | App workaround | Framework action |
 |---|---|---|
 | No absolute-time or recurring flow timers | `clock.flow` ping-pong | New PRD |
-| `persist` not built | build it first | PRD-140 (approved) |
-| No rate limiting | DB-table counters in middleware | PRD-146 |
+| `persist` not built | built it first | PRD-140 (done, PR #21) |
+| No rate limiting, no client address | DB-table counters; addresses from trusted proxies only | PRD-146 |
 | No ORM / query builder | typed repositories | PRD-54 |
 | `query()` no cross-page freshness / sharing | refetch after mutations | PRD-80, PRD-139 |
 | loader `locals` empty | read `Fast.server` | PRD-70 |
@@ -399,8 +399,16 @@ Each gap hit gets a line in `apps/rail-connect/docs/gaps.md` (date, symptom, wor
 - Limits per signed-in user, else per address; addresses come from `X-Forwarded-For` only as far as `RAIL_TRUSTED_PROXY_HOPS` says, and production refuses to serve until that is set (0 accepts one shared bucket). Payment webhooks are never limited.
 - Limits: public API 120/min, planner 90 batches/min, suggestions 240/min, PNR 30 per 10 min (always per address), sign-in codes 10 per 15 min per address (on top of 5 per number), disputes 5/day and 30 messages per 10 min.
 - The server refuses a database that is missing its schema or behind the build (503 with the reason).
-- The e2e suite runs against a production build (`bun run test:e2e:prod`). The `--compile` binary does not start yet (Fast gap); `bun run test:e2e:bin` is ready for it.
+- The e2e suite runs against a production build (`bun run test:e2e:prod`) and the `--compile` binary (`bun run test:e2e:bin`), which starts since PRD-152 (PR #22).
 - Dev endpoints under production need `RAIL_DEV_TOOLS_IN_PRODUCTION=1` as well; only the production e2e sets it.
+
+### Calls made after M7 (owner back, 2026-11-01 to 11-03)
+
+- The planner's model: any OpenAI-compatible endpoint, configured by `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` (owner: OpenRouter, no vendor lock-in). The key comes from the owner's trip-planner `.env`; the model is `openrouter/free` for testing (slow, so most plans fall back to the rules ranking), to be upgraded after the MVP.
+- PRD-152 (Fast): the binary starts and runs from any folder; it carries the app's config, flows, db module and `.server` modules, and reads built output and `public/` from its app folder.
+- PRD-140 (Fast): `persist` built; its code ships only with apps whose source uses `persist:` (landing-v2 pays 1.3 KB gzip for the hook, from 2.8 KB). Owner chose this over accepting the cost.
+- Persisted state written in `onMount` is replaced by the stored value restored after hydration: the app writes a tick later (gaps.md).
+- Merge order: PRD-140 (#21), PRD-152 (#22), rail-connect (#23).
 
 ## 21. Left to the builder
 
