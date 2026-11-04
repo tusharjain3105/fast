@@ -56,6 +56,7 @@ import { _openPageScope, runWithServerUrl } from "../../core/src/ssr/server-url"
 import { hiddenResponseFailure, isOwnResponseFailure } from "../../core/src/validation/response";
 import cliPackage from "../package.json" with { type: "json" };
 import { readVerbatimModuleSyntax, transpileForBrowser } from "./browser-transpile";
+import { clientDefine, serverDefine, serverDefineFlags } from "./build-define";
 import {
   auditClientBundle,
   collectAuditInput,
@@ -3677,6 +3678,7 @@ export default undefined;
                 entrypoints: [resolvedPath],
                 target: "browser",
                 format: "esm",
+                define: clientDefine("development"),
                 plugins: [monorepoStubPlugin, _nodeStubPlugin],
               });
 
@@ -5292,6 +5294,8 @@ export const flowLinkPage = ${flowLinkEntry};
       format: "esm",
       splitting: true,
       minify: true,
+      // Dev-only code reads process.env.NODE_ENV: a constant here, so it is dropped.
+      define: clientDefine("production"),
       // Content-hash shared chunks and CSS assets (where the bulk of code lives)
       // so they can be served immutable. Entry stubs keep stable, route-namespaced
       // paths so the SPA boot script and asset manifest can reference them.
@@ -5560,6 +5564,7 @@ ${embeddedAppSource({
           target: "bun",
           packages: "bundle",
           minify: true,
+          define: serverDefine(),
           plugins: [monorepoStubPlugin, binaryAppPlugin(projectPath)],
         });
 
@@ -5568,7 +5573,9 @@ ${embeddedAppSource({
           await Bun.write(bundledFile, bundledResult.outputs[0]);
 
           // 2. Compile that single file into the binary
-          execSync(`bun build ${bundledFile} --compile --outfile ${binOutPath}`, {
+          // This step inlines process.env.NODE_ENV too unless told to keep the read.
+          const keepNodeEnv = serverDefineFlags().join(" ");
+          execSync(`bun build ${bundledFile} --compile ${keepNodeEnv} --outfile ${binOutPath}`, {
             stdio: "inherit",
           });
           console.log(kleur.green(`✅ Standalone binary generated at ${binOutPath}`));

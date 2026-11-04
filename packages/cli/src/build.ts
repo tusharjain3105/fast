@@ -28,6 +28,7 @@ import {
 import { _runPrebuild } from "../../core/src/ssr/prebuild";
 import { renderToString } from "../../core/src/ssr/render";
 import { runWithServerUrl } from "../../core/src/ssr/server-url";
+import { serverDefine } from "./build-define";
 import {
   DEFAULT_DOCUMENT_CONFIG,
   type DocumentConfig,
@@ -440,6 +441,8 @@ export async function buildServerBundle(options: ServerBundleOptions): Promise<S
       entrypoints: [options.entry],
       target: "bun",
       minify: true,
+      // NODE_ENV read when the server runs, not frozen at the build machine's value.
+      define: serverDefine(),
       plugins: options.plugins ?? [],
     });
 

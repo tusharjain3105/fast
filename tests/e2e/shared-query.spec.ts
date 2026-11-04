@@ -10,7 +10,8 @@ test("one key with two different getters warns in the console, naming both call 
 }) => {
   const warnings: string[] = [];
   page.on("console", (msg) => {
-    if (msg.type() === "warning" && msg.text().includes("shared-mismatch")) warnings.push(msg.text());
+    if (msg.type() === "warning" && msg.text().includes("shared-mismatch"))
+      warnings.push(msg.text());
   });
   await page.goto("/shared-query/mismatch");
   // Only the first getter runs, for both.

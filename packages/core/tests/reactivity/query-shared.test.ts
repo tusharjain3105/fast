@@ -213,6 +213,49 @@ describe("query(): sharing by key in the browser", () => {
     expect(calls.length).toBe(1);
   });
 
+  it("mutate() on a disposed query while others are live writes the shared entry, no refetch", async () => {
+    const { getter, calls } = controllable<string>();
+    const a = query(getter, { key: "me" });
+    const b = query(getter, { key: "me" });
+    calls[0]?.resolve("ann");
+    await settle();
+
+    a.dispose();
+    a.mutate("local");
+    expect(b.data.value).toBe("local");
+    expect(b.status.value).toBe("success");
+    expect(calls.length).toBe(1);
+    expect(_sharedQueryCount()).toBe(1);
+  });
+
+  it("disposing all while the request is rejecting leaves no entry and no error", async () => {
+    const { getter, calls } = controllable<string>();
+    const a = query(getter, { key: "me" });
+    const b = query(getter, { key: "me" });
+    calls[0]?.reject(new Error("down"));
+    a.dispose();
+    b.dispose();
+    await settle();
+    expect(_sharedQueryCount()).toBe(0);
+    expect(b.error.value).toBeNull();
+    expect(b.loading.value).toBe(false);
+  });
+
+  it("disposing all after a failure leaves no entry, and the next query fetches", async () => {
+    const { getter, calls } = controllable<string>();
+    const a = query(getter, { key: "me" });
+    calls[0]?.reject(new Error("down"));
+    await settle();
+    expect(a.status.value).toBe("error");
+    a.dispose();
+    expect(_sharedQueryCount()).toBe(0);
+
+    const later = query(getter, { key: "me" });
+    expect(calls.length).toBe(2);
+    expect(later.error.value).toBeNull();
+    expect(later.loading.value).toBe(true);
+  });
+
   it("a query made after the entry was dropped fetches fresh", async () => {
     const { getter, calls } = controllable<string>();
     const a = query(getter, { key: "me" });

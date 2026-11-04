@@ -7,7 +7,7 @@ import {
   takePendingName,
   withDevtoolsSuppressed,
 } from "./devtools-hooks";
-import { _isDev, _readBootState, isSSR } from "./env";
+import { _readBootState, isSSR } from "./env";
 import { currentRequestKey, insideRequest } from "./request-scope";
 import { _serverWritable } from "./server-writes";
 import type { DeepReadonly, State } from "./state";
@@ -21,9 +21,16 @@ export interface QueryResult<T> {
   readonly loading: State<boolean>;
   readonly error: State<Error | null>;
   readonly status: State<QueryStatus>;
-  /** Runs the getter again. After `dispose()` it does nothing. */
+  /**
+   * Runs the getter again. On a query sharing its key, re-runs the shared request
+   * and every query on the key updates. After `dispose()` it does nothing.
+   */
   refetch(): void;
-  /** Sets `data` now and refetches in the background. After `dispose()` it only sets `data`. */
+  /**
+   * Sets `data` now and refetches in the background. On a query sharing its key,
+   * every query on the key sees both. After `dispose()` it only sets `data`, and
+   * that write still reaches the queries still live on the key.
+   */
   mutate(newData: T): void;
   /**
    * Stops the query: no more re-runs, the request in flight is aborted and a
@@ -78,7 +85,12 @@ export function query<T>(getter: Getter<T>, options?: QueryOptions): QueryResult
   // Browser queries with a key share one entry (PRD-139); the rest pay no lookup.
   const sharedKey = !madeOnServer && shareable ? ssrKey : undefined;
   // Dev only: where this query was made, to name it if its key's getter differs.
-  const origin: QueryOrigin = { getter, site: shareable && _isDev() ? callSite() : null };
+  // `process.env.NODE_ENV` read in place: a production client build defines it,
+  // so the bundle drops the stack capture (and the warning below) altogether.
+  const origin: QueryOrigin = {
+    getter,
+    site: process.env.NODE_ENV !== "production" && shareable ? callSite() : null,
+  };
 
   const __devId = getDevtoolsHooks() ? nextDevId("query") : "";
   let peekData: () => unknown = () => null;
@@ -514,7 +526,7 @@ interface QueryOrigin {
 const warnedPairs = new Set<string>();
 
 function warnOnDifferentGetter(key: string, first: QueryOrigin, next: QueryOrigin): void {
-  if (Object.is(first.getter, next.getter) || !_isDev()) return;
+  if (process.env.NODE_ENV === "production" || Object.is(first.getter, next.getter)) return;
   if (first.site !== null && Object.is(first.site, next.site)) return;
   if (Object.is(String(first.getter), String(next.getter))) return;
   const pair = `${key}\n${first.site}\n${next.site}`;
