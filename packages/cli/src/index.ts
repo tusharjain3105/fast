@@ -78,9 +78,11 @@ import {
   type HmrMessage,
   mergePending,
   planChange,
+  planProjectChange,
   shouldIgnore as shouldIgnoreChange,
   stampImports,
   styleTag as hmrStyleTag,
+  watchesOutsideRoutes,
 } from "./hmr";
 import { HMR_REGISTRY_STUB, isHmrRegistryModule } from "./hmr-stub";
 import { ImportGraph, projectImports } from "./import-graph";
@@ -89,6 +91,7 @@ import { readLatestRelease, shouldCheckForUpdate, updateNotice } from "./release
 import { resolveSourceFile } from "./resolve-source";
 import { loaderReply, navPartialReply, runLoader } from "./route-loader";
 import { findServerModules, moduleNameFor, registerServerModules } from "./rpc-modules";
+import { evictServerModules } from "./server-module-cache";
 import { buildServerModuleStub, isServerModuleSpecifier } from "./server-modules";
 import {
   admitsUpgrade,
@@ -4674,6 +4677,77 @@ export default undefined;
 
       // Closed together on exit, so no watcher outlives the server.
       const devWatchers: { close(): void }[] = [];
+      // What every source change does on the server, whichever watcher saw it.
+      // `routesFile` is set for a file under the routes directory, whose route
+      // table entry may have changed with it.
+      function applySourceChange(
+        message: HmrMessage,
+        path: string,
+        log: string,
+        routesFile: string | null,
+      ): void {
+        const note =
+          message.kind === "css"
+            ? " (style swap, no reload)"
+            : message.kind === "update"
+              ? ` (hot update: ${message.modules.length} module(s))`
+              : "";
+        console.log(kleur.yellow(log) + kleur.dim(note));
+        // A .server module changed, so its rpc() exports have to be read
+        // again. Without this an edited server function keeps answering with
+        // the body it had when the server started.
+        if (/\.server\.[jt]sx?$/.test(path)) {
+          void registerServerModules(projectPath, reportRpcFailure);
+        }
+        // Tailwind output is memoised per stylesheet and is derived from the
+        // class names in every scanned file, so any source edit can change it.
+        // Without this the server keeps serving the CSS it built at boot: the
+        // edit you just made never arrives, and neither does a style for a
+        // class you just wrote.
+        cssCache.clear();
+        // A stylesheet may have just been added, deleted, or had its Tailwind
+        // import added or removed, any of which changes what a later component
+        // edit has to refresh.
+        if (message.kind === "css") {
+          void findGeneratedStylesheets(routesDir).then((styles) => {
+            generatedStyles = styles;
+          });
+        }
+        // A stylesheet cannot change a route or a rendered page, so leave the
+        // route table and the render caches alone for one. A module change
+        // can do both, whether or not the browser answers it with a swap:
+        // the next full load has to serve the new code.
+        if (message.kind !== "css") {
+          devGeneration += 1;
+          if (routesFile !== null) routeIndex?.update(routesFile);
+          if (routeIndex !== null) {
+            writeRouteMap(projectPath, routeIndex.files());
+            noteLegacyAliases(
+              [...routeIndex.files(), ...routeIndex.legacyFiles()],
+              routesDir,
+              aliasHintsSeen,
+              (line) => console.log(kleur.yellow(line)),
+              routesName,
+            );
+            noteRouteExports(routeIndex);
+          }
+          try {
+            routes = pageRoutesFrom(routeIndex?.entries() ?? []);
+          } catch (e) {
+            // Reported here and again by the request that meets the broken table.
+            console.error(kleur.red(`[routes] ${e instanceof Error ? e.message : String(e)}`));
+          }
+          pageCaches.pages.clear();
+          pageCaches.shells.clear();
+          _clearISRCache();
+          warnedRequestReads.clear();
+          // A middleware may have been added, edited, broken or fixed.
+          void reloadMiddleware();
+          refreshEndpointIssues(true);
+        }
+        scheduleHmr(message);
+      }
+
       const appWatcher = watch(routesDir, { recursive: true }, (event, filename) => {
         // An editor's temp or backup file is not a source edit, and letting one
         // through means its non-stylesheet name queues a reload that supersedes
@@ -4688,69 +4762,33 @@ export default undefined;
             generatedStyles,
             routesName,
           );
-          const note =
-            message.kind === "css"
-              ? " (style swap, no reload)"
-              : message.kind === "update"
-                ? ` (hot update: ${message.modules.length} module(s))`
-                : "";
-          console.log(kleur.yellow(`[hmr] ${event}: ${filename}`) + kleur.dim(note));
-          // A .server module changed, so its rpc() exports have to be read
-          // again. Without this an edited server function keeps answering with
-          // the body it had when the server started.
-          if (/\.server\.[jt]sx?$/.test(filename)) {
-            void registerServerModules(projectPath, reportRpcFailure);
-          }
-          // Tailwind output is memoised per stylesheet and is derived from the
-          // class names in every scanned file, so any source edit can change it.
-          // Without this the server keeps serving the CSS it built at boot: the
-          // edit you just made never arrives, and neither does a style for a
-          // class you just wrote.
-          cssCache.clear();
-          // A stylesheet may have just been added, deleted, or had its Tailwind
-          // import added or removed, any of which changes what a later component
-          // edit has to refresh.
-          if (message.kind === "css") {
-            void findGeneratedStylesheets(routesDir).then((styles) => {
-              generatedStyles = styles;
-            });
-          }
-          // A stylesheet cannot change a route or a rendered page, so leave the
-          // route table and the render caches alone for one. A module change
-          // can do both, whether or not the browser answers it with a swap:
-          // the next full load has to serve the new code.
-          if (message.kind !== "css") {
-            devGeneration += 1;
-            routeIndex?.update(join(routesDir, filename));
-            if (routeIndex !== null) {
-              writeRouteMap(projectPath, routeIndex.files());
-              noteLegacyAliases(
-                [...routeIndex.files(), ...routeIndex.legacyFiles()],
-                routesDir,
-                aliasHintsSeen,
-                (line) => console.log(kleur.yellow(line)),
-                routesName,
-              );
-              noteRouteExports(routeIndex);
-            }
-            try {
-              routes = pageRoutesFrom(routeIndex?.entries() ?? []);
-            } catch (e) {
-              // Reported here and again by the request that meets the broken table.
-              console.error(kleur.red(`[routes] ${e instanceof Error ? e.message : String(e)}`));
-            }
-            pageCaches.pages.clear();
-            pageCaches.shells.clear();
-            _clearISRCache();
-            warnedRequestReads.clear();
-            // A middleware may have been added, edited, broken or fixed.
-            void reloadMiddleware();
-            refreshEndpointIssues(true);
-          }
-          scheduleHmr(message);
+          const file = join(routesDir, filename);
+          // Pages are imported with a fresh ?v= per change, but what they import
+          // is not, so the server would keep rendering an edited component.
+          if (message.kind !== "css") evictServerModules(file, projectPath);
+          applySourceChange(message, filename, `[hmr] ${event}: ${filename}`, file);
         }
       });
       devWatchers.push(appWatcher);
+
+      // Components, stores and helpers beside routes/: components/, lib/, stores/.
+      const { resolvePublicDir } = await import("./public-dir");
+      const publicRoot = resolvePublicDir(projectPath, fastConfig?.publicDir, routesDir);
+      const publicName = publicRoot === null ? "" : relative(projectPath, publicRoot);
+      const projectWatcher = watch(projectPath, { recursive: true }, (event, filename) => {
+        if (!filename) return;
+        const path = filename.split("\\").join("/");
+        if (!watchesOutsideRoutes(path, routesName, publicName)) return;
+        const isCss = /\.css$/i.test(path);
+        const evicted = isCss ? [] : evictServerModules(join(projectPath, path), projectPath);
+        const message = planProjectChange(path, importGraph, String(Date.now()), generatedStyles, {
+          browser: importGraph.has(path),
+          server: evicted.length > 0,
+        });
+        if (message === null) return;
+        applySourceChange(message, path, `[hmr] ${event}: ${path}`, null);
+      });
+      devWatchers.push(projectWatcher);
 
       // Watch framework core source — trigger reload on core changes
       const coreWatcher = watch(coreSrcDir, { recursive: true }, (event, filename) => {
