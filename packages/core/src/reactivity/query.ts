@@ -7,7 +7,7 @@ import {
   takePendingName,
   withDevtoolsSuppressed,
 } from "./devtools-hooks";
-import { _readBootState, isSSR } from "./env";
+import { _isDev, _readBootState, isSSR } from "./env";
 import { currentRequestKey, insideRequest } from "./request-scope";
 import { _serverWritable } from "./server-writes";
 import type { DeepReadonly, State } from "./state";
@@ -51,9 +51,17 @@ export interface QueryOptions {
    * rendered last, takes the whole accumulated drift: its event handlers bind
    * to nothing.
    *
-   * Keys must be unique across the pages a single document loads.
+   * A key names one piece of data. Queries with the same key share one request
+   * and one result (PRD-139): in the browser while at least one of them is live,
+   * on the server within one request. Data that depends on a param puts it in
+   * the key, as in `article:${id}`.
    */
   key?: string;
+  /**
+   * `false` keeps `key` for the server-to-browser handoff only: this query
+   * fetches on its own and shares nothing with others on its key.
+   */
+  share?: boolean;
 }
 
 type Getter<T> = (signal: AbortSignal) => Promise<T>;
@@ -66,8 +74,11 @@ type Getter<T> = (signal: AbortSignal) => Promise<T>;
 export function query<T>(getter: Getter<T>, options?: QueryOptions): QueryResult<T> {
   const ssrKey = options?.key;
   const madeOnServer = isSSR;
+  const shareable = ssrKey !== undefined && options?.share !== false;
   // Browser queries with a key share one entry (PRD-139); the rest pay no lookup.
-  const sharedKey = !madeOnServer && ssrKey !== undefined ? ssrKey : undefined;
+  const sharedKey = !madeOnServer && shareable ? ssrKey : undefined;
+  // Dev only: where this query was made, to name it if its key's getter differs.
+  const origin: QueryOrigin = { getter, site: shareable && _isDev() ? callSite() : null };
 
   const __devId = getDevtoolsHooks() ? nextDevId("query") : "";
   let peekData: () => unknown = () => null;
@@ -96,7 +107,7 @@ export function query<T>(getter: Getter<T>, options?: QueryOptions): QueryResult
     // hydrating render has run by then.
     if (!adoptBootState(base, ssrKey)) runner.run();
   } else {
-    const member = joinShared(sharedKey, getter, __devId);
+    const member = joinShared(sharedKey, getter, origin, __devId);
     base = member.signals;
     control = member;
   }
@@ -113,8 +124,8 @@ export function query<T>(getter: Getter<T>, options?: QueryOptions): QueryResult
     const key = currentRequestKey();
     let run = runs.get(key);
     if (run === undefined) {
-      if (ssrKey !== undefined && insideRequest()) {
-        run = sharedServerRun(key, ssrKey, getter);
+      if (shareable && insideRequest()) {
+        run = sharedServerRun(key, ssrKey, getter, origin);
       } else {
         // The first run outside a request writes the query's own signals.
         const signals = insideRequest() || baseRun ? makeSignals<T>() : base;
@@ -322,6 +333,7 @@ interface SharedMember<T> {
 }
 
 interface SharedEntry<T> {
+  readonly origin: QueryOrigin;
   readonly signals: QuerySignals<T>;
   readonly members: SharedMember<T>[];
   runner: Runner<T>;
@@ -334,12 +346,22 @@ interface SharedHandle<T> extends QueryControl<T> {
   readonly signals: QuerySignals<T>;
 }
 
-function joinShared<T>(key: string, getter: Getter<T>, devId: string): SharedHandle<T> {
+function joinShared<T>(
+  key: string,
+  getter: Getter<T>,
+  origin: QueryOrigin,
+  devId: string,
+): SharedHandle<T> {
   const member: SharedMember<T> = { getter };
   let entry = sharedEntries.get(key) as SharedEntry<T> | undefined;
   if (entry === undefined) {
     const signals = makeSignals<T>();
-    const created: SharedEntry<T> = { signals, members: [member], runner: undefined as never };
+    const created: SharedEntry<T> = {
+      origin,
+      signals,
+      members: [member],
+      runner: undefined as never,
+    };
     created.runner = createRunner(signals, () => (created.members[0] ?? member).getter, devId);
     sharedEntries.set(key, created as SharedEntry<unknown>);
     // The server's result is this page load's first answer for the key, not a
@@ -348,6 +370,7 @@ function joinShared<T>(key: string, getter: Getter<T>, devId: string): SharedHan
     else created.runner.run();
     entry = created;
   } else {
+    warnOnDifferentGetter(key, entry.origin, origin);
     entry.members.push(member);
   }
 
@@ -385,6 +408,7 @@ export function _resetSharedQueries(): void {
   for (const entry of sharedEntries.values()) entry.runner.stop();
   sharedEntries.clear();
   adoptedKeys.clear();
+  warnedPairs.clear();
 }
 
 // On the server (PRD-139): per request, one run per key, so a request's
@@ -392,16 +416,24 @@ export function _resetSharedQueries(): void {
 // the request object, so a finished request's runs go with it.
 const serverSharedRuns = new WeakMap<object, Map<string, ServerRun<unknown>>>();
 
-function sharedServerRun<T>(requestKey: object, key: string, getter: Getter<T>): ServerRun<T> {
+function sharedServerRun<T>(
+  requestKey: object,
+  key: string,
+  getter: Getter<T>,
+  origin: QueryOrigin,
+): ServerRun<T> {
   let byKey = serverSharedRuns.get(requestKey);
   if (byKey === undefined) {
     byKey = new Map();
     serverSharedRuns.set(requestKey, byKey);
   }
   const existing = byKey.get(key) as ServerRun<T> | undefined;
-  if (existing !== undefined) return existing;
+  if (existing !== undefined) {
+    if (existing.origin !== undefined) warnOnDifferentGetter(key, existing.origin, origin);
+    return existing;
+  }
   const signals = makeSignals<T>();
-  const run: ServerRun<T> = { signals, promise: startServerRun(getter, signals) };
+  const run: ServerRun<T> = { signals, promise: startServerRun(getter, signals), origin };
   byKey.set(key, run as ServerRun<unknown>);
   return run;
 }
@@ -416,6 +448,8 @@ interface QuerySignals<T> {
 interface ServerRun<T> {
   signals: QuerySignals<T>;
   promise: Promise<void>;
+  /** Set on a run shared by key, for the dev warning. */
+  origin?: QueryOrigin;
 }
 
 // Fast writes these itself, on the server too, so they are not server
@@ -464,4 +498,69 @@ function perRequest<V>(pick: () => State<V>): State<V> {
       return pick().subscribe(cb);
     },
   });
+}
+
+// ---------------------------------------------------------------------------
+// Dev warning (PRD-139): one key, two different getters. Same key means same
+// data, so only the first getter runs; a second, different one is a bug. Two
+// copies of one component (one call site) or the same source text never warn.
+// ---------------------------------------------------------------------------
+
+interface QueryOrigin {
+  readonly getter: Getter<unknown>;
+  readonly site: string | null;
+}
+
+const warnedPairs = new Set<string>();
+
+function warnOnDifferentGetter(key: string, first: QueryOrigin, next: QueryOrigin): void {
+  if (Object.is(first.getter, next.getter) || !_isDev()) return;
+  if (first.site !== null && Object.is(first.site, next.site)) return;
+  if (Object.is(String(first.getter), String(next.getter))) return;
+  const pair = `${key}\n${first.site}\n${next.site}`;
+  if (warnedPairs.has(pair)) return;
+  warnedPairs.add(pair);
+  console.warn(
+    `[fast] Two queries share the key "${key}" but fetch with different getters.\n` +
+      `  first made at ${first.site ?? "(unknown)"}\n` +
+      `  then at ${next.site ?? "(unknown)"}\n` +
+      `  Queries with one key share one request and one result, so only the first getter runs.\n` +
+      `  Give each its own key, or pass share: false to fetch on its own.`,
+  );
+}
+
+// Called by query() itself: the frames are this function, query(), then the
+// code that made the query. A fixed depth rather than skipping Fast's own files,
+// because a browser bundle puts Fast and the app in one file.
+function callSite(): string | null {
+  const frames = (new Error().stack ?? "")
+    .split("\n")
+    .filter((line) => /:\d+:\d+\)?\s*$/.test(line));
+  const frame = frames[2];
+  return frame === undefined ? null : frameLocation(frame);
+}
+
+// `at fn (/abs/file.ts:1:2)`, `at /abs/file.ts:1:2` (Bun, Chrome) or
+// `fn@http://host/file.js:1:2` (Safari, Firefox).
+function frameLocation(frame: string): string | null {
+  const text = frame.trim();
+  const match =
+    /\(([^()]*):(\d+):(\d+)\)$/.exec(text) ??
+    /^at (.*):(\d+):(\d+)$/.exec(text) ??
+    /^[^@]*@(.*):(\d+):(\d+)$/.exec(text);
+  if (match === null) return null;
+  return `${displayFile(match[1] ?? "")}:${match[2]}:${match[3]}`;
+}
+
+function displayFile(file: string): string {
+  const path = file.replace(/^file:\/\//, "").replace(/\?.*$/, "");
+  if (/^https?:\/\//.test(path)) {
+    try {
+      return new URL(path).pathname;
+    } catch {
+      return path;
+    }
+  }
+  const cwd = typeof process === "undefined" ? "" : `${process.cwd()}/`;
+  return cwd !== "/" && path.startsWith(cwd) ? path.slice(cwd.length) : path;
 }

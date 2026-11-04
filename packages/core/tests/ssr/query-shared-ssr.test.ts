@@ -171,3 +171,44 @@ describe("query(): sharing hydrates from one entry", () => {
     expect(b.data.value).toBe(2);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Task 3: the off switch and the dev warning on the server
+// ---------------------------------------------------------------------------
+
+describe("query(): share: false and the dev warning on the server", () => {
+  beforeEach(() => _setSSR(true));
+  afterEach(() => {
+    _resetSharedQueries();
+    _setSSR(true);
+  });
+
+  it("share: false runs on its own inside a request", async () => {
+    let calls = 0;
+    await inRequest("/", async () => {
+      const a = query(async () => ({ n: ++calls }), { key: "own", share: false });
+      const b = query(async () => ({ n: ++calls }), { key: "own", share: false });
+      await Promise.all([a._ssrPromise, b._ssrPromise]);
+      expect(a.data.peek()).not.toBe(b.data.peek());
+    });
+    expect(calls).toBe(2);
+  });
+
+  it("different getters from different call sites in one request warn, naming both", async () => {
+    const warnings: string[] = [];
+    const realWarn = console.warn;
+    console.warn = (...args: unknown[]): void => {
+      warnings.push(args.map(String).join(" "));
+    };
+    try {
+      await inRequest("/", async () => {
+        query(async () => "a", { key: "server-me" });
+        query(async () => "b", { key: "server-me" });
+      });
+    } finally {
+      console.warn = realWarn;
+    }
+    expect(warnings.length).toBe(1);
+    expect(warnings[0]?.match(/query-shared-ssr\.test\.ts:\d+:\d+/g)?.length).toBe(2);
+  });
+});

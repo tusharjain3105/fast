@@ -305,3 +305,109 @@ describe("query(): sharing by key in the browser", () => {
     expect(calls.every((c) => c.signal.aborted)).toBe(true);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Task 3: the off switch and the dev warning
+// ---------------------------------------------------------------------------
+
+describe("query(): share: false", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => {
+    _resetSharedQueries();
+    _setSSR(true);
+  });
+
+  it("a keyed query with share: false fetches on its own", () => {
+    const { getter, calls } = controllable<string>();
+    query(getter, { key: "draft", share: false });
+    query(getter, { key: "draft", share: false });
+    expect(calls.length).toBe(2);
+    expect(_sharedQueryCount()).toBe(0);
+  });
+
+  it("share: false stays apart from a shared query on the same key", () => {
+    const { getter, calls } = controllable<string>();
+    const shared = query(getter, { key: "draft" });
+    const own = query(getter, { key: "draft", share: false });
+    expect(calls.length).toBe(2);
+    own.mutate("mine");
+    expect(shared.data.value).toBeNull();
+    expect(_sharedQueryCount()).toBe(1);
+  });
+
+  it("share: false still names the hydration entry", () => {
+    const q = query(controllable<string>().getter, { key: "draft", share: false });
+    expect(q._ssrKey).toBe("draft");
+  });
+});
+
+describe("query(): sharing a key across call sites warns in dev", () => {
+  let warnings: string[] = [];
+  const realWarn = console.warn;
+  beforeEach(() => {
+    _setSSR(false);
+    warnings = [];
+    console.warn = (...args: unknown[]): void => {
+      warnings.push(args.map(String).join(" "));
+    };
+  });
+  afterEach(() => {
+    console.warn = realWarn;
+    _resetSharedQueries();
+    _setSSR(true);
+  });
+
+  it("different getters from different call sites: warns once, naming both sites", () => {
+    query(async () => "a", { key: "me" });
+    query(async () => "b", { key: "me" });
+    expect(warnings.length).toBe(1);
+    expect(warnings[0]).toContain('"me"');
+    const sites = warnings[0]?.match(/query-shared\.test\.ts:\d+:\d+/g) ?? [];
+    expect(sites.length).toBe(2);
+    expect(sites[0]).not.toBe(sites[1]);
+  });
+
+  it("the same pair of call sites warns once however often it runs", () => {
+    for (let i = 0; i < 3; i++) {
+      const a = query(async () => "a", { key: "me" });
+      const b = query(async () => "b", { key: "me" });
+      a.dispose();
+      b.dispose();
+    }
+    expect(warnings.length).toBe(1);
+  });
+
+  it("two copies of one component never warn", () => {
+    const Card = (): void => {
+      query(async () => "same", { key: "me" });
+    };
+    Card();
+    Card();
+    expect(warnings).toEqual([]);
+  });
+
+  it("the same getter source at two call sites does not warn", () => {
+    query(async () => "same", { key: "me" });
+    query(async () => "same", { key: "me" });
+    expect(warnings).toEqual([]);
+  });
+
+  it("share: false and different keys never warn", () => {
+    query(async () => "a", { key: "me" });
+    query(async () => "b", { key: "me", share: false });
+    query(async () => "c", { key: "you" });
+    expect(warnings).toEqual([]);
+  });
+
+  it("production: no warning", () => {
+    const previous = process.env.NODE_ENV;
+    process.env.NODE_ENV = "production";
+    try {
+      query(async () => "a", { key: "me" });
+      query(async () => "b", { key: "me" });
+    } finally {
+      process.env.NODE_ENV = previous;
+    }
+    expect(warnings).toEqual([]);
+  });
+});
