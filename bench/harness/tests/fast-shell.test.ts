@@ -60,7 +60,8 @@ function describeApp(app: string, expected: () => string): void {
 
     it("GET /ssr: byte-identical to expectedSsrBody()", async () => {
       const body = await (await fetch(`http://127.0.0.1:${port}/ssr`)).text();
-      expect(body).toBe(expected());
+      // Strict CSP is on by default (PRD-77): each response carries a fresh nonce, so only its value is ignored.
+      expect(body.replaceAll(/ nonce="[A-Za-z0-9+/=]+"/g, "")).toBe(expected());
     });
   });
 }
