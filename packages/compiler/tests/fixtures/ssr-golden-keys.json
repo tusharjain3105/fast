@@ -9,6 +9,8 @@
     "routes/binding/start/index.tsx [anon] in layouts",
     "routes/chat.tsx [anon]",
     "routes/chat.tsx [anon] in layouts",
+    "routes/childless/index.tsx [anon]",
+    "routes/childless/index.tsx [anon] in layouts",
     "routes/class-attr/index.tsx [anon]",
     "routes/class-attr/index.tsx [anon] in layouts",
     "routes/cleanup/channel.tsx [anon]",

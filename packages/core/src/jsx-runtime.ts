@@ -27,9 +27,12 @@ type Tag = string | ((props: Record<string, unknown>) => Node);
 // jsx — used by TS for elements with zero or one child. The automatic runtime
 // passes `key` as a separate 3rd argument (not in props); forward it into props
 // so h() can record it (<For> keyed reconciliation + data-fast-key for hydration).
+//
+// No child is passed as one undefined child, as jsxDEV (jsxs) does: `fast dev`
+// and the server compile to jsxDEV, a production client build to jsx, and a
+// component must see the same `children` (undefined, not []) in all three.
 export function jsx(type: Tag, { children, ...props }: Props, key?: unknown): Node {
   if (key !== undefined) (props as Record<string, unknown>).key = key;
-  if (children === undefined) return h(type, props as Record<string, unknown>);
   return h(type, props as Record<string, unknown>, children as never);
 }
 
