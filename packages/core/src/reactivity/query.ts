@@ -113,10 +113,14 @@ export function query<T>(getter: Getter<T>, options?: QueryOptions): QueryResult
     const key = currentRequestKey();
     let run = runs.get(key);
     if (run === undefined) {
-      // The first run outside a request writes the query's own signals.
-      const signals = insideRequest() || baseRun ? makeSignals<T>() : base;
-      baseRun ||= signals === base;
-      run = { signals, promise: startServerRun(getter, signals) };
+      if (ssrKey !== undefined && insideRequest()) {
+        run = sharedServerRun(key, ssrKey, getter);
+      } else {
+        // The first run outside a request writes the query's own signals.
+        const signals = insideRequest() || baseRun ? makeSignals<T>() : base;
+        baseRun ||= signals === base;
+        run = { signals, promise: startServerRun(getter, signals) };
+      }
       runs.set(key, run);
     }
     return run;
@@ -324,6 +328,7 @@ interface SharedEntry<T> {
 }
 
 const sharedEntries = new Map<string, SharedEntry<unknown>>();
+const adoptedKeys = new Set<string>();
 
 interface SharedHandle<T> extends QueryControl<T> {
   readonly signals: QuerySignals<T>;
@@ -337,7 +342,10 @@ function joinShared<T>(key: string, getter: Getter<T>, devId: string): SharedHan
     const created: SharedEntry<T> = { signals, members: [member], runner: undefined as never };
     created.runner = createRunner(signals, () => (created.members[0] ?? member).getter, devId);
     sharedEntries.set(key, created as SharedEntry<unknown>);
-    if (!adoptBootState(signals, key)) created.runner.run();
+    // The server's result is this page load's first answer for the key, not a
+    // cache: once its entry is dropped, the next query fetches fresh.
+    if (!adoptedKeys.has(key) && adoptBootState(signals, key)) adoptedKeys.add(key);
+    else created.runner.run();
     entry = created;
   } else {
     entry.members.push(member);
@@ -376,6 +384,26 @@ export function _sharedQueryCount(): number {
 export function _resetSharedQueries(): void {
   for (const entry of sharedEntries.values()) entry.runner.stop();
   sharedEntries.clear();
+  adoptedKeys.clear();
+}
+
+// On the server (PRD-139): per request, one run per key, so a request's
+// queries with one key make one call and write one hydration entry. Keyed by
+// the request object, so a finished request's runs go with it.
+const serverSharedRuns = new WeakMap<object, Map<string, ServerRun<unknown>>>();
+
+function sharedServerRun<T>(requestKey: object, key: string, getter: Getter<T>): ServerRun<T> {
+  let byKey = serverSharedRuns.get(requestKey);
+  if (byKey === undefined) {
+    byKey = new Map();
+    serverSharedRuns.set(requestKey, byKey);
+  }
+  const existing = byKey.get(key) as ServerRun<T> | undefined;
+  if (existing !== undefined) return existing;
+  const signals = makeSignals<T>();
+  const run: ServerRun<T> = { signals, promise: startServerRun(getter, signals) };
+  byKey.set(key, run as ServerRun<unknown>);
+  return run;
 }
 
 interface QuerySignals<T> {
