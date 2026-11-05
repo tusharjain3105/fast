@@ -9,7 +9,7 @@
 // adapter, the token also names the session it was issued for.
 
 import { serverStorage } from "./context";
-import { parseCookieHeader } from "./cookie";
+import { _markCsrfIssued, parseCookieHeader } from "./cookie";
 
 /** The form field a post carries its token in. */
 export const CSRF_FIELD = "_csrf";
@@ -103,6 +103,7 @@ export function csrfToken(): string {
         "call it in a loader (or a route handler) and render the value it returns.",
     );
   }
+  _markCsrfIssued();
   const name = _csrfCookieName(context.request);
   const binding = sessionBinding(context.cookies.get(SESSION_COOKIE));
   const current = context.cookies.get(name);
