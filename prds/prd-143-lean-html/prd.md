@@ -46,3 +46,12 @@ Found while building `apps/landing-v2` (PRD-142, 2026-10-24):
 
 - Streaming SSR (PRD-102).
 - HTTP/2 and caching headers beyond `Vary`.
+
+## Review log
+
+| Date | Comment | Decision | Where |
+|---|---|---|---|
+| 2026-11-05 | Compression details the PRD left open: types, Vary on small responses, Brotli levels, what "compressed once" means, weak ETags | Implementer's conservative choices kept (PM, not asked) | Solution note |
+| 2026-11-05 | Review: stored compressed variants had no memory bound | Count them against PRD-106 `MemoryLimits`; what does not fit is served identity and never Brotli-encoded at startup (PM, not asked) | Solution note |
+| 2026-11-05 | Review: BREACH, the CSRF token is unmasked in the page | A response that issued `csrfToken()` or sets a cookie is never compressed; residual risk documented by the off switch (PM, not asked) | Solution note |
+| 2026-11-05 | Re-review: could a cache share a token page | Never stored in any shared cache, sent `private, no-store`; `fast build` no longer prebuilds such pages (PM, not asked) | Solution note |

@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**107 of 136 PRDs complete**, 430 of 515 tasks ticked.
+**108 of 136 PRDs complete**, 432 of 515 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (29)
+## Open (28)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -49,12 +49,11 @@ its own commits and solution note saying the old number.
 | 128 | [web-manifest](./prd-128-web-manifest/) | A new app is installable and has a full icon set | Not started |
 | 129 | [typed-env](./prd-129-typed-env/) | Environment variables are typed, checked at startup and documented in .env.example | Not started |
 | 130 | [deploy-kit](./prd-130-deploy-kit/) | A new app deploys from a Dockerfile, reports its health, and checks itself in CI | Not started |
-| 143 | [lean-html](./prd-143-lean-html/) | A page's HTML is sent once and compressed | Not started |
 | 146 | [rate-limit-and-client-ip](./prd-146-rate-limit-and-client-ip/) | Login and API routes can be rate limited, keyed on the real client IP behind a proxy | Not started |
 | 147 | [server-hygiene](./prd-147-server-hygiene/) | A slow handler cannot hold a connection forever, every request leaves one log line, and only your hostnames are served | Not started |
 | 148 | [sanitize-html](./prd-148-sanitize-html/) | User-written HTML can be rendered safely with one allowlist-based call | Not started |
 
-## Complete (107)
+## Complete (108)
 
 | # | PRD | Title | Tasks | Solution note |
 |---|-----|-------|-------|---------------|
@@ -159,6 +158,7 @@ its own commits and solution note saying the old number.
 | 140 | [persisted-state](./prd-140-persisted-state/) | `state()` and `store()` can persist across reloads, with no hydration mismatch | 3 | yes |
 | 141 | [cleanup-on-unmount](./prd-141-cleanup-on-unmount/) | Reactive work made while rendering is cleaned up when that part of the page goes away | 3 | yes |
 | 142 | [landing-v2](./prd-142-landing-v2/) | A second landing page, built on the latest Fast, that makes a developer want to try it | 2 | yes |
+| 143 | [lean-html](./prd-143-lean-html/) | A page's HTML is sent once and compressed | 2 | yes |
 | 144 | [first-paint-preferences](./prd-144-first-paint-preferences/) | User preferences are right on the first paint, in every render mode, with no CSP relaxation | 3 | yes |
 | 145 | [validated-input](./prd-145-validated-input/) | Every input a route or server function accepts is checked at runtime against a schema, and every response can be | 5 | yes |
 | 149 | [flows](./prd-149-flows/) | A multi-step activity is one flow whose runs survive restarts and retries, and schedule their own follow-ups | 5 | yes |
