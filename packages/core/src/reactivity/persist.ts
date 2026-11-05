@@ -8,7 +8,7 @@
 // preference() uses), so it renders the stored value and the browser hydrates with it.
 
 import { onScopeDispose } from "./cleanup";
-import { _isDev, isSSR } from "./env";
+import { isSSR } from "./env";
 import {
   _hydrationPending,
   _installPersistRuntime,
@@ -105,7 +105,7 @@ let warnedFailure = false;
 
 // Quota, private mode, a blocked storage: logged once in dev, and the app keeps the value in memory.
 function storageFailed(what: string, error: unknown): void {
-  if (warnedFailure || !_isDev()) return;
+  if (warnedFailure || process.env.NODE_ENV === "production") return;
   warnedFailure = true;
   console.warn(`[fast] persist: ${what} failed, the value is kept in memory only.`, error);
 }
@@ -164,7 +164,7 @@ function parse<T>(
     const value = spec.migrate(data, v);
     return fits(value) ? { value, migrated: true } : undefined;
   } catch (error) {
-    if (_isDev())
+    if (process.env.NODE_ENV !== "production")
       console.error(`[fast] persist "${spec.key}": migrate threw; using the initial value.`, error);
     return undefined;
   }
@@ -193,7 +193,7 @@ function creationSite(): string {
 }
 
 function checkDuplicate(spec: Spec<unknown>): void {
-  if (!_isDev()) return;
+  if (process.env.NODE_ENV === "production") return;
   // Local and cookie values share no storage, nor do local and session ones.
   const id = `${spec.storage}:${spec.key}`;
   const site = creationSite();
@@ -340,7 +340,7 @@ export function _persist<T>(
     const name = cookieName(spec.key);
     const value = encodeURIComponent(text);
     if (name.length + 1 + value.length > COOKIE_LIMIT) {
-      if (_isDev()) {
+      if (process.env.NODE_ENV !== "production") {
         console.error(
           `[fast] persist "${spec.key}": the cookie would be ${name.length + 1 + value.length} bytes, over the 4 KB browsers keep. ` +
             `The value is kept in memory only; use storage: "local" for large values.`,

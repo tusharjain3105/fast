@@ -286,6 +286,8 @@ export function _resetEventRegistry(): void {
 // dev`, "production" for `fast build`), so a browser bundle gets a constant; on
 // the server it is read at call time. With no `process` and no build that
 // defined it, the environment can't be determined, so it says dev (warn).
+// Client-reachable code writes the read in place instead: Bun drops a dev branch
+// only when the check is the defined expression itself, not a call to this.
 export function _isDev(): boolean {
   try {
     return process.env.NODE_ENV !== "production";

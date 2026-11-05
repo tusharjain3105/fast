@@ -52,7 +52,6 @@ import {
   _getEventHandlerMap,
   _getHydrationRegistry,
   _getHydrationScopes,
-  _isDev as isDev,
   _resetEventRegistry,
   _resetSSRRegistry,
   _setHydrating,
@@ -156,7 +155,7 @@ export function hydrate(
             node = next;
           }
           el.insertBefore(document.createTextNode(expected), end);
-          if (isDev()) {
+          if (process.env.NODE_ENV !== "production") {
             console.warn(
               `[fast] hydration mismatch (text ${marker.id}): server "${current}" != client "${expected}" — patched`,
             );
@@ -273,7 +272,7 @@ function attachCollectedBindings(root: ParentNode): void {
     if (!el) {
       // Hydration mismatch (structural): the client expected an interactive
       // element the server DOM doesn't contain. Warn in dev and skip.
-      if (isDev()) {
+      if (process.env.NODE_ENV !== "production") {
         console.warn(
           `[fast] hydration mismatch: expected element [data-fast-ev="${id}"] not found in server DOM`,
         );

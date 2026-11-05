@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import {
+  cpSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -26,6 +27,17 @@ const QUERY_SRC = join(REPO, "packages", "core", "src", "reactivity", "query.ts"
 const ENV_SRC = join(REPO, "packages", "core", "src", "reactivity", "env.ts");
 // A string only query.ts's dev warning contains.
 const QUERY_WARNING = "fetch with different getters";
+const FIXTURE = join(REPO, "tests", "e2e", "fixture-app");
+
+// One string per client-reachable file whose dev-only warnings `_isDev()` used to
+// guard: production must drop each, the dev transpile must keep each.
+const DEV_WARNINGS: Record<string, string> = {
+  "dom/h.ts": "is not a valid attribute name",
+  "dom/control-flow.ts": "ErrorBoundary children threw on the client",
+  "dom/active-link.ts": "data-active is a plain",
+  "reactivity/persist.ts": "is kept in memory only",
+  "ssr/hydrate.ts": "not found in server DOM",
+};
 
 const PAGE = [
   'import { query } from "@fast/core";',
@@ -68,6 +80,26 @@ function clientJs(dir: string): string {
   };
   walk(join(dir, ".fast", "dist", "client"));
   return out.join("\n");
+}
+
+// A copy of the e2e fixture, so this build never races the e2e or bundle-safety
+// builds of the fixture itself over its .fast/dist.
+function copyFixture(): string {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "fast-client-define-fixture-")));
+  cpSync(FIXTURE, dir, {
+    recursive: true,
+    filter: (src) => !/[/\\](node_modules|\.fast)$|\.db$/.test(src),
+  });
+  mkdirSync(join(dir, "node_modules", "@fast"), { recursive: true });
+  for (const pkg of ["core", "cli", "compiler"]) {
+    symlinkSync(join(REPO, "packages", pkg), join(dir, "node_modules", "@fast", pkg));
+  }
+  const zod = join(REPO, "packages", "core", "node_modules", "zod");
+  symlinkSync(zod, join(dir, "node_modules", "zod"));
+  // In the repo the fixture finds its icon sets in the root node_modules.
+  const icons = join(REPO, "node_modules", "@iconify-json");
+  symlinkSync(icons, join(dir, "node_modules", "@iconify-json"));
+  return dir;
 }
 
 describe("clientDefine(): the NODE_ENV a client build sees", () => {
@@ -113,15 +145,56 @@ describe("fast build: dev-only code leaves the production client bundle", () => 
   });
 });
 
+describe("fast build: the e2e fixture's client bundle drops every dev warning", () => {
+  let dir = "";
+  let bundle = "";
+
+  beforeAll(() => {
+    dir = copyFixture();
+    const result = Bun.spawnSync(["bun", CLI, "build"], { cwd: dir, timeout: 180_000 });
+    if (result.exitCode !== 0) throw new Error(`build failed:\n${result.stdout}${result.stderr}`);
+    bundle = clientJs(dir);
+  }, 240_000);
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  // Without these, a module left out of the bundle would pass the checks below.
+  it("bundles hydration, control flow, persist and active links", () => {
+    expect(bundle).toContain("data-fast-ev");
+    expect(bundle).toContain("ErrorBoundary");
+    expect(bundle).toContain("aria-current");
+    expect(bundle).toContain("localStorage");
+  });
+
+  for (const [file, warning] of Object.entries(DEV_WARNINGS)) {
+    // A boolean, so a failure names the warning instead of printing the bundle.
+    it(`${file}: its dev warning is not shipped`, () => {
+      expect({ warning, shipped: bundle.includes(warning) }).toEqual({ warning, shipped: false });
+    });
+  }
+
+  it("leaves no process.env.NODE_ENV read for a browser to run", () => {
+    expect(bundle).not.toContain("process.env.NODE_ENV");
+  });
+});
+
 describe("fast dev: the browser transpile keeps dev code and reads no process", () => {
   it("query.ts keeps its dev warning", async () => {
     const js = await transpileForBrowser(readFileSync(QUERY_SRC, "utf8"), "ts");
     expect(js).toContain(QUERY_WARNING);
   });
 
+  for (const [file, warning] of Object.entries(DEV_WARNINGS)) {
+    it(`${file} keeps its dev warning`, async () => {
+      const source = join(REPO, "packages", "core", "src", file);
+      const js = await transpileForBrowser(readFileSync(source, "utf8"), "ts");
+      expect(js).toContain(warning);
+    });
+  }
+
   // A browser has no `process`: the dev build must not leave a read of it behind.
-  it("query.ts and env.ts read no process.env in the browser", async () => {
-    for (const file of [QUERY_SRC, ENV_SRC]) {
+  it("query.ts, env.ts and the dev-warning files read no process.env in the browser", async () => {
+    const devFiles = Object.keys(DEV_WARNINGS).map((f) => join(REPO, "packages", "core", "src", f));
+    for (const file of [QUERY_SRC, ENV_SRC, ...devFiles]) {
       const js = await transpileForBrowser(readFileSync(file, "utf8"), "ts");
       expect(js).not.toContain("process.env");
     }
