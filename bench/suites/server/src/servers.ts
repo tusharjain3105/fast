@@ -1,8 +1,9 @@
-import { existsSync, readFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { Versioned } from "../../../harness/src/schema";
 import { freePort } from "../../client/src/jfb";
+import { PUBLIC_DIR } from "../apps/shared/page";
 
 const appsDir = join(import.meta.dir, "..", "apps");
 const repoRoot = join(import.meta.dir, "..", "..", "..", "..");
@@ -24,6 +25,13 @@ export interface ServerTarget {
   batteries?: boolean;
   /** Serves /ws-echo and /ws-broadcast; only these targets get the ws scenarios. */
   sockets?: boolean;
+  /**
+   * "full-stack": /ssr is checked for the rendered list inside the framework's own document
+   * (FULL_STACK_PROFILE). Default "exact": every body byte for byte.
+   */
+  conformance?: "exact" | "full-stack";
+  /** Added to the server's environment. */
+  env?: Record<string, string>;
 }
 
 export interface RunningServer {
@@ -46,8 +54,13 @@ function pinned(app: string, dependency: string): string {
   return version;
 }
 
-function run(command: string[], cwd: string, what: string): void {
-  const proc = Bun.spawnSync(command, { cwd, stdout: "pipe", stderr: "pipe" });
+function run(command: string[], cwd: string, what: string, env: Record<string, string> = {}): void {
+  const proc = Bun.spawnSync(command, {
+    cwd,
+    env: { ...process.env, ...env },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
   if (proc.exitCode !== 0) {
     throw new Error(
       `server: ${what} failed:\n${(proc.stdout.toString() + proc.stderr.toString()).trim()}`,
@@ -61,6 +74,26 @@ function installApp(app: string): () => void {
     const cwd = join(appsDir, app);
     if (existsSync(join(cwd, "node_modules"))) return;
     run(["bun", "install", "--frozen-lockfile"], cwd, `${app} install`);
+  };
+}
+
+// No usage report to Vercel from the build or the server under test.
+const NEXT_ENV = { NEXT_TELEMETRY_DISABLED: "1" };
+
+/**
+ * A full-stack app: install, copy the shared static files into its own public/ (the
+ * framework serves them from there), then its production build, on Node as deployed.
+ */
+function buildFullStackApp(
+  app: string,
+  build: string[],
+  env: Record<string, string> = {},
+): () => void {
+  return () => {
+    installApp(app)();
+    const cwd = join(appsDir, app);
+    cpSync(PUBLIC_DIR, join(cwd, "public"), { recursive: true });
+    run(["node", ...build], cwd, `${app} build`, { ...env, NODE_ENV: "production" });
   };
 }
 
@@ -117,6 +150,26 @@ export const SERVER_TARGETS: ServerTarget[] = [
     cwd: join(appsDir, "express"),
     prepare: installApp("express"),
     command: () => [process.execPath, "server.ts"],
+  },
+  {
+    id: "nextjs",
+    framework: { name: "nextjs", version: pinned("nextjs", "next") },
+    runtime: { name: "node", version: nodeVersion() },
+    cwd: join(appsDir, "nextjs"),
+    conformance: "full-stack",
+    env: NEXT_ENV,
+    prepare: buildFullStackApp("nextjs", ["node_modules/next/dist/bin/next", "build"], NEXT_ENV),
+    command: (port) => ["node", "node_modules/next/dist/bin/next", "start", "--port", String(port)],
+  },
+  {
+    id: "solid-start",
+    framework: { name: "solid-start", version: pinned("solid-start", "@solidjs/start") },
+    runtime: { name: "node", version: nodeVersion() },
+    cwd: join(appsDir, "solid-start"),
+    conformance: "full-stack",
+    prepare: buildFullStackApp("solid-start", ["node_modules/vite/bin/vite.js", "build"]),
+    // Nitro's node-server output; it reads PORT.
+    command: () => ["node", ".output/server/index.mjs"],
   },
   {
     id: "fast-batteries",
@@ -211,7 +264,7 @@ export async function startServer(target: ServerTarget): Promise<RunningServer> 
   const port = await freePort();
   const child = Bun.spawn(target.command(port), {
     cwd: target.cwd,
-    env: { ...process.env, PORT: String(port), NODE_ENV: "production" },
+    env: { ...process.env, ...target.env, PORT: String(port), NODE_ENV: "production" },
     // `fast start` prints a line per page request; under load an unread pipe would stall it.
     stdout: "ignore",
     stderr: "pipe",

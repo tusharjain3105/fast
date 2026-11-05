@@ -1,0 +1,21 @@
+{
+  "name": "bench-server-nextjs",
+  "private": true,
+  "type": "module",
+  "description": "PRD-79 server suite: the HTTP routes in Next.js (App Router): route handlers, a page server-rendered on every request, and public/. Built with next build, served by next start on Node.",
+  "scripts": {
+    "build": "next build",
+    "start": "next start"
+  },
+  "dependencies": {
+    "next": "16.4.5",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.6",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "typescript": "7.0.2"
+  }
+}

@@ -2,13 +2,17 @@
 // Imported with its .ts extension: Express also runs on Node, which strips types but
 // does not rewrite specifiers.
 
+import { join } from "node:path";
+
 export const PLAINTEXT = "Hello, World!";
 
 /**
  * PRD-106's static files: the Fast app's public/ folder, which every other app
  * serves from the same place with its own static file handling.
  */
-export const PUBLIC_DIR = new URL("../fast/public/", import.meta.url).pathname;
+// Not `new URL(path, import.meta.url)`: Next's Turbopack resolves that as an asset at build
+// time, and leaves import.meta.dirname undefined. The Next app serves its own public/.
+export const PUBLIC_DIR = `${join(import.meta.dirname ?? ".", "..", "fast", "public")}/`;
 export const STATIC_TEXT_PATH = "/robots.txt";
 export const STATIC_IMAGE_PATH = "/hero.png";
 export const JSON_BODY = { message: "Hello, World!" };
@@ -71,10 +75,15 @@ function escapeText(text: string): string {
   return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
-/** The /ssr body every app must return; the conformance test compares against it. */
-export function expectedSsrBody(tail: string = SHELL_TAIL): string {
+/** The rendered list: what a full-stack framework's /ssr must contain, inside its own shell. */
+export function expectedSsrMarkup(): string {
   const items = SSR_ITEMS.map(
     (item) => `<li data-id="${item.id}">${escapeText(item.name)}</li>`,
   ).join("");
-  return `${SHELL_HEAD}<main><h1>Items</h1><ul>${items}</ul></main>${tail}`;
+  return `<main><h1>Items</h1><ul>${items}</ul></main>`;
+}
+
+/** The /ssr body every app must return; the conformance test compares against it. */
+export function expectedSsrBody(tail: string = SHELL_TAIL): string {
+  return `${SHELL_HEAD}${expectedSsrMarkup()}${tail}`;
 }
