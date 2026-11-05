@@ -2,7 +2,7 @@ import { compute, error, For, type LoaderArgs, type PageProps, query } from "@fa
 
 import { booking } from "../../../../flows/booking.flow";
 import { currentUser } from "../../../../server/auth/session.server";
-import { myTrip, type TripLegSummary, tripFor } from "../../../../server/booking.server";
+import { myTrip, tripFor, type TripLegSummary } from "../../../../server/booking.server";
 import { formatDate } from "../../../../ui/format";
 import { Card } from "../../../../ui/primitives";
 

@@ -12,8 +12,8 @@ import { DISPUTE_CATEGORIES } from "../../../../configs/disputes.config";
 import { currentUser } from "../../../../server/auth/session.server";
 import { ChatIn, chatMember, ChatOut, chatTopic } from "../../../../server/dispute-chat.server";
 import {
-  type DisputeThread,
   disputeForUser,
+  type DisputeThread,
   disputeThread,
   passengerWrite,
 } from "../../../../server/disputes.server";

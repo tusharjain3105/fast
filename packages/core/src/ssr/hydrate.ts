@@ -27,11 +27,11 @@ import {
 } from "../dom/events";
 import type { FastComponent } from "../dom/h";
 import {
+  type DebouncedClickValue,
   registerBlurWithin,
   registerClickOutside,
   registerDebouncedChange,
   registerDebouncedClick,
-  type DebouncedClickValue,
   registerFocusWithin,
   registerHidden,
   registerResize,
@@ -56,8 +56,8 @@ import {
   _resetEventRegistry,
   _resetSSRRegistry,
   _setHydrating,
-  _setHydrationRoot,
   _setHydrationData,
+  _setHydrationRoot,
   _setSSRStringMode,
 } from "../reactivity/env";
 import {

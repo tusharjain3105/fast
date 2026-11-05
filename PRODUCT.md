@@ -33,7 +33,7 @@ Fast is a **complete e2e framework** — one install, one mental model, everythi
 |---|---|
 | Runtime | Bun |
 | Language | TypeScript + TSX |
-| Linter / Formatter | oxlint / oxfmt |
+| Linter / Formatter | oxlint / `bun fmt` |
 | Server | Elysia (preferred), Hono, Express (adapters) |
 | Database | `createDb` on `bun:sqlite` (`@fast/core/server`); no bundled ORM, bring your own |
 | Auth | Better Auth (wrapped via fast/auth) |

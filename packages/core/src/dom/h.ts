@@ -19,7 +19,7 @@ import {
   _setAuthoredAriaCurrent,
   _ssrLinkEmitted,
 } from "./active-link";
-import { bindControl, boundProp, renderBoundSSR, validateBinding, type BoundProp } from "./binding";
+import { bindControl, type BoundProp, boundProp, renderBoundSSR, validateBinding } from "./binding";
 import { escapeAttr, escapeHtml } from "./escape";
 import {
   LIFECYCLE_EVENTS,

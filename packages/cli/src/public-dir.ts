@@ -10,8 +10,8 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
-  statSync,
   type Stats,
+  statSync,
   utimesSync,
 } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";

@@ -168,6 +168,7 @@ describe("create-fast: base project", () => {
     expect(pkg.dependencies.fast).toBeUndefined();
     expect(pkg.scripts.dev).toBe("fast dev");
     expect(pkg.scripts.build).toBe("fast build");
+    expect(pkg.scripts.format).toBe("bun fmt");
   });
 
   it("writes a typed fast.config.ts titled by the app's name (PRD-125, PRD-126)", () => {
@@ -1232,9 +1233,10 @@ describe("create-fast - blank file lists are unchanged", () => {
     ".env.example",
     // PRD-151: ignores .fast (build output, flows.db, caught dev mail).
     ".gitignore",
-    ".oxfmtrc.json",
     ".oxlintrc.json",
     "README.md",
+    // Carries the [fmt] settings for the app's `format` script (bun fmt).
+    "bunfig.toml",
     // PRD-125: the app's name as its fallback title.
     "fast.config.ts",
     "package.json",

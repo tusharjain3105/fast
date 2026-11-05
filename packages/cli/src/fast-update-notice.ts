@@ -3,7 +3,7 @@
 // server keeps the old copy, so a shipped fix looks broken until a restart.
 // Watch the packages it was loaded from and say so.
 
-import { existsSync, readdirSync, realpathSync, watch, type FSWatcher } from "node:fs";
+import { existsSync, type FSWatcher, readdirSync, realpathSync, watch } from "node:fs";
 import { join, sep } from "node:path";
 
 import { _INLINE_MARK } from "../../core/src/ssr/inline-sources";

@@ -3,7 +3,7 @@
 // server it answers from the request's cookie, per request, and never from a cache fill.
 
 import type { FastRegister } from "../index";
-import { type Computed, compute } from "../reactivity/compute";
+import { compute, type Computed } from "../reactivity/compute";
 import { isSSR } from "../reactivity/env";
 import { type State, state } from "../reactivity/state";
 import {

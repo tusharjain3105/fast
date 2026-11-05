@@ -51,12 +51,12 @@ interface ScrollLog {
 
 function watchScroll(): ScrollLog {
   const log: ScrollLog = { intoView: [], toTop: 0, restore: () => {} };
-  const intoView = spyOn(Element.prototype, "scrollIntoView").mockImplementation(
-    function (this: Element) {
-      const page = this.closest("[class^='page-']")?.className ?? "?";
-      log.intoView.push(`${page}#${this.id}`);
-    },
-  );
+  const intoView = spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (
+    this: Element,
+  ) {
+    const page = this.closest("[class^='page-']")?.className ?? "?";
+    log.intoView.push(`${page}#${this.id}`);
+  });
   const toTop = spyOn(window, "scrollTo").mockImplementation(() => {
     log.toTop += 1;
   });

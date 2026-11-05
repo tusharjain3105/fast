@@ -8,7 +8,7 @@
     "build": "fast build",
     "start": "fast start",
     "lint": "oxlint",
-    "format": "oxfmt --write ."
+    "format": "bun fmt"
   },
   "dependencies": {
     "@fast/core": "latest",
@@ -17,7 +17,6 @@
   "devDependencies": {
     "@fast/cli": "latest",
     "@types/bun": "latest",
-    "oxfmt": "0.65.0",
     "oxlint": "1.80.0",
     "typescript": "latest"
   }

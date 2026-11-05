@@ -10,7 +10,7 @@
     "db:migrate": "fast db:migrate",
     "db:seed": "fast db:seed",
     "lint": "oxlint",
-    "format": "oxfmt --write ."
+    "format": "bun fmt"
   },
   "dependencies": {
     "@fast/cli": "workspace:*",
@@ -23,7 +23,6 @@
     "@tailwindcss/postcss": "^4.2.1",
     "@types/bun": "latest",
     "elysia": "^1.4.27",
-    "oxfmt": "0.65.0",
     "oxlint": "1.80.0",
     "postcss": "^8.5.8",
     "tailwindcss": "^4.2.1",

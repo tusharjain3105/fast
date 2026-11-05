@@ -8,8 +8,8 @@ import {
   INTERNAL_BODY,
   log,
   requestId,
-  SESSION_COOKIE_NAME,
   serverTiming,
+  SESSION_COOKIE_NAME,
   verifySession,
 } from "../../shared/batteries.ts";
 

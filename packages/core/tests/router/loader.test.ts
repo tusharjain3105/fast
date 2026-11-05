@@ -7,8 +7,8 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { _resetBootState } from "../../src/reactivity/env";
 import {
   _resetBootLoaderData,
-  normalizeLoaderHref,
   LOADER_STATE_KEY,
+  normalizeLoaderHref,
   pageProps,
   takeBootLoaderData,
   toWireData,

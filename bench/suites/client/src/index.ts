@@ -7,14 +7,14 @@ import type { RunConditions, Scenario, Suite, SuiteContext } from "../../../harn
 import type { Versioned } from "../../../harness/src/schema";
 import { importResults } from "./import";
 import {
+  clearDriverResults,
+  driverPaths,
   ensureCheckout,
   ensureCompetitorBuilt,
   ensureTooling,
   frameworksFor,
   JFB_COMMIT,
   JFB_FRAMEWORKS,
-  clearDriverResults,
-  driverPaths,
   prepareFastEntry,
   runDriverFor,
   startJfbServer,

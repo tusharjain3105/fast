@@ -11,16 +11,16 @@ import {
   INVALID_BODY,
   isEchoBody,
   log,
+  requestId,
   serverTiming,
   UNAUTHORIZED_BODY,
   verifySession,
-  requestId,
 } from "../shared/batteries.ts";
 import {
+  BATTERIES_SHELL_TAIL,
   JSON_BODY,
   PLAINTEXT,
   SHELL_HEAD,
-  BATTERIES_SHELL_TAIL,
   SSR_ITEMS,
   userBody,
 } from "../shared/page.ts";

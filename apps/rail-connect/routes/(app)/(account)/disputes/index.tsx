@@ -2,7 +2,7 @@ import type { PageProps } from "@fast/core";
 
 import { DISPUTE_CATEGORIES } from "../../../../configs/disputes.config";
 import { currentUser } from "../../../../server/auth/session.server";
-import { type DisputeSummary, disputesOf } from "../../../../server/disputes.server";
+import { disputesOf, type DisputeSummary } from "../../../../server/disputes.server";
 import { Card } from "../../../../ui/primitives";
 import { DisputeStatus } from "../../../../ui/rail/dispute-status";
 

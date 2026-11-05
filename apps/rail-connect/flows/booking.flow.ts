@@ -17,8 +17,8 @@ import type { ClassCode, QuotaCode } from "../configs/rail.config";
 import db from "../db";
 import {
   allocate,
-  describe,
   availability,
+  describe,
   ensureRun,
   promote,
   type Promotion,

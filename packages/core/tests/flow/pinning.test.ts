@@ -22,9 +22,9 @@ import type { AnyFlow, FlowRunner, FlowStore } from "../../src/flow";
 import {
   applyOrphanRules,
   bundleFlowFile,
-  installFlowVersions,
   type FlowBundle,
   type FlowVersions,
+  installFlowVersions,
 } from "../../src/flow/pinning";
 import { _resetFlowRegistry } from "../../src/flow/registry";
 import { _setVersionProvider } from "../../src/flow/version";

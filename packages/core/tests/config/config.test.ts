@@ -3,13 +3,14 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
-  defineConfig,
   type CrossOriginOpenerPolicyValue,
   type CrossOriginResourcePolicyValue,
+  defineConfig,
   type FastCacheConfig,
   type FastConfig,
   type FastCspConfig,
   type FastDevConfig,
+  type FastFlowsConfig,
   type FastHstsConfig,
   type FastIconsConfig,
   type FastPublicMemoryConfig,
@@ -19,7 +20,6 @@ import {
   type FastSecurityJsonConfig,
   type FastServerConfig,
   type FastSsrConfig,
-  type FastFlowsConfig,
   type FastStudioConfig,
   type FastValidationConfig,
   type PermissionsFeature,

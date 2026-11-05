@@ -12,9 +12,9 @@ import { railConfig } from "../../configs/rail.config";
 import { addDays, todayInIndia, validateJourneyDate } from "../../server/domain/dates";
 import { resolveStation } from "../../server/domain/resolve.server";
 import {
-  type PlannedOption,
   planConnections,
   planDirect,
+  type PlannedOption,
   planSplit,
 } from "../../server/planner.server";
 import { formatDate } from "../../ui/format";

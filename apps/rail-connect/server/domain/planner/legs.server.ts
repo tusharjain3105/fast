@@ -1,5 +1,5 @@
 import type { ClassCode, QuotaCode } from "../../../configs/rail.config";
-import { type TrainWithStops, trainByNumber } from "../../repo/trains.server";
+import { trainByNumber, type TrainWithStops } from "../../repo/trains.server";
 import { addDays, boardingTime } from "../dates";
 import { fareFor } from "../fares";
 import { availability } from "../inventory.server";

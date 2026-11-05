@@ -14,8 +14,8 @@ import { createSqliteFlowStore } from "./sqlite-store";
 import type { EventRecord, RunRecord, TimerRecord } from "./store";
 import type {
   AnyEffect,
-  BuiltInState,
   AnyFlow,
+  BuiltInState,
   EffectContext,
   ErasedRun,
   FlowData,

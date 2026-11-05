@@ -3,7 +3,6 @@ import type { Database } from "bun:sqlite";
 import { assertSynchronous } from "./store";
 import type {
   ClaimQuery,
-  TimerFailure,
   EffectAttempt,
   EffectRecord,
   EventRecord,
@@ -17,6 +16,7 @@ import type {
   RunRecord,
   RunSearch,
   Synchronous,
+  TimerFailure,
   TimerRecord,
   TimerTarget,
   VersionRecord,
