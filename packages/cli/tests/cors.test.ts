@@ -147,7 +147,10 @@ for (const command of ["dev", "start"] as const) {
       expect(res.headers.get("access-control-allow-origin")).toBe(ALLOWED);
       expect(res.headers.get("access-control-expose-headers")).toBe("x-total");
       expect(res.headers.get("x-total")).toBe("2");
-      expect(res.headers.get("vary")).toBe("Accept, Origin");
+      // fast start compresses JSON, so it varies on Accept-Encoding too (PRD-143).
+      expect(res.headers.get("vary")).toBe(
+        Object.is(command, "start") ? "Accept, Origin, Accept-Encoding" : "Accept, Origin",
+      );
     });
 
     it("a cross-origin POST: the route answers, with the headers", async () => {
@@ -196,7 +199,8 @@ for (const command of ["dev", "start"] as const) {
       const res = await fetch(`${api.origin}/open`, { headers: { origin: ALLOWED } });
       expect(await res.json()).toEqual({ open: true });
       expect(corsHeaderNames(res)).toEqual([]);
-      expect(res.headers.get("vary")).toBeNull();
+      // Only fast start's own Accept-Encoding (PRD-143), never Origin.
+      expect(res.headers.get("vary")).toBe(Object.is(command, "start") ? "Accept-Encoding" : null);
     });
 
     it("a root cors() covers pages, and never the rpc endpoint", async () => {

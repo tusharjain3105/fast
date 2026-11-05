@@ -53,6 +53,13 @@ export interface FastServerConfig {
    * Default: true
    */
   constantRoutes?: boolean;
+  /**
+   * `fast start` compresses HTML, JS, CSS, JSON and SVG responses over 1 KB with Brotli,
+   * or gzip, as the request accepts. `false` for an app behind a proxy that compresses.
+   *
+   * Default: true
+   */
+  compression?: boolean;
 }
 
 /** Server rendering. */

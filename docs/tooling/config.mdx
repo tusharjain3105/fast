@@ -31,6 +31,7 @@ Every key Fast reads:
 | `server.origin` | string | none, the origin the server listens on | The http or https origin cache fills render against, in place of the Host header. |
 | `server.constantState` | boolean | true | `state()` and `store()` are constants on the server. `false` lets server code write them. |
 | `server.constantRoutes` | boolean | true | `fast start` serves handlers proven constant as static responses. |
+| `server.compression` | boolean | true | `fast start` compresses text responses with Brotli or gzip. `false` leaves it to a proxy. |
 | `ssr` | object | each field's default | Server rendering. |
 | `ssr.templates` | boolean | true | Compile server markup to string templates. `FAST_SSR_TEMPLATES` overrides it. |
 | `dev` | object | each field's default | `fast dev` warnings and notices. |
@@ -190,6 +191,7 @@ cache.maxEntries                            1000                                
 server.origin                               none, the origin the server listens on                       default
 server.constantState                        true                                                         default
 server.constantRoutes                       true                                                         default
+server.compression                          true                                                         default
 ssr.templates                               true                                                         default
 dev.warnSharedState                         true                                                         default
 dev.fastUpdateNotice                        true                                                         default

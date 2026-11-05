@@ -820,6 +820,7 @@ export default function Page() {
     const { createLruCache } = await import("../../core/src/ssr/lru");
     const { isConstantRouteSource, prebuildResponse, readConstantRoutes, readsPlainContext } =
       await import("./constant-routes");
+    const { createCompressor, readCompression } = await import("./compression");
     const { trackRequestReads } = await import("../../core/src/ssr/request-reads");
     const { serverStorage } = await import("../../core/src/server/context");
     // PRD-35.5 — production static-file serving + immutable client-asset caching.
@@ -982,10 +983,13 @@ export default function Page() {
     let fillOrigin: string | null;
     // PRD-68: whether `fast start` may serve handlers proven constant as static Responses.
     let constantRoutes: boolean;
+    // PRD-143: whether `fast start` compresses text responses. `fast dev` never does.
+    let compression: boolean;
     try {
       cacheConfig = readCacheConfig(fastConfig?.cache, DEFAULT_CACHE_MAX_ENTRIES);
       fillOrigin = readFillOrigin(fastConfig?.server);
       constantRoutes = readConstantRoutes(fastConfig?.server);
+      compression = readCompression(fastConfig?.server);
     } catch (e) {
       console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
       process.exit(1);
@@ -4450,9 +4454,58 @@ export default undefined;
       };
     }
 
+    // ---- PRD-143: compression, on what sealing and the headers finished ----
+    const compressor = !isDev && compression ? createCompressor() : null;
+
+    function compressedAnswer<A extends unknown[]>(
+      answer: (req: Request, ...rest: A) => AppAnswer,
+    ): (req: Request, ...rest: A) => AppAnswer {
+      if (compressor === null) return answer;
+      const encoder = compressor;
+      return (req, ...rest) => {
+        const result = answer(req, ...rest);
+        const finish = (
+          response: Response | undefined,
+        ): Response | Promise<Response> | undefined =>
+          response === undefined ? undefined : encoder.respond(req, response);
+        return result instanceof Promise ? result.then(finish) : finish(result);
+      };
+    }
+
     function secureRoute<R extends AppRoute | Response>(route: R): R {
       if (route instanceof Response) return secured(route, [], null) as R;
-      return secureAnswer(limited(csrfChecked(route as AppRoute))) as R;
+      return compressedAnswer(secureAnswer(limited(csrfChecked(route as AppRoute)))) as R;
+    }
+
+    /** Bun's static Responses, each compressed once now and answered per encoding. */
+    async function compressedRoutes<R extends AppRoute | Response>(
+      table: Record<string, R | Partial<Record<string, R>>>,
+    ): Promise<Record<string, R | Partial<Record<string, R>>>> {
+      if (compressor === null) return table;
+      const encoder = compressor;
+      // GET and HEAD often share one Response; it is compressed once.
+      const done = new Map<Response, R>();
+      async function once(route: R): Promise<R> {
+        if (!(route instanceof Response)) return route;
+        const known = done.get(route);
+        if (known !== undefined) return known;
+        const answered = (await encoder.staticRoute(route)) as R;
+        done.set(route, answered);
+        return answered;
+      }
+      const out: Record<string, R | Partial<Record<string, R>>> = {};
+      for (const [key, route] of Object.entries(table)) {
+        if (typeof route === "function" || route instanceof Response) {
+          out[key] = await once(route as R);
+          continue;
+        }
+        const byMethod: Partial<Record<string, R>> = {};
+        for (const [method, answer] of Object.entries(route)) {
+          if (answer !== undefined) byMethod[method] = await once(answer);
+        }
+        out[key] = byMethod;
+      }
+      return out;
     }
 
     // Bun's static routes are headed once here: their headers are the same on every request.
@@ -4481,8 +4534,12 @@ export default undefined;
 
     const securedOptions = {
       ...serveOptions,
-      fetch: secureAnswer(
-        limited(csrfChecked(serveOptions.fetch as (req: Request, server: AppServer) => AppAnswer)),
+      fetch: compressedAnswer(
+        secureAnswer(
+          limited(
+            csrfChecked(serveOptions.fetch as (req: Request, server: AppServer) => AppAnswer),
+          ),
+        ),
       ),
       maxRequestBodySize: bunMaxRequestBodySize(bodyLimit),
     } as typeof serveOptions;
@@ -4595,6 +4652,14 @@ export default undefined;
     }
 
     const appRoutes = isDev ? null : prodRoutes();
+    const prodRouteTable = isDev
+      ? null
+      : await compressedRoutes(
+          secureRoutes<AppRoute | Response>({
+            ...publicServer?.routes(isFrameworkPath),
+            ...appRoutes,
+          }),
+        );
     const server = Bun.serve<WsData>(
       isDev
         ? withTracing(securedOptions, untracedPrefixes, {
@@ -4613,10 +4678,7 @@ export default undefined;
             ...securedOptions,
             // PRD-106: public files first, so an app route at the same key wins
             // (fast build refuses one).
-            routes: secureRoutes<AppRoute | Response>({
-              ...publicServer?.routes(isFrameworkPath),
-              ...appRoutes,
-            }),
+            routes: prodRouteTable,
             // fast start already sets NODE_ENV=production; said here too so Bun's
             // own dev error pages can never be what a production request sees.
             development: false,

@@ -127,6 +127,13 @@ Server rendering compiles each page's markup to string templates, which is faste
 export default { ssr: { templates: false } };
 ```
 
+`fast start` compresses HTML, JS, CSS, JSON and SVG responses of 1 KB or more: Brotli when the request accepts it, else gzip, else the plain bytes, with `Vary: Accept-Encoding` on every one of those types. It compresses the finished response, after the security headers and the CSP nonce or hashes, so a page with a nonce is compressed per response. A pre-rendered page, a public file and a constant handler are compressed once at startup, and a page with a public `Cache-Control` (a static or ISR page, a hashed client script) once per distinct body. A response that already has a `Content-Encoding`, or sets `Cache-Control: no-transform`, is sent as it is. The body is read whole before it is compressed, so a route that streams HTML or JSON should set `no-transform`. `fast dev` never compresses. Behind a proxy or CDN that compresses, turn it off:
+
+```ts
+// fast.config.ts
+export default { server: { compression: false } };
+```
+
 One caveat: `fast start` does not check that the build is current. A stale `dist` is served silently, so make `build` and `start` adjacent in your deploy script rather than trusting whatever is on disk.
 
 Studio:
