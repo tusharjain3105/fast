@@ -1047,8 +1047,7 @@ export default function Page() {
       flowLinkPage?: { filePath: string; load: () => PageModule | Promise<PageModule> } | null;
     }
     const manifest = (globalThis as Record<string, unknown>).__FAST_MANIFEST__ as
-      | FastManifest
-      | undefined;
+      FastManifest | undefined;
     const { writeRouteMap } = await import("./route-map");
     const { writeIconTypes } = await import("./icon-types");
     const { noteLegacyAliases } = await import("./route-table");
@@ -1464,8 +1463,7 @@ export default function Page() {
                   >;
                   pageMeta[p.filePath] = {
                     renderMode: mod.renderMode as
-                      | import("../../core/src/router/routes").RenderMode
-                      | undefined,
+                      import("../../core/src/router/routes").RenderMode | undefined,
                     navigation: mod.navigation as string | undefined,
                     hasGuard: typeof mod.guard === "function",
                   };

@@ -123,8 +123,7 @@ type JsonifyObject<T> = Simplify<
 >;
 
 type JsonifyOrNull<T> =
-  | Jsonify<Exclude<T, Unserialized>>
-  | ([Extract<T, Unserialized>] extends [never] ? never : null);
+  Jsonify<Exclude<T, Unserialized>> | ([Extract<T, Unserialized>] extends [never] ? never : null);
 
 /**
  * The type a value has after a JSON round trip, which is how loader data reaches

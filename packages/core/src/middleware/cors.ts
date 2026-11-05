@@ -5,10 +5,7 @@ import type { Middleware, MiddlewareContext, Next } from "./types";
 
 /** Who may call: `"*"`, one origin, a list, a pattern, or a decision per origin. */
 export type CorsOrigin =
-  | string
-  | RegExp
-  | readonly (string | RegExp)[]
-  | ((origin: string) => boolean);
+  string | RegExp | readonly (string | RegExp)[] | ((origin: string) => boolean);
 
 export interface CorsOptions {
   /** Required. `"*"` answers anyone, and cannot be combined with `credentials`. */

@@ -33,8 +33,7 @@ export type StandardInput<S extends StandardSchemaV1> = NonNullable<
 >["input"];
 
 export type StandardCheck<Output> =
-  | { ok: true; value: Output }
-  | { ok: false; issues: ValidationIssue[] };
+  { ok: true; value: Output } | { ok: false; issues: ValidationIssue[] };
 
 function plainPath(
   prefix: ReadonlyArray<string | number>,

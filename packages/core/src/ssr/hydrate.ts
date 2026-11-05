@@ -135,8 +135,7 @@ export function hydrate(
     for (const marker of markers) {
       if (!marker.end) continue;
       const signal = signals[marker.id] as
-        | { value?: unknown; subscribe?: (fn: (v: unknown) => void) => unknown }
-        | undefined;
+        { value?: unknown; subscribe?: (fn: (v: unknown) => void) => unknown } | undefined;
       if (!signal || typeof signal.subscribe !== "function") continue;
 
       const start = marker.start;

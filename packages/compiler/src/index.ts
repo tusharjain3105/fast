@@ -1177,8 +1177,7 @@ function topLevelSignalSites(body: any): SignalSite[] {
     for (const decl of (stmt.declarations ?? []) as Record<string, unknown>[]) {
       const id = decl.id as { type?: string; name?: string } | undefined;
       const init = decl.init as
-        | { type?: string; callee?: { type?: string; name?: string } }
-        | undefined;
+        { type?: string; callee?: { type?: string; name?: string } } | undefined;
       if (
         id?.type === "Identifier" &&
         init?.type === "CallExpression" &&

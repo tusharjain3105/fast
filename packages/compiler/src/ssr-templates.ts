@@ -75,8 +75,7 @@ type AstNode = any;
 // A dynamic value of the element: an expression whose source stays in place, or
 // generated code (a fragment that keeps an awkward text child as JSX).
 type Hole =
-  | { kind: "source"; node: AstNode; element: ElementPlan | null }
-  | { kind: "code"; code: string };
+  { kind: "source"; node: AstNode; element: ElementPlan | null } | { kind: "code"; code: string };
 
 interface ElementPlan {
   node: AstNode;

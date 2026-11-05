@@ -94,8 +94,7 @@ export function registerDebouncedChange(
 // ---------------------------------------------------------------------------
 
 export type DebouncedClickValue =
-  | SyntheticHandler<MouseEvent>
-  | [SyntheticHandler<MouseEvent>, number];
+  SyntheticHandler<MouseEvent> | [SyntheticHandler<MouseEvent>, number];
 
 export function registerDebouncedClick(
   el: Element,
