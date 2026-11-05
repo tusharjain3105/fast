@@ -73,6 +73,8 @@ await cache.bump("feed");   // every feed key is now stale, one write
 
 Memory is per process. Two servers behind a load balancer have two caches and will disagree, which is fine for a request-scoped memo and wrong for anything a user can observe changing.
 
+A cached value is shared by every visitor, whatever the adapter, so never cache anything that came from `csrfToken()`, a session or a cookie: the next visitor would get the first one's token or data. Fast cannot detect this inside `remember()`, so it is yours to keep out (see [CSRF tokens](../server/security-headers.mdx)).
+
 ## Compared with
 
 | | Fast | Next.js | Astro | TanStack Start |
