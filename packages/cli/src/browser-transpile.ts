@@ -1,6 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 
+import { clientDefine } from "./build-define";
+
 export type BrowserLoader = "ts" | "tsx";
 
 type BrowserTranspileOptions = {
@@ -23,6 +25,7 @@ export async function transpileForBrowser(
   const transpiler = new Bun.Transpiler({
     loader,
     target: "browser",
+    define: clientDefine("development"),
     trimUnusedImports: options.verbatimModuleSyntax !== true,
   });
   return transpiler.transform(source);

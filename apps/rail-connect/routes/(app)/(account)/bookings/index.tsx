@@ -1,7 +1,7 @@
 import type { PageProps } from "@fast/core";
 
 import { currentUser } from "../../../../server/auth/session.server";
-import { type BookingSummary, bookingsOf } from "../../../../server/booking.server";
+import { bookingsOf, type BookingSummary } from "../../../../server/booking.server";
 import { formatDate } from "../../../../ui/format";
 import { Card } from "../../../../ui/primitives";
 

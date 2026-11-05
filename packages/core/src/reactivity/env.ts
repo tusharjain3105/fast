@@ -99,6 +99,15 @@ export function _nextSSRId(value: unknown, cleanup: CleanupScope | null = null):
   return id;
 }
 
+/**
+ * Drop a binding's value from the server render's state. The value is markup the
+ * page already carries, which the client adopts from the DOM (PRD-143).
+ */
+export function _forgetSSRValue(id: string): void {
+  if (!isSSR) return;
+  delete _currentRenderIds().registry[id];
+}
+
 /** True when the current render has registered no binding, so its state needs no copy. */
 export function _ssrRegistryIsEmpty(): boolean {
   for (const _ in _currentRenderIds().registry) return false;
@@ -272,13 +281,14 @@ export function _resetEventRegistry(): void {
   for (const k in _eventHandlerMap) delete _eventHandlerMap[k];
 }
 
-// Hydration-mismatch warnings are development-only. Defaults to dev (warn) when
-// the environment can't be determined — safe in the browser where `process` is
-// usually absent.
+// Dev-only warnings ask this. Written as a plain `process.env.NODE_ENV` read
+// because every client build defines that expression ("development" for `fast
+// dev`, "production" for `fast build`), so a browser bundle gets a constant; on
+// the server it is read at call time. With no `process` and no build that
+// defined it, the environment can't be determined, so it says dev (warn).
 export function _isDev(): boolean {
   try {
-    // oxlint-disable-next-line typescript/no-explicit-any -- optional process global in the browser
-    return (globalThis as any).process?.env?.NODE_ENV !== "production";
+    return process.env.NODE_ENV !== "production";
   } catch {
     return true;
   }

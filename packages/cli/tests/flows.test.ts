@@ -18,8 +18,8 @@ import {
   flowsPinning,
   flowsPubsub,
   readFlowBundles,
-  startFlows,
   runFlowsCommand,
+  startFlows,
   writeFlowBundles,
 } from "../src/flows";
 

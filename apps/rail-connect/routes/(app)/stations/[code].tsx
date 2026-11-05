@@ -2,8 +2,8 @@ import { error, type LoaderArgs, type PageProps } from "@fast/core";
 
 import {
   type NearbyStation,
-  type Station,
   nearbyStations,
+  type Station,
   stationByCode,
   topStations,
 } from "../../../server/repo/stations.server";

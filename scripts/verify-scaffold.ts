@@ -472,6 +472,7 @@ async function verify(mode: string, combo: Combo, port: number, home: string): P
     const installDir = mode === "repo" ? REPO : appDir;
     if (!(await expectCommand(app, "install", ["bun", "install"], installDir, env))) return;
     await expectCommand(app, "lint", ["bun", "x", "oxlint"], appDir, env);
+    await expectCommand(app, "format", ["bun", "run", "format"], appDir, env);
     const fast = join(appDir, "node_modules", ".bin", "fast");
     await checkConfig(app, appDir, fast, combo.starter === undefined ? name : "Blog", env);
     if (combo.db) {

@@ -27,11 +27,11 @@ import {
 } from "../dom/events";
 import type { FastComponent } from "../dom/h";
 import {
+  type DebouncedClickValue,
   registerBlurWithin,
   registerClickOutside,
   registerDebouncedChange,
   registerDebouncedClick,
-  type DebouncedClickValue,
   registerFocusWithin,
   registerHidden,
   registerResize,
@@ -56,8 +56,8 @@ import {
   _resetEventRegistry,
   _resetSSRRegistry,
   _setHydrating,
-  _setHydrationRoot,
   _setHydrationData,
+  _setHydrationRoot,
   _setSSRStringMode,
 } from "../reactivity/env";
 import {
@@ -69,6 +69,11 @@ import {
 function stringify(val: unknown): string {
   if (val === null || val === undefined) return "";
   return String(val);
+}
+
+// A value a reactive child renders as one text node: neither markup nor nothing.
+function isText(val: unknown): boolean {
+  return val !== null && val !== undefined && val !== false && typeof val !== "object";
 }
 
 // Convert a camelCase style property name to its CSS kebab-case equivalent.
@@ -160,7 +165,22 @@ export function hydrate(
         }
       }
 
+      // The text node this binding owns: the server's, or one it made. Never a Text node
+      // the app returned as the value, which is the app's to change.
+      const first = start.nextSibling;
+      let owned: Text | null = first instanceof Text && first.nextSibling === end ? first : null;
+
       const unsubscribe = signal.subscribe((val: unknown) => {
+        if (
+          isText(val) &&
+          owned !== null &&
+          start.nextSibling === owned &&
+          owned.nextSibling === end
+        ) {
+          owned.data = stringify(val);
+          return;
+        }
+        owned = null;
         // Remove all nodes between the start/end markers.
         let node: ChildNode | null = start.nextSibling;
         while (node && node !== end) {
@@ -182,7 +202,8 @@ export function hydrate(
         } else if (val instanceof Node) {
           el.insertBefore(val, end);
         } else {
-          el.insertBefore(document.createTextNode(stringify(val)), end);
+          owned = document.createTextNode(stringify(val));
+          el.insertBefore(owned, end);
         }
       });
       keepUntilScopeDisposed(scopes[marker.id] ?? null, unsubscribe);

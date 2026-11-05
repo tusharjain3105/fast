@@ -28,6 +28,7 @@ import {
 import { _runPrebuild } from "../../core/src/ssr/prebuild";
 import { renderToString } from "../../core/src/ssr/render";
 import { runWithServerUrl } from "../../core/src/ssr/server-url";
+import { serverDefine } from "./build-define";
 import {
   DEFAULT_DOCUMENT_CONFIG,
   type DocumentConfig,
@@ -258,9 +259,9 @@ function fillParams(template: string, params: Record<string, string>): string {
 }
 
 function isPrebuiltRefusal(failure: unknown): failure is Error {
-  return (
-    failure instanceof Error && Object.is((failure as { code?: unknown }).code, "FLOW_PREBUILT")
-  );
+  if (!(failure instanceof Error)) return false;
+  const code = (failure as { code?: unknown }).code;
+  return Object.is(code, "FLOW_PREBUILT") || Object.is(code, "CSRF_PREBUILT");
 }
 
 // prerenderStaticRoutes — render every `render: 'static'` route to a standalone
@@ -330,11 +331,14 @@ async function prerenderTrusted(
       let loaded: Awaited<ReturnType<typeof runLoader>>;
       try {
         const request = new Request(url);
-        loaded = await runWithServerUrl(request, route.path, () =>
-          runLoader(
-            { loader: route.loader },
-            { url, params, query: {}, request, locals: {} },
-            route.path,
+        // A prebuild, as the render below is: a loader reading the visitor refuses.
+        loaded = await _runPrebuild(() =>
+          runWithServerUrl(request, route.path, () =>
+            runLoader(
+              { loader: route.loader },
+              { url, params, query: {}, request, locals: {} },
+              route.path,
+            ),
           ),
         );
       } catch (failure) {
@@ -440,6 +444,8 @@ export async function buildServerBundle(options: ServerBundleOptions): Promise<S
       entrypoints: [options.entry],
       target: "bun",
       minify: true,
+      // NODE_ENV read when the server runs, not frozen at the build machine's value.
+      define: serverDefine(),
       plugins: options.plugins ?? [],
     });
 

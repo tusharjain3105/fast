@@ -174,6 +174,8 @@ export function createElysiaCookieAPI(cookieJar: Record<string, any>): CookieAPI
 export interface ResponseCookies {
   readonly request: Request;
   jar: CookieAPI | undefined;
+  /** Set when csrfToken() ran for the request: the response holds the token (PRD-143). */
+  csrfIssued?: boolean;
 }
 
 // Every context made while answering one request (middleware, page, handler, rpc) shares
@@ -194,6 +196,21 @@ export function _cookiesForRequest(request: Request): CookieAPI {
   if (box === undefined) return createCookieAPIFromHeader(request.headers.get("cookie") ?? "");
   box.jar ??= createCookieAPIFromHeader(box.request.headers.get("cookie") ?? "");
   return box.jar;
+}
+
+/**
+ * Flags the answered request as one whose response carries the CSRF token. `fast start`
+ * does not compress such a response: compressing a secret beside reflected input leaks it
+ * (BREACH).
+ */
+export function _markCsrfIssued(): void {
+  const box = responseCookies.getStore();
+  if (box !== undefined) box.csrfIssued = true;
+}
+
+/** Whether csrfToken() ran while the server answered this box's request. */
+export function _csrfIssued(box: ResponseCookies): boolean {
+  return Object.is(box.csrfIssued, true);
 }
 
 /** The Set-Cookie values the answered request's contexts staged; empty for none. */

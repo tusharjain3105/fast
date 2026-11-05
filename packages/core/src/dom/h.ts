@@ -2,6 +2,7 @@ import { componentId, componentSignature, withInstance } from "../hmr/registry";
 import { getCleanupScope, onScopeDispose } from "../reactivity/cleanup";
 import { compute } from "../reactivity/compute";
 import {
+  _forgetSSRValue,
   _isDev,
   _nextEventId,
   _nextSSRId,
@@ -19,7 +20,7 @@ import {
   _setAuthoredAriaCurrent,
   _ssrLinkEmitted,
 } from "./active-link";
-import { bindControl, boundProp, renderBoundSSR, validateBinding, type BoundProp } from "./binding";
+import { bindControl, type BoundProp, boundProp, renderBoundSSR, validateBinding } from "./binding";
 import { escapeAttr, escapeHtml } from "./escape";
 import {
   LIFECYCLE_EVENTS,
@@ -382,6 +383,9 @@ function ssrReactiveChild(child: ReactiveChild): string {
   const flat = flattenReactive(child);
   const id = _nextSSRId(flat);
   const val = flat.value;
+  // Hydration adopts a conditional's branch or a list's rows from the DOM, never
+  // from the state, so a second copy of their HTML would only cost bytes.
+  if (carriesMarkup(val)) _forgetSSRValue(id);
   // JSX conditional wrapped in compute(): already-serialized HTML.
   if (val instanceof SafeHtml) return `<!--fast:${id}-->${val.html}<!--/fast-->`;
   // Falsy conditional: an empty marker pair for hydration.
@@ -399,6 +403,11 @@ function ssrReactiveChild(child: ReactiveChild): string {
     return `<!--fast:${id}-->${arrHtml}<!--/fast-->`;
   }
   return `<!--fast:${id}-->${escapeHtml(stringify(val))}<!--/fast-->`;
+}
+
+function carriesMarkup(value: unknown): boolean {
+  if (value instanceof SafeHtml) return true;
+  return Array.isArray(value) && value.some(carriesMarkup);
 }
 
 // One child in string mode, arrays walked depth first as flat(Infinity) would.
@@ -1049,6 +1058,11 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
   return el;
 }
 
+// A reactive value rendered as one text node: neither markup nor nothing.
+function isTextValue(val: unknown): boolean {
+  return val !== null && val !== undefined && val !== false && typeof val !== "object";
+}
+
 // Insert a reactive value (which may be a Node, array, or primitive) into the
 // DOM before `ref`. Collects inserted nodes into `out` for later removal.
 function insertReactiveContent(
@@ -1094,15 +1108,25 @@ function appendChildNode(parent: HTMLElement | DocumentFragment, child: Child): 
     parent.appendChild(anchor);
 
     let currentNodes: ChildNode[] = [];
+    // The text node Fast made for a primitive value: the only kind edited in place. A Text
+    // node the app returned as the value is the app's.
+    let owned: Text | null = null;
 
     function apply(val: unknown): void {
+      if (owned !== null && isTextValue(val)) {
+        owned.data = stringify(val);
+        return;
+      }
       for (const n of currentNodes) n.parentNode?.removeChild(n);
       currentNodes = [];
+      owned = null;
       if (val === null || val === undefined || val === false) return;
       const p = anchor.parentNode;
       if (!p) return;
       const ref = anchor.nextSibling;
       insertReactiveContent(p, ref, val, currentNodes);
+      const made = currentNodes[0];
+      if (isTextValue(val) && made instanceof Text) owned = made;
     }
 
     apply(source.value);

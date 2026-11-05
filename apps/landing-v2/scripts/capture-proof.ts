@@ -7,7 +7,7 @@ import { chromium } from "@playwright/test";
 //   public/proof/studio.jpg       Fast Studio at /__studio, serving this app under fast dev
 //   public/proof/csp-overlay.jpg  the fast dev overlay on a page that breaks the strict CSP
 // Usage, from apps/landing-v2: bun run proof
-import { type Subprocess, spawn } from "bun";
+import { spawn, type Subprocess } from "bun";
 
 const APP = resolve(import.meta.dir, "..");
 const REPO = resolve(APP, "..", "..");

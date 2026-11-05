@@ -16,9 +16,9 @@ import {
   planChange,
   planProjectChange,
   shouldIgnore,
-  watchesOutsideRoutes,
   stampImports,
   styleTag,
+  watchesOutsideRoutes,
 } from "../src/hmr";
 
 describe("encode", () => {

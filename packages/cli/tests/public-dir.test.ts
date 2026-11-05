@@ -17,11 +17,11 @@ import {
   copyPublicDir,
   createPublicServer,
   listPublicFiles,
+  PUBLIC_CACHE_CONTROL,
   publicConflicts,
   publicEtag,
   publicRouteKey,
   publicSegments,
-  PUBLIC_CACHE_CONTROL,
   readMemoryLimits,
   resolvePublicDir,
 } from "../src/public-dir";
@@ -463,6 +463,13 @@ describe("createPublicServer() - in-memory routes for fast start", () => {
     deleteAll();
     expect(await bodyAfterDelete(routes, "/a.txt")).toBe("aaaaaaaaa\n");
     expect(await bodyAfterDelete(routes, "/b.txt")).toBeNull();
+  });
+
+  it("heldBytes(): what routes() read into memory, for compression's share of the budget", () => {
+    const server = createPublicServer(dir, { live: false, memory: { file: 100, total: 15 } });
+    expect(server.heldBytes()).toBe(0);
+    server.routes(() => false);
+    expect(server.heldBytes()).toBe(10);
   });
 
   it("a per-file limit of 0 holds nothing in memory", async () => {

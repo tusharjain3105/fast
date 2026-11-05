@@ -1,7 +1,7 @@
-# `check` must stay non-mutating here. It used to run `oxfmt --write`, which
+# `check` must stay non-mutating here. It used to run the formatter in write mode, which
 # rewrites files after git has already snapshotted the index: the formatting
 # landed in the working tree instead of the commit, so every commit that needed
-# formatting left main failing `oxfmt --check`. Fail the commit instead and let
+# formatting left main failing the format check. Fail the commit instead and let
 # the developer run `bun run format`.
 #
 # `bun run test` rather than a bare `bun test`: the test root is now the repo

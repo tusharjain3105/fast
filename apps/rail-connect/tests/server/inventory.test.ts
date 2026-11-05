@@ -2,8 +2,8 @@ import "../helpers/db";
 import { describe, expect, it } from "bun:test";
 
 import {
-  type Allocation,
   allocate,
+  type Allocation,
   availability,
   ensureRun,
   findRun,

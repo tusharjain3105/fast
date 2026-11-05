@@ -6,8 +6,8 @@ import { join } from "node:path";
 import {
   MAX_FAILURES,
   PENDING_TTL_MS,
-  signInLimits,
   type SignInLimits,
+  signInLimits,
 } from "../../../apps/starters/blog/lib/sign-in-limits";
 
 const MIGRATION = join(

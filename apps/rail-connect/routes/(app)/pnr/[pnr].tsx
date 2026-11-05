@@ -2,7 +2,7 @@ import { error, type LoaderArgs, type PageProps } from "@fast/core";
 import { route } from "@fast/core/server";
 import { z } from "zod";
 
-import { publicPnr, type PublicPnr } from "../../../server/domain/pnr.server";
+import { type PublicPnr, publicPnr } from "../../../server/domain/pnr.server";
 import { pnrLookupAllowed } from "../../../server/limits.server";
 import { cx } from "../../../ui/cx";
 import { formatDate } from "../../../ui/format";

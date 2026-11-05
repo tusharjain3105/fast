@@ -15,8 +15,8 @@ import { type CleanupScope, getCleanupScope } from "../reactivity/cleanup";
 import {
   _currentRenderIds,
   _getHydrationRoot,
-  _scopedRenderIds,
   _getIdCounters,
+  _scopedRenderIds,
   _setIdCounters,
   _ssrStringMode,
   isHydrating,

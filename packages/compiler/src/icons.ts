@@ -16,8 +16,8 @@ import {
   parseSvgDocument,
   parseSvgMarkup,
   type SvgChild,
-  type SvgNode,
   svgErrorLocation,
+  type SvgNode,
 } from "./svg";
 
 export const ICON_PREFIX = "~icons/";

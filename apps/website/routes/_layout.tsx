@@ -1,4 +1,4 @@
-import { compute, state, type LayoutProps } from "@fast/core";
+import { compute, type LayoutProps, state } from "@fast/core";
 
 import "./global.css";
 import { themeStore } from "./theme";

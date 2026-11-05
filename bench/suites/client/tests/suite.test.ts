@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { createLoadGuard } from "../../../harness/src/load";
 import { suites } from "../../../harness/src/suites";
 import { runEachGuarded } from "../src/index";
-import { checkoutCommit, JFB_COMMIT, JFB_FRAMEWORKS, frameworksFor } from "../src/jfb";
+import { checkoutCommit, frameworksFor, JFB_COMMIT, JFB_FRAMEWORKS } from "../src/jfb";
 
 // ---------------------------------------------------------------------------
 // Task 3: the client suite is registered, pinned, and runs what it is asked for

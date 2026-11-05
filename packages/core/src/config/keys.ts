@@ -231,6 +231,15 @@ export const CONFIG_KEYS = [
     summary: "`fast start` serves handlers proven constant as static responses.",
   },
   {
+    path: "server.compression",
+    type: "boolean",
+    accepts: ["boolean"],
+    defaultValue: true,
+    defaultText: "true",
+    summary:
+      "`fast start` compresses text responses with Brotli or gzip. `false` leaves it to a proxy.",
+  },
+  {
     path: "ssr",
     type: "object",
     accepts: ["object"],

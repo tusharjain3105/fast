@@ -31,6 +31,7 @@ Every key Fast reads:
 | `server.origin` | string | none, the origin the server listens on | The http or https origin cache fills render against, in place of the Host header. |
 | `server.constantState` | boolean | true | `state()` and `store()` are constants on the server. `false` lets server code write them. |
 | `server.constantRoutes` | boolean | true | `fast start` serves handlers proven constant as static responses. |
+| `server.compression` | boolean | true | `fast start` compresses text responses with Brotli or gzip. `false` leaves it to a proxy. |
 | `ssr` | object | each field's default | Server rendering. |
 | `ssr.templates` | boolean | true | Compile server markup to string templates. `FAST_SSR_TEMPLATES` overrides it. |
 | `dev` | object | each field's default | `fast dev` warnings and notices. |
@@ -144,6 +145,7 @@ Caveats:
 - A layout `titleTemplate` and the config's both apply, inner to outer. Set one or the other unless you want titles wrapped twice.
 - The `security.json` limits only loosen or tighten the body guard. Its prototype-key check cannot be turned off: a JSON body, `rpc()` argument or socket message with a `__proto__`, `constructor` or `prototype` key at any depth is refused, so a payload with a real `constructor` field needs the field renamed.
 - The `security.json` limits are process-wide: one setting for every route, `rpc()` and socket in the app, not per endpoint. For `rpc()` they apply to each argument, not the call's envelope.
+- `server.compression` and secrets (BREACH): a compressed response's size can leak a secret in it, when an attacker can make the page reflect input they choose and watch the bytes go by. `fast start` therefore never compresses a response for a request that called `csrfToken()`, or one that sets a cookie. Any other secret written into a page that also reflects request input (an API key, a per-user token in a hidden field, a session value in the HTML) is still compressed. For such a route, send `Cache-Control: no-transform` on its response, or turn compression off for the app with `server: { compression: false }`.
 - Under `validation: "required"`, a route handler takes input when it reads `body`, `query`, `params` or `headers` from its context, or reads the body off the request (`request.json()`, `.text()`, `.formData()`, `.arrayBuffer()`, `.blob()`, `.bytes()`, `request.body`). Reading `request.headers` or the URL (`url.searchParams`, `new URL(request.url)`) does not count: auth headers and tracking parameters would flag nearly every handler. A handler that passes its context on whole cannot be read, so it is named too. The full rules, the `rpc()` cases and the accepted gaps are in [validation](../server/validation.mdx).
 
 ## Compared with
@@ -190,6 +192,7 @@ cache.maxEntries                            1000                                
 server.origin                               none, the origin the server listens on                       default
 server.constantState                        true                                                         default
 server.constantRoutes                       true                                                         default
+server.compression                          true                                                         default
 ssr.templates                               true                                                         default
 dev.warnSharedState                         true                                                         default
 dev.fastUpdateNotice                        true                                                         default

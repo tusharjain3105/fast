@@ -1,6 +1,6 @@
 import { error, type LoaderArgs, type PageProps } from "@fast/core";
 
-import { type TrainWithStops, trainByNumber } from "../../../../server/repo/trains.server";
+import { trainByNumber, type TrainWithStops } from "../../../../server/repo/trains.server";
 import { formatDuration } from "../../../../ui/format";
 import { Card } from "../../../../ui/primitives";
 import { ClassChip } from "../../../../ui/rail/class-chip";

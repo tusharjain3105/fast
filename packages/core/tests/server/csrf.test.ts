@@ -7,7 +7,13 @@ import { afterEach, describe, expect, it } from "bun:test";
 import { createSession } from "../../../session/src";
 import { createRequestContext } from "../../src/rpc/context";
 import { serverStorage } from "../../src/server/context";
-import { _setCookieHeaders } from "../../src/server/cookie";
+import {
+  _csrfIssued,
+  _responseSetCookies,
+  _runWithResponseCookies,
+  _setCookieHeaders,
+  type ResponseCookies,
+} from "../../src/server/cookie";
 import {
   _csrfCookieName,
   _hasValidCsrfToken,
@@ -15,6 +21,7 @@ import {
   CSRF_HEADER,
   csrfToken,
 } from "../../src/server/csrf";
+import { _runPrebuild } from "../../src/ssr/prebuild";
 
 const SECRET = "a-session-secret-of-at-least-thirty-two-characters";
 const environment = Bun.env.NODE_ENV;
@@ -223,5 +230,44 @@ describe("csrfToken(): bound to the session with the database adapter only", () 
     expect(issued.token).not.toContain(".");
     const csrf = issued.cookie.slice(before.length + 2);
     expect(await _hasValidCsrfToken(form(issued.token, `${after}; ${csrf}`))).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-143: a response that carries the token is never compressed (BREACH)
+// ---------------------------------------------------------------------------
+
+describe("csrfToken(): flags the request it answers", () => {
+  function answered(cookie: string): ResponseCookies {
+    const incoming = request("GET", cookie === "" ? {} : { cookie });
+    const box: ResponseCookies = { request: incoming, jar: undefined };
+    _runWithResponseCookies(box, () => {
+      serverStorage.run(createRequestContext(incoming), () => csrfToken());
+    });
+    return box;
+  }
+
+  it("a fresh token: the request is flagged", () => {
+    expect(_csrfIssued(answered(""))).toBe(true);
+  });
+
+  it("the visitor's existing token: still flagged, though no cookie is written", () => {
+    const { cookie } = issue("");
+    const box = answered(cookie);
+    expect(_responseSetCookies(box)).toEqual([]);
+    expect(_csrfIssued(box)).toBe(true);
+  });
+
+  it("a pre-built render (fast build, buildStaticPages): refused, never baked into a file", () => {
+    const incoming = request("GET");
+    expect(() =>
+      _runPrebuild(() => serverStorage.run(createRequestContext(incoming), () => csrfToken())),
+    ).toThrow(expect.objectContaining({ code: "CSRF_PREBUILT" }));
+  });
+
+  it("a request that never asked for a token: not flagged", () => {
+    const box: ResponseCookies = { request: request("GET"), jar: undefined };
+    _runWithResponseCookies(box, () => undefined);
+    expect(_csrfIssued(box)).toBe(false);
   });
 });

@@ -10,8 +10,8 @@ import { rpc, rpcId } from "../../src/rpc/marker";
 import {
   _clearRpcRegistry,
   lookupRpc,
-  registerRpcModule,
   registeredRpcIds,
+  registerRpcModule,
 } from "../../src/rpc/registry";
 
 beforeEach(() => {

@@ -98,5 +98,5 @@ instead of importing other pages' queries; the `46fe3d5` workaround is removed.
 ## Out of scope
 
 - Stale times, background polling and refetch on window focus.
-- Deduplicating two components that ask for the same data: PRD-139 (shared queries by key).
+- Deduplicating two components that ask for the same data: shipped in PRD-139 (shared queries by key); `invalidate(key)` re-runs the one shared entry.
 - Server-side cache invalidation (`@fast/cache`, ISR).

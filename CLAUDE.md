@@ -132,13 +132,13 @@ These patterns are enforced across the entire codebase. Follow them exactly — 
   ```
 - Do not add comments to self-evident code.
 
-### Formatting (enforced by oxfmt) + Linting (oxlint)
+### Formatting (enforced by `bun fmt`) + Linting (oxlint)
 
 - 2-space indentation.
 - Double quotes for strings.
 - 100-character line width.
-- Imports are sorted by oxfmt (`sortImports`); do not hand-order them.
-- Run `bun run format` (oxfmt) and `bun run lint` (oxlint) before committing — or `bun run check` for both plus `tsc`.
+- Imports are sorted by `bun fmt` (`sortImports` in the `[fmt]` section of `bunfig.toml`); do not hand-order them.
+- Run `bun run format` (`bun fmt`) and `bun run lint` (oxlint) before committing — or `bun run check` for both plus `tsc`.
 - Suppress a lint rule inline with `// oxlint-disable-next-line <rule> -- <reason>` (never `biome-ignore`).
 
 ### Reactivity Patterns

@@ -2,7 +2,7 @@ import { error } from "@fast/core";
 import { rpc } from "@fast/core/server";
 import { z } from "zod";
 
-import { type Preference, planner } from "./adapters/ai/index.server";
+import { planner, type Preference } from "./adapters/ai/index.server";
 import { devToolsEnabled } from "./dev";
 import { addDays } from "./domain/dates";
 import { cachedPlan } from "./domain/planner/cached.server";
