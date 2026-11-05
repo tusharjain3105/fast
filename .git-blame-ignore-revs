@@ -2,3 +2,6 @@
 
 # chore: format with bun fmt instead of oxfmt
 4418f67ac00b1e8243bd961c2d2b601aa4c2986f
+
+# style: reformat with bun fmt's own settings
+3f030e7381cf234ac400ee3078493900f95cf49d
