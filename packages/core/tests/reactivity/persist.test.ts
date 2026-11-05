@@ -1,9 +1,9 @@
 // PRD-140: the persist option on state() and store() in the browser: local and session
 // storage, versions, failures, duplicate keys, and other tabs.
 
-import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { useDom } from "../setup/dom";
 
-if (typeof document === "undefined") GlobalRegistrator.register();
+useDom();
 
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 

@@ -1,7 +1,5 @@
 import { Database } from "bun:sqlite";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
-
-import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
 import {
   _setFlowEngine,
@@ -41,17 +39,6 @@ function emailSchema(): StandardSchemaV1<unknown, { email: string }> {
 // the new state, view and errors, a 409 for a stale tab, or problem+json.
 
 const CSRF = "a".repeat(43);
-
-// Another file's happy-dom globals replace Request with one that drops the Cookie header,
-// as a browser's does. This file is the server: it runs on Bun's own while it lasts.
-let restoreDom = false;
-beforeAll(() => {
-  restoreDom = GlobalRegistrator.isRegistered;
-  if (restoreDom) void GlobalRegistrator.unregister();
-});
-afterAll(() => {
-  if (restoreDom) GlobalRegistrator.register();
-});
 
 let store: FlowStore;
 let clock: number;

@@ -6,9 +6,9 @@
 // or missing node shifts every id after it, and the layout, rendered last,
 // absorbs the drift with no error anywhere.
 
-import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { useDom } from "../setup/dom";
 
-if (typeof document === "undefined") GlobalRegistrator.register();
+useDom();
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
