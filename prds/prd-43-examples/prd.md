@@ -8,11 +8,11 @@
 ## Overview
 
 `/examples` and eight example pages exist. Each page wraps its content in
-`ExampleShell` (`pages/examples/_shell.tsx`, a left sidebar listing all
+`ExampleShell` (`routes/examples/_shell.tsx`, a left sidebar listing all
 examples with the current one marked), shows a live demo, a "Fast" source
 panel, and a three-way code comparison with React and Solid. After PRD-74
-task 5 the files are `pages/examples/index.tsx` and
-`pages/examples/<name>/index.tsx`.
+task 5 the files are `routes/examples/index.tsx` and
+`routes/examples/<name>/index.tsx`.
 
 | Route | Shown as | Running code |
 |---|---|---|
@@ -45,7 +45,7 @@ Gaps against the old spec:
 | Navigation | Keep the shell sidebar, add prev/next links at the foot of each example in sidebar order |
 | Shown code is running code | The Fast source panel shows the code of the running demo. Form uses `form()`, Search uses `query()` with a debounced key, Control Flow uses `<Show>`, `<For>`, `<Switch>`/`<Match>` |
 | A primitive that fails under SSR | File a framework bug and fix it there; do not hand-roll the primitive in the demo |
-| Code display | One shared `CodeBlock` in `pages/_ui/CodeBlock.tsx` with build-time or SSR syntax highlighting, used by every example (landing and compare may adopt it) |
+| Code display | One shared `CodeBlock` in `routes/_ui/CodeBlock.tsx` with build-time or SSR syntax highlighting, used by every example (landing and compare may adopt it) |
 | React and Solid panels | Kept as shipped |
 | Mobile | Below `md` the shell sidebar becomes a top bar or select; demo and code grids stack |
 

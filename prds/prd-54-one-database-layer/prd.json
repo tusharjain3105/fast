@@ -17,7 +17,7 @@
       "Step 2: Remove packages/db and its package.json references in @fast/auth and @fast/session",
       "Step 3: Run bun run test and bun run test:e2e"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",

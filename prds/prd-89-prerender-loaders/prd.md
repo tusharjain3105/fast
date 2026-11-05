@@ -4,6 +4,7 @@
 **Services:** `@fast/core` (router, query, SSR), `@fast/cli` (build, ISR), docs, `apps/starters/blog`
 **Depends on:** PRD-74 (`loader`), PRD-88 (`./$types`). Related: PRD-80 (fresh data after a change)
 **Approved:** 2026-10-11, direction only, from the PRD-74 review. Task 1 is a design for approval.
+**Decided 2026-10-30 (PM, not asked):** the static param set is the existing `params()` export (`packages/core/src/router/route-export-list.ts`), not a new `entries()`; PRD-127 already uses `params()`.
 
 ## Overview
 
@@ -15,15 +16,15 @@ object.
 
 ## Functional requirements
 
-**FR1 Prerender with `entries()`.** A page with `renderMode = "static"` and a
-`loader` runs the loader at build time once per param set that `entries()`
+**FR1 Prerender with `params()`.** A page with `renderMode = "static"` and a
+`loader` runs the loader at build time once per param set that `params()`
 returns, and writes one HTML file and one data file per entry. A page without
-params needs no `entries()`. A param route without `entries()` is a build
+route params needs no `params()`. A param route without `params()` is a build
 error that names the file.
 
 ```tsx
 export const renderMode = "static";
-export async function entries() {
+export async function params() {
   return (await allUsers()).map((u) => ({ id: u.id }));
 }
 export async function loader({ params }: LoaderArgs) {
@@ -57,7 +58,7 @@ export default function User({ data }: PageProps<typeof loader>) {
 
 ## Testing
 
-- Build tests: one HTML and data file per entry; missing `entries()` and
+- Build tests: one HTML and data file per entry; missing `params()` and
   request-reading loaders refused with the file named.
 - ISR: revalidate re-runs the loader for one entry only.
 - Unit and e2e: a query loader renders a loading state on navigation, full

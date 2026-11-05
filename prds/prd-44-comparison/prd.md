@@ -31,8 +31,8 @@ Gaps and defects:
 - At 375px the page is 1005px wide: every grid is `1fr 1fr` and the matrix
   table does not scroll in its own box.
 - The Fast stack card lists `fast/auth` and `fast/db` and ends "1 package.
-  Zero config."; the workspace ships `@fast/core`, `@fast/cli`, `@fast/auth`
-  and `@fast/db` as separate packages.
+  Zero config."; the workspace ships `@fast/core`, `@fast/cli` and `@fast/auth`
+  as separate packages (`@fast/db` was removed in PRD-108).
 - The expensive-sibling section and the compiler list say React Compiler
   cannot help when a counter and an expensive child share a parent. The
   compiler memoizes JSX elements whose inputs did not change, so a prop-less
@@ -52,7 +52,7 @@ frameworks.
 | Section order | As shipped, with Forms added to Side-by-Side Comparisons |
 | Forms comparison | React Hook Form (with a schema resolver) vs `form({ fields, onSubmit })` |
 | Rendering-model diagram | An inline SVG per side showing the update path (state, component re-run, vDOM, diff, patch vs state, subscribed nodes); the text lists stay as captions |
-| Package names | As the workspace ships them (`@fast/core`, `@fast/auth`, `@fast/db`) |
+| Package names | As the workspace ships them (`@fast/core`, `@fast/auth`) |
 | Empty `ComparisonRow` title | The row gets a title or the heading is not rendered when the title is empty |
 | Tone | Technical and fair; keep Where React Wins |
 | Mobile | Grids stack below `md`; the matrix scrolls inside its own container |

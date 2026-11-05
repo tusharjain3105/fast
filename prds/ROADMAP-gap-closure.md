@@ -74,9 +74,11 @@ PRD-51 stable hydration identity
    └── PRD-58 HMR for hydrated components (blocked until 51 lands)
 PRD-53 ISR on-demand invalidation (independent, small)
 PRD-54 one database layer         (independent, small, breaking)
-PRD-80 fresh data after a change  (after the route loader on fix/route-queries)
-PRD-55 benchmark harness          (start early, gates PRD-57)
-PRD-56 public API and hygiene     (needs everything above settled: 47-55, 58, 80)
+PRD-80 fresh data after a change  (after the route loader, which shipped in PRD-74)
+PRD-55 benchmark harness          (delivered by PRD-79; start early, gates PRD-57)
+PRD-77 headers and CSP            (security; ROADMAP-launch.md Phase 2)
+PRD-78 request boundary           (security; before PRD-49)
+PRD-56 public API and hygiene     (needs everything above settled: 47-55, 58, 77, 78, 80)
 PRD-57 publish to npm             (last, and irreversible)
 ```
 

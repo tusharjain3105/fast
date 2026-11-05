@@ -13,8 +13,8 @@
     "category": "non-functional",
     "description": "Load testing: soak and spike scenarios with pass criteria checked by the script",
     "steps": [
-      "Step 1: Add soak (10 min, 200 connections) and spike (10 to 2000 to 10) k6 scenarios, sampling server RSS",
-      "Step 2: bun run bench --soak / --spike exit 1 when FR6 or FR7 fails",
+      "Step 1: Add soak (10 min, 200 connections) and spike (10 to 2000 to 10) k6 scenarios to PRD-79's server suite, sampling server RSS (PRD-79 has no soak or spike; the 2000 spike needs a raised macOS backlog, so run it where somaxconn allows)",
+      "Step 2: bun run bench server --soak / --spike (flags added to PRD-79's bench CLI) exit 1 when FR6 or FR7 fails",
       "Step 3: Run both against Fast, fix what they find, record results"
     ],
     "passes": false

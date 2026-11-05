@@ -93,7 +93,7 @@ bun run db:migrate            # ✓ Applied: 0002_add-due-date.sql
 
 ## Functional requirements
 
-**FR1 One `createDb`.** One package exports `createDb`; the other layer is gone from the repo,
+**FR1 One `createDb`.** (Done by PRD-108, which deleted `@fast/db`; guarded by `packages/cli/tests/no-drizzle.test.ts`.) One package exports `createDb`; the other layer is gone from the repo,
 and nothing imports it. The `## Known gaps` line in `docs/README.md` about two layers is
 deleted.
 
