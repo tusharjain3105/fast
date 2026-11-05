@@ -2,6 +2,7 @@ import { componentId, componentSignature, withInstance } from "../hmr/registry";
 import { getCleanupScope, onScopeDispose } from "../reactivity/cleanup";
 import { compute } from "../reactivity/compute";
 import {
+  _forgetSSRValue,
   _isDev,
   _nextEventId,
   _nextSSRId,
@@ -382,6 +383,9 @@ function ssrReactiveChild(child: ReactiveChild): string {
   const flat = flattenReactive(child);
   const id = _nextSSRId(flat);
   const val = flat.value;
+  // Hydration adopts a conditional's branch or a list's rows from the DOM, never
+  // from the state, so a second copy of their HTML would only cost bytes.
+  if (carriesMarkup(val)) _forgetSSRValue(id);
   // JSX conditional wrapped in compute(): already-serialized HTML.
   if (val instanceof SafeHtml) return `<!--fast:${id}-->${val.html}<!--/fast-->`;
   // Falsy conditional: an empty marker pair for hydration.
@@ -399,6 +403,11 @@ function ssrReactiveChild(child: ReactiveChild): string {
     return `<!--fast:${id}-->${arrHtml}<!--/fast-->`;
   }
   return `<!--fast:${id}-->${escapeHtml(stringify(val))}<!--/fast-->`;
+}
+
+function carriesMarkup(value: unknown): boolean {
+  if (value instanceof SafeHtml) return true;
+  return Array.isArray(value) && value.some(carriesMarkup);
 }
 
 // One child in string mode, arrays walked depth first as flat(Infinity) would.
@@ -1049,6 +1058,11 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
   return el;
 }
 
+// A reactive value rendered as one text node: neither markup nor nothing.
+function isTextValue(val: unknown): boolean {
+  return val !== null && val !== undefined && val !== false && typeof val !== "object";
+}
+
 // Insert a reactive value (which may be a Node, array, or primitive) into the
 // DOM before `ref`. Collects inserted nodes into `out` for later removal.
 function insertReactiveContent(
@@ -1096,6 +1110,11 @@ function appendChildNode(parent: HTMLElement | DocumentFragment, child: Child): 
     let currentNodes: ChildNode[] = [];
 
     function apply(val: unknown): void {
+      const only = currentNodes.length === 1 ? currentNodes[0] : null;
+      if (only instanceof Text && isTextValue(val)) {
+        only.data = stringify(val);
+        return;
+      }
       for (const n of currentNodes) n.parentNode?.removeChild(n);
       currentNodes = [];
       if (val === null || val === undefined || val === false) return;

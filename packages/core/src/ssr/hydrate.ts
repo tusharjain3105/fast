@@ -71,6 +71,11 @@ function stringify(val: unknown): string {
   return String(val);
 }
 
+// A value a reactive child renders as one text node: neither markup nor nothing.
+function isText(val: unknown): boolean {
+  return val !== null && val !== undefined && val !== false && typeof val !== "object";
+}
+
 // Convert a camelCase style property name to its CSS kebab-case equivalent.
 // Used to remove individual style properties via CSSStyleDeclaration.setProperty().
 function camelToKebab(s: string): string {
@@ -161,6 +166,11 @@ export function hydrate(
       }
 
       const unsubscribe = signal.subscribe((val: unknown) => {
+        const only = start.nextSibling;
+        if (isText(val) && only instanceof Text && only.nextSibling === end) {
+          only.data = stringify(val);
+          return;
+        }
         // Remove all nodes between the start/end markers.
         let node: ChildNode | null = start.nextSibling;
         while (node && node !== end) {

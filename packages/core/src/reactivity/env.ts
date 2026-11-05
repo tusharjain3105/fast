@@ -99,6 +99,15 @@ export function _nextSSRId(value: unknown, cleanup: CleanupScope | null = null):
   return id;
 }
 
+/**
+ * Drop a binding's value from the server render's state. The value is markup the
+ * page already carries, which the client adopts from the DOM (PRD-143).
+ */
+export function _forgetSSRValue(id: string): void {
+  if (!isSSR) return;
+  delete _currentRenderIds().registry[id];
+}
+
 /** True when the current render has registered no binding, so its state needs no copy. */
 export function _ssrRegistryIsEmpty(): boolean {
   for (const _ in _currentRenderIds().registry) return false;
