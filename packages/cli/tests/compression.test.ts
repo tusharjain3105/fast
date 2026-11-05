@@ -326,6 +326,17 @@ describe("createCompressor(): static routes within the memory budget", () => {
     expect(budget.held).toBe(9_000);
   });
 
+  it("the identity fits but the identity and its encodings do not: no Brotli work spent", async () => {
+    const spy = counted();
+    // Room for the identity and a little over, not for a gzip copy beside it.
+    const budget = createStaticBudget({ file: 1_000_000, total: BIG_TEXT.length + 50 }, 0);
+    const big = html(BIG_TEXT);
+    expect(await createCompressor({ encode: spy.encode }).staticRoute(big, budget)).toBe(big);
+    expect(spy.calls.filter((call) => Object.is(call.encoding, "br"))).toEqual([]);
+    expect(spy.calls.length).toBeLessThanOrEqual(1);
+    expect(budget.held).toBe(0);
+  });
+
   it("the first routes fill the budget, the rest are served as they are", async () => {
     const compressor = createCompressor();
     const budget = createStaticBudget({ file: 1_000_000, total: BIG_TEXT.length * 2 }, 0);

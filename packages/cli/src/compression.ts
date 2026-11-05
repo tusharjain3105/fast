@@ -313,17 +313,19 @@ export function createCompressor(options: CompressorOptions = {}): Compressor {
     const size = blob.size;
     // Vary on one served as it is too, as the dynamic path sets it on every text response.
     if (size < MIN_COMPRESS_BYTES) return varied(response);
-    // What is kept is the identity copy plus both encodings; text compresses to well under
-    // its size, so the identity alone fitting is checked before any work is done.
+    // What is kept is the identity copy plus both encodings. The identity must fit before
+    // any work; gzip, the cheap one, goes next, and Brotli at quality 11 only once the whole
+    // footprint fits with gzip's size standing in for Brotli's, which is no larger.
     if (size > budget.file || budget.held + size > budget.total) return varied(response);
     const identity = new Uint8Array(await blob.arrayBuffer());
 
     let bodies: Record<Encoding, Bytes>;
     try {
-      bodies = {
-        br: await encode(identity, "br", true),
-        gzip: await encode(identity, "gzip", true),
-      };
+      const gzipped = await encode(identity, "gzip", true);
+      if (budget.held + identity.length + gzipped.length * 2 > budget.total) {
+        return varied(response);
+      }
+      bodies = { gzip: gzipped, br: await encode(identity, "br", true) };
     } catch {
       return varied(response);
     }
