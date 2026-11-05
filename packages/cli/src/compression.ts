@@ -77,6 +77,40 @@ type EncodeFn = (bytes: Bytes, encoding: Encoding, once: boolean) => Promise<Byt
 export interface CompressorOptions {
   /** Replaces the encoder; tests count calls through it. */
   encode?: EncodeFn;
+  /** What the shared-page cache holds, in compressed bytes, before it evicts. */
+  sharedCacheBytes?: number;
+}
+
+/**
+ * What static routes may keep in memory: PRD-106's publicMaxMemoryBytes limits, with
+ * `held` counting what is already kept (the public files read into memory).
+ */
+export interface StaticBudget {
+  readonly file: number;
+  readonly total: number;
+  held: number;
+}
+
+export function createStaticBudget(
+  limits: { file: number; total: number },
+  held: number,
+): StaticBudget {
+  return { file: limits.file, total: limits.total, held };
+}
+
+// For a caller that passes none, as a test does.
+function unlimitedBudget(): StaticBudget {
+  return createStaticBudget({ file: Number.POSITIVE_INFINITY, total: Number.POSITIVE_INFINITY }, 0);
+}
+
+// Responses the server must not compress, whatever their type: the request issued the
+// CSRF token, which a compressed page beside reflected input would leak (BREACH).
+const uncompressed = new WeakSet<Response>();
+
+/** Marks `response` to be sent as it is. Internal. */
+export function _leaveUncompressed(response: Response): Response {
+  uncompressed.add(response);
+  return response;
 }
 
 export interface Compressor {
@@ -88,7 +122,10 @@ export interface Compressor {
    * A static route's Response compressed in each encoding now, answered per request from
    * what was kept; the Response itself when it is not worth compressing.
    */
-  staticRoute(response: Response): Promise<Response | ((req: Request) => Response)>;
+  staticRoute(
+    response: Response,
+    budget?: StaticBudget,
+  ): Promise<Response | ((req: Request) => Response)>;
 }
 
 async function defaultEncode(bytes: Bytes, encoding: Encoding, once: boolean): Promise<Bytes> {
@@ -132,11 +169,15 @@ function varied(response: Response): Response {
   }
 }
 
-// A response the encoder must not touch, whatever its type says.
-function isLeftAlone(req: Request, response: Response): boolean {
-  if (Object.is(req.method, "HEAD")) return true;
+// One that holds a secret: the CSRF token was issued for it, or it sets a cookie.
+function holdsSecret(response: Response): boolean {
+  return uncompressed.has(response) || response.headers.has("set-cookie");
+}
+
+// A response whose body the encoder must not touch, whatever its type says.
+function isLeftAlone(response: Response): boolean {
   if (response.status < 200 || Object.is(response.status, 204)) return true;
-  if (Object.is(response.status, 206) || Object.is(response.status, 304)) return true;
+  if (Object.is(response.status, 206)) return true;
   if (response.headers.has("content-encoding")) return true;
   return /\bno-transform\b/i.test(response.headers.get("cache-control") ?? "");
 }
@@ -183,6 +224,7 @@ interface SharedEntry {
 /** One compressor per server: its shared-page cache lives as long as the server does. */
 export function createCompressor(options: CompressorOptions = {}): Compressor {
   const encode = options.encode ?? defaultEncode;
+  const sharedCacheBytes = options.sharedCacheBytes ?? SHARED_CACHE_BYTES;
   // Insertion order is recency: a hit is re-inserted, the oldest goes first.
   const shared = new Map<string, SharedEntry>();
   let sharedBytes = 0;
@@ -191,7 +233,7 @@ export function createCompressor(options: CompressorOptions = {}): Compressor {
   function remember(key: string, entry: SharedEntry): void {
     shared.set(key, entry);
     sharedBytes += entry.bytes.length;
-    while (sharedBytes > SHARED_CACHE_BYTES && shared.size > 1) {
+    while (sharedBytes > sharedCacheBytes && shared.size > 1) {
       const oldest = shared.keys().next().value;
       if (oldest === undefined) return;
       sharedBytes -= shared.get(oldest)?.bytes.length ?? 0;
@@ -229,9 +271,15 @@ export function createCompressor(options: CompressorOptions = {}): Compressor {
     const bytes = await response.bytes();
     const init = { status: response.status, statusText: response.statusText, headers };
     if (bytes.length < MIN_COMPRESS_BYTES) return new Response(bytes, init);
-    const encoded = isShared(headers)
-      ? await encodeShared(bytes, encoding)
-      : await encode(bytes, encoding, false);
+    let encoded: Bytes;
+    try {
+      encoded = isShared(headers)
+        ? await encodeShared(bytes, encoding)
+        : await encode(bytes, encoding, false);
+    } catch {
+      // A failed encoder costs the saving, never the response.
+      return new Response(bytes, init);
+    }
     headers.set("Content-Encoding", encoding);
     headers.delete("Content-Length");
     const etag = headers.get("etag");
@@ -240,29 +288,48 @@ export function createCompressor(options: CompressorOptions = {}): Compressor {
   }
 
   function respond(req: Request, response: Response): Response | Promise<Response> {
+    if (holdsSecret(response)) return response;
+    // A 304 has no type of its own; it stands for the body the GET would send.
+    if (Object.is(response.status, 304)) return varied(response);
     if (!isCompressibleType(response.headers.get("content-type"))) return response;
-    if (isLeftAlone(req, response)) return response;
+    if (isLeftAlone(response)) return response;
+    if (Object.is(req.method, "HEAD")) return varied(response);
     const encoding = pickEncoding(req.headers.get("accept-encoding"));
     const withVaryHeader = varied(response);
     if (encoding === null) return withVaryHeader;
     return compressed(withVaryHeader, withVaryHeader.headers, encoding);
   }
 
-  async function staticRoute(response: Response): Promise<Response | ((req: Request) => Response)> {
+  async function staticRoute(
+    response: Response,
+    budget: StaticBudget = unlimitedBudget(),
+  ): Promise<Response | ((req: Request) => Response)> {
+    if (holdsSecret(response)) return response;
     if (!isCompressibleType(response.headers.get("content-type"))) return response;
-    if (response.status < 200 || response.status >= 300 || Object.is(response.status, 204)) {
-      return response;
-    }
-    if (response.headers.has("content-encoding")) return response;
-    if (/\bno-transform\b/i.test(response.headers.get("cache-control") ?? "")) return response;
-    const identity = await response.clone().bytes();
-    // Vary on a small one too, as the dynamic path sets it on every text response.
-    if (identity.length < MIN_COMPRESS_BYTES) return varied(response);
+    if (response.status < 200 || response.status >= 300) return response;
+    if (isLeftAlone(response)) return response;
+    // A Blob's size is known without reading a file-backed body.
+    const blob = await response.clone().blob();
+    const size = blob.size;
+    // Vary on one served as it is too, as the dynamic path sets it on every text response.
+    if (size < MIN_COMPRESS_BYTES) return varied(response);
+    // What is kept is the identity copy plus both encodings; text compresses to well under
+    // its size, so the identity alone fitting is checked before any work is done.
+    if (size > budget.file || budget.held + size > budget.total) return varied(response);
+    const identity = new Uint8Array(await blob.arrayBuffer());
 
-    const bodies: Record<Encoding, Bytes> = {
-      br: await encode(identity, "br", true),
-      gzip: await encode(identity, "gzip", true),
-    };
+    let bodies: Record<Encoding, Bytes>;
+    try {
+      bodies = {
+        br: await encode(identity, "br", true),
+        gzip: await encode(identity, "gzip", true),
+      };
+    } catch {
+      return varied(response);
+    }
+    const kept = identity.length + bodies.br.length + bodies.gzip.length;
+    if (budget.held + kept > budget.total) return varied(response);
+    budget.held += kept;
     const base = response.headers.get("etag") ?? `"${digest(identity).slice(0, 16)}"`;
     const tags = [variantTag(base, null), variantTag(base, "br"), variantTag(base, "gzip")];
     const { status, statusText } = response;
@@ -271,7 +338,11 @@ export function createCompressor(options: CompressorOptions = {}): Compressor {
       const headers = new Headers(response.headers);
       withVary(headers);
       headers.set("ETag", variantTag(base, encoding));
-      if (encoding !== null) headers.set("Content-Encoding", encoding);
+      if (encoding !== null) {
+        headers.set("Content-Encoding", encoding);
+        // The identity's length is not this body's; Bun sets the right one.
+        headers.delete("Content-Length");
+      }
       return headers;
     }
     // Built once: each request copies them into its own Response.

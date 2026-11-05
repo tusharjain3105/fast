@@ -33,6 +33,7 @@ import {
 import { lazyRequestContext, withRequestContext } from "../../core/src/rpc/context";
 import { handleRpcRequest, RPC_PATH } from "../../core/src/rpc/endpoint";
 import {
+  _csrfIssued,
   _responseSetCookies,
   _runWithResponseCookies,
   type ResponseCookies,
@@ -820,7 +821,8 @@ export default function Page() {
     const { createLruCache } = await import("../../core/src/ssr/lru");
     const { isConstantRouteSource, prebuildResponse, readConstantRoutes, readsPlainContext } =
       await import("./constant-routes");
-    const { createCompressor, readCompression } = await import("./compression");
+    const { _leaveUncompressed, createCompressor, createStaticBudget, readCompression } =
+      await import("./compression");
     const { trackRequestReads } = await import("../../core/src/ssr/request-reads");
     const { serverStorage } = await import("../../core/src/server/context");
     // PRD-35.5 — production static-file serving + immutable client-asset caching.
@@ -4377,10 +4379,12 @@ export default undefined;
         const result = _runWithResponseCookies(cookies, () =>
           _collectInlineSources(collected, () => answer(req, ...rest)),
         );
-        const finish = (response: Response | undefined): Response | undefined =>
-          response === undefined
-            ? undefined
-            : secured(withSetCookies(response, cookies), collected, req);
+        const finish = (response: Response | undefined): Response | undefined => {
+          if (response === undefined) return undefined;
+          const answered = secured(withSetCookies(response, cookies), collected, req);
+          // PRD-143: a page holding the visitor's CSRF token is never compressed (BREACH).
+          return _csrfIssued(cookies) ? _leaveUncompressed(answered) : answered;
+        };
         return result instanceof Promise ? result.then(finish) : finish(result);
       };
     }
@@ -4483,13 +4487,18 @@ export default undefined;
     ): Promise<Record<string, R | Partial<Record<string, R>>>> {
       if (compressor === null) return table;
       const encoder = compressor;
+      // PRD-106's budget: what the public files already hold, and what is kept here.
+      const budget = createStaticBudget(
+        publicDir.readMemoryLimits(fastConfig?.publicMaxMemoryBytes),
+        publicServer?.heldBytes() ?? 0,
+      );
       // GET and HEAD often share one Response; it is compressed once.
       const done = new Map<Response, R>();
       async function once(route: R): Promise<R> {
         if (!(route instanceof Response)) return route;
         const known = done.get(route);
         if (known !== undefined) return known;
-        const answered = (await encoder.staticRoute(route)) as R;
+        const answered = (await encoder.staticRoute(route, budget)) as R;
         done.set(route, answered);
         return answered;
       }

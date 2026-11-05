@@ -5,8 +5,10 @@ import { dirname, join, resolve } from "node:path";
 import { brotliDecompressSync, gunzipSync } from "node:zlib";
 
 import {
+  _leaveUncompressed,
   type Bytes,
   createCompressor,
+  createStaticBudget,
   type Encoding,
   isCompressibleType,
   MIN_COMPRESS_BYTES,
@@ -280,6 +282,150 @@ describe("createCompressor(): static routes", () => {
     const png = new Response(new Uint8Array(4096), { headers: { "Content-Type": "image/png" } });
     expect(await compressor.staticRoute(png)).toBe(png);
   });
+
+  it("the br and gzip variants: no Content-Length carried over from the identity", async () => {
+    const withLength = html(BIG_TEXT, { "Content-Length": String(BIG_TEXT.length) });
+    const route = (await createCompressor().staticRoute(withLength)) as (req: Request) => Response;
+    for (const encoding of ["br", "gzip"]) {
+      const res = route(request(encoding));
+      const bytes = await res.bytes();
+      const length = res.headers.get("content-length");
+      expect(length === null || Object.is(Number(length), bytes.length)).toBe(true);
+      expect(Number(length ?? bytes.length)).not.toBe(BIG_TEXT.length);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Review: static routes within publicMaxMemoryBytes (PRD-106)
+// ---------------------------------------------------------------------------
+describe("createCompressor(): static routes within the memory budget", () => {
+  it("what is stored counts against the budget", async () => {
+    const budget = createStaticBudget({ file: 1_000_000, total: 1_000_000 }, 100);
+    const route = await createCompressor().staticRoute(html(BIG_TEXT), budget);
+    expect(typeof route).toBe("function");
+    expect(budget.held).toBeGreaterThan(100 + BIG_TEXT.length);
+  });
+
+  it("a body over the per-file limit: served as it is, nothing compressed or stored", async () => {
+    const spy = counted();
+    const budget = createStaticBudget({ file: 1000, total: 1_000_000 }, 0);
+    const big = html(BIG_TEXT);
+    expect(await createCompressor({ encode: spy.encode }).staticRoute(big, budget)).toBe(big);
+    expect(big.headers.get("vary")).toBe("Accept-Encoding");
+    expect(spy.calls).toEqual([]);
+    expect(budget.held).toBe(0);
+  });
+
+  it("a budget already spent: served as it is, nothing compressed", async () => {
+    const spy = counted();
+    const budget = createStaticBudget({ file: 1_000_000, total: 10_000 }, 9_000);
+    const big = html(BIG_TEXT);
+    expect(await createCompressor({ encode: spy.encode }).staticRoute(big, budget)).toBe(big);
+    expect(spy.calls).toEqual([]);
+    expect(budget.held).toBe(9_000);
+  });
+
+  it("the first routes fill the budget, the rest are served as they are", async () => {
+    const compressor = createCompressor();
+    const budget = createStaticBudget({ file: 1_000_000, total: BIG_TEXT.length * 2 }, 0);
+    const first = await compressor.staticRoute(html(BIG_TEXT), budget);
+    const second = await compressor.staticRoute(html(BIG_TEXT), budget);
+    expect(typeof first).toBe("function");
+    expect(second).toBeInstanceOf(Response);
+    expect(budget.held).toBeLessThanOrEqual(BIG_TEXT.length * 2);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Review: never compressed beside a secret (BREACH), failures, Vary, eviction
+// ---------------------------------------------------------------------------
+describe("createCompressor(): what is never compressed", () => {
+  it("a response marked as carrying the CSRF token: sent as it is", async () => {
+    const res = await createCompressor().respond(request("br"), _leaveUncompressed(html(BIG_TEXT)));
+    expect(res.headers.get("content-encoding")).toBeNull();
+    expect(await res.text()).toBe(BIG_TEXT);
+  });
+
+  it("a response that sets a cookie: sent as it is", async () => {
+    const res = await createCompressor().respond(
+      request("br"),
+      html(BIG_TEXT, { "Set-Cookie": "a=1; Path=/" }),
+    );
+    expect(res.headers.get("content-encoding")).toBeNull();
+    expect(await res.text()).toBe(BIG_TEXT);
+  });
+
+  it("a static Response that sets a cookie: left as it was", async () => {
+    const cookie = html(BIG_TEXT, { "Set-Cookie": "a=1; Path=/" });
+    expect(await createCompressor().staticRoute(cookie)).toBe(cookie);
+  });
+});
+
+describe("createCompressor(): an encoder that fails", () => {
+  const failing = async (): Promise<Bytes> => {
+    throw new Error("encoder down");
+  };
+
+  it("per response: the identity bytes, not a 500", async () => {
+    const res = await createCompressor({ encode: failing }).respond(request("br"), html(BIG_TEXT));
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-encoding")).toBeNull();
+    expect(await res.text()).toBe(BIG_TEXT);
+  });
+
+  it("a shared page: the identity bytes, and the next request tries again", async () => {
+    let calls = 0;
+    const flaky = async (bytes: Bytes, encoding: Encoding, once: boolean): Promise<Bytes> => {
+      calls++;
+      if (Object.is(calls, 1)) throw new Error("encoder down");
+      return createCompressor().encode(bytes, encoding, once);
+    };
+    const compressor = createCompressor({ encode: flaky });
+    const shared = { "Cache-Control": "public" };
+    const first = await compressor.respond(request("br"), html(BIG_TEXT, shared));
+    expect(first.headers.get("content-encoding")).toBeNull();
+    expect(await first.text()).toBe(BIG_TEXT);
+    const second = await compressor.respond(request("br"), html(BIG_TEXT, shared));
+    expect(second.headers.get("content-encoding")).toBe("br");
+  });
+
+  it("a static route: the Response as it was", async () => {
+    const page = html(BIG_TEXT);
+    expect(await createCompressor({ encode: failing }).staticRoute(page)).toBe(page);
+  });
+});
+
+describe("createCompressor(): Vary on HEAD and 304", () => {
+  it("a HEAD of a text type: Vary set, nothing encoded", async () => {
+    const res = await createCompressor().respond(request("br", "HEAD"), html(BIG_TEXT));
+    expect(res.headers.get("vary")).toBe("Accept-Encoding");
+    expect(res.headers.get("content-encoding")).toBeNull();
+  });
+
+  it("a 304: Vary set", async () => {
+    const res = await createCompressor().respond(
+      request("br"),
+      new Response(null, { status: 304, headers: { ETag: '"x"' } }),
+    );
+    expect(res.status).toBe(304);
+    expect(res.headers.get("vary")).toBe("Accept-Encoding");
+  });
+});
+
+describe("createCompressor(): the shared-page cache", () => {
+  it("over its byte limit: the least recently used body is evicted and compressed again", async () => {
+    const spy = counted();
+    const compressor = createCompressor({ encode: spy.encode, sharedCacheBytes: 1 });
+    const shared = { "Cache-Control": "public" };
+    const other = BIG_TEXT.replace("Fast", "Slow");
+    await compressor.respond(request("gzip"), html(BIG_TEXT, shared));
+    await compressor.respond(request("gzip"), html(BIG_TEXT, shared));
+    expect(spy.calls.length).toBe(1);
+    await compressor.respond(request("gzip"), html(other, shared));
+    await compressor.respond(request("gzip"), html(BIG_TEXT, shared));
+    expect(spy.calls.length).toBe(3);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -333,6 +479,23 @@ async function startApp(
   );
   write("routes/api/big.ts", `export function GET() { return { text: ${text} }; }\n`);
   write("routes/api/small.ts", `export function GET() { return { ok: true }; }\n`);
+  write(
+    "routes/form.tsx",
+    `import { CSRF_FIELD, csrfToken } from "@fast/core/server";\n` +
+      `export function loader() { return { csrf: csrfToken() }; }\n` +
+      `export default function Form({ data }) {\n` +
+      `  return <form method="post"><input type="hidden" name={CSRF_FIELD} value={data.csrf} />` +
+      `<p>{${text}}</p></form>;\n` +
+      `}\n`,
+  );
+  write(
+    "routes/api/cookie.ts",
+    `import { Fast } from "@fast/core";\n` +
+      `export function GET() {\n` +
+      `  Fast.server?.cookies.set("seen", "1", { path: "/" });\n` +
+      `  return { text: ${text} };\n` +
+      `}\n`,
+  );
   write(
     "public/shape.svg",
     `<svg xmlns="http://www.w3.org/2000/svg">${"<rect width='1' height='1'/>".repeat(100)}</svg>`,
@@ -434,6 +597,33 @@ describe("fast start: compressed responses", () => {
     const js = await get(app.origin, src ?? "", "br");
     expect(js.status).toBe(200);
     expect(js.headers.get("content-encoding")).toBe("br");
+  });
+
+  it("a page that rendered the CSRF token: not compressed, first visit or returning", async () => {
+    const first = await fetch(`${app.origin}/form`, {
+      headers: { "accept-encoding": "br, gzip" },
+      decompress: false,
+    } as RequestInit);
+    expect(first.headers.get("content-encoding")).toBeNull();
+    const body = await first.text();
+    expect(body).toContain("Fast compresses");
+    const cookie = (first.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+    expect(cookie).toContain("csrf");
+    // A returning visitor's token is read, not written: no Set-Cookie, still not compressed.
+    const again = await fetch(`${app.origin}/form`, {
+      headers: { "accept-encoding": "br, gzip", cookie },
+      decompress: false,
+    } as RequestInit);
+    expect(again.headers.get("set-cookie")).toBeNull();
+    expect(again.headers.get("content-encoding")).toBeNull();
+    expect(await again.text()).toContain("Fast compresses");
+  });
+
+  it("a response that sets a cookie: not compressed", async () => {
+    const res = await get(app.origin, "/api/cookie", "br, gzip");
+    expect(res.headers.get("set-cookie")).toContain("seen=1");
+    expect(res.headers.get("content-encoding")).toBeNull();
+    expect(res.body).toContain("Fast compresses");
   });
 
   it("a small response: not compressed", async () => {

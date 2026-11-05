@@ -85,6 +85,8 @@ export interface PublicServer {
   answer(req: Request, pathname: string): Response | null;
   /** Bun.serve `routes` entries for every listed file whose key Bun can express. */
   routes(isReserved: (path: string) => boolean): Record<string, PublicRoute>;
+  /** Bytes the last routes() call read into memory, toward publicMaxMemoryBytes. */
+  heldBytes(): number;
 }
 
 /**
@@ -360,6 +362,8 @@ export function createPublicServer(
     return file === null || file === undefined ? null : fileResponse(req, file);
   }
 
+  let heldByRoutes = 0;
+
   function routes(isReserved: (path: string) => boolean): Record<string, PublicRoute> {
     const table: Record<string, PublicRoute> = {};
     let held = 0;
@@ -380,10 +384,11 @@ export function createPublicServer(
       const response = new Response(body, { headers: headersFor(file) });
       table[key] = { GET: response, HEAD: response };
     }
+    heldByRoutes = held;
     return table;
   }
 
-  return { answer, routes };
+  return { answer, routes, heldBytes: () => heldByRoutes };
 }
 
 interface PublicSetup {

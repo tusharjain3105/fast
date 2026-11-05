@@ -465,6 +465,13 @@ describe("createPublicServer() - in-memory routes for fast start", () => {
     expect(await bodyAfterDelete(routes, "/b.txt")).toBeNull();
   });
 
+  it("heldBytes(): what routes() read into memory, for compression's share of the budget", () => {
+    const server = createPublicServer(dir, { live: false, memory: { file: 100, total: 15 } });
+    expect(server.heldBytes()).toBe(0);
+    server.routes(() => false);
+    expect(server.heldBytes()).toBe(10);
+  });
+
   it("a per-file limit of 0 holds nothing in memory", async () => {
     const routes = routesWith(readMemoryLimits(0));
     const noTotal = routesWith({ file: 100, total: 0 });
