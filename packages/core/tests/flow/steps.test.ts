@@ -135,7 +135,9 @@ describe("a step change: focus and announcement", () => {
     window.matchMedia = ((query: string) =>
       ({ matches: query.includes("reduce"), media: query }) as MediaQueryList) as typeof matchMedia;
     const scrolls: unknown[] = [];
-    const spy = spyOn(HTMLElement.prototype, "scrollIntoView").mockImplementation(function (
+    // Spied on its owner: restoring a spy on HTMLElement.prototype leaves an own copy
+    // there that shadows any later Element.prototype spy in the same process.
+    const spy = spyOn(Element.prototype, "scrollIntoView").mockImplementation(function (
       options?: unknown,
     ) {
       scrolls.push(options);
