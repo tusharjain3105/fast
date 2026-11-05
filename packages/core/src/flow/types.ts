@@ -134,9 +134,7 @@ export interface EventOptions<S extends string, D, I, EF = NoEffects> {
 
 /** An event: options with a handler, a state name to move to, or `ignore`. */
 export type EventSpec<S extends string, D, I, EF = NoEffects> =
-  | S
-  | FlowIgnore
-  | EventOptions<S, D, I, EF>;
+  S | FlowIgnore | EventOptions<S, D, I, EF>;
 
 /**
  * An effect-only timer: calls the named effect with the run's data at fire time. The name

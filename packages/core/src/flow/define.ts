@@ -405,9 +405,7 @@ function defineFlow<S extends string, D, DI, V, PE>(
     },
     async get(ref) {
       return (await defaultFlowEngine().get(latest(), ref)) as
-        | RunDetails<S | BuiltInState, D>
-        | ErasedRun
-        | null;
+        RunDetails<S | BuiltInState, D> | ErasedRun | null;
     },
     async list(query) {
       return (await defaultFlowEngine().list(latest(), query)) as RunSnapshot<

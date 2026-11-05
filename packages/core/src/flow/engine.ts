@@ -133,13 +133,7 @@ export interface OperatorOptions {
 
 /** Why an operator action did nothing. Nothing is written for any of them. */
 export type OperatorReason =
-  | "missing"
-  | "ended"
-  | "cancelled"
-  | "no-effect"
-  | "nothing-due"
-  | "invalid"
-  | "conflict";
+  "missing" | "ended" | "cancelled" | "no-effect" | "nothing-due" | "invalid" | "conflict";
 
 export interface OperatorResult {
   readonly applied: boolean;

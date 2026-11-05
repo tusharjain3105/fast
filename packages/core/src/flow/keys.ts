@@ -3,8 +3,7 @@ import { isRunId } from "./ids";
 import type { CompiledFlow } from "./types";
 
 export type ResolvedRef =
-  | { readonly kind: "id"; readonly id: string }
-  | { readonly kind: "key"; readonly key: string };
+  { readonly kind: "id"; readonly id: string } | { readonly kind: "key"; readonly key: string };
 
 function keyShape(flow: CompiledFlow): string {
   return typeof flow.per === "function" ? "what its per function reads" : `{ ${flow.per}: string }`;

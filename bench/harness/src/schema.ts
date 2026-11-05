@@ -66,8 +66,7 @@ export interface BenchResult {
 }
 
 export type Validation =
-  | { ok: true; result: BenchResult; errors: [] }
-  | { ok: false; errors: string[] };
+  { ok: true; result: BenchResult; errors: [] } | { ok: false; errors: string[] };
 
 type Checker = (path: string, value: unknown) => void;
 

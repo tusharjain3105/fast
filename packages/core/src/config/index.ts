@@ -175,9 +175,7 @@ export type CspScriptSource = "'self'" | "https:" | CspHostSource | CspHashSourc
 export type CspSchemeSource = "https:" | "http:" | "wss:" | "ws:" | "data:" | "blob:";
 
 export type CspHostSource =
-  | `${"http" | "https" | "ws" | "wss"}://${string}`
-  | `${string}.${string}`
-  | `${string}:${number}`;
+  `${"http" | "https" | "ws" | "wss"}://${string}` | `${string}.${string}` | `${string}:${number}`;
 
 export type CspHashSource = `'sha256-${string}'` | `'sha384-${string}'` | `'sha512-${string}'`;
 
@@ -226,10 +224,7 @@ export type ReferrerPolicyValue =
   | "unsafe-url";
 
 export type CrossOriginOpenerPolicyValue =
-  | "same-origin"
-  | "same-origin-allow-popups"
-  | "noopener-allow-popups"
-  | "unsafe-none";
+  "same-origin" | "same-origin-allow-popups" | "noopener-allow-popups" | "unsafe-none";
 
 export type CrossOriginResourcePolicyValue = "same-origin" | "same-site" | "cross-origin";
 

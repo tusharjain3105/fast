@@ -343,9 +343,7 @@ export function testFlow<S extends string, D, DI>(
     },
     async get(ref) {
       return (await engine.get(definition, ref)) as
-        | RunDetails<S | BuiltInState, D>
-        | ErasedRun
-        | null;
+        RunDetails<S | BuiltInState, D> | ErasedRun | null;
     },
     async list(query) {
       return (await engine.list(definition, query)) as RunSnapshot<S | BuiltInState, D>[];

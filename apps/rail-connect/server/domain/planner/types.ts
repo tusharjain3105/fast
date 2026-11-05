@@ -24,11 +24,7 @@ export interface Leg {
 }
 
 export type Risk =
-  | "tight-connection"
-  | "waitlisted-leg"
-  | "rac-leg"
-  | "overnight-wait"
-  | "road-transfer";
+  "tight-connection" | "waitlisted-leg" | "rac-leg" | "overnight-wait" | "road-transfer";
 
 export interface Transfer {
   fromCode: string;
