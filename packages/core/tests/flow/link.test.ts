@@ -203,15 +203,15 @@ function eventId(): string {
 }
 
 /** The laptop: types the email, the run reaches otp and link() makes the link. Returns its cookie. */
-async function startOnLaptop(): Promise<string> {
-  const request = new Request("http://localhost/_fast/flow/login/submit", {
+async function startOnLaptop(flowName = "login"): Promise<string> {
+  const request = new Request(`http://localhost/_fast/flow/${flowName}/submit`, {
     method: "POST",
     headers: headersFor({}, { "Content-Type": "application/json", "X-Fast-Page": "/login" }),
     body: JSON.stringify({ eventId: eventId(), state: "identify", input: {} }),
   });
   const sent = await call(request, (req) => handleFlowEvent(req, { withContext: withContext({}) }));
   expect(sent.body.state).toBe("otp");
-  const line = sent.cookies.find((entry) => entry.startsWith(`${flowCookieName("login")}=`));
+  const line = sent.cookies.find((entry) => entry.startsWith(`${flowCookieName(flowName)}=`));
   return (line as string).split(";")[0];
 }
 
@@ -252,15 +252,37 @@ function runOf(cookie: string): string {
 
 describe("link(): the token", () => {
   it("an absolute URL whose token is random, with no run, user or event id in it", async () => {
-    loginFlow();
-    const cookie = await startOnLaptop();
-    await startOnLaptop();
+    // Each value checked is 15 or more characters of the token's own alphabet: a random
+    // 32-character token holds one by chance with odds under 1 in 10^25, so only a
+    // token built from it would, and the check cannot flake.
+    const email = "adalovelace1815@example.com";
+    flow("signInByEmailLink", {
+      data: objectSchema<{ email?: string }>({}),
+      from: "page",
+      initial: "identify",
+      view: ({ data }) => ({ identifier: data.email ?? null }),
+      states: {
+        identify: { on: { submit: { handle: ({ to }) => to("otp", { email }) } } },
+        otp: {
+          enter: ({ link }) => {
+            links.push(link("openedTheEmailLink", { otherDevice: "continue-here" }));
+          },
+          on: { openedTheEmailLink: { from: "server", handle: ({ to }) => to("done") } },
+        },
+        done: { final: true },
+      },
+    });
+    const cookie = await startOnLaptop("signInByEmailLink");
+    await startOnLaptop("signInByEmailLink");
     expect(links).toHaveLength(2);
     const [first, second] = links as [string, string];
     expect(first).toMatch(/^http:\/\/localhost\/_fast\/link\/[0-9A-Za-z]{32}$/);
     expect(first).not.toBe(second);
-    for (const text of [runOf(cookie), "viaLink", "login", "ada"])
-      expect(first).not.toContain(text);
+    const token = pathOf(first).split("/").pop() as string;
+    const run = runOf(cookie).replace(/^run_/, "");
+    expect(run).toMatch(/^[0-9A-Za-z]{22}$/);
+    for (const text of [run, "signInByEmailLink", "openedTheEmailLink", "adalovelace1815"])
+      expect(token).not.toContain(text);
   });
 
   it("stored hashed: the token itself is nowhere in the database", async () => {

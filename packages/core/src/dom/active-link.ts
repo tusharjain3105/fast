@@ -9,7 +9,6 @@
 import { runInCleanupScope } from "../reactivity/cleanup";
 import { compute } from "../reactivity/compute";
 import { snapshot } from "../reactivity/context";
-import { _isDev } from "../reactivity/env";
 import { url } from "../router/url";
 import { escapeAttr } from "./escape";
 
@@ -278,7 +277,8 @@ let warnedDataActive = false;
  * attribute now, so a class name there silently stops working without this.
  */
 export function _hintOldDataActive(props: Record<string, unknown>): void {
-  if (warnedDataActive || !("data-active" in props) || !_isDev()) return;
+  if (warnedDataActive || !("data-active" in props) || process.env.NODE_ENV === "production")
+    return;
   const value = current(props["data-active"]);
   if (typeof value !== "string" || value === "true" || value === "false") return;
   warnedDataActive = true;

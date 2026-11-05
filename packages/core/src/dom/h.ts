@@ -3,7 +3,6 @@ import { getCleanupScope, onScopeDispose } from "../reactivity/cleanup";
 import { compute } from "../reactivity/compute";
 import {
   _forgetSSRValue,
-  _isDev,
   _nextEventId,
   _nextSSRId,
   _ssrStringMode,
@@ -285,7 +284,12 @@ function refusedName(key: string): boolean {
     refused = !ATTRIBUTE_NAME.test(key);
     if (nameVerdicts.size < NAME_CACHE_LIMIT) nameVerdicts.set(key, refused);
   }
-  if (refused && warnedNames.size < WARNED_LIMIT && !warnedNames.has(key) && _isDev()) {
+  if (
+    refused &&
+    warnedNames.size < WARNED_LIMIT &&
+    !warnedNames.has(key) &&
+    process.env.NODE_ENV !== "production"
+  ) {
     warnedNames.add(key);
     console.warn(
       `[fast] ${JSON.stringify(key)} is not a valid attribute name, so Fast left it out.`,
