@@ -303,4 +303,49 @@ describe("reactive text: updated in place", () => {
     expect(p.textContent).toBe("plain");
     expect(p.querySelector("b")).toBeNull();
   });
+
+  it("on the client, a Text node the app supplied: never written over", () => {
+    const mine = document.createTextNode("mine");
+    const value = state<string | Node>(mine);
+    const p = h(
+      "p",
+      null,
+      compute(() => value.value),
+    ) as HTMLElement;
+    value.value = "other";
+    expect(mine.data).toBe("mine");
+    expect(p.textContent).toBe("other");
+    // And the node Fast made for "other" is the one edited next.
+    const made = Array.from(p.childNodes).find((n) => n.nodeType === Node.TEXT_NODE);
+    value.value = "again";
+    expect(Array.from(p.childNodes).find((n) => n.nodeType === Node.TEXT_NODE)).toBe(made);
+  });
+
+  it("after hydration, a Text node the app supplied: never written over", async () => {
+    _setSSR(true);
+    const html = await renderToString(
+      () =>
+        h(
+          "p",
+          null,
+          compute(() => "server"),
+        ) as Node,
+    );
+    _setSSR(false);
+    document.body.innerHTML = `<div id="root">${html}</div>`;
+    const value = state<string | Node>("server");
+    hydrateApp(
+      () =>
+        h(
+          "p",
+          null,
+          compute(() => value.value),
+        ) as Node,
+    );
+    const mine = document.createTextNode("mine");
+    value.value = mine;
+    value.value = "other";
+    expect(mine.data).toBe("mine");
+    expect(document.querySelector("p")?.textContent).toBe("other");
+  });
 });

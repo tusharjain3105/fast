@@ -165,12 +165,22 @@ export function hydrate(
         }
       }
 
+      // The text node this binding owns: the server's, or one it made. Never a Text node
+      // the app returned as the value, which is the app's to change.
+      const first = start.nextSibling;
+      let owned: Text | null = first instanceof Text && first.nextSibling === end ? first : null;
+
       const unsubscribe = signal.subscribe((val: unknown) => {
-        const only = start.nextSibling;
-        if (isText(val) && only instanceof Text && only.nextSibling === end) {
-          only.data = stringify(val);
+        if (
+          isText(val) &&
+          owned !== null &&
+          start.nextSibling === owned &&
+          owned.nextSibling === end
+        ) {
+          owned.data = stringify(val);
           return;
         }
+        owned = null;
         // Remove all nodes between the start/end markers.
         let node: ChildNode | null = start.nextSibling;
         while (node && node !== end) {
@@ -192,7 +202,8 @@ export function hydrate(
         } else if (val instanceof Node) {
           el.insertBefore(val, end);
         } else {
-          el.insertBefore(document.createTextNode(stringify(val)), end);
+          owned = document.createTextNode(stringify(val));
+          el.insertBefore(owned, end);
         }
       });
       keepUntilScopeDisposed(scopes[marker.id] ?? null, unsubscribe);

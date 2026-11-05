@@ -1108,20 +1108,25 @@ function appendChildNode(parent: HTMLElement | DocumentFragment, child: Child): 
     parent.appendChild(anchor);
 
     let currentNodes: ChildNode[] = [];
+    // The text node Fast made for a primitive value: the only kind edited in place. A Text
+    // node the app returned as the value is the app's.
+    let owned: Text | null = null;
 
     function apply(val: unknown): void {
-      const only = currentNodes.length === 1 ? currentNodes[0] : null;
-      if (only instanceof Text && isTextValue(val)) {
-        only.data = stringify(val);
+      if (owned !== null && isTextValue(val)) {
+        owned.data = stringify(val);
         return;
       }
       for (const n of currentNodes) n.parentNode?.removeChild(n);
       currentNodes = [];
+      owned = null;
       if (val === null || val === undefined || val === false) return;
       const p = anchor.parentNode;
       if (!p) return;
       const ref = anchor.nextSibling;
       insertReactiveContent(p, ref, val, currentNodes);
+      const made = currentNodes[0];
+      if (isTextValue(val) && made instanceof Text) owned = made;
     }
 
     apply(source.value);
