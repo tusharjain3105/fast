@@ -21,6 +21,7 @@ import {
   CSRF_HEADER,
   csrfToken,
 } from "../../src/server/csrf";
+import { _runPrebuild } from "../../src/ssr/prebuild";
 
 const SECRET = "a-session-secret-of-at-least-thirty-two-characters";
 const environment = Bun.env.NODE_ENV;
@@ -255,6 +256,13 @@ describe("csrfToken(): flags the request it answers", () => {
     const box = answered(cookie);
     expect(_responseSetCookies(box)).toEqual([]);
     expect(_csrfIssued(box)).toBe(true);
+  });
+
+  it("a pre-built render (fast build, buildStaticPages): refused, never baked into a file", () => {
+    const incoming = request("GET");
+    expect(() =>
+      _runPrebuild(() => serverStorage.run(createRequestContext(incoming), () => csrfToken())),
+    ).toThrow(expect.objectContaining({ code: "CSRF_PREBUILT" }));
   });
 
   it("a request that never asked for a token: not flagged", () => {

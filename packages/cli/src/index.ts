@@ -4370,6 +4370,18 @@ export default undefined;
       return target;
     }
 
+    /** `response` with `Cache-Control: private, no-store`, copied when its headers are fixed. */
+    function privateResponse(response: Response): Response {
+      try {
+        response.headers.set("Cache-Control", "private, no-store");
+        return response;
+      } catch {
+        const copy = new Response(response.body, response);
+        copy.headers.set("Cache-Control", "private, no-store");
+        return copy;
+      }
+    }
+
     function secureAnswer<A extends unknown[]>(
       answer: (req: Request, ...rest: A) => AppAnswer,
     ): (req: Request, ...rest: A) => AppAnswer {
@@ -4381,9 +4393,12 @@ export default undefined;
         );
         const finish = (response: Response | undefined): Response | undefined => {
           if (response === undefined) return undefined;
-          const answered = secured(withSetCookies(response, cookies), collected, req);
-          // PRD-143: a page holding the visitor's CSRF token is never compressed (BREACH).
-          return _csrfIssued(cookies) ? _leaveUncompressed(answered) : answered;
+          // PRD-143: a response holding the visitor's CSRF token is theirs alone: no shared
+          // cache keeps it, cookie or not, and it is never compressed (BREACH).
+          const issued = _csrfIssued(cookies);
+          const own = withSetCookies(response, cookies);
+          const answered = secured(issued ? privateResponse(own) : own, collected, req);
+          return issued ? _leaveUncompressed(answered) : answered;
         };
         return result instanceof Promise ? result.then(finish) : finish(result);
       };

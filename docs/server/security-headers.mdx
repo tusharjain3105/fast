@@ -260,7 +260,9 @@ With the cookie adapter the token is not bound, because that cookie is rewritten
 the session data changes and would break every open form.
 
 A page that calls `csrfToken()` is per visitor, so a static, ISR or PPR page is not cached
-(BYPASS). JSON needs no token: a cross-site page cannot send it without the browser's
+(BYPASS), `fast build` does not pre-render it (the server renders it per request), and its
+response is sent with `Cache-Control: private, no-store` and uncompressed, whether or not it
+set the cookie. JSON needs no token: a cross-site page cannot send it without the browser's
 preflight, and `rpc()` takes only JSON. Fast's own endpoints are not checked, and Studio's
 path only while `fast dev` serves Studio.
 

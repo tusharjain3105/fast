@@ -259,9 +259,9 @@ function fillParams(template: string, params: Record<string, string>): string {
 }
 
 function isPrebuiltRefusal(failure: unknown): failure is Error {
-  return (
-    failure instanceof Error && Object.is((failure as { code?: unknown }).code, "FLOW_PREBUILT")
-  );
+  if (!(failure instanceof Error)) return false;
+  const code = (failure as { code?: unknown }).code;
+  return Object.is(code, "FLOW_PREBUILT") || Object.is(code, "CSRF_PREBUILT");
 }
 
 // prerenderStaticRoutes — render every `render: 'static'` route to a standalone
@@ -331,11 +331,14 @@ async function prerenderTrusted(
       let loaded: Awaited<ReturnType<typeof runLoader>>;
       try {
         const request = new Request(url);
-        loaded = await runWithServerUrl(request, route.path, () =>
-          runLoader(
-            { loader: route.loader },
-            { url, params, query: {}, request, locals: {} },
-            route.path,
+        // A prebuild, as the render below is: a loader reading the visitor refuses.
+        loaded = await _runPrebuild(() =>
+          runWithServerUrl(request, route.path, () =>
+            runLoader(
+              { loader: route.loader },
+              { url, params, query: {}, request, locals: {} },
+              route.path,
+            ),
           ),
         );
       } catch (failure) {
