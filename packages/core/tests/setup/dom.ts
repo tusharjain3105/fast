@@ -29,7 +29,9 @@ function attachDom(): void {
   for (const key of Reflect.ownKeys(globalThis)) {
     before.set(key, Object.getOwnPropertyDescriptor(globalThis, key));
   }
-  GlobalRegistrator.register();
+  // A target="_blank" click the router leaves alone would otherwise open a page that
+  // fetches the link from localhost:80 and logs ECONNREFUSED after the test is done.
+  GlobalRegistrator.register({ settings: { navigation: { disableChildPageNavigation: true } } });
   windowGlobals = new Map();
   for (const key of Reflect.ownKeys(globalThis)) {
     const descriptor = Object.getOwnPropertyDescriptor(globalThis, key);
@@ -39,7 +41,22 @@ function attachDom(): void {
   }
 }
 
-function detachDom(): void {
+interface HappyDomApi {
+  waitUntilComplete(): Promise<void>;
+}
+
+const nativeSetTimeout = globalThis.setTimeout;
+
+async function detachDom(): Promise<void> {
+  // Let a timer or hashchange this file queued fire while `window` is still there,
+  // rather than into a detached one. abort() is no option: in happy-dom 20.8 it
+  // cancels the batched zero-delay timer but keeps its queue, so every later
+  // setTimeout(fn, 0) on this shared window never runs. Capped for a stray interval.
+  const happyDom = (globalThis as unknown as { happyDOM?: HappyDomApi }).happyDOM;
+  await Promise.race([
+    happyDom?.waitUntilComplete(),
+    new Promise((resolve) => nativeSetTimeout(resolve, 100)),
+  ]);
   for (const [key, descriptor] of nativeGlobals) {
     if (descriptor === undefined) Reflect.deleteProperty(globalThis, key);
     else Object.defineProperty(globalThis, key, descriptor);
