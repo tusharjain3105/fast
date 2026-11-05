@@ -32,6 +32,7 @@ import {
   responseBytes,
   ROUTES,
   SOCKET_ROUTES,
+  withoutNonces,
 } from "../src/conformance";
 import type { RouteSpec } from "../src/conformance";
 import { prepareTarget, SERVER_TARGETS, startServer } from "../src/servers";
@@ -157,6 +158,17 @@ describe("server conformance: the full-stack profile", () => {
 // ---------------------------------------------------------------------------
 // Batteries: the same routes with every common server feature on
 // ---------------------------------------------------------------------------
+
+describe("server conformance: per-response nonces", () => {
+  it("withoutNonces(): drops each nonce attribute, the only part of a body not compared", () => {
+    expect(
+      withoutNonces(
+        '<style nonce="a1+/=">x</style><script type="module" src="/e.js" nonce="b2"></script>',
+      ),
+    ).toBe('<style>x</style><script type="module" src="/e.js"></script>');
+    expect(withoutNonces(expectedSsrBody())).toBe(expectedSsrBody());
+  });
+});
 
 describe("server conformance: the batteries profile", () => {
   it("loads the five routes plus /me, not the static files, and checks the error, auth, CORS and id answers", () => {

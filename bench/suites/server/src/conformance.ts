@@ -106,8 +106,17 @@ export const ROUTES: LoadedRoute[] = [
   },
 ];
 
+/**
+ * `fast start` seals its inline <script> and <style> blocks with a nonce new for every
+ * response (also with `security.csp: false`), so the attribute is dropped before any body
+ * is compared. Nothing else of a body is.
+ */
+export function withoutNonces(body: string): string {
+  return body.replace(/ nonce="[^"]*"/g, "");
+}
+
 async function bodyOf(route: RouteSpec, response: Response): Promise<string> {
-  if (route.binary !== true) return response.text();
+  if (route.binary !== true) return withoutNonces(await response.text());
   return Buffer.from(await response.arrayBuffer()).toString("base64");
 }
 

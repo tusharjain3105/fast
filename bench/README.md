@@ -115,7 +115,9 @@ does not is excluded with the routes it got wrong.
 | `solid-start` | `vite build` (Nitro, `node-server` preset), then `node .output/server/index.mjs` | a page route, SolidStart's default streamed SSR | full-stack |
 
 `fast start` wraps every page in its document shell, so the other apps write the same
-shell around the list they render; the bodies match byte for byte. Competitors install
+shell around the list they render; the bodies match byte for byte, but for the `nonce`
+attributes `fast start` puts on its inline blocks, new for every response (with or without
+a CSP), which are dropped before comparing. Competitors install
 from their own `bun.lock`, inside bench/ only.
 
 ### Full-stack targets: Next.js and SolidStart
