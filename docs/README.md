@@ -61,9 +61,7 @@ in [the roadmap](../prds/ROADMAP-gap-closure.md), and a PRD is not done until it
 has deleted its own line from here:
 
 - Routes, path params and search params are untyped strings.
-- Form submission goes through REST. `rpc()` exists, but `form()` does not use it yet, and a form still needs JavaScript to submit.
 - No streaming SSR. A page renders in full before any of it is sent.
-- No progressive enhancement for forms. A form needs JavaScript to submit.
 - ISR invalidation is TTL-only.
 - `fast start` does not check that the build is current.
 - `@fast/*` are unpublished, so a project only installs inside this monorepo.
