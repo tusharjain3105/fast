@@ -96,29 +96,66 @@ export function inlineEnvReads(
   const { program, errors } = parseSync(filename, source, { sourceType: "module", lang: "tsx" });
   if (errors.length > 0) return { code: source };
 
+  // `import { env as e }` binds e; `import * as config` binds config, read as config.env.
   const locals = new Set<string>();
+  const namespaces = new Set<string>();
+  const problems: { at: number; text: string }[] = [];
+  const reExport = (at: number): void => {
+    problems.push({
+      at,
+      text: "re-exports env, so reads through it cannot be checked: import env from env.ts where it is read",
+    });
+  };
   for (const statement of program.body as Node[]) {
-    if (statement.type !== "ImportDeclaration" || statement.importKind === "type") continue;
-    if (!options.isEnvModule(String(statement.source?.value ?? ""))) continue;
+    const from = String(statement.source?.value ?? "");
+    const fromEnv = statement.source != null && options.isEnvModule(from);
+    if (statement.type === "ExportAllDeclaration" && fromEnv) reExport(statement.start);
+    if (statement.type === "ExportNamedDeclaration" && fromEnv) {
+      for (const specifier of statement.specifiers ?? []) {
+        const local = specifier.local?.name ?? specifier.local?.value;
+        if (local === "env") reExport(specifier.start);
+      }
+    }
+    if (statement.type !== "ImportDeclaration" || statement.importKind === "type" || !fromEnv) {
+      continue;
+    }
     for (const specifier of statement.specifiers ?? []) {
-      if (specifier.type !== "ImportSpecifier" || specifier.importKind === "type") continue;
+      if (specifier.importKind === "type") continue;
+      if (specifier.type === "ImportNamespaceSpecifier") namespaces.add(specifier.local.name);
+      if (specifier.type !== "ImportSpecifier") continue;
       const imported = specifier.imported?.name ?? specifier.imported?.value;
       if (imported === "env") locals.add(specifier.local.name as string);
     }
   }
-  if (locals.size === 0) return { code: source };
+  // export { env } of an imported binding, written after the import.
+  for (const statement of program.body as Node[]) {
+    if (statement.type !== "ExportNamedDeclaration" || statement.source != null) continue;
+    for (const specifier of statement.specifiers ?? []) {
+      if (locals.has(specifier.local?.name)) reExport(specifier.start);
+    }
+  }
+  if (locals.size === 0 && namespaces.size === 0 && problems.length === 0) return { code: source };
+
+  /** True for an expression that is env: `env`, an alias of it, or `config.env`. */
+  const isEnv = (node: Node): boolean => {
+    if (node?.type === "Identifier") return locals.has(node.name);
+    return (
+      node?.type === "MemberExpression" &&
+      node.object?.type === "Identifier" &&
+      namespaces.has(node.object.name) &&
+      Object.is(memberKey(node), "env")
+    );
+  };
 
   const serverKeys = new Set(options.serverKeys);
   const s = new MagicString(source);
-  const problems: string[] = [];
   let changed = false;
   const report = (start: number, key: string): void => {
-    problems.push(`${filename}:${lineAndColumn(source, start)}: env.${key}`);
+    problems.push({ at: start, text: `env.${key} is a server variable` });
   };
 
   walk(program, undefined, (node, parent) => {
-    if (node.type === "MemberExpression" && node.object?.type === "Identifier") {
-      if (!locals.has(node.object.name)) return;
+    if (node.type === "MemberExpression" && isEnv(node.object)) {
       const key = memberKey(node);
       if (key === undefined) return;
       if (serverKeys.has(key)) {
@@ -130,12 +167,11 @@ export function inlineEnvReads(
       changed = true;
       return;
     }
-    // const { SESSION_SECRET } = env
+    // const { SESSION_SECRET } = env, or = config.env
     if (
       node.type === "VariableDeclarator" &&
       node.id?.type === "ObjectPattern" &&
-      node.init?.type === "Identifier" &&
-      locals.has(node.init.name)
+      isEnv(node.init)
     ) {
       for (const property of node.id.properties ?? []) {
         const named = propertyKey(property);
@@ -145,13 +181,15 @@ export function inlineEnvReads(
   });
 
   if (problems.length > 0) {
-    problems.sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
+    problems.sort((a, b) => a.at - b.at);
     throw new Error(
       [
-        `[Fast compiler] A server variable from env.ts is read in code that ships to the browser:`,
-        ...problems.map((problem) => `  ${problem} is a server variable`),
-        "Read it in a loader, a route handler, an rpc() function or _middleware, " +
-          "or declare it under client with a PUBLIC_ name.",
+        `[Fast compiler] env.ts is used in code that ships to the browser in a way that could ship a server variable:`,
+        ...problems.map(
+          (problem) => `  ${filename}:${lineAndColumn(source, problem.at)}: ${problem.text}`,
+        ),
+        "Read server variables in a loader, a route handler, an rpc() function or _middleware, " +
+          "or declare them under client with a PUBLIC_ name.",
       ].join("\n"),
     );
   }

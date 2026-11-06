@@ -299,3 +299,107 @@ describe("fast dev: the client boundary", () => {
     }
   }, 30_000);
 });
+
+// ---------------------------------------------------------------------------
+// Review 3: every way to reach env from browser code ships no server value
+// ---------------------------------------------------------------------------
+
+// Shapes the compile check cannot or need not refuse: env.ts in the browser holds client keys only.
+const SHAPES = `import { env } from "../env";
+import * as config from "../env";
+import { env as e } from "../env";
+
+export function shapes(): string[] {
+  const key = ["DATABASE", "URL"].join("_");
+  const { PUBLIC_API_URL: api } = e;
+  return [
+    String((env as Record<string, unknown>)[key]),
+    JSON.stringify(env),
+    config.env.PUBLIC_API_URL,
+    api,
+  ];
+}
+
+export async function later(): Promise<unknown> {
+  const loaded = await import("../env");
+  return (loaded.env as Record<string, unknown>)["DATABASE_URL"];
+}
+`;
+
+const SHAPES_PAGE = `import { later, shapes } from "../lib/shapes";
+
+export default function Home() {
+  return (
+    <button
+      onClick={() => {
+        console.log(shapes());
+        void later();
+      }}
+    >
+      go
+    </button>
+  );
+}
+`;
+
+describe("fast build and fast dev: no shape of reading env ships a server value", () => {
+  const values = { DATABASE_URL: SECRET, SESSION_SECRET: SECRET, PUBLIC_API_URL: PUBLIC_URL };
+
+  it("fast build: computed key, whole object, namespace, alias and dynamic import", () => {
+    const app = makeApp("shapes-build", {
+      "env.ts": ENV_TS,
+      "routes/index.tsx": SHAPES_PAGE,
+      "lib/shapes.ts": SHAPES,
+    });
+    const result = build(app, values);
+    expect(result.code, result.output).toBe(0);
+    const bundle = filesUnder(join(app, ".fast", "dist", "client"))
+      .map((file) => readFileSync(file, "utf8"))
+      .join("\n");
+    expect(bundle).toContain(PUBLIC_URL);
+    expect(bundle).not.toContain("hunter2");
+    expect(bundle).not.toContain("SESSION_SECRET");
+  }, 120_000);
+
+  it("fast dev: the served modules carry no server value", async () => {
+    const app = makeApp("shapes-dev", {
+      "env.ts": ENV_TS,
+      "routes/index.tsx": SHAPES_PAGE,
+      "lib/shapes.ts": SHAPES,
+    });
+    const server = await dev(app, values);
+    try {
+      for (const path of ["/routes/index.tsx", "/lib/shapes.ts", "/env.ts"]) {
+        const text = await (await fetch(`${server.origin}${path}`)).text();
+        expect(text, path).not.toContain("hunter2");
+        expect(text, path).not.toContain("SESSION_SECRET");
+      }
+    } finally {
+      await server.stop();
+    }
+  }, 30_000);
+
+  it("fast build fails on a server key read through a namespace import", () => {
+    const app = makeApp("namespace-leak", {
+      "env.ts": ENV_TS,
+      "routes/index.tsx":
+        'import * as config from "../env";\n\nexport default function Home() {\n  return <p>{config.env.DATABASE_URL}</p>;\n}\n',
+    });
+    const result = build(app, values);
+    expect(result.code, result.output).toBe(1);
+    expect(result.output).toContain("routes/index.tsx:4:14: env.DATABASE_URL is a server variable");
+    expect(result.output).not.toContain("hunter2");
+  }, 120_000);
+
+  it("fast build fails on a browser module that re-exports env", () => {
+    const app = makeApp("re-export", {
+      "env.ts": ENV_TS,
+      "lib/config.ts": 'export { env } from "../env";\n',
+      "routes/index.tsx":
+        'import { env } from "../lib/config";\n\nexport default function Home() {\n  return <p>{String(env.PUBLIC_API_URL)}</p>;\n}\n',
+    });
+    const result = build(app, values);
+    expect(result.code, result.output).toBe(1);
+    expect(result.output).toContain("lib/config.ts:1:10: re-exports env");
+  }, 120_000);
+});

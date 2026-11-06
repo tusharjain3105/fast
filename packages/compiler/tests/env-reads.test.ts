@@ -153,3 +153,57 @@ export default function Home() {
     expect(out).not.toContain("DATABASE_URL");
   });
 });
+
+// ---------------------------------------------------------------------------
+// Review 3: the shapes the check can see statically
+// ---------------------------------------------------------------------------
+
+describe("inlineEnvReads(): namespace imports, aliases and re-exports", () => {
+  it("inlines a client key read through a namespace import", () => {
+    const out = inline(`import * as config from "../env";
+const a = config.env.PUBLIC_API_URL;
+const b = config.env["PUBLIC_LIMIT"];
+`);
+    expect(out).toContain(`const a = "https://api.example";`);
+    expect(out).toContain("const b = 25;");
+  });
+
+  it("a server key read through a namespace import fails, naming file and line", () => {
+    const message = failure(`import * as config from "../env";
+
+const a = config.env.DATABASE_URL;
+const { SESSION_SECRET } = config.env;
+`);
+    expect(message).toContain("routes/index.tsx:3:11: env.DATABASE_URL is a server variable");
+    expect(message).toContain("routes/index.tsx:4:9: env.SESSION_SECRET is a server variable");
+  });
+
+  it("a server key destructured through an alias fails", () => {
+    const message = failure(`import { env as e } from "../env";
+const { DATABASE_URL: url } = e;
+`);
+    expect(message).toContain("routes/index.tsx:2:9: env.DATABASE_URL is a server variable");
+  });
+
+  it("re-exporting env from browser code fails: its reads could not be followed", () => {
+    for (const source of [
+      `export { env } from "../env";\n`,
+      `export { env as settings } from "../env";\n`,
+      `export * from "../env";\n`,
+      `import { env } from "../env";\nexport { env };\n`,
+    ]) {
+      const message = failure(source, "lib/config.ts");
+      expect(message, source).toMatch(/lib\/config\.ts:\d+:\d+: re-exports env/);
+    }
+  });
+
+  it("a computed key, the whole object and a dynamic import pass: env.ts ships client keys only", () => {
+    const source = `import { env } from "../env";
+const key = "DATABASE_URL";
+const a = env[key];
+const b = JSON.stringify(env);
+const c = import("../env").then((m) => m.env.DATABASE_URL);
+`;
+    expect(inline(source)).toBe(source);
+  });
+});
