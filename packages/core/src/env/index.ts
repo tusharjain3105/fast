@@ -103,7 +103,8 @@ function validator<Output>(settings: Settings<Output>): EnvValidator<Output> {
   return {
     "~standard": { version: 1, vendor: "fast", validate },
     "~env": { ...kind, required: required && fallback === undefined, hasDefault: !!fallback },
-    optional: () => validator<Output | undefined>({ kind, coerce, required: false }),
+    // A default set earlier still applies: optional() only stops a missing value failing.
+    optional: () => validator<Output | undefined>({ kind, coerce, required: false, fallback }),
     default: (value) =>
       validator<NonNullable<Output>>({
         kind,

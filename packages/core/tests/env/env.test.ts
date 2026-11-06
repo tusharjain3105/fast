@@ -176,6 +176,16 @@ describe(".optional() and .default(): modifiers", () => {
     expect(run(oneOf(["a", "b"]).default("b"), undefined)).toEqual({ value: "b" });
   });
 
+  it("a default survives .optional(), in either order", () => {
+    expect(run(number().default(5).optional(), undefined)).toEqual({ value: 5 });
+    expect(run(number().optional().default(5), undefined)).toEqual({ value: 5 });
+    expect(run(number().default(5).optional(), "7")).toEqual({ value: 7 });
+    expect(number().default(5).optional()["~env"]).toMatchObject({
+      required: false,
+      hasDefault: true,
+    });
+  });
+
   it("each modifier returns a new validator and leaves the original required", () => {
     const base = string();
     base.optional();
