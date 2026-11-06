@@ -74,6 +74,8 @@ export function _setCookieHeaders(api: CookieAPI): string[] {
 
 // A malformed escape is any client's to send: kept as written rather than failing the request.
 function decoded(value: string): string {
+  // With no escape decodeURIComponent returns the value as it is.
+  if (!value.includes("%")) return value;
   try {
     return decodeURIComponent(value);
   } catch {
@@ -85,30 +87,42 @@ function decoded(value: string): string {
 // Only splits on the first "=" per pair so base64/JWT values are preserved.
 export function parseCookieHeader(header: string): Record<string, string> {
   const result: Record<string, string> = {};
-  if (!header) return result;
+  eachCookie(header, (key, value) => {
+    // The first of a name sent twice wins: a browser sends the most specific path first.
+    if (!Object.hasOwn(result, key)) result[key] = value;
+  });
+  return result;
+}
+
+function eachCookie(header: string, found: (key: string, value: string) => void): void {
+  if (!header) return;
   for (const pair of header.split(";")) {
     const idx = pair.indexOf("=");
     if (idx === -1) continue;
     const key = pair.slice(0, idx).trim();
-    const value = pair.slice(idx + 1).trim();
-    // The first of a name sent twice wins: a browser sends the most specific path first.
-    if (key && !Object.hasOwn(result, key)) result[key] = decoded(value);
+    if (key) found(key, decoded(pair.slice(idx + 1).trim()));
   }
-  return result;
 }
 
 // Create a CookieAPI backed by an in-memory store.
 // Used for SSR context where cookies come from the incoming request.
 export function createCookieAPI(initial?: Record<string, string>): CookieAPI {
   const store = new Map<string, CookieEntry>();
-
   for (const [key, value] of Object.entries(initial ?? {})) {
     store.set(key, { value, options: {} });
   }
+  return cookieAPIOver(store);
+}
 
-  const writes = new Map<string, CookieEntry>();
+function cookieAPIOver(store: Map<string, CookieEntry>): CookieAPI {
+  // Made on the first write: most requests read their cookies and write none (PRD-153).
+  let writes: Map<string, CookieEntry> | undefined;
   function write(name: string, entry: CookieEntry): void {
     store.set(name, entry);
+    if (writes === undefined) {
+      writes = new Map<string, CookieEntry>();
+      stagedWrites.set(api, writes);
+    }
     // Re-inserted so the staged order is the order of the latest writes.
     writes.delete(name);
     writes.set(name, entry);
@@ -129,13 +143,18 @@ export function createCookieAPI(initial?: Record<string, string>): CookieAPI {
       write(name, { value: "", options: { maxAge: 0, path: "/" } });
     },
   };
-  stagedWrites.set(api, writes);
   return api;
 }
 
 // Construct a CookieAPI by parsing a raw Cookie header string.
 export function createCookieAPIFromHeader(cookieHeader: string): CookieAPI {
-  return createCookieAPI(parseCookieHeader(cookieHeader));
+  const store = new Map<string, CookieEntry>();
+  eachCookie(cookieHeader, (key, value) => {
+    // The first of a name sent twice wins, as parseCookieHeader keeps it. A cookie named
+    // __proto__ never lands in parseCookieHeader's record, so it is not read here either.
+    if (!store.has(key) && key !== "__proto__") store.set(key, { value, options: {} });
+  });
+  return cookieAPIOver(store);
 }
 
 // Wrap Elysia's native cookie jar in the CookieAPI interface.
