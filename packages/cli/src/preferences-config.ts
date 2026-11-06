@@ -12,7 +12,7 @@ import {
   readPreferenceSpecs,
   validPreference,
 } from "../../core/src/preferences/spec";
-import { embeddedApp } from "./embedded-app";
+import { isBuiltServer } from "./embedded-app";
 import { editDistance } from "./route-export-warnings";
 
 const FIELDS = [
@@ -234,9 +234,9 @@ function checkApply(path: string, apply: unknown): void {
       `${path}.apply cannot contain "</script" or "<!--": it is written into a script element.`,
     );
   }
-  // A compiled binary's config was checked by the build that made it, and the check needs the
-  // parser, which a binary does not load (PRD-152).
-  if (embeddedApp() !== null) return;
+  // A built server's config was checked by the build that made it, and the check needs the
+  // parser, whose native binding neither the binary (PRD-152) nor the bundle can load.
+  if (isBuiltServer()) return;
   const problem = selfContainedProblem(source, APPLY_GLOBALS);
   if (problem !== null) {
     refuse(
