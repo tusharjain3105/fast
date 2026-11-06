@@ -48,3 +48,35 @@ describe("layoutRegistrations(): layouts and their title exports", () => {
     });
   });
 });
+
+// PRD-127: with a seo block the layouts' description and image ride along too.
+describe("layoutRegistrations(): seo exports", () => {
+  const exportsOf = (file: string): readonly string[] =>
+    ({
+      "a/_layout.tsx": ["default", "description", "image"],
+      "b/_layout.tsx": ["default", "title", "description"],
+    })[file] ?? [];
+
+  it("with seo: names the layout's description and image", () => {
+    const { imports, fields } = layoutRegistrations(
+      [["a/_layout.tsx", "b/_layout.tsx"]],
+      (file) => file,
+      exportsOf,
+      { seo: true },
+    );
+    expect(imports).toEqual([
+      'import Layout0, { description as Layout0Description, image as Layout0Image } from "a/_layout.tsx";',
+      "const Layout0Titles = { description: Layout0Description, image: Layout0Image };",
+      'import Layout1, { title as Layout1Title, description as Layout1Description } from "b/_layout.tsx";',
+      "const Layout1Titles = { title: Layout1Title, description: Layout1Description };",
+    ]);
+    expect(fields).toEqual([
+      ", layouts: [Layout0, Layout1], layoutTitles: [Layout0Titles, Layout1Titles]",
+    ]);
+  });
+
+  it("without seo: description and image are not imported", () => {
+    const { imports } = layoutRegistrations([["a/_layout.tsx"]], (file) => file, exportsOf);
+    expect(imports).toEqual(['import Layout0 from "a/_layout.tsx";']);
+  });
+});

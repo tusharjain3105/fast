@@ -5,6 +5,8 @@ import { Button } from "../_ui/button";
 import { inputClass } from "../_ui/input";
 
 export const title = "New article";
+// Behind sign-in: not for search engines.
+export const sitemap = false;
 
 // Works with JavaScript off too: <Form> posts this page, the server runs the same
 // validators and createArticle, and answers with the article or the drafts list.

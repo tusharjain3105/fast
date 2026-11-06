@@ -477,3 +477,50 @@ describe("renderForMode(): title", () => {
     expect(result.title).toBeUndefined();
   });
 });
+
+// ---------------------------------------------------------------------------
+// PRD-127 task 1: description and image are resolved with the render and cached with it
+// ---------------------------------------------------------------------------
+describe("renderForMode(): seo", () => {
+  beforeEach(() => {
+    _setSSR(false);
+    _clearISRCache();
+  });
+  afterEach(() => _setSSR(true));
+
+  for (const mode of ["static", "isr", "ppr", "ssr"] as const) {
+    it(`${mode}: resolves the seo values from the loader data and keeps them on a hit`, async () => {
+      const cache = new Map<string, CachedPage>();
+      let loads = 0;
+      let resolved = 0;
+      const options = {
+        caches: both(cache),
+        cacheKey: `/seo-${mode}`,
+        revalidate: 60,
+        load: async () => ({ kind: "data" as const, data: { name: `n${++loads}` } }),
+        seo: (data: unknown) => {
+          resolved++;
+          return { description: `About ${(data as { name: string }).name}` };
+        },
+      };
+      const first = await renderForMode(() => h("p", null, "x") as Node, mode, options);
+      const second = await renderForMode(() => h("p", null, "x") as Node, mode, options);
+      expect(first.seo).toEqual({ description: "About n1" });
+      if (mode === "ssr") {
+        expect(second.seo).toEqual({ description: "About n2" });
+        expect(resolved).toBe(2);
+      } else {
+        expect(second.seo).toEqual({ description: "About n1" });
+        expect(resolved).toBe(1);
+      }
+    });
+  }
+
+  it("no seo option: the result carries no seo values", async () => {
+    const result = await renderForMode(() => h("p", null, "x") as Node, "ssr", {
+      caches: both(new Map()),
+      cacheKey: "/no-seo",
+    });
+    expect(result.seo).toBeUndefined();
+  });
+});

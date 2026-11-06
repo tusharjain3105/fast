@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
@@ -24,6 +24,7 @@ import type { MiddlewareEntry } from "../../core/src/middleware/types";
 import { layoutChain } from "../../core/src/router/layout-chain";
 import { LOADER_STATE_KEY, pageProps } from "../../core/src/router/loader";
 import { matchPath, type RouteParams } from "../../core/src/router/match-path";
+import { canonicalUrl, type PageSeo, resolveSeo, seoHeadHtml } from "../../core/src/router/seo";
 import {
   assertTitleTemplate,
   DEFAULT_TITLE,
@@ -1008,6 +1009,9 @@ export default function Page() {
       console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
       process.exit(1);
     }
+    // PRD-127: the seo block; null leaves every shell, partial and client entry as it was.
+    const { readSeoConfig, seoConfigStatements } = await import("./seo-config");
+    const siteSeo = readSeoConfig(fastConfig);
     // PRD-126: `<html lang>` and the viewport meta in every shell.
     const { htmlOpenTag, readDocumentConfig, ssrHtmlOpenTag, viewportTag } =
       await import("./document-config");
@@ -1170,6 +1174,64 @@ export default function Page() {
     } catch (e) {
       console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
       process.exit(1);
+    }
+
+    // ---- PRD-127: generated sitemap.xml and robots.txt in `fast dev` ----
+    const seoNoticesShown = new Set<string>();
+    function devSeoPlan(): import("./seo-files").SeoFilesPlan | null {
+      if (!isDev || siteSeo === null) return null;
+      const publicFolder = publicDir.resolvePublicDir(projectPath, fastConfig?.publicDir);
+      const plan = seoFilesModule.planSeoFiles({
+        sitemap: siteSeo.sitemap,
+        robots: siteSeo.robots,
+        origin: siteSeo.config.origin,
+        publicDir: publicFolder,
+        publicName: publicFolder === null ? "public" : relative(projectPath, publicFolder),
+        // Reached only when no route answered the path.
+        routeAt: () => false,
+      });
+      for (const file of plan.overridden) {
+        if (seoNoticesShown.has(file)) continue;
+        seoNoticesShown.add(file);
+        console.log(kleur.dim(`[seo] ${file} is served in place of the generated one.`));
+      }
+      return plan;
+    }
+    const seoFilesModule = await import("./seo-files");
+    devSeoPlan();
+
+    async function devSeoFile(req: Request, pathname: string): Promise<Response | null> {
+      if (req.method !== "GET" && req.method !== "HEAD") return null;
+      const isSitemap = pathname === seoFilesModule.SITEMAP_PATH;
+      if (!isSitemap && pathname !== seoFilesModule.ROBOTS_PATH) return null;
+      const plan = devSeoPlan();
+      const origin = siteSeo?.config.origin;
+      if (plan === null) return null;
+      if (isSitemap) {
+        if (!plan.sitemap || origin === undefined) return null;
+        const paths = await seoFilesModule.sitemapPaths(
+          routes.map((r) => ({
+            path: r.path,
+            load: async () => {
+              const mod = await loadRouteModule(r.filePath);
+              return { params: mod.params, sitemap: mod.sitemap };
+            },
+          })),
+          // Once per message: the sitemap is rebuilt on every request.
+          (message) => {
+            if (seoNoticesShown.has(message)) return;
+            seoNoticesShown.add(message);
+            console.warn(kleur.yellow(message));
+          },
+        );
+        return new Response(seoFilesModule.sitemapXml(paths, origin), {
+          headers: { "Content-Type": "application/xml; charset=utf-8" },
+        });
+      }
+      if (!plan.robots) return null;
+      return new Response(seoFilesModule.robotsTxt(plan.sitemapUrl), {
+        headers: { "Content-Type": "text/plain; charset=utf-8" },
+      });
     }
 
     function placeholderPage(): null {
@@ -2066,6 +2128,43 @@ export default function Page() {
       });
     }
 
+    /**
+     * The page's description and image (PRD-127), resolved like its title; undefined
+     * without a seo block, so nothing is resolved or cached for an app that has none.
+     */
+    function pageSeo(
+      pageModule: PageModule,
+      layoutModules: readonly PageModule[],
+      params: RouteParams,
+      data: unknown,
+    ): PageSeo | undefined {
+      if (siteSeo === null) return undefined;
+      return resolveSeo({
+        page: { description: pageModule.description, image: pageModule.image },
+        layouts: layoutModules.map((layoutModule) => ({
+          description: layoutModule.description,
+          image: layoutModule.image,
+        })),
+        params,
+        data,
+        config: siteSeo.config,
+      });
+    }
+
+    /** The shell's SEO tags for a page at `pathname`; empty without a seo block. */
+    function seoTagsFor(
+      title: string | undefined,
+      seo: PageSeo | undefined,
+      pathname: string,
+    ): string {
+      if (siteSeo === null) return "";
+      return seoHeadHtml({
+        title: title ?? DEFAULT_TITLE,
+        ...seo,
+        url: canonicalUrl(pathname, siteSeo.config.origin),
+      });
+    }
+
     const prodApiHook = !isDev && existsSync(apiHookPath);
     const clientDistDir = pathResolve(projectPath, ".fast", "dist", "client");
     const staticDistDir = pathResolve(projectPath, ".fast", "dist", "static");
@@ -2853,9 +2952,9 @@ export default function Page() {
       ssrStyles: string,
       importMap: { imports: Record<string, string> } | null,
       spaBootScript: string,
-      options: { hydrate?: boolean; title?: string; html?: string } = {},
+      options: { hydrate?: boolean; title?: string; seoTags?: string; html?: string } = {},
     ): DocumentShell {
-      const { hydrate = false, title, html = htmlOpen } = options;
+      const { hydrate = false, title, seoTags = "", html = htmlOpen } = options;
       return {
         head: `
 <!DOCTYPE html>
@@ -2863,7 +2962,7 @@ ${html}
 <head>
     <meta charset="UTF-8">${documentConfig.preferenceHead}${DEV_HEAD_SCRIPT}${devValidationScript()}${devEnvScript()}
     ${viewportMeta}
-    ${titleTag(title)}
+    ${titleTag(title)}${seoTags}
     ${ssrStyles}
 ${prodCssLinks}    <style${_INLINE_MARK}>
       a.active { color: #fbbf24 !important; }
@@ -3057,18 +3156,15 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
                 full.replace(/<script id="fast-state"[\s\S]*?<\/script>/, ""),
               );
 
-              const title = pageTitle(
-                metaModule,
-                await loadLayoutModules(),
-                layoutFiles,
-                routeParams,
-                navLoad.kind === "data" ? navLoad.data : undefined,
-              );
+              const navLayouts = await loadLayoutModules();
+              const navData = navLoad.kind === "data" ? navLoad.data : undefined;
+              const title = pageTitle(metaModule, navLayouts, layoutFiles, routeParams, navData);
+              const seo = pageSeo(metaModule, navLayouts, routeParams, navData);
 
               return navPartialReply({
                 html: partialHtml,
                 // The default too, so a client navigation never keeps the last page's title.
-                head: { title: title ?? DEFAULT_TITLE },
+                head: { title: title ?? DEFAULT_TITLE, ...seo },
                 state: navState,
               });
             }
@@ -3200,6 +3296,11 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
               markInline: true,
               title: async (data) =>
                 pageTitle(metaModule, await loadLayoutModules(), layoutFiles, routeParams, data),
+              seo:
+                siteSeo === null
+                  ? undefined
+                  : async (data) =>
+                      pageSeo(metaModule, await loadLayoutModules(), routeParams, data),
               onRequestRead: (reads, phase) =>
                 warnRequestRead(pageFile, pageRenderMode, reads, phase),
             });
@@ -3229,19 +3330,21 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
             isDev ? routes.map((r) => layoutFilesFor(r)) : [],
             browserPath,
             (file) => routeIndex?.layoutExports(file) ?? [],
+            { seo: siteSeo !== null },
           );
           for (let i = 0; isDev && i < routes.length; i++) {
             const r = routes[i];
             routeImports.push(`import * as Route${i} from "${browserPath(r.filePath)}";`);
             // The server already parsed `navigation`, so the client does not read it off the module.
             routeEntries.push(
-              `{ path: "${r.path}", page: Route${i}.default, title: Route${i}.title${layoutsByRoute.fields[i]}, serverNav: ${r.serverNav === true}, loader: ${r.loader === true}${flowStepsField(r.flowSteps)} }`,
+              `{ path: "${r.path}", page: Route${i}.default, title: Route${i}.title${siteSeo === null ? "" : `, description: Route${i}.description, image: Route${i}.image`}${layoutsByRoute.fields[i]}, serverNav: ${r.serverNav === true}, loader: ${r.loader === true}${flowStepsField(r.flowSteps)} }`,
             );
           }
 
           const layoutImport = [
             ...layoutsByRoute.imports,
             ...titleConfigStatements(titleConfig),
+            ...seoConfigStatements(siteSeo),
             ...ariaCurrentStatements(fastConfig),
           ].join("\n        ");
 
@@ -3391,6 +3494,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
           const shell = documentShell(ssrStyles, importMap, spaBootScript, {
             hydrate: hydratePage && (pageRenderMode === "ssr" || isCachedPage),
             title: rendered.title,
+            seoTags: seoTagsFor(rendered.title, rendered.seo, url.pathname),
             html: pageRenderMode === "ssr" ? ssrHtmlOpen(req) : htmlOpen,
           });
           const html = shell.head + ssrContent + shell.tail;
@@ -4102,6 +4206,12 @@ export default undefined;
           return privateIfCookie(pageResponse);
         }
 
+        // PRD-127: what no route or public file claims; `fast start` serves the built copies.
+        if (isDev && siteSeo !== null) {
+          const generated = await devSeoFile(req, url.pathname);
+          if (generated !== null) return generated;
+        }
+
         // Paths no route claims still run their chain: a middleware adding
         // security headers or refusing a caller has to cover the 404 too.
         return withMiddleware(req, async () => new Response("Not Found", { status: 404 }));
@@ -4371,8 +4481,11 @@ export default undefined;
         const Page = pageModule.default as PageComponent;
         // A static path with no loader: the title is the same on every request.
         let title: string | undefined;
+        let seoTags: string;
         try {
           title = pageTitle(pageModule, layoutModules, layoutFiles, freshParams(params), undefined);
+          const seo = pageSeo(pageModule, layoutModules, freshParams(params), undefined);
+          seoTags = seoTagsFor(title, seo, path);
         } catch {
           // A malformed layout titleTemplate: the general path reports it per request.
           return null;
@@ -4381,7 +4494,7 @@ export default undefined;
           "",
           null,
           pageModule.hydrate === false ? "" : PROD_BOOT_SCRIPT,
-          { hydrate: pageModule.hydrate !== false, title },
+          { hydrate: pageModule.hydrate !== false, title, seoTags },
         );
         const planned = routeFor(plan);
 
@@ -5355,6 +5468,13 @@ export default undefined;
       console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
       process.exit(1);
     }
+    // PRD-127: null without a seo block, which leaves the build's output as it was.
+    const { readSeoConfig, seoConfigStatements, seoPlaceholderWarnings } =
+      await import("./seo-config");
+    const siteSeo = readSeoConfig(fastConfig);
+    for (const warning of seoPlaceholderWarnings(fastConfig)) {
+      console.warn(kleur.yellow(`⚠ ${warning}`));
+    }
     let routesDir: string;
     let routesName: string;
     const ssrConfig = await import("./ssr-templates-config");
@@ -5455,19 +5575,29 @@ export default undefined;
       layoutChains,
       (file) => file,
       (file) => routeIndex.layoutExports(file),
+      { seo: siteSeo !== null },
     );
     const pageExports = new Map(routeIndex.files().map((f) => [f.filePath, f.exports.names]));
     for (let i = 0; i < routes.length; i++) {
       const r = routes[i];
       // Named only when exported, so the bundler has no missing name to warn about.
-      const hasTitle = pageExports.get(r.filePath)?.includes("title") === true;
+      const names = pageExports.get(r.filePath) ?? [];
+      const named = [
+        ...(names.includes("title") ? [["title", "Title"]] : []),
+        // PRD-127: only with a seo block, so an app without one ships what it did.
+        ...(siteSeo !== null && names.includes("description")
+          ? [["description", "Description"]]
+          : []),
+        ...(siteSeo !== null && names.includes("image") ? [["image", "Image"]] : []),
+      ];
       routeImports.push(
-        hasTitle
-          ? `import Route${i}, { title as Route${i}Title } from ${JSON.stringify(r.filePath)};`
+        named.length > 0
+          ? `import Route${i}, { ${named.map(([name, suffix]) => `${name} as Route${i}${suffix}`).join(", ")} } from ${JSON.stringify(r.filePath)};`
           : `import Route${i} from ${JSON.stringify(r.filePath)};`,
       );
+      const namedFields = named.map(([name, suffix]) => `, ${name}: Route${i}${suffix}`).join("");
       routeEntries.push(
-        `{ path: "${r.path}", page: Route${i}${hasTitle ? `, title: Route${i}Title` : ""}${layoutsByRoute.fields[i]}, serverNav: ${r.serverNav}, loader: ${r.loader}${flowStepsField(r.flowSteps)} }`,
+        `{ path: "${r.path}", page: Route${i}${namedFields}${layoutsByRoute.fields[i]}, serverNav: ${r.serverNav}, loader: ${r.loader}${flowStepsField(r.flowSteps)} }`,
       );
     }
 
@@ -5481,7 +5611,7 @@ export default undefined;
 // Auto-generated SPA Boot Script
 ${persistImport}import { registerRoutes, Outlet } from "@fast/core";
 import { hydrateApp, initRouter } from "@fast/core/client";
-${[...layoutsByRoute.imports, ...titleConfigStatements(titleConfig), ...ariaCurrentStatements(fastConfig)].join("\n")}
+${[...layoutsByRoute.imports, ...titleConfigStatements(titleConfig), ...seoConfigStatements(siteSeo), ...ariaCurrentStatements(fastConfig)].join("\n")}
 ${routeImports.join("\n")}
 
 registerRoutes([
@@ -5894,7 +6024,10 @@ export const flowLinkPage = ${flowLinkEntry};
         // oxlint-disable-next-line typescript/no-explicit-any -- layouts take children
         layouts: Array<(props: any) => Node>;
         title: unknown;
-        layoutTitles: import("../../core/src/router/title").TitleModule[];
+        description: unknown;
+        image: unknown;
+        layoutTitles: (import("../../core/src/router/title").TitleModule &
+          import("../../core/src/router/seo").SeoModule)[];
       }> = [];
       for (const [i, r] of routes.entries()) {
         try {
@@ -5916,9 +6049,13 @@ export const flowLinkPage = ${flowLinkEntry};
               (layoutModule) => layoutModule.default as (typeof staticRoutes)[number]["layouts"][0],
             ),
             title: mod.title,
+            description: mod.description,
+            image: mod.image,
             layoutTitles: layoutModules.map((layoutModule) => ({
               title: layoutModule.title,
               titleTemplate: layoutModule.titleTemplate,
+              description: layoutModule.description,
+              image: layoutModule.image,
             })),
           });
         } catch (err) {
@@ -5945,17 +6082,63 @@ export const flowLinkPage = ${flowLinkEntry};
             onSkip: (path) => skippedStaticPaths.push(path),
             bootScript: PROD_BOOT_SCRIPT,
             titleConfig,
+            seo: siteSeo?.config,
             document: documentConfig,
             scriptSrc: appScriptSources(readSecurityConfig(fastConfig?.security)),
           });
         } catch (err) {
           const { isEnvBuildError } = await import("../../core/src/env");
-          if (!isEnvBuildError(err)) throw err;
+          const { isParamValueError } = await import("./build");
+          if (!isEnvBuildError(err) && !isParamValueError(err)) throw err;
           console.error(kleur.red(`✗ ${err.message}`));
           process.exit(1);
         }
         for (const res of staticResults) {
           console.log(kleur.dim(`  [static] ${res.path.padEnd(25, " ")} → ${res.file}`));
+        }
+      }
+
+      // PRD-127: sitemap.xml and robots.txt beside the copied public files, which
+      // `fast start` serves as it serves those. A hand-written file or a route wins.
+      if (siteSeo !== null) {
+        const seoFiles = await import("./seo-files");
+        const builtPublic = pathResolve(outDir, "public");
+        const plan = seoFiles.planSeoFiles({
+          sitemap: siteSeo.sitemap,
+          robots: siteSeo.robots,
+          origin: siteSeo.config.origin,
+          publicDir: builtPublic,
+          publicName: "public",
+          routeAt: (path) => routeTable.routes.some((route) => route.path === path),
+        });
+        if (siteSeo.sitemap && siteSeo.config.origin === undefined) {
+          console.warn(
+            kleur.yellow(
+              "⚠ No sitemap.xml written: set server.origin in fast.config.ts so its URLs can be absolute.",
+            ),
+          );
+        }
+        mkdirSync(builtPublic, { recursive: true });
+        if (plan.sitemap && siteSeo.config.origin !== undefined) {
+          const paths = await seoFiles.sitemapPaths(
+            routes.map((r) => ({
+              path: r.path,
+              load: async () => {
+                const mod = (await import(r.filePath)) as Record<string, unknown>;
+                return { params: mod.params, sitemap: mod.sitemap };
+              },
+            })),
+            (message) => console.warn(kleur.yellow(`⚠ ${message}`)),
+          );
+          const file = pathResolve(builtPublic, "sitemap.xml");
+          writeFileSync(file, seoFiles.sitemapXml(paths, siteSeo.config.origin));
+          console.log(kleur.dim(`🗺  sitemap.xml (${paths.length} URLs) → ${file}`));
+        }
+        if (plan.robots) {
+          writeFileSync(
+            pathResolve(builtPublic, "robots.txt"),
+            seoFiles.robotsTxt(plan.sitemapUrl),
+          );
         }
       }
 

@@ -13,6 +13,7 @@ import { readCacheConfig, readFillOrigin } from "./render-modes";
 import { editDistance } from "./route-export-warnings";
 import { resolveRoutesDir } from "./routes-dir";
 import { SECURITY_VALUE_CHECKS } from "./security-config";
+import { checkSeoImage } from "./seo-config";
 import { resolveSsrTemplates } from "./ssr-templates-config";
 import { readTitleConfig } from "./title-config";
 import { checkValidationValue } from "./validation-check";
@@ -42,6 +43,7 @@ const OWN_CHECKS: Record<string, Check> = {
   "icons.scale": (scale) => readIconScale(scale),
   validation: (validation) => checkValidationValue(validation),
   preferences: (preferences) => checkPreferences(preferences),
+  "seo.image": (image) => checkSeoImage(image),
 };
 
 // A value as `fast config` shows it, where JSON would drop a function or a RegExp.

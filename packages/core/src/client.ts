@@ -34,9 +34,11 @@ export { live } from "./reactivity/live";
 export type { DeepReadonly, MutableState, State, StateOptions } from "./reactivity/state";
 export { state } from "./reactivity/state";
 export { store } from "./reactivity/store";
+export { setSeoConfig } from "./router/client-seo";
 export { setTitleConfig } from "./router/client-title";
 export { registerRoutes } from "./router/routes";
 export { resolveTitle } from "./router/title";
+export type { SeoConfig } from "./router/seo";
 export type { ResolveTitleInput, TitleConfig, TitleModule } from "./router/title";
 export { navigate, url } from "./router/url";
 export { hydrate, hydrateApp } from "./ssr/hydrate";
@@ -166,7 +168,7 @@ export function bootstrap(Page: ClientComponent, container?: Element): "hydrate"
 
 export interface NavPartial {
   html: string;
-  head?: { title?: string; meta?: unknown[] };
+  head?: { title?: string; description?: string; image?: string; meta?: unknown[] };
   state?: Record<string, unknown>;
   /** Set when a server middleware redirected the navigation (PRD-48). */
   redirect?: string;

@@ -1,0 +1,32 @@
+
+// Auto-generated SPA Boot Script
+import { registerRoutes, Outlet } from "@fast/core";
+import { hydrateApp, initRouter } from "@fast/core/client";
+import Layout0 from "APP/routes/_layout.tsx";
+import { setTitleConfig } from "@fast/core/client";
+setTitleConfig({"title":"Plain","titleTemplate":"%s | Plain"});
+import Route0, { title as Route0Title } from "APP/routes/index.tsx";
+import Route1 from "APP/routes/fixed.tsx";
+import Route2 from "APP/routes/served.tsx";
+import Route3 from "APP/routes/posts/[slug].tsx";
+
+registerRoutes([
+  { path: "/", page: Route0, title: Route0Title, layouts: [Layout0], serverNav: false, loader: false },
+  { path: "/fixed", page: Route1, layouts: [Layout0], serverNav: false, loader: false },
+  { path: "/served", page: Route2, layouts: [Layout0], serverNav: true, loader: false },
+  { path: "/posts/:slug", page: Route3, layouts: [Layout0], serverNav: false, loader: false }
+]);
+
+// Same-origin links are client navigations on every page mode, as in dev.
+initRouter();
+
+const root = document.getElementById("root");
+// An SSR, static, ISR or PPR page keeps its server HTML: it is hydrated, not re-rendered.
+if (root && root.hasAttribute("data-fast-hydrate")) {
+  hydrateApp(Outlet);
+  console.log("⚡ Fast: Production page hydrated!");
+} else if (root) {
+  root.innerHTML = "";
+  root.appendChild(Outlet());
+  console.log("⚡ Fast: Production SPA mounted!");
+}

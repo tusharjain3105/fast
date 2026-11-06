@@ -30,6 +30,38 @@ export interface FastCacheConfig {
   maxEntries?: number;
 }
 
+/**
+ * Search and link previews (PRD-127). Without this block Fast writes no SEO tags or files.
+ * The site's public URL is `server.origin`.
+ */
+export interface FastSeoConfig {
+  /**
+   * The meta description of a page with no `description` export of its own or from a layout.
+   *
+   * Default: none
+   */
+  description?: string;
+  /**
+   * The default social preview image: a path in `public/`, such as `"/og.png"`, or an
+   * absolute http or https URL. A path is made absolute against `server.origin`.
+   *
+   * Default: none
+   */
+  image?: string;
+  /**
+   * Generate `sitemap.xml` from the route table and each dynamic page's `params()`.
+   *
+   * Default: true
+   */
+  sitemap?: boolean;
+  /**
+   * Generate `robots.txt`, allowing every crawler and naming the sitemap.
+   *
+   * Default: true
+   */
+  robots?: boolean;
+}
+
 /** How the server renders and answers. */
 export interface FastServerConfig {
   /**
@@ -701,6 +733,15 @@ export interface FastConfig<P extends FastPreferencesConfig = FastPreferencesCon
    * Default: none
    */
   preferences?: P;
+  /**
+   * Meta description, canonical, Open Graph and Twitter tags on every page, and a generated
+   * `sitemap.xml` and `robots.txt`. Absolute URLs are built on `server.origin`.
+   *
+   * @example seo: { description: "One sentence about the app", image: "/og.png" }
+   *
+   * Default: none, no SEO tags or files
+   */
+  seo?: FastSeoConfig;
 }
 
 /**

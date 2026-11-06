@@ -87,6 +87,11 @@ Every key Fast reads:
 | `validation` | string, false or object | "required" | `"required"`: `fast build` fails for each endpoint that takes input without a schema. `"optional"` requires none; `false` ignores every schema and stops response stripping, so an undeclared field such as `passwordHash` is sent. |
 | `validation.responses` | boolean | true | Run response schemas, `route({ response })` and `rpc(schema, fn, { response })`. `false` sends what a handler or server function returns as it is. |
 | `preferences` | object | none | Visitor preferences applied to `<html>` before the first paint, each in a `fast-pref-<name>` cookie. |
+| `seo` | object | none, no SEO tags or files | Meta description, canonical, Open Graph and Twitter tags on every page, and a generated `sitemap.xml` and `robots.txt`. |
+| `seo.description` | string | none | The meta description of a page with no `description` of its own or from a layout. |
+| `seo.image` | string | none | The default social preview: a path in `public/`, such as `/og.png`, or an http or https URL. |
+| `seo.sitemap` | boolean | true | Generate `sitemap.xml` from the route table and `params()`. `false` turns it off. |
+| `seo.robots` | boolean | true | Generate `robots.txt`, naming the sitemap. `false` turns it off. |
 
 The table is the list Fast validates against (`CONFIG_KEYS` in `@fast/core`); a test fails when the two differ, or when the CLI reads a key the list lacks.
 

@@ -21,6 +21,7 @@ export default defineConfig({
     "http-error.spec.ts",
     "cors.spec.ts",
     "page-titles.spec.ts",
+    "seo-tags.spec.ts",
     "icons.spec.ts",
     "page-returns.spec.ts",
     "active-links.spec.ts",

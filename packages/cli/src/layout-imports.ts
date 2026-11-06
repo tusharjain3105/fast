@@ -1,6 +1,7 @@
 // The layout part of a generated boot script (dev) or client entry (build):
 // one import per layout file, and each route's `layouts: [...]` chain (PRD-110),
-// with the layouts' title exports for client navigation (PRD-125).
+// with the layouts' title exports for client navigation (PRD-125), and with a seo block their
+// description and image (PRD-127).
 
 export interface LayoutRegistrations {
   /** One import per distinct layout file, plus a `LayoutNTitles` object for one with title exports. */
@@ -14,11 +15,18 @@ const TITLE_EXPORTS = [
   ["titleTemplate", "TitleTemplate"],
 ] as const;
 
+const SEO_EXPORTS = [
+  ["description", "Description"],
+  ["image", "Image"],
+] as const;
+
 export function layoutRegistrations(
   chains: string[][],
   specifier: (file: string) => string,
   exportsOf: (file: string) => readonly string[] = () => [],
+  options: { seo?: boolean } = {},
 ): LayoutRegistrations {
+  const wanted = options.seo === true ? [...TITLE_EXPORTS, ...SEO_EXPORTS] : TITLE_EXPORTS;
   const ids = new Map<string, { id: string; titles: boolean }>();
   const imports: string[] = [];
   function entryFor(file: string): { id: string; titles: boolean } {
@@ -27,7 +35,7 @@ export function layoutRegistrations(
     const id = `Layout${ids.size}`;
     const names = exportsOf(file);
     // Named only when exported: a bundler warns on, and a browser refuses, a missing name.
-    const present = TITLE_EXPORTS.filter(([name]) => names.includes(name));
+    const present = wanted.filter(([name]) => names.includes(name));
     const entry = { id, titles: present.length > 0 };
     ids.set(file, entry);
     const source = JSON.stringify(specifier(file));

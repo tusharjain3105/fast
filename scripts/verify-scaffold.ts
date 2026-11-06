@@ -36,15 +36,17 @@ interface Combo {
   tailwind: boolean;
   db: boolean;
   auth: boolean;
+  /** PRD-127: the "Set up SEO?" answer; a starter carries its own seo block. */
+  seo: boolean;
   starter?: string;
 }
 
 const COMBOS: Combo[] = [
-  { name: "plain", tailwind: false, db: false, auth: false },
-  { name: "plain-full", tailwind: false, db: true, auth: true },
-  { name: "tailwind", tailwind: true, db: false, auth: false },
-  { name: "tailwind-full", tailwind: true, db: true, auth: true },
-  { name: "blog", tailwind: true, db: true, auth: false, starter: "blog" },
+  { name: "plain", tailwind: false, db: false, auth: false, seo: false },
+  { name: "plain-full", tailwind: false, db: true, auth: true, seo: true },
+  { name: "tailwind", tailwind: true, db: false, auth: false, seo: true },
+  { name: "tailwind-full", tailwind: true, db: true, auth: true, seo: false },
+  { name: "blog", tailwind: true, db: true, auth: false, seo: true, starter: "blog" },
 ];
 
 const { values } = parseArgs({
@@ -355,11 +357,72 @@ async function serveAndCheck(
         /<svg [^>]*viewBox="0 0 24 24"[^>]*aria-hidden="true"/.test(home),
       );
     }
+    await checkSeo(app, label, base, combo);
     await browserFlow(app, label, base, combo);
   } finally {
     server.kill();
     await server.exited;
   }
+}
+
+/**
+ * PRD-127: with "Set up SEO?" answered yes the app serves the head tags, a sitemap and a
+ * robots.txt naming it; answered no, it serves the template's robots.txt and no sitemap.
+ */
+async function checkSeo(app: string, label: string, base: string, combo: Combo): Promise<void> {
+  const text = async (path: string): Promise<{ status: number; body: string }> => {
+    const res = await fetch(`${base}${path}`).catch(() => null);
+    return { status: res?.status ?? 0, body: res === null ? "" : await res.text() };
+  };
+  const home = await text("/");
+  const robots = await text("/robots.txt");
+  const sitemap = await text("/sitemap.xml");
+  if (!combo.seo) {
+    record(
+      app,
+      `${label} no SEO tags or sitemap`,
+      !home.body.includes('<meta name="description"') &&
+        sitemap.status === 404 &&
+        robots.status === 200 &&
+        !robots.body.includes("Sitemap:"),
+      `sitemap ${sitemap.status}`,
+    );
+    return;
+  }
+  if (combo.starter !== undefined) {
+    // A starter sets no server.origin: tags without canonical URLs, and no sitemap yet.
+    record(
+      app,
+      `${label} serves the SEO head tags`,
+      /<meta name="description" content="[^"]+">/.test(home.body) &&
+        home.body.includes('<meta property="og:title"') &&
+        robots.status === 200 &&
+        sitemap.status === 404,
+      `sitemap ${sitemap.status}, robots ${robots.status}`,
+    );
+    return;
+  }
+  const origin = "https://example.com";
+  record(
+    app,
+    `${label} serves the SEO head tags`,
+    /<meta name="description" content="[^"]+">/.test(home.body) &&
+      home.body.includes(`<link rel="canonical" href="${origin}/">`) &&
+      home.body.includes(`<meta property="og:image" content="${origin}/og.png">`),
+  );
+  record(
+    app,
+    `${label} serves sitemap.xml and robots.txt`,
+    sitemap.status === 200 &&
+      sitemap.body.includes(`<loc>${origin}/</loc>`) &&
+      // The auth option's admin page exports sitemap = false.
+      !sitemap.body.includes("/admin</loc>") &&
+      robots.status === 200 &&
+      robots.body.includes(`Sitemap: ${origin}/sitemap.xml`),
+    `sitemap ${sitemap.status}, robots ${robots.status}`,
+  );
+  const og = await fetch(`${base}/og.png`).catch(() => null);
+  record(app, `${label} serves the placeholder og.png`, og?.status === 200);
 }
 
 /**
@@ -463,6 +526,7 @@ async function verify(mode: string, combo: Combo, port: number, home: string): P
           combo.tailwind ? "--tailwind" : "--no-tailwind",
           combo.db ? "--db" : "--no-db",
           combo.auth ? "--auth" : "--no-auth",
+          combo.seo ? "--seo" : "--no-seo",
           "--no-git",
           "--no-install",
         ];
@@ -491,7 +555,23 @@ async function verify(mode: string, combo: Combo, port: number, home: string): P
     // After the first `fast dev`, as in the README: it writes .fast/icons.d.ts, which types
     // the UI option's `~icons/lucide` imports (PRD-131).
     await expectCommand(app, "type-check", ["bun", "x", "tsc", "--noEmit", "-p", "."], appDir, env);
-    if (await expectCommand(app, "build", ["bun", fast, "build"], appDir, env)) {
+    const built = await sh(["bun", fast, "build"], appDir, env);
+    record(
+      app,
+      "build",
+      built.code === 0,
+      built.code === 0 ? "" : (built.output.trim().split("\n").at(-1) ?? ""),
+    );
+    // PRD-127: the scaffold's placeholders are named until the developer replaces them.
+    if (combo.seo && combo.starter === undefined) {
+      record(
+        app,
+        "build warns about the SEO placeholders",
+        built.output.includes("server.origin is still the placeholder") &&
+          built.output.includes('seo.description still starts with "TODO"'),
+      );
+    }
+    if (built.code === 0) {
       // `fast start` runs in production, where the blog template requires a real secret.
       const startEnv = {
         ...env,

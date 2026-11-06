@@ -30,6 +30,22 @@ export interface LayoutTitleExports {
    */
   titleTemplate?: string;
   title?: string | ((params: Record<string, string | string[]>, context: TitleSlot) => string);
+  /**
+   * With a `seo` block: the description of the pages beneath the layout that set none (PRD-127).
+   *
+   * Default: the nearest layout `description`, then `seo.description`
+   */
+  description?:
+    | string
+    | ((params: Record<string, string | string[]>, context: TitleSlot) => string | undefined);
+  /**
+   * With a `seo` block: the social image of the pages beneath the layout that set none.
+   *
+   * Default: the nearest layout `image`, then `seo.image`
+   */
+  image?:
+    | string
+    | ((params: Record<string, string | string[]>, context: TitleSlot) => string | undefined);
 }
 
 // `never` so a title function that types `data` as its loader's result is assignable.
@@ -259,6 +275,39 @@ export interface Route<P extends RoutePath | undefined = undefined> {
    * @example export const titleTemplate = "%s | Riffline";
    */
   titleTemplate?: string;
+
+  /**
+   * With a `seo` block in fast.config.ts: the page's meta description and `og:description`,
+   * in the served HTML, sent with server navigation partials and set on client navigation.
+   * A function gets the params and the loader result as `{ data }`, as `title` does. A
+   * layout's is the default for the pages beneath it.
+   *
+   * Default: the nearest layout `description`, then `seo.description`
+   *
+   * @example export const description = "Everything we shipped this year.";
+   * @example export const description = (_params, { data }: TitleContext<typeof loader>) => data.post.summary;
+   */
+  description?: string | ((params: ParamsFor<P>, context: TitleSlot) => string | undefined);
+
+  /**
+   * With a `seo` block: the page's `og:image` social preview, a path in `public/` (made
+   * absolute against `server.origin`) or an http or https URL. Resolved like `description`.
+   *
+   * Default: the nearest layout `image`, then `seo.image`
+   *
+   * @example export const image = (_params, { data }: TitleContext<typeof loader>) => data.post.cover;
+   */
+  image?: string | ((params: ParamsFor<P>, context: TitleSlot) => string | undefined);
+
+  /**
+   * `false` leaves the page out of the generated `sitemap.xml`. A static path is listed, and
+   * a dynamic page once per `params()` set; a dynamic page with no `params()` is never listed.
+   *
+   * Default: listed, for a static path or each `params()` set
+   *
+   * @example export const sitemap = false;
+   */
+  sitemap?: false;
 
   /**
    * @deprecated Studio shows it, but file routes never run it. Use a `_middleware.ts`,

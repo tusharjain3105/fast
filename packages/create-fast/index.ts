@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { existsSync, readFileSync } from "node:fs";
-import { cp, mkdir, writeFile } from "node:fs/promises";
+import { cp, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 
@@ -30,6 +30,7 @@ const { values, positionals } = parseArgs({
     tailwind: { type: "boolean" },
     db: { type: "boolean" },
     auth: { type: "boolean" },
+    seo: { type: "boolean" },
     git: { type: "boolean" },
     install: { type: "boolean" },
     yes: { type: "boolean", short: "y" },
@@ -153,7 +154,7 @@ async function resolveStart(all: Starter[]): Promise<Starter | null> {
   const tutorial = all.find((starter) => starter.kind === "tutorial") ?? null;
   const templates = all.filter((starter) => starter.kind === "template");
   const available = templates.length === 0 ? "none yet" : templates.map((s) => s.name).join(", ");
-  const blankFlags = ["tailwind", "db", "auth"].filter((key) => flag(key) !== undefined);
+  const blankFlags = ["tailwind", "db", "auth", "seo"].filter((key) => flag(key) !== undefined);
   const wantsTutorial = values.tutorial === true;
   const templateArg = values.template;
 
@@ -249,6 +250,8 @@ const useAuth =
   start === null
     ? await resolveConfirm("auth", "Add a protected /admin area (middleware demo)?", false)
     : false;
+// PRD-127: placeholders for search and link previews, which `fast build` reminds about.
+const useSeo = start === null ? await resolveConfirm("seo", "Set up SEO?", true) : false;
 const useGit = await resolveConfirm("git", "Initialise a git repository?", true);
 const doInstall = await resolveConfirm("install", "Install dependencies now?", true);
 
@@ -280,6 +283,7 @@ async function scaffoldBlank(): Promise<void> {
     useTailwind,
   });
   await writeTitles(targetDir, name);
+  if (useSeo) await writeSeo(targetDir, name);
 
   // package.json — name, workspace deps, scripts, and feature devDeps.
   const pkgPath = join(targetDir, "package.json");
@@ -318,7 +322,7 @@ async function scaffoldBlank(): Promise<void> {
   await writeFile(join(targetDir, ".env.example"), envExampleSource({ useDb, useAuth }));
   await writeFile(
     join(targetDir, "README.md"),
-    readme(name, { useTailwind, useDb, useAuth, fromRelease: release !== null }),
+    readme(name, { useTailwind, useDb, useAuth, useSeo, fromRelease: release !== null }),
   );
 }
 
@@ -357,7 +361,7 @@ try {
   console.log(kleur.green("\n✨ Project created!\n"));
   const included =
     start === null
-      ? summary({ useTailwind, useDb, useAuth, useGit })
+      ? summary({ useTailwind, useDb, useAuth, useSeo, useGit })
       : `${start.title} ${start.kind}${useGit ? ", git" : ""}`;
   console.log(kleur.dim("  Included: ") + included);
   console.log();
@@ -425,16 +429,41 @@ async function writeTitles(dir: string, appName: string): Promise<void> {
   );
 }
 
+/**
+ * PRD-127: the seo block and `server.origin` as placeholders, the template's og.png, and no
+ * static robots.txt, so the generated one (naming the sitemap) is served.
+ */
+async function writeSeo(dir: string, appName: string): Promise<void> {
+  const configPath = join(dir, "fast.config.ts");
+  const config = await Bun.file(configPath).text();
+  const block = [
+    `  server: { origin: "https://example.com" }, // TODO: your site's public URL`,
+    "  seo: {",
+    `    description: ${JSON.stringify(`TODO: one sentence about ${appName}`)}, // the default meta description`,
+    `    image: "/og.png", // default social preview, in public/`,
+    "  },",
+  ].join("\n");
+  const anchor = /^ {2}titleTemplate: .*\n/m;
+  const match = anchor.exec(config);
+  if (match === null) throw new Error("fast.config.ts has no titleTemplate line to follow");
+  const at = match.index + match[0].length;
+  await writeFile(configPath, `${config.slice(0, at)}${block}\n${config.slice(at)}`);
+  await cp(join(templates, "seo"), dir, { recursive: true });
+  await rm(join(dir, "public", "robots.txt"), { force: true });
+}
+
 function summary(o: {
   useTailwind: boolean;
   useDb: boolean;
   useAuth: boolean;
+  useSeo: boolean;
   useGit: boolean;
 }): string {
   const parts = ["Fast core"];
   if (o.useTailwind) parts.push("Tailwind + UI kit");
   if (o.useDb) parts.push("SQLite database + todos page");
   if (o.useAuth) parts.push("protected /admin");
+  if (o.useSeo) parts.push("SEO tags, sitemap and robots.txt");
   if (o.useGit) parts.push("git");
   return parts.join(", ");
 }
@@ -449,7 +478,13 @@ function upgradeSection(): string {
 
 function readme(
   name: string,
-  o: { useTailwind: boolean; useDb: boolean; useAuth: boolean; fromRelease: boolean },
+  o: {
+    useTailwind: boolean;
+    useDb: boolean;
+    useAuth: boolean;
+    useSeo: boolean;
+    fromRelease: boolean;
+  },
 ): string {
   const sections = [
     `# ${name}\n\nA [Fast](https://github.com/tusharjain3105/fast) app.`,
@@ -477,6 +512,11 @@ function readme(
   if (o.useTailwind) {
     sections.push(
       '## Styling\n\nTailwind v4 with a shadcn-inspired theme. Reusable UI lives in `routes/_ui/`.\n\nIcons come from [Lucide](https://lucide.dev/icons): `import { Zap } from "~icons/lucide"` compiles to an inline SVG that follows `currentColor`. Any other [Iconify set](https://icon-sets.iconify.design) works after `bun add -d @iconify-json/<set>`. `bun run dev` and `bun run build` write their types to `.fast/icons.d.ts`, so run one before type-checking.',
+    );
+  }
+  if (o.useSeo) {
+    sections.push(
+      "## SEO\n\nEvery page carries a meta description, a canonical link and Open Graph tags, and the app serves `/sitemap.xml` and `/robots.txt`. Before you ship, set `server.origin` and `seo.description` in `fast.config.ts` and replace `public/og.png`; `bun run build` warns until you do. A page sets its own with `export const description` and `export const image`.",
     );
   }
   if (o.fromRelease) {
