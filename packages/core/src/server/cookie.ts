@@ -1,4 +1,4 @@
-import { AsyncLocalStorage } from "node:async_hooks";
+import { _responseScope, _runInResponseScope } from "./response-scope";
 
 export interface CookieSetOptions {
   maxAge?: number;
@@ -199,11 +199,10 @@ export interface ResponseCookies {
 
 // Every context made while answering one request (middleware, page, handler, rpc) shares
 // its jar, so a write anywhere in the request is one the server can send.
-const responseCookies = new AsyncLocalStorage<ResponseCookies>();
 
 /** Runs `fn` answering `request`; what its contexts write is in the returned box afterwards. */
 export function _runWithResponseCookies<T>(box: ResponseCookies, fn: () => T): T {
-  return responseCookies.run(box, fn);
+  return _runInResponseScope({ cookies: box, inline: _responseScope()?.inline }, fn);
 }
 
 /**
@@ -211,7 +210,7 @@ export function _runWithResponseCookies<T>(box: ResponseCookies, fn: () => T): T
  * jar of its own (a render or rpc call outside a server, as in a test).
  */
 export function _cookiesForRequest(request: Request): CookieAPI {
-  const box = responseCookies.getStore();
+  const box = _responseScope()?.cookies;
   if (box === undefined) return createCookieAPIFromHeader(request.headers.get("cookie") ?? "");
   box.jar ??= createCookieAPIFromHeader(box.request.headers.get("cookie") ?? "");
   return box.jar;
@@ -223,7 +222,7 @@ export function _cookiesForRequest(request: Request): CookieAPI {
  * (BREACH).
  */
 export function _markCsrfIssued(): void {
-  const box = responseCookies.getStore();
+  const box = _responseScope()?.cookies;
   if (box !== undefined) box.csrfIssued = true;
 }
 

@@ -35,7 +35,6 @@ import { handleRpcRequest, RPC_PATH } from "../../core/src/rpc/endpoint";
 import {
   _csrfIssued,
   _responseSetCookies,
-  _runWithResponseCookies,
   type ResponseCookies,
 } from "../../core/src/server/cookie";
 import { _csrfRefusal, _hasValidCsrfToken, _needsCsrfCheck } from "../../core/src/server/csrf";
@@ -51,6 +50,7 @@ import {
   isHttpError,
   isRedirectError,
 } from "../../core/src/server/http-error";
+import { _runInResponseScope } from "../../core/src/server/response-scope";
 import { annotateTrace, createTraceBuffer, enableTracing, span } from "../../core/src/server/trace";
 import { _setPublisher } from "../../core/src/socket/publish";
 import { _openPageScope, runWithServerUrl } from "../../core/src/ssr/server-url";
@@ -838,7 +838,6 @@ export default function Page() {
     // sealed per response with a nonce or hashes.
     const {
       _attachInlineSources,
-      _collectInlineSources,
       _INLINE_MARK,
       _inlinePolicyFor,
       _inlineSourcesOf,
@@ -4438,8 +4437,9 @@ export default undefined;
       return (req, ...rest) => {
         const collected: InlineSources[] = [];
         const cookies: ResponseCookies = { request: req, jar: undefined };
-        const result = _runWithResponseCookies(cookies, () =>
-          _collectInlineSources(collected, () => answer(req, ...rest)),
+        // One scope for the jar and the inline sources (PRD-153).
+        const result = _runInResponseScope({ cookies, inline: collected }, () =>
+          answer(req, ...rest),
         );
         const finish = (response: Response | undefined): Response | undefined => {
           if (response === undefined) return undefined;

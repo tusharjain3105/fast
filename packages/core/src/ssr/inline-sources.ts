@@ -14,10 +14,10 @@
 // policy blocks it.
 // ---------------------------------------------------------------------------
 
-import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes } from "node:crypto";
 
 import { _setScriptTrust } from "../dom/h";
+import { _responseScope, _runInResponseScope } from "../server/response-scope";
 
 /** The source expressions a response's inline content needs, per directive. */
 export interface InlineSources {
@@ -298,21 +298,20 @@ export function _trustAppScripts(scriptSrc: readonly string[] | null): void {
 
 const attached = new WeakMap<Response, InlineSources>();
 
-// What the responses made while answering one request needed. A middleware that
-// copies the response (new Response(res.body, res)) loses the WeakMap entry; the
-// server reads these instead.
-const collecting = new AsyncLocalStorage<InlineSources[]>();
+// What the responses made while answering one request needed, kept in its response
+// scope. A middleware that copies the response (new Response(res.body, res)) loses the
+// WeakMap entry; the server reads these instead.
 
 /** Records the sources a response's inline content needs, for the policy that covers it. */
 export function _attachInlineSources(response: Response, sources: InlineSources): Response {
   attached.set(response, sources);
-  collecting.getStore()?.push(sources);
+  _responseScope()?.inline?.push(sources);
   return response;
 }
 
 /** Runs `fn` with every source list attached while it runs, async work included, put in `into`. */
 export function _collectInlineSources<T>(into: InlineSources[], fn: () => T): T {
-  return collecting.run(into, fn);
+  return _runInResponseScope({ cookies: _responseScope()?.cookies, inline: into }, fn);
 }
 
 /** One list from several, each source once; undefined for none. */
