@@ -1,0 +1,297 @@
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+// PRD-129 FR3: only client keys reach the browser, inlined at build; a server key read in
+// browser code fails the build and the dev compile, naming the file, line and key.
+
+const REPO = resolve(import.meta.dir, "..", "..", "..");
+const CLI = join(REPO, "packages", "cli", "src", "index.ts");
+const SECRET = "postgres://admin:hunter2-do-not-ship@db.internal/app";
+const PUBLIC_URL = "https://api.public.example";
+
+const ENV_TS = `import { defineEnv, string, url } from "@fast/core/env";
+
+export const env = defineEnv({
+  server: {
+    DATABASE_URL: url(),
+    SESSION_SECRET: string(),
+  },
+  client: {
+    PUBLIC_API_URL: url(),
+  },
+});
+`;
+
+// The loader and the POST handler read server keys: both are server-only and stripped.
+const PAGE = `import { env } from "../env";
+import { helper } from "../lib/helper";
+
+export async function loader(): Promise<{ db: boolean }> {
+  return { db: env.DATABASE_URL.length > 0 };
+}
+
+export function POST(): Response {
+  return new Response(env.SESSION_SECRET.slice(0, 0));
+}
+
+export default function Home({ data }: { data: { db: boolean } }) {
+  return (
+    <main>
+      <a id="api" href={env.PUBLIC_API_URL}>{helper()}</a>
+      <p>{data.db ? "db" : "none"}</p>
+    </main>
+  );
+}
+`;
+
+const HELPER = `import { env } from "../env";
+
+export function helper(): string {
+  return \`api at \${env.PUBLIC_API_URL}\`;
+}
+`;
+
+const LEAKY_PAGE = `import { env } from "../env";
+
+export default function Leaky() {
+  return <p>{env.DATABASE_URL}</p>;
+}
+`;
+
+const LEAKY_HELPER = `import { env } from "../env";
+
+export const secret = env.SESSION_SECRET;
+`;
+
+let root: string;
+beforeAll(() => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), "fast-env-client-")));
+});
+afterAll(() => {
+  rmSync(root, { recursive: true, force: true });
+});
+
+function makeApp(name: string, files: Record<string, string>): string {
+  const app = join(root, name);
+  mkdirSync(join(app, "node_modules", "@fast"), { recursive: true });
+  for (const pkg of ["core", "cli", "compiler"]) {
+    symlinkSync(join(REPO, "packages", pkg), join(app, "node_modules", "@fast", pkg));
+  }
+  writeFileSync(
+    join(app, "tsconfig.json"),
+    JSON.stringify({ compilerOptions: { jsx: "react-jsx", jsxImportSource: "@fast/core" } }),
+  );
+  writeFileSync(join(app, "package.json"), JSON.stringify({ name, private: true }));
+  for (const [file, contents] of Object.entries(files)) {
+    mkdirSync(join(app, file, ".."), { recursive: true });
+    writeFileSync(join(app, file), contents);
+  }
+  return app;
+}
+
+function childEnv(extra: Record<string, string> = {}): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = { ...process.env, ...extra };
+  delete env.NODE_ENV;
+  for (const key of ["DATABASE_URL", "SESSION_SECRET", "PUBLIC_API_URL"]) {
+    if (!(key in extra)) delete env[key];
+  }
+  return env;
+}
+
+function build(app: string, extra: Record<string, string>): { code: number; output: string } {
+  const result = Bun.spawnSync(["bun", CLI, "build"], {
+    cwd: app,
+    env: childEnv(extra),
+    timeout: 120_000,
+  });
+  return {
+    code: result.exitCode ?? -1,
+    output: result.stdout.toString() + result.stderr.toString(),
+  };
+}
+
+function filesUnder(dir: string): string[] {
+  return readdirSync(dir).flatMap((entry) => {
+    const path = join(dir, entry);
+    return statSync(path).isDirectory() ? filesUnder(path) : [path];
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Task 3: fast build
+// ---------------------------------------------------------------------------
+
+describe("fast build: the client boundary", () => {
+  it("inlines client keys and never ships a server key's value", () => {
+    const app = makeApp("inline", {
+      "env.ts": ENV_TS,
+      "routes/index.tsx": PAGE,
+      "lib/helper.ts": HELPER,
+    });
+    const result = build(app, {
+      DATABASE_URL: SECRET,
+      SESSION_SECRET: SECRET,
+      PUBLIC_API_URL: PUBLIC_URL,
+    });
+    expect(result.code, result.output).toBe(0);
+    expect(result.output).not.toContain(SECRET);
+
+    const client = filesUnder(join(app, ".fast", "dist", "client")).map((file) =>
+      readFileSync(file, "utf8"),
+    );
+    const bundle = client.join("\n");
+    expect(bundle).toContain(PUBLIC_URL);
+    expect(bundle).not.toContain(SECRET);
+    expect(bundle).not.toContain("hunter2");
+    expect(bundle).not.toContain("DATABASE_URL");
+    expect(bundle).not.toContain("SESSION_SECRET");
+  }, 120_000);
+
+  it("server keys need not exist on the build machine", () => {
+    const app = makeApp("no-server-keys", {
+      "env.ts": ENV_TS,
+      "routes/index.tsx": PAGE,
+      "lib/helper.ts": HELPER,
+    });
+    const result = build(app, { PUBLIC_API_URL: PUBLIC_URL });
+    expect(result.code, result.output).toBe(0);
+  }, 120_000);
+
+  it("a missing client key fails the build, listing it", () => {
+    const app = makeApp("no-client-key", {
+      "env.ts": ENV_TS,
+      "routes/index.tsx": PAGE,
+      "lib/helper.ts": HELPER,
+    });
+    const result = build(app, {});
+    expect(result.code, result.output).toBe(1);
+    expect(result.output).toContain("Environment is not valid (env.ts):");
+    expect(result.output).toContain("PUBLIC_API_URL   missing, expected a URL");
+    expect(result.output).not.toContain("DATABASE_URL");
+  }, 120_000);
+
+  it("a server key read in a component fails the build, naming file, line and key", () => {
+    const app = makeApp("leaky-page", { "env.ts": ENV_TS, "routes/index.tsx": LEAKY_PAGE });
+    const result = build(app, { PUBLIC_API_URL: PUBLIC_URL, DATABASE_URL: SECRET });
+    expect(result.code, result.output).toBe(1);
+    expect(result.output).toContain("routes/index.tsx:4:14: env.DATABASE_URL is a server variable");
+    expect(result.output).not.toContain(SECRET);
+  }, 120_000);
+
+  it("a server key read in a module the browser imports fails the build", () => {
+    const app = makeApp("leaky-helper", {
+      "env.ts": ENV_TS,
+      "routes/index.tsx":
+        'import { secret } from "../lib/leaky";\n\nexport default function Home() {\n  return <p>{secret}</p>;\n}\n',
+      "lib/leaky.ts": LEAKY_HELPER,
+    });
+    const result = build(app, { PUBLIC_API_URL: PUBLIC_URL });
+    expect(result.code, result.output).toBe(1);
+    expect(result.output).toContain("lib/leaky.ts:3:23: env.SESSION_SECRET is a server variable");
+  }, 120_000);
+
+  it("off switch: without env.ts, process.env reads compile as before", () => {
+    const app = makeApp("no-env-ts", {
+      "routes/index.tsx":
+        "export default function Home() {\n  return <p>{String(process.env.NODE_ENV)}</p>;\n}\n",
+    });
+    const result = build(app, {});
+    expect(result.code, result.output).toBe(0);
+  }, 120_000);
+});
+
+// ---------------------------------------------------------------------------
+// Task 3: fast dev
+// ---------------------------------------------------------------------------
+
+interface Server {
+  origin: string;
+  stop: () => Promise<void>;
+}
+
+async function dev(app: string, extra: Record<string, string>): Promise<Server> {
+  const proc = Bun.spawn(["bun", CLI, "dev", "--port", "0"], {
+    cwd: app,
+    env: childEnv(extra),
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  let out = "";
+  const decoder = new TextDecoder();
+  const read = async (stream: ReadableStream<Uint8Array>): Promise<void> => {
+    for await (const chunk of stream) out += decoder.decode(chunk);
+  };
+  const reading = Promise.all([read(proc.stdout), read(proc.stderr)]);
+  const stop = async (): Promise<void> => {
+    proc.kill();
+    await proc.exited;
+    await reading;
+  };
+  const deadline = Date.now() + 15_000;
+  let found: string | undefined;
+  while (found === undefined && Date.now() < deadline) {
+    found = /Server active at (http:\/\/localhost:\d+)/.exec(out)?.[1];
+    if (found === undefined) await Bun.sleep(25);
+  }
+  if (found === undefined) {
+    await stop();
+    throw new Error(`fast dev did not come up:\n${out}`);
+  }
+  return { origin: found, stop };
+}
+
+describe("fast dev: the client boundary", () => {
+  it("serves modules with client keys inlined and env.ts as its client values", async () => {
+    const app = makeApp("dev-inline", {
+      "env.ts": ENV_TS,
+      "routes/index.tsx": PAGE,
+      "routes/leaky.tsx": LEAKY_PAGE,
+      "lib/helper.ts": HELPER,
+      ".env.local": `SESSION_SECRET=${SECRET}\n`,
+      ".env": `SESSION_SECRET=${SECRET}\n`,
+    });
+    const server = await dev(app, {
+      DATABASE_URL: SECRET,
+      SESSION_SECRET: SECRET,
+      PUBLIC_API_URL: PUBLIC_URL,
+    });
+    try {
+      const page = await (await fetch(`${server.origin}/routes/index.tsx`)).text();
+      expect(page).toContain(PUBLIC_URL);
+      expect(page).not.toContain("DATABASE_URL");
+
+      const helper = await (await fetch(`${server.origin}/lib/helper.ts`)).text();
+      expect(helper).toContain(PUBLIC_URL);
+
+      const envModule = await (await fetch(`${server.origin}/env.ts`)).text();
+      expect(envModule).toContain(PUBLIC_URL);
+      expect(envModule).not.toContain(SECRET);
+      expect(envModule).not.toContain("DATABASE_URL");
+
+      // The dev server answers any project path as a module; never the .env file itself.
+      for (const path of ["/.env", "/.env.local"]) {
+        const dotenv = await fetch(`${server.origin}${path}`);
+        expect(await dotenv.text()).not.toContain("hunter2");
+      }
+
+      const leaky = await (await fetch(`${server.origin}/routes/leaky.tsx`)).text();
+      expect(leaky).toStartWith("throw new Error(");
+      expect(leaky).toContain("routes/leaky.tsx:4:14: env.DATABASE_URL is a server variable");
+      expect(leaky).not.toContain(SECRET);
+    } finally {
+      await server.stop();
+    }
+  }, 30_000);
+});

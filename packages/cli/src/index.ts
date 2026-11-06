@@ -948,8 +948,16 @@ export default function Page() {
     }
     // PRD-129: env.ts is checked before any route loads, and a bad environment stops the
     // server. A bundled server imported env.ts in its boot module, ahead of its routes.
-    const { ENV_FILE, envFilePath, envOverlayScript, isDotenvFile, loadAppEnv, recordedEnv } =
-      await import("./env-check");
+    const {
+      ENV_FILE,
+      envClientModule,
+      envFilePath,
+      envModuleMatcher,
+      envOverlayScript,
+      isDotenvFile,
+      loadAppEnv,
+      recordedEnv,
+    } = await import("./env-check");
     const { _envState } = await import("../../core/src/env");
     let appEnv =
       (globalThis as Record<string, unknown>).__FAST_MANIFEST__ === undefined
@@ -2651,12 +2659,25 @@ export default function Page() {
           : filePath;
         return buildFlowModuleStub(shown, raw, "/@fast/core/flow/client-handle.ts");
       }
-      if (!filePath.startsWith(routesDir)) return raw;
-      if (process.env.FAST_NO_STRIP === "1") return raw;
-      // No fallback to the raw source: it would ship the handlers' server code to
-      // the browser. A parse error throws, and the caller answers with it.
-      const { stripServerExports } = await import(join(pkgCompilerDir, "src/index"));
-      return (stripServerExports(filePath, raw) as { code: string }).code;
+      // PRD-129: env.ts reaches the browser as its client values only.
+      const envPath = appEnv === null ? null : envFilePath(projectPath);
+      if (appEnv !== null && envPath !== null && Object.is(filePath, envPath)) {
+        return envClientModule(appEnv.client);
+      }
+      let source = raw;
+      if (filePath.startsWith(routesDir) && process.env.FAST_NO_STRIP !== "1") {
+        // No fallback to the raw source: it would ship the handlers' server code to
+        // the browser. A parse error throws, and the caller answers with it.
+        const { stripServerExports } = await import(join(pkgCompilerDir, "src/index"));
+        source = (stripServerExports(filePath, raw) as { code: string }).code;
+      }
+      if (appEnv === null || envPath === null) return source;
+      const { inlineEnvReads } = await import("../../compiler/src/index");
+      return inlineEnvReads(relative(projectPath, filePath), source, {
+        isEnvModule: envModuleMatcher(envPath, filePath),
+        client: appEnv.client,
+        serverKeys: appEnv.serverKeys,
+      }).code;
     }
 
     function remapImports(code: string, currentFilePath: string): string {
@@ -5275,6 +5296,31 @@ export default undefined;
       }
       console.warn(kleur.yellow(`[config] Failed to load fast.config.ts: ${e}`));
     }
+    // PRD-129: the build inlines the client keys, so they must be valid here. Server keys are
+    // checked by fast start: a secret need not exist on the build machine.
+    const { envClientModule, envFilePath, envModuleMatcher, loadAppEnv } =
+      await import("./env-check");
+    const buildEnv = await loadAppEnv(projectPath, { mode: "client" });
+    if (buildEnv !== null && buildEnv.problem !== null) {
+      console.error(kleur.red(buildEnv.problem));
+      process.exit(1);
+    }
+    // Pre-rendering imports routes, and with them env.ts: the same rule applies there.
+    if (buildEnv !== null) {
+      const { _envState } = await import("../../core/src/env");
+      _envState().mode = "client";
+    }
+    const buildEnvPath = envFilePath(projectPath);
+    /** A browser-bound module with its env.ts reads inlined, or the error naming a server key. */
+    async function clientEnvReads(path: string, source: string): Promise<string> {
+      if (buildEnv === null || buildEnvPath === null) return source;
+      const { inlineEnvReads } = await import("../../compiler/src/index");
+      return inlineEnvReads(relative(projectPath, path), source, {
+        isEnvModule: envModuleMatcher(buildEnvPath, path),
+        client: buildEnv.client,
+        serverKeys: buildEnv.serverKeys,
+      }).code;
+    }
     // Pre-rendered pages render as `fast start` would (PRD-117).
     {
       const { constantStateEnabled } = await import("./dev-config");
@@ -5680,12 +5726,42 @@ export const flowLinkPage = ${flowLinkEntry};
             // Route modules lose their GET/POST/... exports on the way to the
             // browser. Scoped to the routes directory: elsewhere an uppercase GET export is
             // just a name.
-            const source = args.path.startsWith(routesDir)
+            const stripped = args.path.startsWith(routesDir)
               ? stripServerExports(args.path, raw).code
               : raw;
+            const source = await clientEnvReads(args.path, stripped);
             const { code } = transform(args.path, source, { icons: iconOptions });
             routeTimings.set(args.path, performance.now() - tStart);
             return { contents: code, loader: "tsx" };
+          } catch (error) {
+            throw compileError(error);
+          }
+        });
+        // PRD-129: with an env.ts, the app's other modules are checked too, and env.ts
+        // itself ships as its client values only.
+        if (buildEnv === null) return;
+        build.onLoad({ filter: /\.(ts|js|jsx|mjs)$/ }, async (args: { path: string }) => {
+          const inApp =
+            args.path.startsWith(`${projectPath}/`) &&
+            !args.path.includes("/node_modules/") &&
+            !args.path.startsWith(`${projectPath}/.fast/`);
+          if (!inApp) return undefined;
+          if (Object.is(args.path, buildEnvPath)) {
+            return { contents: envClientModule(buildEnv.client), loader: "js" as const };
+          }
+          const loader = args.path.endsWith(".ts")
+            ? "ts"
+            : args.path.endsWith(".jsx")
+              ? "jsx"
+              : "js";
+          try {
+            const raw = await Bun.file(args.path).text();
+            const { stripServerExports } = await import("../../compiler/src/index");
+            const stripped =
+              args.path.startsWith(routesDir) && loader === "ts"
+                ? stripServerExports(args.path, raw).code
+                : raw;
+            return { contents: await clientEnvReads(args.path, stripped), loader };
           } catch (error) {
             throw compileError(error);
           }
