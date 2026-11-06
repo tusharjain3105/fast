@@ -952,7 +952,8 @@ export default function Page() {
       console.warn(kleur.yellow(`[config] Failed to load fast.config.ts: ${e}`));
     }
     // PRD-128: each app icon must be in public/. `fast start` serves the copy the build checked.
-    const { checkAppIconFiles } = await import("./app-manifest");
+    const appManifest = await import("./app-manifest");
+    const { checkAppIconFiles } = appManifest;
     if (isDev) {
       try {
         checkAppIconFiles(fastConfig, projectPath);
@@ -1022,6 +1023,9 @@ export default function Page() {
     // PRD-127: the seo block; null leaves every shell, partial and client entry as it was.
     const { readSeoConfig, seoConfigStatements } = await import("./seo-config");
     const siteSeo = readSeoConfig(fastConfig);
+    // PRD-128: the app block; null leaves every shell as it was and serves no manifest.
+    const siteApp = appManifest.readAppConfig(fastConfig);
+    const appTags = appManifest.appHeadTags(siteApp);
     // PRD-126: `<html lang>` and the viewport meta in every shell.
     const { htmlOpenTag, readDocumentConfig, ssrHtmlOpenTag, viewportTag } =
       await import("./document-config");
@@ -1241,6 +1245,33 @@ export default function Page() {
       if (!plan.robots) return null;
       return new Response(seoFilesModule.robotsTxt(plan.sitemapUrl), {
         headers: { "Content-Type": "text/plain; charset=utf-8" },
+      });
+    }
+
+    // ---- PRD-128: the generated manifest.webmanifest in `fast dev` ----
+    let manifestNoticeShown = false;
+    function devManifestPlan(): boolean {
+      const publicFolder = publicDir.resolvePublicDir(projectPath, fastConfig?.publicDir);
+      const plan = appManifest.planManifest({
+        publicDir: publicFolder,
+        publicName: publicFolder === null ? "public" : relative(projectPath, publicFolder),
+        // Reached only when no route answered the path.
+        routeAt: () => false,
+      });
+      if (plan.overridden !== null && !manifestNoticeShown) {
+        manifestNoticeShown = true;
+        console.log(kleur.dim(`[app] ${plan.overridden} is served in place of the generated one.`));
+      }
+      return plan.generate;
+    }
+    if (isDev && siteApp !== null) devManifestPlan();
+
+    function devManifest(req: Request, pathname: string): Response | null {
+      if (siteApp === null || pathname !== appManifest.MANIFEST_PATH) return null;
+      if (req.method !== "GET" && req.method !== "HEAD") return null;
+      if (!devManifestPlan()) return null;
+      return new Response(appManifest.manifestJson(siteApp), {
+        headers: { "Content-Type": "application/manifest+json; charset=utf-8" },
       });
     }
 
@@ -2972,7 +3003,7 @@ ${html}
 <head>
     <meta charset="UTF-8">${documentConfig.preferenceHead}${DEV_HEAD_SCRIPT}${devValidationScript()}${devEnvScript()}
     ${viewportMeta}
-    ${titleTag(title)}${seoTags}
+    ${titleTag(title)}${seoTags}${appTags}
     ${ssrStyles}
 ${prodCssLinks}    <style${_INLINE_MARK}>
       a.active { color: #fbbf24 !important; }
@@ -4221,6 +4252,10 @@ export default undefined;
           const generated = await devSeoFile(req, url.pathname);
           if (generated !== null) return generated;
         }
+        if (isDev) {
+          const manifest = devManifest(req, url.pathname);
+          if (manifest !== null) return manifest;
+        }
 
         // Paths no route claims still run their chain: a middleware adding
         // security headers or refusing a caller has to cover the 404 too.
@@ -5430,7 +5465,9 @@ export default undefined;
       console.warn(kleur.yellow(`[config] Failed to load fast.config.ts: ${e}`));
     }
     // PRD-128: each app icon must be in public/, which the build copies for `fast start`.
-    const { checkAppIconFiles } = await import("./app-manifest");
+    const appManifest = await import("./app-manifest");
+    const { checkAppIconFiles } = appManifest;
+    const siteApp = appManifest.readAppConfig(fastConfig);
     try {
       checkAppIconFiles(fastConfig, projectPath);
     } catch (e) {
@@ -6101,6 +6138,7 @@ export const flowLinkPage = ${flowLinkEntry};
             bootScript: PROD_BOOT_SCRIPT,
             titleConfig,
             seo: siteSeo?.config,
+            appTags: appManifest.appHeadTags(siteApp),
             document: documentConfig,
             scriptSrc: appScriptSources(readSecurityConfig(fastConfig?.security)),
           });
@@ -6157,6 +6195,22 @@ export const flowLinkPage = ${flowLinkEntry};
             pathResolve(builtPublic, "robots.txt"),
             seoFiles.robotsTxt(plan.sitemapUrl),
           );
+        }
+      }
+
+      // PRD-128: manifest.webmanifest beside the copied public files, as the seo files are.
+      if (siteApp !== null) {
+        const builtPublic = pathResolve(outDir, "public");
+        const plan = appManifest.planManifest({
+          publicDir: builtPublic,
+          publicName: "public",
+          routeAt: (path) => routeTable.routes.some((route) => route.path === path),
+        });
+        if (plan.generate) {
+          mkdirSync(builtPublic, { recursive: true });
+          const file = pathResolve(builtPublic, "manifest.webmanifest");
+          writeFileSync(file, appManifest.manifestJson(siteApp));
+          console.log(kleur.dim(`📱 manifest.webmanifest → ${file}`));
         }
       }
 
