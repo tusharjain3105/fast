@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { matchPath } from "../../core/src/router/match-path";
 import {
   apiResponse,
   bunRoutePattern,
@@ -216,5 +217,65 @@ describe("apiResponse() - a handler's result as a response", () => {
     expect(isThenable({ then: () => undefined })).toBe(true);
     expect(isThenable({ a: 1 })).toBe(false);
     expect(isThenable(null)).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-153: planPath splits the pathname once and keeps each entry's Allow list
+// ---------------------------------------------------------------------------
+
+describe("planPath(): the same plan as matching each entry on its own", () => {
+  // planPath as it was before PRD-153: matchPath per entry, per page, and a fresh Allow list.
+  function reference(
+    table: readonly RouteEntry[],
+    pages: readonly { path: string }[],
+    pathname: string,
+  ): ReturnType<typeof planPath> {
+    const found = table.find((e) => matchPath(e.path, pathname) !== null);
+    if (found === undefined) return { entry: found, params: {}, hasPage: false, allow: [] };
+    const params = matchPath(found.path, pathname) ?? {};
+    const hasPage = found.hasPage || pages.some((r) => matchPath(r.path, pathname) !== null);
+    const methods = Object.keys(found.methods);
+    const answersGet = hasPage || methods.includes("GET");
+    const allow = [...new Set([...methods, ...(answersGet ? ["GET", "HEAD"] : [])])].sort();
+    return { entry: found, params, hasPage, allow };
+  }
+
+  const table: RouteEntry[] = [
+    ...TABLE,
+    entry("/docs/:section/:page", { methods: { GET: "routes/docs.ts", PUT: "routes/docs.ts" } }),
+    entry("/files/*rest", { methods: { GET: "routes/files.ts" } }),
+    entry("/shared/:id", { methods: { POST: "routes/shared.ts" } }),
+  ];
+  const pages = [...PAGES, { path: "/shared/:slug" }];
+  const paths = [
+    "/",
+    "/json",
+    "/json/",
+    "//json",
+    "/users/42",
+    "/users/a%20b",
+    "/users/%E0%A4%A",
+    "/users/42/x",
+    "/docs/a/b",
+    "/docs/a",
+    "/files",
+    "/files/a/b%2Fc",
+    "/files/a/%ZZ",
+    "/shared/7",
+    "/both",
+    "/page",
+    "/nowhere",
+  ];
+
+  it("matches the per-entry reference on every path", () => {
+    for (const pathname of paths) {
+      expect(planPath(table, pages, pathname)).toEqual(reference(table, pages, pathname));
+    }
+  });
+
+  it("a page at a handler's pattern adds GET and HEAD to its Allow list", () => {
+    expect(planPath(table, pages, "/shared/7").allow).toEqual(["GET", "HEAD", "POST"]);
+    expect(planPath(table, [], "/shared/7").allow).toEqual(["POST"]);
   });
 });

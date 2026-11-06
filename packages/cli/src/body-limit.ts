@@ -42,10 +42,14 @@ export function limitBody(
   limit: number,
 ): Request | Response | Promise<Request | Response> {
   const declared = req.headers.get("content-length");
-  if (declared !== null && DECIMAL.test(declared)) {
+  if (declared === null) {
+    // Bun gives a GET or HEAD no body, so a chunked one has nothing to count (PRD-153).
+    const method = req.method;
+    if (Object.is(method, "GET") || Object.is(method, "HEAD")) return req;
+    if (!req.headers.has("transfer-encoding")) return req;
+  } else if (DECIMAL.test(declared)) {
     return Number(declared) > limit ? tooLarge() : req;
   }
-  if (declared === null && !req.headers.has("transfer-encoding")) return req;
   const body = req.body;
   if (body === null) return req;
   return readCapped(req, body, limit);

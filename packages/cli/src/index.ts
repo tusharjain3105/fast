@@ -35,7 +35,6 @@ import { handleRpcRequest, RPC_PATH } from "../../core/src/rpc/endpoint";
 import {
   _csrfIssued,
   _responseSetCookies,
-  _runWithResponseCookies,
   type ResponseCookies,
 } from "../../core/src/server/cookie";
 import { _csrfRefusal, _hasValidCsrfToken, _needsCsrfCheck } from "../../core/src/server/csrf";
@@ -51,6 +50,7 @@ import {
   isHttpError,
   isRedirectError,
 } from "../../core/src/server/http-error";
+import { _runInResponseScope } from "../../core/src/server/response-scope";
 import { annotateTrace, createTraceBuffer, enableTracing, span } from "../../core/src/server/trace";
 import { _setPublisher } from "../../core/src/socket/publish";
 import { _openPageScope, runWithServerUrl } from "../../core/src/ssr/server-url";
@@ -838,18 +838,20 @@ export default function Page() {
     // sealed per response with a nonce or hashes.
     const {
       _attachInlineSources,
-      _collectInlineSources,
       _INLINE_MARK,
       _inlinePolicyFor,
       _inlineSourcesOf,
       _trustAppScripts,
+      _fillMarks,
       _mergeInlineSources,
+      _newNonce,
       _sealInline,
       _sealUnmarked,
+      _splitAtMarks,
       _unmarkInline,
     } = await import("../../core/src/ssr/inline-sources");
     type InlineSources = import("../../core/src/ssr/inline-sources").InlineSources;
-    const { _setSecurityHeaders, commonSecurityHeaders, cspHeaders, isHtmlResponse } =
+    const { _setSecurityHeaders, commonSecurityHeaders, createCspHeaders, isHtmlResponse } =
       await import("../../core/src/security/headers");
     type CspAdditions = import("../../core/src/security/headers").CspAdditions;
     const {
@@ -872,6 +874,7 @@ export default function Page() {
     type EndpointProblem = import("./validation-check").EndpointProblem;
     const { validationProblem } = await import("../../core/src/validation/error");
     const { bunMaxRequestBodySize, limitBody } = await import("./body-limit");
+    const { readBodyOnce } = await import("./request-body");
     // Imported once here, not per request: an import() of a loaded module still
     // resolves the specifier and awaits a promise on every call.
     const { getRequestType } = await import("../../core/src/server/request-type");
@@ -879,6 +882,7 @@ export default function Page() {
     const { _routes, matchRoute, registerRoutes } = await import("../../core/src/router/routes");
     const { _setSSRUrl } = await import("../../core/src/router/url");
     const { _renderOutletSSR } = await import("../../core/src/dom/layout-outlet");
+    const { _scriptTrustMarks } = await import("../../core/src/dom/h");
     const { _pageResultSSR } = await import("../../core/src/dom/page-result");
     const { _renderPageInScope, renderToString } = await import("../../core/src/ssr/render");
     const {
@@ -2115,6 +2119,8 @@ export default function Page() {
 
     /** A page document, its marked inline blocks sealed for this response. */
     function sealedPage(html: string, renderMode: string, init: ResponseInit): Response {
+      // PRD-153: with no policy to name them, a nonce or hash would only be noise in the page.
+      if (!isDev && security.csp === false) return new Response(_unmarkInline(html), init);
       // In dev a hashed page lends its dev tooling a nonce: HMR rewrites style text.
       const sealed = _sealInline(html, _inlinePolicyFor(renderMode), { lendNonce: isDev });
       return _attachInlineSources(new Response(sealed.html, init), sealed.sources);
@@ -2178,7 +2184,7 @@ export default function Page() {
         );
       }
       try {
-        return apiResponse(result);
+        return ownJson(result);
       } catch (e) {
         return apiFailure(at, e, handler);
       }
@@ -2246,8 +2252,8 @@ export default function Page() {
     }
 
     /**
-     * `ctx.body`: the body parsed as JSON when its Content-Type says JSON, else undefined. Read from a copy, so the handler
-     * can still read the request itself (`formData()`, `text()`). A body the guard refuses
+     * `ctx.body`: the body parsed as JSON when its Content-Type says JSON, else undefined. Read
+     * once and kept, so the handler can still read the request itself (`formData()`, `text()`). A body the guard refuses
      * (PRD-145 FR4) is answered 400 here, so no handler or schema sees it. Malformed JSON
      * stays undefined, as before: a handler may read the raw text itself.
      */
@@ -2257,7 +2263,7 @@ export default function Page() {
       }
       let text: string;
       try {
-        text = await req.clone().text();
+        text = await readBodyOnce(req);
       } catch {
         return { body: undefined };
       }
@@ -2440,7 +2446,8 @@ export default function Page() {
       return copy;
     }
 
-    type ProdPlan = import("./dispatch-plan").PathPlan & {
+    type PathPlan = import("./dispatch-plan").PathPlan;
+    type ProdPlan = PathPlan & {
       /** The built client file this pathname names, when there is one. */
       clientFile: string | null;
       /** The pre-rendered page this pathname names, when there is one. */
@@ -2452,24 +2459,49 @@ export default function Page() {
       } | null;
     };
 
+    /**
+     * The plan for a pathname. The file and page lookups are made on first read: a request a
+     * route handler answers never reads them.
+     */
     function prodPlanFor(pathname: string): ProdPlan {
-      const plan = planPath(prodTable ?? [], routes, pathname);
-      const distPath = pathResolve(clientDistDir, pathname.replace(/^\/+/, ""));
-      const staticHtml = staticFilePath(pathname, staticDistDir);
-      const match = matchRoute(pathname);
+      return withLookups(planPath(prodTable ?? [], routes, pathname), pathname);
+    }
+
+    function withLookups(plan: PathPlan, pathname: string): ProdPlan {
+      let clientFile: string | null | undefined;
+      let staticHtml: string | null | undefined;
+      let page: ProdPlan["page"] | undefined;
       return {
         ...plan,
-        clientFile:
-          distPath.startsWith(clientDistDir) && clientFiles.has(distPath) ? distPath : null,
-        staticHtml: staticHtml !== null && staticFiles.has(staticHtml) ? staticHtml : null,
-        page:
-          match === null
-            ? null
-            : {
-                route: match.route as LoadableRoute,
-                params: match.params as RouteParams,
-                step: match.step,
-              },
+        get clientFile(): string | null {
+          if (clientFile === undefined) {
+            const distPath = pathResolve(clientDistDir, pathname.replace(/^\/+/, ""));
+            clientFile =
+              distPath.startsWith(clientDistDir) && clientFiles.has(distPath) ? distPath : null;
+          }
+          return clientFile;
+        },
+        get staticHtml(): string | null {
+          if (staticHtml === undefined) {
+            const file = staticFilePath(pathname, staticDistDir);
+            staticHtml = file !== null && staticFiles.has(file) ? file : null;
+          }
+          return staticHtml;
+        },
+        get page(): ProdPlan["page"] {
+          if (page === undefined) {
+            const match = matchRoute(pathname);
+            page =
+              match === null
+                ? null
+                : {
+                    route: match.route as LoadableRoute,
+                    params: match.params as RouteParams,
+                    step: match.step,
+                  };
+          }
+          return page;
+        },
       };
     }
 
@@ -2484,7 +2516,13 @@ export default function Page() {
      * handlers and 405s, then built client files, pre-rendered pages, server
      * rendered pages, and 404.
      */
-    function answerPlanned(req: Request, url: URL, plan: ProdPlan): Response | Promise<Response> {
+    // A plan with no file and page lookups gets them only once the dispatch reaches them: a
+    // request a route handler answers never builds them (PRD-153).
+    function answerPlanned(
+      req: Request,
+      url: URL,
+      plan: ProdPlan | PathPlan,
+    ): Response | Promise<Response> {
       const method = req.method.toUpperCase();
       const decision = decideApi(plan, method, () => getRequestType(req));
       if (decision.kind === "handler") {
@@ -2495,6 +2533,15 @@ export default function Page() {
       if (decision.kind !== "none") {
         return withMiddleware(req, () => refuseMethod(method, url, decision.allow));
       }
+      return answerUnhandled(
+        req,
+        url,
+        "clientFile" in plan ? plan : withLookups(plan, url.pathname),
+      );
+    }
+
+    /** answerPlanned past the route handlers: built files, pre-rendered and rendered pages. */
+    function answerUnhandled(req: Request, url: URL, plan: ProdPlan): Response | Promise<Response> {
       if (plan.clientFile !== null) return serveClientFile(plan.clientFile);
       // A client navigation's data or partial request is answered by the route, not the file.
       if (plan.staticHtml !== null && !isNavigationFetch(req)) {
@@ -3518,7 +3565,11 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
         }
 
         if (prodTable !== null) {
-          return answerPlanned(req, url, prodPlans.get(url.pathname) ?? prodPlanFor(url.pathname));
+          return answerPlanned(
+            req,
+            url,
+            prodPlans.get(url.pathname) ?? planPath(prodTable ?? [], routes, url.pathname),
+          );
         }
 
         // --- File-based API routes (GET/POST/... exports) ---
@@ -4062,7 +4113,11 @@ export default undefined;
           const url = new URL(req.url);
           if (plan !== null) return answerPlanned(req, url, plan);
           if (isFrameworkPath(url.pathname)) return fetchApp(req, server);
-          return answerPlanned(req, url, prodPlans.get(url.pathname) ?? prodPlanFor(url.pathname));
+          return answerPlanned(
+            req,
+            url,
+            prodPlans.get(url.pathname) ?? planPath(prodTable ?? [], routes, url.pathname),
+          );
         };
       }
       /**
@@ -4171,7 +4226,31 @@ export default undefined;
         );
         const planned = routeFor(plan);
 
-        function respond(content: string, request: Request): Response {
+        // With no preferences the shell is the same on every request: split at its marks
+        // once, it is sealed by joining the parts with the response's nonce (PRD-153).
+        const shell =
+          documentConfig.preferences.length === 0
+            ? { head: _splitAtMarks(head), tail: _splitAtMarks(tail) }
+            : null;
+
+        // `marksBefore`: the script marks count when the render began. Unchanged, the
+        // content has no mark of its own and is not searched for one.
+        function respond(content: string, request: Request, marksBefore: number): Response {
+          if (shell !== null) {
+            if (security.csp === false) {
+              const unmarked =
+                _scriptTrustMarks() !== marksBefore ? _unmarkInline(content) : content;
+              return ownPage(shell.head.join("") + unmarked + shell.tail.join(""), null);
+            }
+            const nonce = _newNonce();
+            const attribute = ` nonce="${nonce}"`;
+            const marked = _scriptTrustMarks() !== marksBefore;
+            const html =
+              shell.head.join(attribute) +
+              (marked ? _fillMarks(content, attribute) : content) +
+              shell.tail.join(attribute);
+            return ownPage(html, nonce);
+          }
           // The shell is made once per route; only its <html> tag follows the request. Split,
           // not String.replace: the tag holds cookie values, where "$'" would be a pattern.
           const at = head.indexOf(htmlOpen);
@@ -4193,13 +4272,14 @@ export default undefined;
         ): Response | Promise<Response> {
           try {
             _setSSRUrl(url.pathname + url.search, route.path);
+            const marksBefore = _scriptTrustMarks();
             const content = _renderPageInScope(
               () => _renderOutletSSR({ layouts, page: Page, params: freshParams(params) }),
               { styles: scope.styles, state: {} },
             );
             return typeof content === "string"
-              ? respond(content, scope.request)
-              : content.then((html) => respond(html, scope.request), renderFailed);
+              ? respond(content, scope.request, marksBefore)
+              : content.then((html) => respond(html, scope.request, marksBefore), renderFailed);
           } catch (err) {
             return renderFailed(err);
           }
@@ -4293,6 +4373,7 @@ export default undefined;
     // Wraps the fetch (and with it the middleware chain, Studio and every framework
     // path) and each of fast start's routes, so no path is answered without them.
     const securityHeaders = commonSecurityHeaders(security, !isDev);
+    const pageCsp = createCspHeaders(security);
 
     // Only the origins Fast's own dev tooling needs: the HMR and Studio sockets on
     // this host, and the fonts Studio's page loads.
@@ -4340,10 +4421,7 @@ export default undefined;
       const inline = _inlineSourcesOf(response) ?? _mergeInlineSources(collected);
       if (isDev && req !== null && inline !== undefined) warnOwnPolicy(req, response);
       const extra = req === null ? undefined : devAdditions(req);
-      return _setSecurityHeaders(response, [
-        ...cspHeaders(security, inline, extra),
-        ...securityHeaders,
-      ]);
+      return _setSecurityHeaders(response, [...pageCsp(inline, extra), ...securityHeaders]);
     }
 
     /**
@@ -4386,20 +4464,38 @@ export default undefined;
       return (req, ...rest) => {
         const collected: InlineSources[] = [];
         const cookies: ResponseCookies = { request: req, jar: undefined };
-        const result = _runWithResponseCookies(cookies, () =>
-          _collectInlineSources(collected, () => answer(req, ...rest)),
+        // One scope for the jar and the inline sources (PRD-153).
+        const result = _runInResponseScope({ cookies, inline: collected }, () =>
+          answer(req, ...rest),
         );
-        const finish = (response: Response | undefined): Response | undefined => {
-          if (response === undefined) return undefined;
-          // PRD-143: a response holding the visitor's CSRF token is theirs alone: no shared
-          // cache keeps it, cookie or not, and it is never compressed (BREACH).
-          const issued = _csrfIssued(cookies);
-          const own = withSetCookies(response, cookies);
-          const answered = secured(issued ? privateResponse(own) : own, collected, req);
-          return issued ? _leaveUncompressed(answered) : answered;
-        };
+        const finish = (response: Response | undefined): Response | undefined =>
+          finishSecured(req, response, cookies, collected);
         return result instanceof Promise ? result.then(finish) : finish(result);
       };
+    }
+
+    /** What secureAnswer does with the response once the app has answered. */
+    function finishSecured(
+      req: Request,
+      response: Response | undefined,
+      cookies: ResponseCookies,
+      collected: readonly InlineSources[],
+    ): Response | undefined {
+      if (response === undefined) return undefined;
+      // PRD-143: a response holding the visitor's CSRF token is theirs alone: no shared
+      // cache keeps it, cookie or not, and it is never compressed (BREACH).
+      const issued = _csrfIssued(cookies);
+      if (ownResponses.has(response)) {
+        const noCookie = cookies.jar === undefined || _responseSetCookies(cookies).length === 0;
+        if (!issued && noCookie) return response;
+        // Now the visitor's own, answered as any response: the compressor leaves it
+        // alone, so it gets no Vary.
+        ownResponses.delete(response);
+        if (ownVary.length > 0) response.headers.delete("Vary");
+      }
+      const own = withSetCookies(response, cookies);
+      const answered = secured(issued ? privateResponse(own) : own, collected, req);
+      return issued ? _leaveUncompressed(answered) : answered;
     }
 
     // ---- PRD-78: request bodies over security.bodyLimit are a 413, inside the headers ----
@@ -4474,6 +4570,43 @@ export default undefined;
     // ---- PRD-143: compression, on what sealing and the headers finished ----
     const compressor = !isDev && compression ? createCompressor() : null;
 
+    // ---- PRD-153: the responses Fast builds itself, built whole ----
+    // A route handler's JSON and a plain ssr page are made with the headers the wrapping
+    // below would add. With no middleware nothing can change one before it is sent, so the
+    // wrapping takes it as finished: no header is read or set again. With one, the
+    // headers are still made up front and the wrapping checks them as before.
+    const ownResponses = new WeakSet<Response>();
+    const ownFinished = !isDev && middlewareEntries.length === 0 && middlewareLoadError === null;
+    // Compression adds Vary to every text response it may encode; up front only where the
+    // response is finished, since a cookie or a middleware can still take it out of that.
+    const ownVary: [string, string][] =
+      ownFinished && compressor !== null ? [["Vary", "Accept-Encoding"]] : [];
+    const ownJsonHeaders = new Headers([
+      ["Content-Type", "application/json"],
+      ...securityHeaders,
+      ...ownVary,
+    ]);
+    const ownJsonInit: ResponseInit = { headers: ownJsonHeaders };
+
+    /** apiResponse, with the security headers (and Vary) already on a JSON answer. */
+    function ownJson(result: unknown): Response {
+      if (isDev || result instanceof Response) return apiResponse(result);
+      const response = new Response(JSON.stringify(result), ownJsonInit);
+      if (ownFinished) ownResponses.add(response);
+      return response;
+    }
+
+    /** A plain ssr page under `fast start`, its policy (when on) for `nonce`, finished. */
+    function ownPage(html: string, nonce: string | null): Response {
+      const source = nonce === null ? null : `'nonce-${nonce}'`;
+      const policy = source === null ? [] : pageCsp({ scriptSrc: [source], styleSrc: [source] });
+      const response = new Response(html, {
+        headers: [["Content-Type", "text/html"], ...policy, ...securityHeaders, ...ownVary],
+      });
+      ownResponses.add(response);
+      return response;
+    }
+
     function compressedAnswer<A extends unknown[]>(
       answer: (req: Request, ...rest: A) => AppAnswer,
     ): (req: Request, ...rest: A) => AppAnswer {
@@ -4484,14 +4617,56 @@ export default undefined;
         const finish = (
           response: Response | undefined,
         ): Response | Promise<Response> | undefined =>
-          response === undefined ? undefined : encoder.respond(req, response);
+          response === undefined ? undefined : finishCompressed(encoder, req, response);
+        return result instanceof Promise ? result.then(finish) : finish(result);
+      };
+    }
+
+    function finishCompressed(
+      encoder: import("./compression").Compressor,
+      req: Request,
+      response: Response,
+    ): Response | Promise<Response> {
+      return ownResponses.has(response)
+        ? encoder.respondFinished(req, response)
+        : encoder.respond(req, response);
+    }
+
+    /**
+     * A GET or HEAD in one closure (PRD-153). Bun reads no body for either and neither is
+     * checked for CSRF, so of the wrapping only the declared-length cap, the response
+     * scope, the headers and compression apply: the steps the general path takes for them,
+     * without a closure per layer. Anything else, a declared length included, takes the
+     * general path.
+     */
+    function safeMethodRoute(answer: AppRoute, general: AppRoute): AppRoute {
+      const encoder = compressor;
+      return (req, server) => {
+        const method = req.method;
+        if (!Object.is(method, "GET") && !Object.is(method, "HEAD")) return general(req, server);
+        if (bodyLimit !== false && req.headers.get("content-length") !== null) {
+          return general(req, server);
+        }
+        const collected: InlineSources[] = [];
+        const cookies: ResponseCookies = { request: req, jar: undefined };
+        const result = _runInResponseScope({ cookies, inline: collected }, () =>
+          answer(req, server),
+        );
+        const finish = (
+          response: Response | undefined,
+        ): Response | Promise<Response> | undefined => {
+          const answered = finishSecured(req, response, cookies, collected);
+          if (answered === undefined || encoder === null) return answered;
+          return finishCompressed(encoder, req, answered);
+        };
         return result instanceof Promise ? result.then(finish) : finish(result);
       };
     }
 
     function secureRoute<R extends AppRoute | Response>(route: R): R {
       if (route instanceof Response) return secured(route, [], null) as R;
-      return compressedAnswer(secureAnswer(limited(csrfChecked(route as AppRoute)))) as R;
+      const general = compressedAnswer(secureAnswer(limited(csrfChecked(route as AppRoute))));
+      return safeMethodRoute(route as AppRoute, general) as R;
     }
 
     /** Bun's static Responses, each compressed once now and answered per encoding. */

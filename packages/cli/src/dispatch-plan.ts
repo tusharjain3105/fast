@@ -1,7 +1,7 @@
 import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-import { matchPath, type RouteParams } from "../../core/src/router/match-path";
+import { matchSegments, pathSegments, type RouteParams } from "../../core/src/router/match-path";
 import type { HttpMethod } from "../../core/src/router/routes";
 import type { RequestType } from "../../core/src/server/request-type";
 import type { RouteEntry } from "./route-table";
@@ -29,20 +29,38 @@ export type ApiDecision =
 
 const NO_PARAMS: RouteParams = Object.freeze({}) as RouteParams;
 
+// Per table entry, its Allow list with and without a page at the path: the same on every
+// request, so worked out once.
+const allowLists = new WeakMap<RouteEntry, { plain: string[]; withPage: string[] }>();
+
+function allowFor(entry: RouteEntry, hasPage: boolean): string[] {
+  let lists = allowLists.get(entry);
+  if (lists === undefined) {
+    const methods = Object.keys(entry.methods);
+    // A GET handler answers HEAD too (decideApi), so HEAD is listed wherever GET is.
+    const list = (answersGet: boolean): string[] =>
+      [...new Set([...methods, ...(answersGet ? ["GET", "HEAD"] : [])])].sort();
+    lists = { plain: list(methods.includes("GET")), withPage: list(true) };
+    allowLists.set(entry, lists);
+  }
+  return hasPage ? lists.withPage : lists.plain;
+}
+
 export function planPath(
   table: readonly RouteEntry[],
   pages: readonly { path: string }[],
   pathname: string,
 ): PathPlan {
-  const entry = table.find((e) => matchPath(e.path, pathname) !== null);
-  if (entry === undefined) return { entry, params: NO_PARAMS, hasPage: false, allow: [] };
-  const params = matchPath(entry.path, pathname) ?? {};
-  const hasPage = entry.hasPage || pages.some((r) => matchPath(r.path, pathname) !== null);
-  const methods = Object.keys(entry.methods);
-  // A GET handler answers HEAD too (decideApi), so HEAD is listed wherever GET is.
-  const answersGet = hasPage || methods.includes("GET");
-  const allow = [...new Set([...methods, ...(answersGet ? ["GET", "HEAD"] : [])])].sort();
-  return { entry, params, hasPage, allow };
+  const segments = pathSegments(pathname);
+  if (segments !== null) {
+    for (const entry of table) {
+      const params = matchSegments(entry.path, segments);
+      if (params === null) continue;
+      const hasPage = entry.hasPage || pages.some((r) => matchSegments(r.path, segments) !== null);
+      return { entry, params, hasPage, allow: allowFor(entry, hasPage) };
+    }
+  }
+  return { entry: undefined, params: NO_PARAMS, hasPage: false, allow: [] };
 }
 
 /**

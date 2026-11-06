@@ -227,3 +227,44 @@ describe("cookies.set(): the default attributes", () => {
     expect(jar.b).toMatchObject({ httpOnly: false, secure: true, sameSite: "lax" });
   });
 });
+
+// ---------------------------------------------------------------------------
+// PRD-153: the request's jar parsed straight into its store
+// ---------------------------------------------------------------------------
+
+describe("createCookieAPIFromHeader(): the jar parseCookieHeader would give", () => {
+  const headers = [
+    "",
+    "sid=abc",
+    "a=1; b=2;c=3",
+    "a=first; a=second",
+    "enc=a%20b%3Bc; bad=%E0%A4%A; plain=x%",
+    "__proto__=x; constructor=y; toString=z; 1=one; 0=zero",
+    "  spaced  =  v  ; =novalue; noequals; tok=a=b=c",
+  ];
+  const names = ["", "sid", "a", "b", "c", "enc", "bad", "plain", "__proto__", "constructor"];
+  const more = ["toString", "1", "0", "spaced", "noequals", "tok", "missing"];
+
+  it("reads every name as a jar over parseCookieHeader's record does", () => {
+    for (const header of headers) {
+      const direct = createCookieAPIFromHeader(header);
+      const viaRecord = createCookieAPI(parseCookieHeader(header));
+      for (const name of [...names, ...more]) {
+        expect(direct.get(name)).toBe(viaRecord.get(name));
+      }
+    }
+  });
+
+  it("stages nothing until a write, then each write in order", () => {
+    const jar = createCookieAPIFromHeader("a=1");
+    expect(_setCookieHeaders(jar)).toEqual([]);
+    jar.set("b", "2", { secure: false });
+    jar.delete("a");
+    expect(_setCookieHeaders(jar)).toEqual([
+      "b=2; Path=/; HttpOnly; SameSite=Lax",
+      "a=; Max-Age=0; Path=/",
+    ]);
+    expect(jar.get("b")).toBe("2");
+    expect(jar.get("a")).toBe("");
+  });
+});
