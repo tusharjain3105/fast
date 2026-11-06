@@ -403,3 +403,78 @@ describe("fast build and fast dev: no shape of reading env ships a server value"
     expect(result.output).toContain("lib/config.ts:1:10: re-exports env");
   }, 120_000);
 });
+
+// ---------------------------------------------------------------------------
+// Review 5: a static page is rendered at build time, where server keys may be unset
+// ---------------------------------------------------------------------------
+
+const STATIC_LOADER_PAGE = `import { env } from "../env";
+
+export const renderMode = "static";
+
+export async function loader(): Promise<{ configured: boolean }> {
+  return { configured: env.DATABASE_URL.length > 0 };
+}
+
+export default function About({ data }: { data: { configured: boolean } }) {
+  return <p>{data.configured ? "configured" : "not configured"}</p>;
+}
+`;
+
+const STATIC_IMPORT_PAGE = `import { databaseHost } from "../lib/db";
+
+export const renderMode = "static";
+
+export async function loader(): Promise<{ host: string }> {
+  return { host: databaseHost() };
+}
+
+export default function About({ data }: { data: { host: string } }) {
+  return <p>{data.host.length > 0 ? "configured" : "not configured"}</p>;
+}
+`;
+
+const DB_MODULE = `import { env } from "../env";
+
+const url = new URL(env.DATABASE_URL);
+
+export function databaseHost(): string {
+  return url.host;
+}
+`;
+
+describe("fast build: a static page that reads a server key at build time", () => {
+  it("fails, naming the page and the key, when the key is not set where fast build runs", () => {
+    const app = makeApp("static-loader-unset", {
+      "env.ts": ENV_TS,
+      "routes/about.tsx": STATIC_LOADER_PAGE,
+    });
+    const result = build(app, { PUBLIC_API_URL: PUBLIC_URL });
+    expect(result.code, result.output).toBe(1);
+    expect(result.output).toContain("/about: env.DATABASE_URL is a server variable");
+    expect(result.output).toContain("not set where fast build runs");
+  }, 120_000);
+
+  it("fails the same way for a read while a module the page imports loads", () => {
+    const app = makeApp("static-import-unset", {
+      "env.ts": ENV_TS,
+      "routes/about.tsx": STATIC_IMPORT_PAGE,
+      "lib/db.ts": DB_MODULE,
+    });
+    const result = build(app, { PUBLIC_API_URL: PUBLIC_URL });
+    expect(result.code, result.output).toBe(1);
+    expect(result.output).toContain("/about: env.DATABASE_URL is a server variable");
+  }, 120_000);
+
+  it("pre-renders when the key is set in the build environment", () => {
+    const app = makeApp("static-loader-set", {
+      "env.ts": ENV_TS,
+      "routes/about.tsx": STATIC_LOADER_PAGE,
+    });
+    const result = build(app, { PUBLIC_API_URL: PUBLIC_URL, DATABASE_URL: SECRET });
+    expect(result.code, result.output).toBe(0);
+    const html = readFileSync(join(app, ".fast", "dist", "static", "about", "index.html"), "utf8");
+    expect(html).toContain("configured");
+    expect(html).not.toContain("not configured");
+  }, 120_000);
+});

@@ -321,7 +321,39 @@ export function defineEnv<
     ? issues.filter((issue) => isClientIssue(definition, issue))
     : issues;
   if (fatal.length > 0 && !Object.is(state.mode, "defer")) throw envError(fatal);
-  return Object.freeze(values) as EnvValues<Server> & EnvValues<Client>;
+  const frozen = Object.freeze(values);
+  if (!Object.is(state.mode, "client")) return frozen as EnvValues<Server> & EnvValues<Client>;
+  // `fast build` pre-renders static pages, where a server key need not be set. Reading one
+  // that is not throws, rather than baking undefined into the page.
+  const server = definition.server ?? {};
+  return new Proxy(frozen, {
+    get(target, key, receiver) {
+      if (typeof key === "string" && Object.hasOwn(server, key) && !Object.hasOwn(target, key)) {
+        throw envBuildError(key);
+      }
+      return Reflect.get(target, key, receiver);
+    },
+  }) as EnvValues<Server> & EnvValues<Client>;
+}
+
+/** What reading an unset server key throws while `fast build` pre-renders. */
+export interface EnvBuildError extends Error {
+  readonly name: "EnvBuildError";
+  readonly key: string;
+}
+
+function envBuildError(key: string): EnvBuildError {
+  const failure = new Error(
+    `env.${key} is a server variable, not set where fast build runs. A static page renders ` +
+      `at build time: set ${key} for the build, or drop renderMode = "static" so the page ` +
+      `reads it per request.`,
+  );
+  failure.name = "EnvBuildError";
+  return Object.assign(failure, { key }) as EnvBuildError;
+}
+
+export function isEnvBuildError(value: unknown): value is EnvBuildError {
+  return value instanceof Error && Object.is(value.name, "EnvBuildError");
 }
 
 /** One key as `.env.example` lists it. */

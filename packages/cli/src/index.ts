@@ -5919,6 +5919,12 @@ export const flowLinkPage = ${flowLinkEntry};
             })),
           });
         } catch (err) {
+          // PRD-129: a server key unset at build time stops the build, naming the page.
+          const { isEnvBuildError } = await import("../../core/src/env");
+          if (isEnvBuildError(err)) {
+            console.error(kleur.red(`✗ ${r.path}: ${err.message}`));
+            process.exit(1);
+          }
           console.warn(kleur.yellow(`  ⚠ Skipped static pre-render for ${r.path}: ${err}`));
         }
       }
@@ -5928,15 +5934,23 @@ export const flowLinkPage = ${flowLinkEntry};
         // A pre-rendered page that reads preference(name) renders its default (PRD-144).
         const { _setPreferenceSpecs } = await import("../../core/src/preferences/server");
         _setPreferenceSpecs(documentConfig.preferences);
-        const staticResults = await prerenderStaticRoutes(staticRoutes, {
-          outputDir: pathResolve(outDir, "static"),
-          manifest: assetManifest,
-          onSkip: (path) => skippedStaticPaths.push(path),
-          bootScript: PROD_BOOT_SCRIPT,
-          titleConfig,
-          document: documentConfig,
-          scriptSrc: appScriptSources(readSecurityConfig(fastConfig?.security)),
-        });
+        let staticResults: Awaited<ReturnType<typeof prerenderStaticRoutes>>;
+        try {
+          staticResults = await prerenderStaticRoutes(staticRoutes, {
+            outputDir: pathResolve(outDir, "static"),
+            manifest: assetManifest,
+            onSkip: (path) => skippedStaticPaths.push(path),
+            bootScript: PROD_BOOT_SCRIPT,
+            titleConfig,
+            document: documentConfig,
+            scriptSrc: appScriptSources(readSecurityConfig(fastConfig?.security)),
+          });
+        } catch (err) {
+          const { isEnvBuildError } = await import("../../core/src/env");
+          if (!isEnvBuildError(err)) throw err;
+          console.error(kleur.red(`✗ ${err.message}`));
+          process.exit(1);
+        }
         for (const res of staticResults) {
           console.log(kleur.dim(`  [static] ${res.path.padEnd(25, " ")} → ${res.file}`));
         }

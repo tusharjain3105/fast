@@ -11,6 +11,7 @@ import {
   defineEnv,
   describeEnv,
   type EnvError,
+  isEnvBuildError,
   isEnvError,
   number,
   oneOf,
@@ -460,6 +461,28 @@ describe("defineEnv(): recorded for the CLI", () => {
       defineEnv({ server: { T_SECRET: string() }, client: { PUBLIC_T_URL: url() } }),
     );
     expect(error.issues).toEqual([{ path: ["PUBLIC_T_URL"], message: "missing, expected a URL" }]);
+  });
+});
+
+describe("defineEnv(): client mode reads", () => {
+  it("reading a server key that is not set throws, naming it; a set one reads", () => {
+    _envState().mode = "client";
+    setEnv({ T_STRING: "s", PUBLIC_T_FLAG: "1" });
+    const env = defineEnv({
+      server: { T_STRING: string(), T_SECRET: string() },
+      client: { PUBLIC_T_FLAG: boolean() },
+    });
+    expect(env.T_STRING).toBe("s");
+    expect(env.PUBLIC_T_FLAG).toBe(true);
+    let thrown: unknown;
+    try {
+      void env.T_SECRET;
+    } catch (error) {
+      thrown = error;
+    }
+    expect(isEnvBuildError(thrown)).toBe(true);
+    expect((thrown as Error).message).toContain("env.T_SECRET is a server variable");
+    expect(Object.isFrozen(env)).toBe(true);
   });
 });
 
