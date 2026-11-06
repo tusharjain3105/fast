@@ -49,7 +49,7 @@ import {
   viewportTag,
 } from "./document-config";
 import { runLoader } from "./route-loader";
-import { fillPath } from "./seo-files";
+import { badParam, fillPath } from "./seo-files";
 import { titleTag } from "./title-config";
 
 // Long-lived cache directive for content-hashed client assets. Safe to cache
@@ -310,6 +310,22 @@ export function onPage(urlPath: string, failure: Error): Error {
   return failure;
 }
 
+const PARAM_VALUE_ERROR = "FAST_PARAM_VALUE";
+
+function paramValueError(page: string, bad: { name: string; value: string }): Error {
+  const error = new Error(
+    `${page}: params() gave ${bad.name} = ${JSON.stringify(bad.value)}, which cannot be one URL ` +
+      `segment. A value must not be empty, "." or "..", or contain "/".`,
+  );
+  (error as Error & { code: string }).code = PARAM_VALUE_ERROR;
+  return error;
+}
+
+/** True for the build error a params() value that is not a URL segment raises. */
+export function isParamValueError(error: unknown): error is Error {
+  return error instanceof Error && Object.is((error as { code?: unknown }).code, PARAM_VALUE_ERROR);
+}
+
 export async function prerenderStaticRoutes(
   routes: PrerenderRoute[],
   options: PrerenderOptions,
@@ -373,6 +389,9 @@ async function prerenderTrusted(
     const entry = route.filePath ? options.manifest[route.filePath] : undefined;
 
     for (const params of paramSets) {
+      // `..` or a `/` would land on another page's file, the home page's for `/p/..`.
+      const bad = badParam(route.path, params);
+      if (bad !== null) throw paramValueError(route.path, bad);
       // Encoded, so the file, the canonical URL and sitemap.xml name the page alike.
       const urlPath = Object.keys(params).length > 0 ? fillPath(route.path, params) : route.path;
       if (urlPath === null) {

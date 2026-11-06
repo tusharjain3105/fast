@@ -20,8 +20,34 @@ function isDynamic(pattern: string): boolean {
   return pattern.split("/").some((segment) => segment.startsWith(":") || segment.startsWith("*"));
 }
 
-/** `pattern` with `params` filled in and encoded; null when a param is missing. */
+function isBadSegment(value: string): boolean {
+  return value === "" || value === "." || value === ".." || value.includes("/");
+}
+
+/**
+ * The first param value that cannot be one URL segment: empty, `.`, `..` or holding a `/`
+ * (a catch-all part by part). Such a value would name another page's URL, or its file.
+ */
+export function badParam(
+  pattern: string,
+  params: Record<string, unknown>,
+): { name: string; value: string } | null {
+  for (const segment of pattern.split("/")) {
+    if (!segment.startsWith(":") && !segment.startsWith("*")) continue;
+    const name = segment.slice(1) || "slug";
+    const value = params[name];
+    const parts = Array.isArray(value) ? (value.length === 0 ? [""] : value) : [value];
+    for (const part of parts) {
+      if (typeof part !== "string" && typeof part !== "number") continue;
+      if (isBadSegment(String(part))) return { name, value: String(part) };
+    }
+  }
+  return null;
+}
+
+/** `pattern` with `params` filled in and encoded; null when a param is missing or bad. */
 export function fillPath(pattern: string, params: Record<string, unknown>): string | null {
+  if (badParam(pattern, params) !== null) return null;
   const parts: string[] = [];
   for (const segment of pattern.split("/")) {
     if (!segment.startsWith(":") && !segment.startsWith("*")) {
@@ -76,8 +102,19 @@ export async function sitemapPaths(
       continue;
     }
     if (!Array.isArray(sets)) continue;
+    let refused = false;
     for (const set of sets) {
       if (typeof set !== "object" || set === null) continue;
+      const bad = badParam(page.path, set as Record<string, unknown>);
+      if (bad !== null) {
+        if (!refused) {
+          warn(
+            `[seo] ${page.path}: params() gave ${bad.name} = ${JSON.stringify(bad.value)}, which is not a URL segment; left out of sitemap.xml`,
+          );
+        }
+        refused = true;
+        continue;
+      }
       const filled = fillPath(page.path, set as Record<string, unknown>);
       if (filled !== null) paths.push(filled);
     }

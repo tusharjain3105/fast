@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
-import { robotsTxt, sitemapPaths, sitemapXml } from "../src/seo-files";
+import { badParam, robotsTxt, sitemapPaths, sitemapXml } from "../src/seo-files";
 import { type AppServer, buildApp, serveApp, writeApp } from "./helpers/app-server";
 
 // PRD-127 task 3: sitemap.xml and robots.txt, generated from the route table and params().
@@ -47,9 +47,9 @@ describe("sitemapPaths(): what the sitemap lists", () => {
   it("encodes param values, and skips a set missing a param", async () => {
     expect(
       await sitemapPaths([
-        page("/tags/:tag", { params: () => [{ tag: "a b&c" }, { other: "x" }, { tag: "a/b" }] }),
+        page("/tags/:tag", { params: () => [{ tag: "a b&c" }, { other: "x" }] }),
       ]),
-    ).toEqual(["/tags/a%20b%26c", "/tags/a%2Fb"]);
+    ).toEqual(["/tags/a%20b%26c"]);
   });
 
   it("lists a path once, and a page whose module fails to load is left out", async () => {
@@ -442,5 +442,67 @@ export default function Broken() { return <p>broken</p>; }
       expect(sitemap.text).toBe(EXPECTED_SITEMAP);
     }
     expect(dev.output().match(/\/broken\/:id.*params exploded/g)).toHaveLength(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-127 review 4: a param value that is not a URL segment
+// ---------------------------------------------------------------------------
+
+describe("badParam(): values that are not a URL segment", () => {
+  it("names the first empty, dot or slashed value, a catch-all part by part", () => {
+    for (const value of ["", ".", "..", "a/b"]) {
+      expect(badParam("/p/:id", { id: value })).toEqual({ name: "id", value });
+    }
+    expect(badParam("/docs/*rest", { rest: ["a", ".."] })).toEqual({ name: "rest", value: ".." });
+    expect(badParam("/docs/*rest", { rest: [] })).toEqual({ name: "rest", value: "" });
+    expect(badParam("/p/:id", { id: "a..b" })).toBeNull();
+    expect(badParam("/docs/*rest", { rest: ["a", "b"] })).toBeNull();
+  });
+
+  it("sitemapPaths(): leaves such sets out, with one warning per page", async () => {
+    const warnings: string[] = [];
+    const paths = await sitemapPaths(
+      [
+        page("/p/:id", {
+          params: () => [{ id: ".." }, { id: "" }, { id: "a/b" }, { id: "." }, { id: "ok" }],
+        }),
+        page("/docs/*rest", { params: () => [{ rest: ["a", ".."] }, { rest: ["a", "b"] }] }),
+      ],
+      (message) => warnings.push(message),
+    );
+    expect(paths).toEqual(["/p/ok", "/docs/a/b"]);
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0]).toContain("/p/:id");
+    expect(warnings[0]).toContain('".."');
+  });
+});
+
+describe('fast build: a static page whose params() gives ".."', () => {
+  let dir: string;
+
+  afterAll(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("stops with an error naming the page and the value, and the home page survives", () => {
+    dir = writeApp("seo-dotdot", {
+      "routes/index.tsx": `export const renderMode = "static";
+export default function Home() { return <p>the real home</p>; }
+`,
+      "routes/p/[id].tsx": `export const renderMode = "static";
+export function params() { return [{ id: "fine" }, { id: ".." }]; }
+export default function P() { return <p>impostor</p>; }
+`,
+    });
+    const built = buildApp(dir);
+    expect(built.exitCode).toBe(1);
+    expect(built.output).toContain("/p/:id");
+    expect(built.output).toContain('id = ".."');
+    const home = join(dir, ".fast", "dist", "static", "index.html");
+    if (existsSync(home)) {
+      expect(readFileSync(home, "utf8")).toContain("the real home");
+      expect(readFileSync(home, "utf8")).not.toContain("impostor");
+    }
   });
 });

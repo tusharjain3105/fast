@@ -6088,7 +6088,8 @@ export const flowLinkPage = ${flowLinkEntry};
           });
         } catch (err) {
           const { isEnvBuildError } = await import("../../core/src/env");
-          if (!isEnvBuildError(err)) throw err;
+          const { isParamValueError } = await import("./build");
+          if (!isEnvBuildError(err) && !isParamValueError(err)) throw err;
           console.error(kleur.red(`✗ ${err.message}`));
           process.exit(1);
         }
