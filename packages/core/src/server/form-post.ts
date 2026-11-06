@@ -44,12 +44,19 @@ _setFormServerHooks({
     // A pre-built page cannot hold one visitor's token: csrfToken() refuses, and fast build
     // leaves the page to the server.
     if (_isPrebuild()) return csrfToken();
-    // Outside a request (a bare renderToString) there is no visitor to issue one to.
-    return _isIncomingRequest(serverStorage.getStore()?.request) ? csrfToken() : null;
+    const context = serverStorage.getStore();
+    // Outside a request (a bare renderToString) there is no visitor to issue one to. A
+    // cache fill's request is a copy, but its page scope is the visitor's.
+    if (context === undefined) return null;
+    if (!_isIncomingRequest(context.request) && context.routeUrl === undefined) return null;
+    return csrfToken();
   },
   posted(actionId: string): PostedForm | undefined {
     const entry = postedScope.getStore();
     return entry !== undefined && Object.is(entry.actionId, actionId) ? entry.posted : undefined;
+  },
+  pagePattern(): string | null {
+    return serverStorage.getStore()?.routeUrl?.pattern ?? null;
   },
   pageUrl(): string | null {
     const context = serverStorage.getStore();
@@ -249,9 +256,9 @@ export function issuesToFieldErrors(
 
 /** What the server answering a no-JS post supplies. */
 export interface FormPostOptions {
-  /** Loads the page module, so a form made at its top level registers itself. */
-  loadPage(): Promise<void>;
-  /** Renders the page once and discards it, so a form made in a component registers. */
+  /** The posted page's route pattern, such as `/signup`. */
+  page: string;
+  /** Renders the page once and discards it, so the forms it shows register. */
   discover(): Promise<void>;
   /** Renders the page for this request with `status`; its forms show what was posted. */
   render(status: number): Promise<Response>;
@@ -290,11 +297,12 @@ export async function answerFormPost(
   const entry = typeof actionId === "string" ? lookupRpc(actionId) : undefined;
   if (entry === undefined || typeof actionId !== "string") return badRequest();
 
-  await options.loadPage();
-  let definition: FormDefinition | undefined = _formDefinition(actionId);
+  // Registered when <Form> last rendered on this page; a server that has not rendered it
+  // since it started renders it once to see.
+  let definition: FormDefinition | undefined = _formDefinition(options.page, actionId);
   if (definition === undefined) {
     await options.discover();
-    definition = _formDefinition(actionId);
+    definition = _formDefinition(options.page, actionId);
   }
   if (definition === undefined) return badRequest();
 

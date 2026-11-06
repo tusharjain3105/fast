@@ -220,20 +220,28 @@ describe("answerFormPost(): a no-JS post", () => {
     return new Request(url, { method: "POST", body: body(entries) });
   }
 
+  // A GET of the page: <Form> registers what the page's posts are decoded against.
+  async function show(f: { submit(): Promise<void> }, page = "/signup"): Promise<void> {
+    await runWithServerUrl(new Request(`http://localhost${page}`), page, () =>
+      renderToString(() => h(Form as never, { of: f } as never)),
+    );
+  }
+
   function options(
     request: Request,
     made: { form?: SignupForm },
     extra: Partial<FormPostOptions> = {},
-  ): FormPostOptions & { loads: number } {
+  ): FormPostOptions & { discovers: number } {
     const result = {
-      loads: 0,
-      async loadPage(): Promise<void> {
-        result.loads++;
-        made.form = makeForm();
+      page: "/signup",
+      discovers: 0,
+      async discover(): Promise<void> {
+        result.discovers++;
+        made.form ??= makeForm();
+        await show(made.form);
       },
-      async discover(): Promise<void> {},
       async render(status: number): Promise<Response> {
-        const f = made.form as SignupForm;
+        const f = (made.form ??= makeForm());
         const html = await runWithServerUrl(request, "/signup", () =>
           renderToString(() => Page(f), { state: _formPostState() ?? {} }),
         );
@@ -268,9 +276,7 @@ describe("answerFormPost(): a no-JS post", () => {
     );
     const res = (await answerFormPost(request, {
       ...options(request, {}),
-      async loadPage() {
-        void plain;
-      },
+      discover: () => show(plain),
     })) as Response;
     expect(res.status).toBe(303);
     expect(res.headers.get("location")).toBe("/signup?ref=x");
@@ -349,7 +355,7 @@ describe("answerFormPost(): a no-JS post", () => {
     );
   });
 
-  it("an unknown action id is refused before the page module loads", async () => {
+  it("an unknown action id is refused before any app code runs", async () => {
     const request = post([
       [FORM_ACTION_FIELD, "f".repeat(32)],
       ["handle", "ada"],
@@ -357,7 +363,7 @@ describe("answerFormPost(): a no-JS post", () => {
     const opts = options(request, {});
     const res = (await answerFormPost(request, opts)) as Response;
     expect(res.status).toBe(400);
-    expect(opts.loads).toBe(0);
+    expect(opts.discovers).toBe(0);
     expect(calls).toEqual([]);
   });
 
@@ -368,29 +374,45 @@ describe("answerFormPost(): a no-JS post", () => {
     ]);
     const res = (await answerFormPost(request, {
       ...options(request, {}),
-      async loadPage() {},
+      discover: () => show(makeForm(), "/elsewhere"),
     })) as Response;
     expect(res.status).toBe(400);
     expect(calls).toEqual([]);
   });
 
-  it("a form made in a component is found by a discovery render", async () => {
-    const request = post([
+  it("a page not rendered since start is rendered once to find its form", async () => {
+    const entries: [string, string][] = [
       [FORM_ACTION_FIELD, id],
       ["handle", "ada"],
       ["email", "ada@fast.dev"],
-    ]);
-    let discovered = 0;
+    ];
+    const first = post(entries);
+    const opts = options(first, {});
+    expect(((await answerFormPost(first, opts)) as Response).status).toBe(303);
+    expect(opts.discovers).toBe(1);
+    const second = post(entries);
+    const again = options(second, {});
+    expect(((await answerFormPost(second, again)) as Response).status).toBe(303);
+    expect(again.discovers).toBe(0);
+  });
+
+  it("each page's post is decoded by the form that page showed", async () => {
+    await show(makeForm(), "/signup");
+    await show(form({ fields: { handle: { value: "" } }, action: createAccount }), "/other");
+    const request = post(
+      [
+        [FORM_ACTION_FIELD, id],
+        ["handle", "ada"],
+      ],
+      "http://localhost/other",
+    );
     const res = (await answerFormPost(request, {
       ...options(request, {}),
-      async loadPage() {},
-      async discover() {
-        discovered++;
-        makeForm();
-      },
+      page: "/other",
     })) as Response;
-    expect(discovered).toBe(1);
     expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe("/other");
+    expect(calls).toEqual([{ handle: "ada" }]);
   });
 
   it("a body that is not a form, or names no action, is not a form post", async () => {
@@ -428,9 +450,7 @@ describe("answerFormPost(): a no-JS post", () => {
     });
     const res = await answerFormPost(request, {
       ...options(request, {}),
-      async loadPage() {
-        form({ fields: {}, action: watch });
-      },
+      discover: () => show(form({ fields: {}, action: watch })),
     });
     expect((res as Response).status).toBe(303);
     expect(seen).toBe("ada");

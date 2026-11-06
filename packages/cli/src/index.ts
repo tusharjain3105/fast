@@ -38,6 +38,8 @@ import {
   type ResponseCookies,
 } from "../../core/src/server/cookie";
 import { _csrfRefusal, _hasValidCsrfToken, _needsCsrfCheck } from "../../core/src/server/csrf";
+// Also installs the hooks <Form> renders the CSRF token and a posted form's state through.
+import { _formPostState, answerFormPost, isFormBody } from "../../core/src/server/form-post";
 import {
   errorDetail,
   GENERIC_ERROR_MESSAGE,
@@ -92,7 +94,13 @@ import { layoutRegistrations } from "./layout-imports";
 import { readLatestRelease, shouldCheckForUpdate, updateNotice } from "./releases";
 import { resolveSourceFile } from "./resolve-source";
 import { loaderReply, navPartialReply, runLoader } from "./route-loader";
-import { findServerModules, moduleNameFor, registerServerModules } from "./rpc-modules";
+import {
+  findServerModules,
+  moduleNameFor,
+  registerServerModules,
+  rpcIdsPlugin,
+  withRpcIds,
+} from "./rpc-modules";
 import { evictServerModules } from "./server-module-cache";
 import { buildServerModuleStub, isServerModuleSpecifier } from "./server-modules";
 import {
@@ -398,10 +406,24 @@ function ensureSsrPlugin(
   pkgCoreDir: string,
   pkgCompilerDir: string,
   devtoolsEnabled: boolean,
+  projectPath: string,
 ): Promise<void> {
   _ssrPluginReady ??= (async () => {
     if (process.env.FAST_TRACE_PLUGIN === "1") console.log("[ssr-plugin] registering");
     const { plugin } = await import("bun");
+    const { transform } = await import("../../compiler/src/index");
+    // Ahead of the .tsx loader below: Bun hands a file to the first onLoad that matches.
+    plugin(
+      rpcIdsPlugin(projectPath, (path, source) => {
+        const { code, ssrFallback } = transform(path, source, {
+          devtools: devtoolsEnabled,
+          ssr: ssrTemplates,
+          icons: iconOptions,
+        });
+        warnSsrFallback(path, ssrFallback);
+        return code;
+      }),
+    );
     plugin({
       name: "monorepo-runtime-ssr",
       setup(build) {
@@ -496,6 +518,9 @@ function binaryAppPlugin(projectPath: string): import("bun").BunPlugin {
         if (inApp) {
           const { rewriteImportMeta } = await import("./binary-paths");
           source = rewriteImportMeta(source, args.path.slice(appPrefix.length));
+          // A .server module's rpc() exports carry their ids, as under fast start (PRD-49).
+          if (isServerModuleSpecifier(args.path))
+            source = withRpcIds(projectPath, args.path, source);
         }
         if (extension !== "tsx") return { contents: source, loader: LOADERS[extension] };
         try {
@@ -1023,7 +1048,8 @@ export default function Page() {
     // manifest.ts imports every route source, and without one routes load from
     // source, so the compiler plugin has to be in place first or Bun caches them
     // under its plain JSX transform.
-    if (!isDev && !manifestPreset) await ensureSsrPlugin(pkgCoreDir, pkgCompilerDir, false);
+    if (!isDev && !manifestPreset)
+      await ensureSsrPlugin(pkgCoreDir, pkgCompilerDir, false, projectPath);
     if (!isDev && !manifestPreset && existsSync(manifestPath)) {
       try {
         const manifestMod = await import(manifestPath);
@@ -1879,7 +1905,7 @@ export default function Page() {
     const devModules = devLoader(() => devGeneration);
     const loadRouteModule: import("./route-table").ModuleLoader = isDev
       ? async (file) => {
-          await ensureSsrPlugin(pkgCoreDir, pkgCompilerDir, studioCfg.enabled);
+          await ensureSsrPlugin(pkgCoreDir, pkgCompilerDir, studioCfg.enabled, projectPath);
           return devModules(file);
         }
       : manifestLoader(manifestModules);
@@ -2524,6 +2550,13 @@ export default function Page() {
       plan: ProdPlan | PathPlan,
     ): Response | Promise<Response> {
       const method = req.method.toUpperCase();
+      if (isPageFormPost(req, plan)) {
+        return afterChain(
+          withMiddleware(req, () =>
+            answerPagePost(req, url, () => refuseMethod(method, url, plan.allow)),
+          ),
+        );
+      }
       const decision = decideApi(plan, method, () => getRequestType(req));
       if (decision.kind === "handler") {
         const params = freshParams(plan.params);
@@ -2827,7 +2860,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
           };
 
           if (isDev) {
-            await ensureSsrPlugin(pkgCoreDir, pkgCompilerDir, studioCfg.enabled);
+            await ensureSsrPlugin(pkgCoreDir, pkgCompilerDir, studioCfg.enabled, projectPath);
           }
 
           // Populate Fast.url (href + route pattern → params/query) BEFORE evaluating
@@ -2854,7 +2887,10 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
           const metaModule = tracing
             ? await span(pageFile, "load", loadPageModule)
             : await loadPageModule();
-          const pageRenderMode = metaModule.renderMode || "ssr";
+          // PRD-49: a form post's render is this visitor's alone, whatever the page caches.
+          const formPostStatus = formPostRenders.get(req);
+          const pageRenderMode =
+            formPostStatus === undefined ? metaModule.renderMode || "ssr" : "ssr";
           if (tracing) {
             annotateTrace({
               kind: "page",
@@ -2985,6 +3021,8 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
           // Filled in by renderFactory while it awaits the page module's
           // queries, then embedded in the page's hydration state below.
           const hydrationState: Record<string, unknown> = {};
+          // The posted values and errors, so a page whose script did load keeps showing them.
+          if (formPostStatus !== undefined) Object.assign(hydrationState, _formPostState());
 
           // A cache fill is served to every later visitor, so what its loader
           // and render read from the request is recorded and makes the result
@@ -3321,6 +3359,12 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
             });
           }
 
+          if (formPostStatus !== undefined) {
+            return sealedPage(html, pageRenderMode, {
+              status: formPostStatus,
+              headers: { "Content-Type": "text/html", "Cache-Control": "private, no-store" },
+            });
+          }
           return sealedPage(html, pageRenderMode, {
             headers: { ...rendered.headers, "Content-Type": "text/html" },
           });
@@ -3353,7 +3397,8 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
         );
       if (file === undefined) return undefined;
       return async (props) => {
-        if (isDev) await ensureSsrPlugin(pkgCoreDir, pkgCompilerDir, studioCfg.enabled);
+        if (isDev)
+          await ensureSsrPlugin(pkgCoreDir, pkgCompilerDir, studioCfg.enabled, projectPath);
         const module = (await (built
           ? built.load()
           : import(isDev ? `${file}?update=${Date.now()}` : file))) as { default?: unknown };
@@ -3388,6 +3433,51 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
     // Settles once every .server module is registered. The server listens before the
     // modules finish importing, and a call in that gap would find no function: a 400.
     let rpcModulesReady: Promise<unknown> = Promise.resolve();
+
+    // ---- PRD-49: a <Form> posted without JavaScript ----
+    // The status a form post's render answers with; its render is never cached.
+    const formPostRenders = new WeakMap<Request, number>();
+
+    /** A form-encoded POST to a page no POST handler answers: a <Form> posted natively. */
+    function isPageFormPost(req: Request, plan: PathPlan): boolean {
+      return (
+        Object.is(req.method.toUpperCase(), "POST") &&
+        plan.hasPage &&
+        plan.entry?.methods.POST === undefined &&
+        isFormBody(req)
+      );
+    }
+
+    /**
+     * Answers a <Form> post (CSRF and the body limit already passed): the action id is
+     * looked up before any app code runs, then core decodes, validates and calls it.
+     * A body naming no action keeps the answer the page gave before PRD-49.
+     */
+    async function answerPagePost(
+      req: Request,
+      url: URL,
+      refuse: () => Response,
+    ): Promise<Response> {
+      await rpcModulesReady;
+      const match = matchRoute(url.pathname);
+      if (match === null) return refuse();
+      const route = match.route as LoadableRoute;
+      const render = (status: number): Promise<Response> => {
+        formPostRenders.set(req, status);
+        return renderMatched(req, url, route, freshParams(match.params as RouteParams), match.step);
+      };
+      const answered = await answerFormPost(req, {
+        page: route.path,
+        discover: async () => {
+          await render(200);
+        },
+        render,
+        hideErrors,
+        onError: (error, requestId) =>
+          logFailure(`[form] ${url.pathname} action threw`, error, requestId),
+      });
+      return answered ?? refuse();
+    }
 
     // PRD-150: the flow event endpoint, set once flows have started; an app with no flow
     // has no such route, so the path falls through to the app like any other.
@@ -3598,7 +3688,10 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
             const method = req.method.toUpperCase();
             const plan = planPath(table, routes, url.pathname);
             const decision = decideApi(plan, method, () => getRequestType(req));
-            if (decision.kind === "handler") {
+            if (isPageFormPost(req, plan)) {
+              const refuse = (): Response => refuseMethod(method, url, plan.allow);
+              answer = () => answerPagePost(req, url, refuse).then(privateIfCookie);
+            } else if (decision.kind === "handler") {
               const exported = decision.exportName ?? method;
               answer = () => answerApi(req, url, plan.params, exported, decision.file);
             } else if (decision.kind !== "none") {
@@ -4541,6 +4634,8 @@ export default undefined;
       try {
         const table = await routeTableFor();
         const plan = planPath(table, routes, pathname);
+        // PRD-49: a <Form> posted to its page is checked like any form post.
+        if (isPageFormPost(req, plan)) return true;
         const decision = decideApi(plan, req.method.toUpperCase(), () => getRequestType(req));
         if (Object.is(decision.kind, "not-allowed")) return false;
         if (decision.kind !== "handler") return true;
@@ -5154,7 +5249,7 @@ export default undefined;
 
     // The static pre-render imports route modules into this process, and must
     // render them the way `fast start` and `fast dev` do (PRD-104).
-    await ensureSsrPlugin(pkgCoreDir, pkgCompilerDir, false);
+    await ensureSsrPlugin(pkgCoreDir, pkgCompilerDir, false, projectPath);
 
     // Clear old build
     await rm(outDir, { recursive: true, force: true }).catch(() => {});
@@ -5708,10 +5803,23 @@ process.argv = [process.argv[0], "fast", "start", ${JSON.stringify(projectPath)}
 import ${JSON.stringify(cliEntryPath)};
 `;
       await Bun.write(serverBootPath, serverBootSource);
+      const { transform: compileTsx } = await import("../../compiler/src/index");
       const serverResult = await buildServerBundle({
         entry: serverBootPath,
         outFile: pathResolve(outDir, "server", "index.js"),
-        plugins: [monorepoStubPlugin, fastCompilerPlugin],
+        plugins: [
+          // First: a .server module's rpc() exports carry their ids in the bundle (PRD-49).
+          rpcIdsPlugin(projectPath, (path, source) => {
+            const { code, ssrFallback } = compileTsx(path, source, {
+              ssr: ssrTemplates,
+              icons: iconOptions,
+            });
+            warnSsrFallback(path, ssrFallback);
+            return code;
+          }),
+          monorepoStubPlugin,
+          fastCompilerPlugin,
+        ],
       });
       if (serverResult.success) {
         console.log(kleur.dim(`🚀 Server bundle → ${pathResolve(outDir, "server", "index.js")}`));

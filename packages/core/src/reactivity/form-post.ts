@@ -36,12 +36,15 @@ interface FormServerHooks {
   posted(actionId: string): PostedForm | undefined;
   /** This request's page URL, path and query. */
   pageUrl(): string | null;
+  /** The route pattern of the page being rendered, such as `/signup`. */
+  pagePattern(): string | null;
 }
 
 const NO_HOOKS: FormServerHooks = {
   token: () => null,
   posted: () => undefined,
   pageUrl: () => null,
+  pagePattern: () => null,
 };
 
 // On globalThis, as the JSON limits are: the CLI's copy of core and the app's may be two
@@ -65,17 +68,26 @@ export function _formServerHooks(): FormServerHooks {
   return globals[HOOKS] ?? NO_HOOKS;
 }
 
-// Newest definition wins: `fast dev` re-imports a page per request, and a form made in a
-// component is made again on every render.
+// Keyed by the page and the action, registered as <Form> renders on the server: the post
+// is decoded by the form that page showed. Newest wins: `fast dev` re-imports a page per
+// request, and a form made in a component is made again on every render.
 globals[DEFINITIONS] ??= new Map<string, FormDefinition>();
 const definitions = globals[DEFINITIONS];
 
-export function _registerFormDefinition(actionId: string, definition: FormDefinition): void {
-  definitions.set(actionId, definition);
+function definitionKey(pagePattern: string, actionId: string): string {
+  return `${pagePattern}#${actionId}`;
 }
 
-export function _formDefinition(actionId: string): FormDefinition | undefined {
-  return definitions.get(actionId);
+export function _registerFormDefinition(
+  pagePattern: string,
+  actionId: string,
+  definition: FormDefinition,
+): void {
+  definitions.set(definitionKey(pagePattern, actionId), definition);
+}
+
+export function _formDefinition(pagePattern: string, actionId: string): FormDefinition | undefined {
+  return definitions.get(definitionKey(pagePattern, actionId));
 }
 
 export function _clearFormDefinitions(): void {
@@ -93,9 +105,8 @@ export function fieldNameOf(box: unknown): string | null {
 }
 
 /** What <Form> reads off a form() result. */
-export interface FormMeta {
+export interface FormMeta extends FormDefinition {
   readonly action: ((values: never) => Promise<unknown>) | undefined;
-  readonly redirect: string | undefined;
 }
 
 export const FORM_META: unique symbol = Symbol.for("fast.formMeta");

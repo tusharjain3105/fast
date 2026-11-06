@@ -5,7 +5,6 @@ import { compute } from "./compute";
 import { _readBootState, isSSR } from "./env";
 import {
   _formServerHooks,
-  _registerFormDefinition,
   FIELD_NAME,
   FORM_META,
   type FormMeta,
@@ -456,12 +455,7 @@ export function form<F extends Record<string, AnyFieldDef>>(
   const _submitError = state<unknown>(null);
 
   const actionId = rpcIdOf(action);
-  if (actionId !== undefined) {
-    // The server decodes and validates a no-JS post against this definition.
-    if (isSSR)
-      _registerFormDefinition(actionId, { fields: config.fields, redirect: config.redirect });
-    else adoptPostedState(actionId, leafInternals, _submitError);
-  }
+  if (actionId !== undefined && !isSSR) adoptPostedState(actionId, leafInternals, _submitError);
 
   // valid: true when every leaf error (top-level, nested, and per-array-item) is null.
   // Reads each leaf's _error state and each array node's items state so this
@@ -553,6 +547,7 @@ export function form<F extends Record<string, AnyFieldDef>>(
 
   const meta: FormMeta = {
     action: action as FormMeta["action"],
+    fields: config.fields,
     redirect: config.redirect,
   };
 

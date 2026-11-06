@@ -7,9 +7,10 @@
 // by importing the built module and looking at what it exported, so the
 // registry cannot disagree with what the build produced.
 
-import { readdirSync } from "node:fs";
+import { readdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 
+import { rpcIdStamps } from "../../core/src/rpc/marker";
 import { registerRpcModule } from "../../core/src/rpc/registry";
 import { embeddedApp } from "./embedded-app";
 import { isServerModuleSpecifier } from "./server-modules";
@@ -28,6 +29,42 @@ const SKIP = new Set(["node_modules", ".git", ".fast", "dist", ".next", "coverag
 export function moduleNameFor(projectPath: string, filePath: string): string {
   if (!filePath.startsWith(projectPath)) return filePath;
   return filePath.slice(projectPath.length).replace(/^[/\\]/, "");
+}
+
+/**
+ * A `.server` module's source as the server loads it (PRD-49): with each `rpc()` export
+ * stamped with its wire id, so `<Form>` names the function it was given whichever copy
+ * of the module that came from. `filePath` may be the real path of a symlinked project.
+ */
+export function withRpcIds(projectPath: string, filePath: string, source: string): string {
+  let name = moduleNameFor(projectPath, filePath);
+  if (Object.is(name, filePath)) {
+    try {
+      name = moduleNameFor(realpathSync(projectPath), filePath);
+    } catch {
+      // No real path to try: the absolute path stands, as moduleNameFor leaves it.
+    }
+  }
+  return source + rpcIdStamps(name, source);
+}
+
+/** A loader that stamps rpc ids on `.server` modules, for the server's own builds. */
+export function rpcIdsPlugin(
+  projectPath: string,
+  compileTsx: (path: string, source: string) => string,
+): import("bun").BunPlugin {
+  return {
+    name: "fast-rpc-ids",
+    setup(build) {
+      build.onLoad({ filter: /\.server\.(tsx|ts|jsx|js|mjs)(\?.*)?$/ }, async (args) => {
+        const path = args.path.split("?")[0] as string;
+        const source = withRpcIds(projectPath, path, await Bun.file(path).text());
+        if (path.endsWith(".tsx")) return { contents: compileTsx(path, source), loader: "tsx" };
+        const loader = path.endsWith(".jsx") ? "jsx" : path.endsWith(".ts") ? "ts" : "js";
+        return { contents: source, loader };
+      });
+    },
+  };
 }
 
 /** Every `.server.*` module under `root`, at any depth. */
