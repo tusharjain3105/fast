@@ -259,8 +259,10 @@ describe("fast dev: the client boundary", () => {
       "routes/index.tsx": PAGE,
       "routes/leaky.tsx": LEAKY_PAGE,
       "lib/helper.ts": HELPER,
-      ".env.local": `SESSION_SECRET=${SECRET}\n`,
-      ".env": `SESSION_SECRET=${SECRET}\n`,
+      ".env": "A=hunter2\n",
+      ".env.local": "A=hunter2\n",
+      ".env.production": "A=hunter2\n",
+      ".env.example": "A=hunter2\n",
     });
     const server = await dev(app, {
       DATABASE_URL: SECRET,
@@ -280,10 +282,12 @@ describe("fast dev: the client boundary", () => {
       expect(envModule).not.toContain(SECRET);
       expect(envModule).not.toContain("DATABASE_URL");
 
-      // The dev server answers any project path as a module; never the .env file itself.
-      for (const path of ["/.env", "/.env.local"]) {
+      // `A=hunter2` is valid JavaScript, so a served .env would carry it. The encoded and
+      // traversal forms are in dotfile-serving.test.ts, which sends raw request lines.
+      for (const path of ["/.env", "/.env.local", "/.env.production", "/.env.example"]) {
         const dotenv = await fetch(`${server.origin}${path}`);
-        expect(await dotenv.text()).not.toContain("hunter2");
+        expect(dotenv.status, path).toBe(404);
+        expect(await dotenv.text(), path).not.toContain("hunter2");
       }
 
       const leaky = await (await fetch(`${server.origin}/routes/leaky.tsx`)).text();

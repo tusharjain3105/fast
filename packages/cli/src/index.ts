@@ -101,6 +101,7 @@ import {
   rpcIdsPlugin,
   withRpcIds,
 } from "./rpc-modules";
+import { hasDotSegment } from "./served-paths";
 import { evictServerModules } from "./server-module-cache";
 import { buildServerModuleStub, isServerModuleSpecifier } from "./server-modules";
 import {
@@ -3817,6 +3818,9 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
               headers: { "Content-Type": "application/javascript" },
             });
           }
+
+          // No handler below serves a dotfile: .env files, .git, .fast internals.
+          if (hasDotSegment(url.pathname)) return new Response("Not Found", { status: 404 });
 
           // Serve CSS files and CSS imports
           if (
