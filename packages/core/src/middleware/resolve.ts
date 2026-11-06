@@ -26,9 +26,25 @@ function segmentsOf(path: string): string[] {
  * rule in the codebase instead of two that drift.
  */
 function covers(prefix: string, pathname: string): boolean {
-  const wanted = segmentsOf(prefix);
-  const actual = segmentsOf(pathname);
+  return coversSegments(prefixSegments(prefix), segmentsOf(pathname));
+}
 
+// Middleware prefixes are a fixed, small set, so each is split once (PRD-153). The bound
+// only guards against prefixes that are not a scan's.
+const PREFIX_CACHE_LIMIT = 1000;
+const prefixCache = new Map<string, string[]>();
+
+function prefixSegments(prefix: string): string[] {
+  let segments = prefixCache.get(prefix);
+  if (segments === undefined) {
+    segments = segmentsOf(prefix);
+    if (prefixCache.size >= PREFIX_CACHE_LIMIT) prefixCache.clear();
+    prefixCache.set(prefix, segments);
+  }
+  return segments;
+}
+
+function coversSegments(wanted: readonly string[], actual: readonly string[]): boolean {
   for (let index = 0; index < wanted.length; index += 1) {
     const segment = wanted[index];
     // A catch-all must still consume a segment, the same as :param, because
@@ -48,12 +64,12 @@ function covers(prefix: string, pathname: string): boolean {
 
 /** Depth of a prefix, used to order parents before children. */
 function depthOf(entry: MiddlewareEntry): number {
-  return segmentsOf(entry.prefix).length;
+  return prefixSegments(entry.prefix).length;
 }
 
 /** A group middleware (PRD-115) covers exactly the routes filed under it. */
-function coversEntry(entry: MiddlewareEntry, pathname: string): boolean {
-  if (!hasGroupSegment(entry.prefix)) return covers(entry.prefix, pathname);
+function coversEntry(entry: MiddlewareEntry, pathname: string, actual: readonly string[]): boolean {
+  if (!hasGroupSegment(entry.prefix)) return coversSegments(prefixSegments(entry.prefix), actual);
   return (entry.routes ?? []).some((route) => matchPath(route, pathname) !== null);
 }
 
@@ -80,7 +96,8 @@ export function resolveChain(
   entries: readonly MiddlewareEntry[],
   pathname: string,
 ): MiddlewareEntry[] {
-  return orderChain(entries.filter((entry) => coversEntry(entry, pathname)));
+  const actual = segmentsOf(pathname);
+  return orderChain(entries.filter((entry) => coversEntry(entry, pathname, actual)));
 }
 
 /**
