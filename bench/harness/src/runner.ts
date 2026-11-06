@@ -1,5 +1,6 @@
 import { parseArgs } from "node:util";
 
+import { againstFailed, compareAgainst, formatAgainst } from "./against";
 import { compareRuns, findBaseline, saveResult, scenarioKey } from "./compare";
 import type { Baseline, Change } from "./compare";
 import { captureMachine } from "./machine";
@@ -65,6 +66,10 @@ export interface SuiteContext {
   durationSeconds?: number | null;
   /** False drops the batteries variants (`--no-batteries`). */
   batteries?: boolean;
+  /** The rival of `--against`: the run is Fast against it alone. Null or absent otherwise. */
+  against?: string | null;
+  /** `--quick`: the suite's short form (server: 50 connections, short runs). */
+  quick?: boolean;
   /** The run's output, for progress and conditions a suite reports as it goes. */
   log: (line: string) => void;
 }
@@ -95,6 +100,8 @@ export interface BenchArgs {
   connections: number[];
   durationSeconds: number | null;
   batteries: boolean;
+  against: string | null;
+  quick: boolean;
 }
 
 export interface RunBenchOptions {
@@ -122,8 +129,17 @@ export function parseBenchArgs(argv: string[]): BenchArgs {
       connections: { type: "string" },
       duration: { type: "string" },
       "no-batteries": { type: "boolean" },
+      against: { type: "string" },
+      quick: { type: "boolean" },
     },
   });
+  const against = values.against?.trim() ?? null;
+  if (against !== null && (against.length === 0 || against === "fast")) {
+    throw new Error(`--against takes the one framework to compare Fast with, got "${against}"`);
+  }
+  if (against !== null && values.only !== undefined) {
+    throw new Error("--against picks the frameworks itself (fast and the rival); drop --only");
+  }
   const runtime = values.runtime ?? null;
   if (runtime !== null && runtime !== "node" && runtime !== "bun") {
     throw new Error(`--runtime must be node or bun, got "${runtime}"`);
@@ -141,6 +157,8 @@ export function parseBenchArgs(argv: string[]): BenchArgs {
     connections,
     durationSeconds,
     batteries: values["no-batteries"] !== true,
+    against,
+    quick: values.quick === true,
   };
 }
 
@@ -304,12 +322,16 @@ function environmentNotesFor(
   return before === undefined ? [] : environmentDifferences(before, environment);
 }
 
-/** Returns false when the run was not saved. */
+interface SuiteOutcome {
+  saved: boolean;
+  results: ScenarioResult[];
+}
+
 async function runSuite(
   suite: Suite,
   context: SuiteContext,
   options: RunBenchOptions,
-): Promise<boolean> {
+): Promise<SuiteOutcome> {
   const { log } = options;
   const startedAt = new Date().toISOString();
   const machine = captureMachine();
@@ -358,7 +380,7 @@ async function runSuite(
     const threshold = conditions.load?.threshold;
     const limit = threshold === undefined ? "" : ` (load guard threshold ${threshold.toFixed(2)})`;
     log(`  not saved: the machine was busy${limit}. Rerun with nothing else running.`);
-    return false;
+    return { saved: false, results };
   }
   const path = saveResult(options.resultsDir, result);
   const overridden = Object.entries(overrides).map(([name, value]) => `${name}=${value}`);
@@ -374,10 +396,13 @@ async function runSuite(
     log(`  compared with runs from ${baseline.from.join(", ")}: ${regressions} regression(s)`);
   }
   log(`  saved ${path}`);
-  return true;
+  return { saved: true, results };
 }
 
-/** Returns the process exit code. Regressions are printed, not failed: there is no CI gate. */
+/**
+ * Returns the process exit code. Regressions are printed, not failed: there is no CI gate.
+ * `--against` is the exception: a Fast loss beyond the spread exits 1, for a check run by hand.
+ */
 export async function runBench(options: RunBenchOptions): Promise<number> {
   const { log } = options;
   let args: BenchArgs;
@@ -407,8 +432,14 @@ export async function runBench(options: RunBenchOptions): Promise<number> {
       ? options.suites
       : options.suites.filter((suite) => args.suites.includes(suite.name));
   // A bare `bun run bench` is the quick self-check: Fast only. Naming a suite runs every framework in it.
-  const only = args.only.length === 0 && args.suites.length === 0 ? ["fast"] : args.only;
+  const only =
+    args.against !== null
+      ? ["fast", args.against]
+      : args.only.length === 0 && args.suites.length === 0
+        ? ["fast"]
+        : args.only;
   let allSaved = true;
+  let lost = false;
   for (const suite of chosen) {
     const context: SuiteContext = {
       only,
@@ -417,10 +448,16 @@ export async function runBench(options: RunBenchOptions): Promise<number> {
       connections: args.connections,
       durationSeconds: args.durationSeconds,
       batteries: args.batteries,
+      against: args.against,
+      quick: args.quick,
       log,
     };
-    const saved = await runSuite(suite, context, options);
-    allSaved &&= saved;
+    const outcome = await runSuite(suite, context, options);
+    allSaved &&= outcome.saved;
+    if (args.against === null) continue;
+    const rows = compareAgainst(outcome.results, args.against);
+    for (const line of formatAgainst(rows, args.against)) log(line);
+    lost ||= againstFailed(rows);
   }
-  return allSaved ? 0 : 1;
+  return allSaved && !lost ? 0 : 1;
 }

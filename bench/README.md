@@ -29,6 +29,7 @@ bun run bench server        # Fast, Elysia, Hono, Express (Node and Bun), Next.j
 bun run bench server --only fast,elysia --runtime bun
 bun run bench server --only fast,elysia,nextjs,solid-start
 bun run bench server --only fast,elysia --routes ssr,json --connections 50 --duration 60 --no-batteries
+bun run bench server --against elysia --quick   # PRD-153's ratio check, under 10 minutes
 ```
 
 The server suite can be narrowed for a targeted run:
@@ -41,7 +42,42 @@ The server suite can be narrowed for a targeted run:
   is compared with earlier runs but never becomes a baseline.
 - `--no-batteries`: skip the batteries variants.
 
+- `--quick`: 50 connections only and 2-second runs, recorded as `mode: "quick"` (the same as
+  `FAST_BENCH_SERVER_QUICK=1`).
+- `--against elysia`: see below.
+
 Baselines are kept per scenario, so a narrowed run is compared only on the scenarios it ran.
+
+### The ratio check: `--against`
+
+```bash
+bun run bench server --against elysia --quick
+#   fast against elysia (rps, median of each run; ratio fast/elysia):
+#     plaintext/c=50  fast  81.1k  elysia  73.0k  1.11 ±0.02   ok
+#     json/c=50       fast  57.7k  elysia  69.3k  0.83 ±0.02   LOSS
+#     ...
+#     1 loss(es) beyond the spread, 0 missing: FAIL
+```
+
+PRD-153: Fast's throughput must be at least Elysia's on every HTTP route. `--against <rival>`
+runs Fast and that one framework only, bare and batteries targets, interleaved as in every
+server run, and after the usual output prints one line per route: both medians in requests per
+second, Fast's over the rival's, and the ratio's spread, the two runs' relative spreads (IQR
+over median) added.
+
+| Verdict | When |
+|---|---|
+| `ok` | ratio at least 1.0 |
+| `within spread` | below 1.0, but 1.0 is within the spread |
+| `LOSS` | below 1.0 beyond the spread |
+| `MISSING` | one side did not run the route, e.g. it failed conformance |
+
+It exits 1 on any `LOSS` or `MISSING` row, and, like any run, when the load guard tripped
+(then the numbers are printed but mean nothing). It runs the HTTP routes only; `--routes`
+can name `ws-echo` or `ws-broadcast` to add them. It combines with `--routes`,
+`--connections`, `--duration` and `--no-batteries`, not with `--only`. With `--quick` it
+takes under 10 minutes on a quiet machine. Run it before merging a PRD that touches the
+request path; it is not a CI gate, since machine noise would make one flaky (PRD-79).
 
 Each run is saved to `bench/results/` (gitignored) and compared with the latest
 earlier run of the same suite, machine and mode. The threshold is the larger of
@@ -184,6 +220,6 @@ warns whenever the backlog is below the largest level and records it.
 | `FAST_BENCH_RESULTS_DIR` | Save and compare runs here instead of `bench/results/` |
 | `FAST_BENCH_SELF_QUICK=1` | Drop the largest size of each sweep. Recorded as `mode: "quick"`, compared only with other quick runs |
 | `FAST_BENCH_CLIENT_COUNT` | jfb's `--count`: that many samples per benchmark. Recorded as `mode: "quick"` |
-| `FAST_BENCH_SERVER_QUICK=1` | 50 connections only, 1-second runs. Recorded as `mode: "quick"` |
+| `FAST_BENCH_SERVER_QUICK=1` | 50 connections only, 2-second runs, as `--quick`. Recorded as `mode: "quick"` |
 | `FAST_BENCH_SERVER_1000=1` | Also drive 1000 connections. Only meaningful where `kern.ipc.somaxconn` (or Linux `net.core.somaxconn`) was raised above 1000 |
 | `FAST_BENCH_SELF_CORE` | A module exporting `core` to measure in place of `packages/core`. Recorded in `overrides`; such a run is compared but never becomes a baseline |

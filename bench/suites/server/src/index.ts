@@ -38,10 +38,12 @@ export function connectionLevels(options: { quick?: boolean; with1000?: boolean 
 }
 /** Seconds of load per measured run. PRD-68's gate takes the median of the 3 runs. */
 const DURATION_SECONDS = 5;
+/** Quick mode's runs: short enough for `--against elysia --quick` to finish in under 10 minutes. */
+export const QUICK_SECONDS = 2;
 const ITERATIONS = 3;
 
 export interface ServerSuiteOptions {
-  /** 50 connections only, 1-second runs: for the suite's own tests. Recorded as quick mode. */
+  /** 50 connections only, short runs, as `--quick` asks per run. Recorded as quick mode. */
   quick?: boolean;
   /** Adds 1000 connections; only meaningful where the kernel backlog was raised. */
   with1000?: boolean;
@@ -222,13 +224,14 @@ async function conformingTargets(
 }
 
 export function createServerSuite(options: ServerSuiteOptions = {}): Suite {
-  const quick = options.quick ?? false;
+  let quick = options.quick ?? false;
   let environment: Record<string, string> = {};
   let overrides: Record<string, string> = {};
   let guard: LoadGuard | null = null;
   return {
     name: "server",
     scenarios: async (context: SuiteContext): Promise<Scenario[]> => {
+      quick = (options.quick ?? false) || context.quick === true;
       guard = (options.loadGuard ?? ((log) => createLoadGuard({ log })))(context.log);
       context.log(`  ${guard.describe()}`);
       const active = guard;
@@ -244,17 +247,23 @@ export function createServerSuite(options: ServerSuiteOptions = {}): Suite {
         (context.connections ?? []).length > 0
           ? (context.connections ?? [])
           : connectionLevels({ quick, with1000: options.with1000 });
-      const seconds = context.durationSeconds ?? (quick ? 1 : DURATION_SECONDS);
+      const defaultSeconds = quick ? QUICK_SECONDS : DURATION_SECONDS;
+      const seconds = context.durationSeconds ?? defaultSeconds;
       const duration = `${seconds}s`;
       // A different window measures something else, so it is compared but never a baseline.
-      overrides = seconds === (quick ? 1 : DURATION_SECONDS) ? {} : { duration };
+      overrides = seconds === defaultSeconds ? {} : { duration };
       const chosen = (options.targets ?? SERVER_TARGETS).filter(
         (target) =>
           (context.only.length === 0 || context.only.includes(target.framework.name)) &&
           (context.runtime === null || target.runtime.name === context.runtime) &&
           (context.batteries !== false || target.batteries !== true),
       );
-      const names = wanted.length === 0 ? allNames : allNames.filter((n) => wanted.includes(n));
+      // --against is PRD-153's HTTP check: WebSockets only when --routes names them.
+      const defaultNames =
+        (context.against ?? null) === null
+          ? allNames
+          : allNames.filter((name) => !SOCKET_ROUTES.some((route) => route.name === name));
+      const names = wanted.length === 0 ? defaultNames : allNames.filter((n) => wanted.includes(n));
       const socketRoutes = SOCKET_ROUTES.filter((route) => names.includes(route.name));
       const { targets, sockets } = await conformingTargets(
         chosen,
