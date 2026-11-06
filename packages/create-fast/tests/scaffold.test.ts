@@ -23,6 +23,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+import { checkAppIconFiles } from "../../cli/src/app-manifest";
 import { validateFastConfig } from "../../cli/src/config";
 import { writeIconTypes } from "../../cli/src/icon-types";
 import { readSecurityConfig } from "../../cli/src/security-config";
@@ -155,6 +156,10 @@ describe("create-fast: base project", () => {
       "env.ts",
       "public/favicon.ico",
       "public/robots.txt",
+      "public/icon.svg",
+      "public/icon-192.png",
+      "public/icon-512.png",
+      "public/apple-touch-icon.png",
     ]) {
       expect(existsSync(join(appDir, f))).toBe(true);
     }
@@ -195,6 +200,21 @@ describe("create-fast: base project", () => {
         '  lang: "en",',
         "  // Static files served at the site root.",
         '  publicDir: "public",',
+        "  // An installable app: /manifest.webmanifest, and the theme color and icon tags on",
+        "  // every page. Each icon is a file in public/; swap in your own. Remove to turn it off.",
+        "  app: {",
+        '    name: "my-app",',
+        "    // Shown under the home screen icon; keep it to about 12 characters.",
+        '    shortName: "my-app",',
+        '    themeColor: "#0f172a",',
+        '    backgroundColor: "#ffffff",',
+        "    icons: {",
+        '      svg: "/icon.svg",',
+        '      png192: "/icon-192.png",',
+        '      png512: "/icon-512.png",',
+        '      apple: "/apple-touch-icon.png",',
+        "    },",
+        "  },",
         "  // Security headers and a strict Content-Security-Policy are on by default.",
         "  // To load a script from another origin, list it here (additive, typed):",
         "  // security: {",
@@ -1260,7 +1280,12 @@ describe("create-fast - blank file lists are unchanged", () => {
     // PRD-125: the app's name as its fallback title.
     "fast.config.ts",
     "package.json",
+    // PRD-128: the icons the app block lists.
+    "public/apple-touch-icon.png",
     "public/favicon.ico",
+    "public/icon-192.png",
+    "public/icon-512.png",
+    "public/icon.svg",
     "public/robots.txt",
     "routes/_layout.tsx",
     "routes/about/index.tsx",
@@ -1347,6 +1372,58 @@ describe("create-fast: env.ts and .env.example (PRD-129)", () => {
     expect(db).toContain('import { env } from "../env";');
     expect(db).toContain("env.DATABASE_URL");
     expect(db).not.toContain("process.env");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-128: the app block and its icons in every combination
+// ---------------------------------------------------------------------------
+describe("create-fast: the app block and icon set", () => {
+  let tmpDir: string;
+  beforeEach(() => {
+    tmpDir = mkdtempSync(join(tmpdir(), "fast-create-app-"));
+  });
+  afterEach(() => rmSync(tmpDir, { recursive: true, force: true }));
+
+  const PNG_SIZES: Record<string, number> = {
+    "icon-192.png": 192,
+    "icon-512.png": 512,
+    "apple-touch-icon.png": 180,
+  };
+
+  for (const flags of [
+    ["--no-tailwind", "--no-db", "--no-auth", "--no-seo"],
+    ["--tailwind", "--db", "--auth", "--seo"],
+  ]) {
+    it(`${flags.join(" ")}: a valid app block named for the app, and every icon it lists`, async () => {
+      const { code } = await runScaffold(tmpDir, "my-pwa", [...flags, "--no-git", "--no-install"]);
+      expect(code).toBe(0);
+      const appDir = join(tmpDir, "my-pwa");
+      linkWorkspacePackages(appDir);
+      const mod = (await import(join(appDir, "fast.config.ts"))) as { default: unknown };
+      const config = validateFastConfig(mod.default, appDir) as {
+        app: { name: string; shortName: string; icons: Record<string, string> };
+      };
+      expect(config.app.name).toBe("my-pwa");
+      expect(config.app.shortName).toBe("my-pwa");
+      expect(() => checkAppIconFiles(config, appDir)).not.toThrow();
+      expect(Object.keys(config.app.icons).sort()).toEqual(["apple", "png192", "png512", "svg"]);
+      for (const [file, size] of Object.entries(PNG_SIZES)) {
+        const png = readFileSync(join(appDir, "public", file));
+        expect([...png.subarray(0, 4)]).toEqual([0x89, 0x50, 0x4e, 0x47]);
+        expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([size, size]);
+      }
+      expect(readFileSync(join(appDir, "public", "icon.svg"), "utf8")).toStartWith("<svg");
+      expect(readFileSync(join(appDir, "README.md"), "utf8")).toContain("## Installable app");
+    });
+  }
+
+  it("the blog starter ships the block and the icons", async () => {
+    const blog = join(REPO_ROOT, "apps", "starters", "blog");
+    const mod = (await import(join(blog, "fast.config.ts"))) as { default: unknown };
+    const config = validateFastConfig(mod.default, blog) as { app: { name: string } };
+    expect(config.app.name).toBe("Blog");
+    expect(() => checkAppIconFiles(config, blog)).not.toThrow();
   });
 });
 
