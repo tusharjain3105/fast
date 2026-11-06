@@ -126,6 +126,22 @@ export const ROUTE_EXPORTS = [
       "Read from a `_layout`: wraps the title of every page beneath it, inner layouts first, then the config `titleTemplate`.",
   },
   {
+    name: "description",
+    kind: "config",
+    type: "string, or `(params, { data }) => string`",
+    defaultValue: "the nearest layout `description`, then `seo.description`",
+    summary:
+      "With a `seo` block: the meta and Open Graph description, in the served HTML and on client navigation. Read from a `_layout` too.",
+  },
+  {
+    name: "image",
+    kind: "config",
+    type: "string, or `(params, { data }) => string`",
+    defaultValue: "the nearest layout `image`, then `seo.image`",
+    summary:
+      "With a `seo` block: the `og:image` social preview, a path in `public/` or an http or https URL. Read from a `_layout` too.",
+  },
+  {
     name: "csrf",
     kind: "config",
     type: "`false`",

@@ -579,6 +579,43 @@ export const CONFIG_KEYS = [
     summary:
       "Visitor preferences applied to `<html>` before the first paint, each in a `fast-pref-<name>` cookie.",
   },
+  {
+    path: "seo",
+    type: "object",
+    accepts: ["object"],
+    defaultText: "none, no SEO tags or files",
+    summary:
+      "Meta description, canonical, Open Graph and Twitter tags on every page, and a generated `sitemap.xml` and `robots.txt`.",
+  },
+  {
+    path: "seo.description",
+    type: "string",
+    accepts: ["string"],
+    defaultText: "none",
+    summary: "The meta description of a page with no `description` of its own or from a layout.",
+  },
+  {
+    path: "seo.image",
+    type: "string",
+    accepts: ["string"],
+    defaultText: "none",
+    summary:
+      "The default social preview: a path in `public/`, such as `/og.png`, or an http or https URL.",
+  },
+  {
+    path: "seo.sitemap",
+    type: "boolean",
+    accepts: ["boolean"],
+    defaultText: "true",
+    summary: "Generate `sitemap.xml` from the route table and `params()`. `false` turns it off.",
+  },
+  {
+    path: "seo.robots",
+    type: "boolean",
+    accepts: ["boolean"],
+    defaultText: "true",
+    summary: "Generate `robots.txt`, naming the sitemap. `false` turns it off.",
+  },
 ] as const satisfies readonly ConfigKeyInfo[];
 
 export type ConfigKeyPath = (typeof CONFIG_KEYS)[number]["path"];

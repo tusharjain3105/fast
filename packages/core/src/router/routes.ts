@@ -1,6 +1,7 @@
 import type { PageResult } from "../dom/page-result";
 import type { GuardFn } from "./guards";
 import { matchPath } from "./match-path";
+import type { SeoModule } from "./seo";
 import type { TitleModule } from "./title";
 
 export type RenderMode = "static" | "isr" | "ppr" | "ssr";
@@ -47,8 +48,12 @@ export interface RouteConfig<P extends string = string> {
   flowSteps?: readonly string[];
   // The page's `title` export (PRD-125), resolved on client navigation.
   title?: unknown;
-  // The layouts' `title` and `titleTemplate` exports, outermost first, like `layouts`.
-  layoutTitles?: readonly TitleModule[];
+  // The page's `description` and `image` exports (PRD-127), registered only with a seo block.
+  description?: unknown;
+  image?: unknown;
+  // The layouts' `title` and `titleTemplate` exports, outermost first, like `layouts`, and
+  // with a seo block their `description` and `image`.
+  layoutTitles?: readonly (TitleModule & SeoModule)[];
   // params() enumerates all param sets for static SSG build of dynamic routes.
   params?: () => Array<Record<string, string>> | Promise<Array<Record<string, string>>>;
 }

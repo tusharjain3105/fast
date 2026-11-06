@@ -24,6 +24,7 @@ import type { MiddlewareEntry } from "../../core/src/middleware/types";
 import { layoutChain } from "../../core/src/router/layout-chain";
 import { LOADER_STATE_KEY, pageProps } from "../../core/src/router/loader";
 import { matchPath, type RouteParams } from "../../core/src/router/match-path";
+import { type PageSeo, resolveSeo } from "../../core/src/router/seo";
 import {
   assertTitleTemplate,
   DEFAULT_TITLE,
@@ -1008,6 +1009,9 @@ export default function Page() {
       console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
       process.exit(1);
     }
+    // PRD-127: the seo block; null leaves every shell, partial and client entry as it was.
+    const { readSeoConfig } = await import("./seo-config");
+    const siteSeo = readSeoConfig(fastConfig);
     // PRD-126: `<html lang>` and the viewport meta in every shell.
     const { htmlOpenTag, readDocumentConfig, ssrHtmlOpenTag, viewportTag } =
       await import("./document-config");
@@ -2063,6 +2067,29 @@ export default function Page() {
         params,
         data,
         config: titleConfig,
+      });
+    }
+
+    /**
+     * The page's description and image (PRD-127), resolved like its title; undefined
+     * without a seo block, so nothing is resolved or cached for an app that has none.
+     */
+    function pageSeo(
+      pageModule: PageModule,
+      layoutModules: readonly PageModule[],
+      params: RouteParams,
+      data: unknown,
+    ): PageSeo | undefined {
+      if (siteSeo === null) return undefined;
+      return resolveSeo({
+        page: { description: pageModule.description, image: pageModule.image },
+        layouts: layoutModules.map((layoutModule) => ({
+          description: layoutModule.description,
+          image: layoutModule.image,
+        })),
+        params,
+        data,
+        config: siteSeo.config,
       });
     }
 
@@ -3200,6 +3227,11 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
               markInline: true,
               title: async (data) =>
                 pageTitle(metaModule, await loadLayoutModules(), layoutFiles, routeParams, data),
+              seo:
+                siteSeo === null
+                  ? undefined
+                  : async (data) =>
+                      pageSeo(metaModule, await loadLayoutModules(), routeParams, data),
               onRequestRead: (reads, phase) =>
                 warnRequestRead(pageFile, pageRenderMode, reads, phase),
             });
@@ -5894,7 +5926,10 @@ export const flowLinkPage = ${flowLinkEntry};
         // oxlint-disable-next-line typescript/no-explicit-any -- layouts take children
         layouts: Array<(props: any) => Node>;
         title: unknown;
-        layoutTitles: import("../../core/src/router/title").TitleModule[];
+        description: unknown;
+        image: unknown;
+        layoutTitles: (import("../../core/src/router/title").TitleModule &
+          import("../../core/src/router/seo").SeoModule)[];
       }> = [];
       for (const [i, r] of routes.entries()) {
         try {
@@ -5916,9 +5951,13 @@ export const flowLinkPage = ${flowLinkEntry};
               (layoutModule) => layoutModule.default as (typeof staticRoutes)[number]["layouts"][0],
             ),
             title: mod.title,
+            description: mod.description,
+            image: mod.image,
             layoutTitles: layoutModules.map((layoutModule) => ({
               title: layoutModule.title,
               titleTemplate: layoutModule.titleTemplate,
+              description: layoutModule.description,
+              image: layoutModule.image,
             })),
           });
         } catch (err) {

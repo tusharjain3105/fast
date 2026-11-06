@@ -18,6 +18,7 @@ import {
   type FastSecurityConfig,
   type FastSecurityHeadersConfig,
   type FastSecurityJsonConfig,
+  type FastSeoConfig,
   type FastServerConfig,
   type FastSsrConfig,
   type FastStudioConfig,
@@ -63,6 +64,7 @@ const BLOCK_VARIABLES: Record<string, string> = {
   studio: "studio",
   flows: "flows",
   security: "security",
+  seo: "seo",
   csp: "security.csp",
   headers: "security.headers",
   hsts: "security.headers.hsts",
@@ -158,10 +160,11 @@ describe("FastConfig: one documented member per listed key", () => {
     const hsts: Equal<keyof FastHstsConfig, FieldsOf<"security.headers.hsts">> = true;
     const json: Equal<keyof FastSecurityJsonConfig, FieldsOf<"security.json">> = true;
     const validation: Equal<keyof FastValidationConfig, FieldsOf<"validation">> = true;
+    const seo: Equal<keyof FastSeoConfig, FieldsOf<"seo">> = true;
     expect([top, server, cache, dev, ssr, routes, studio, flows, memory, icons]).not.toContain(
       false,
     );
-    expect([security, csp, headers, hsts, json, validation]).not.toContain(false);
+    expect([security, csp, headers, hsts, json, validation, seo]).not.toContain(false);
   });
 
   it("the literal unions are the values the validator accepts", () => {
