@@ -43,6 +43,17 @@ const BARE: Record<string, string> = {
   "routes/token.tsx":
     `import { csrfToken } from "@fast/core/server";\n` +
     `export default function Token() { return <main><input name="_csrf" value={csrfToken()} /><p>{"x".repeat(2000)}</p></main>; }\n`,
+  "routes/fresh.tsx":
+    `export const renderMode = "isr";\n` +
+    `export const revalidate = 60;\n` +
+    `export default function Fresh() { return <main><p>fresh</p></main>; }\n`,
+  "routes/partial.tsx":
+    `import { Dynamic } from "@fast/core";\n` +
+    `export const renderMode = "ppr";\n` +
+    `export default function Partial() { return <main><Dynamic fallback={<i>wait</i>}><b>hole</b></Dynamic></main>; }\n`,
+  // Script marks in the page's own content, not only the shell's. An app's inline <style> is
+  // never marked (ssr/inline-sources.ts), so the content carries none.
+  "routes/marked.tsx": `export default function Marked() { return <main><p>x</p><script src="/one.js"></script><section><script src="/two.js"></script></section></main>; }\n`,
   "routes/items/[id].tsx": `export default function Item({ params }) { return <main><p id="item">{params.id}</p></main>; }\n`,
 };
 
@@ -179,16 +190,24 @@ async function raw(
 ): Promise<Wire> {
   const lines = [`${method} ${path} HTTP/1.1`, "Host: localhost", "Connection: close"];
   for (const [name, value] of Object.entries(headers)) lines.push(`${name}: ${value}`);
-  if (body !== undefined) lines.push(`Content-Length: ${Buffer.byteLength(body)}`);
+  // A chunked body is framed by the caller and carries no length.
+  if (body !== undefined && !("Transfer-Encoding" in headers))
+    lines.push(`Content-Length: ${Buffer.byteLength(body)}`);
   const request = `${lines.join("\r\n")}\r\n\r\n${body ?? ""}`;
+  const bytes = Buffer.from(request, "latin1");
+  let sent = 0;
   const chunks: Uint8Array[] = [];
   await new Promise<void>((done, fail) => {
     Bun.connect({
       hostname: "127.0.0.1",
       port,
       socket: {
+        // A large body is written in pieces: write() takes what the socket buffer holds.
         open(socket) {
-          socket.write(request);
+          sent += socket.write(bytes.subarray(sent));
+        },
+        drain(socket) {
+          if (sent < bytes.length) sent += socket.write(bytes.subarray(sent));
         },
         data(_socket, data) {
           chunks.push(new Uint8Array(data));
@@ -368,6 +387,18 @@ for (const kind of ["bare", "batteries"] as const) {
       expect(under.status).toBe(200);
     });
 
+    it("a chunked body over the 1 MiB cap, no Content-Length, is 413 with the headers", async () => {
+      const piece = "x".repeat(65_536);
+      const frame = `${piece.length.toString(16)}\r\n${piece}\r\n`;
+      const body = `${frame.repeat(17)}0\r\n\r\n`;
+      const headers = { "content-type": "application/json", "Transfer-Encoding": "chunked" };
+      const res = await raw(server.port, "POST", "/echo", headers, body);
+      expect(res.status).toBe(413);
+      expect(res.headers["x-content-type-options"]).toBe("nosniff");
+      const small = `${(5).toString(16)}\r\n"abc"\r\n0\r\n\r\n`;
+      expect((await raw(server.port, "POST", "/echo", headers, small)).body).toBe('"abc"');
+    });
+
     it("a form post without a CSRF token is 403 with the security headers", async () => {
       const type = { "content-type": "application/x-www-form-urlencoded" };
       const res = await raw(server.port, "POST", "/form", type, "a=1");
@@ -422,6 +453,27 @@ for (const kind of ["bare", "batteries"] as const) {
         expect(res.body).toContain(`<script src="/app.js" nonce="${nonce}"></script>`);
         expect(res.body).not.toMatch(SLOT);
       }
+    });
+
+    it("GET /marked: every runnable script and style, content included, has the policy's nonce, new per response", async () => {
+      const nonces: string[] = [];
+      for (let round = 0; round < 2; round++) {
+        const res = await raw(server.port, "GET", "/marked");
+        expect(res.status).toBe(200);
+        const nonce = nonceOf(res.headers["content-security-policy"]);
+        expect(nonce).not.toBe("");
+        // A JSON data block never runs, so the policy does not gate it.
+        const tags = [...res.body.matchAll(/<(script|style)\b[^>]*>/g)]
+          .map((match) => match[0])
+          .filter((tag) => !tag.includes('type="application/json"'));
+        expect(tags.length).toBeGreaterThanOrEqual(3);
+        for (const tag of tags) expect(tag).toContain(` nonce="${nonce}"`);
+        expect(res.body).toContain(`<script src="/one.js" nonce="${nonce}"></script>`);
+        expect(res.body).toContain(`<script src="/two.js" nonce="${nonce}"></script>`);
+        expect(res.body).not.toMatch(SLOT);
+        nonces.push(nonce);
+      }
+      expect(nonces[0]).not.toBe(nonces[1]);
     });
 
     it("compression: br when asked for, Vary either way, small bodies sent as they are", async () => {
@@ -511,6 +563,24 @@ describe("fast start with security.csp false", () => {
       expect(res.body).not.toContain("nonce=");
       expect(res.body).not.toMatch(SLOT);
       expect(res.body).toContain('<script type="module" src="/.fast/dist/client-entry.js">');
+    }
+  });
+
+  it("an ISR and a PPR page: no policy, no nonce, the client entry still loads", async () => {
+    for (const [path, text] of [
+      ["/fresh", "<p>fresh</p>"],
+      ["/partial", "hole"],
+    ]) {
+      for (let round = 0; round < 2; round++) {
+        const res = await raw(server.port, "GET", path);
+        expect(res.status).toBe(200);
+        expect(res.headers["content-security-policy"]).toBeUndefined();
+        expect(res.headers).toMatchObject(COMMON);
+        expect(res.body).not.toContain("nonce=");
+        expect(res.body).not.toMatch(SLOT);
+        expect(res.body).toContain(text);
+        expect(res.body).toContain('<script type="module" src="/.fast/dist/client-entry.js">');
+      }
     }
   });
 
