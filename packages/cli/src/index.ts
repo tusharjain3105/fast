@@ -2446,7 +2446,8 @@ export default function Page() {
       return copy;
     }
 
-    type ProdPlan = import("./dispatch-plan").PathPlan & {
+    type PathPlan = import("./dispatch-plan").PathPlan;
+    type ProdPlan = PathPlan & {
       /** The built client file this pathname names, when there is one. */
       clientFile: string | null;
       /** The pre-rendered page this pathname names, when there is one. */
@@ -2463,7 +2464,10 @@ export default function Page() {
      * route handler answers never reads them.
      */
     function prodPlanFor(pathname: string): ProdPlan {
-      const plan = planPath(prodTable ?? [], routes, pathname);
+      return withLookups(planPath(prodTable ?? [], routes, pathname), pathname);
+    }
+
+    function withLookups(plan: PathPlan, pathname: string): ProdPlan {
       let clientFile: string | null | undefined;
       let staticHtml: string | null | undefined;
       let page: ProdPlan["page"] | undefined;
@@ -2512,7 +2516,13 @@ export default function Page() {
      * handlers and 405s, then built client files, pre-rendered pages, server
      * rendered pages, and 404.
      */
-    function answerPlanned(req: Request, url: URL, plan: ProdPlan): Response | Promise<Response> {
+    // A plan with no file and page lookups gets them only once the dispatch reaches them: a
+    // request a route handler answers never builds them (PRD-153).
+    function answerPlanned(
+      req: Request,
+      url: URL,
+      plan: ProdPlan | PathPlan,
+    ): Response | Promise<Response> {
       const method = req.method.toUpperCase();
       const decision = decideApi(plan, method, () => getRequestType(req));
       if (decision.kind === "handler") {
@@ -2523,6 +2533,15 @@ export default function Page() {
       if (decision.kind !== "none") {
         return withMiddleware(req, () => refuseMethod(method, url, decision.allow));
       }
+      return answerUnhandled(
+        req,
+        url,
+        "clientFile" in plan ? plan : withLookups(plan, url.pathname),
+      );
+    }
+
+    /** answerPlanned past the route handlers: built files, pre-rendered and rendered pages. */
+    function answerUnhandled(req: Request, url: URL, plan: ProdPlan): Response | Promise<Response> {
       if (plan.clientFile !== null) return serveClientFile(plan.clientFile);
       // A client navigation's data or partial request is answered by the route, not the file.
       if (plan.staticHtml !== null && !isNavigationFetch(req)) {
@@ -3546,7 +3565,11 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
         }
 
         if (prodTable !== null) {
-          return answerPlanned(req, url, prodPlans.get(url.pathname) ?? prodPlanFor(url.pathname));
+          return answerPlanned(
+            req,
+            url,
+            prodPlans.get(url.pathname) ?? planPath(prodTable ?? [], routes, url.pathname),
+          );
         }
 
         // --- File-based API routes (GET/POST/... exports) ---
@@ -4090,7 +4113,11 @@ export default undefined;
           const url = new URL(req.url);
           if (plan !== null) return answerPlanned(req, url, plan);
           if (isFrameworkPath(url.pathname)) return fetchApp(req, server);
-          return answerPlanned(req, url, prodPlans.get(url.pathname) ?? prodPlanFor(url.pathname));
+          return answerPlanned(
+            req,
+            url,
+            prodPlans.get(url.pathname) ?? planPath(prodTable ?? [], routes, url.pathname),
+          );
         };
       }
       /**
