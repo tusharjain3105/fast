@@ -2185,7 +2185,7 @@ export default function Page() {
         );
       }
       try {
-        return apiResponse(result);
+        return ownJson(result);
       } catch (e) {
         return apiFailure(at, e, handler);
       }
@@ -4206,7 +4206,6 @@ export default undefined;
           documentConfig.preferences.length === 0
             ? { head: _splitAtMarks(head), tail: _splitAtMarks(tail) }
             : null;
-        const pageInit = { headers: { "Content-Type": "text/html" } };
 
         // `marksBefore`: the script marks count when the render began. Unchanged, the
         // content has no mark of its own and is not searched for one.
@@ -4215,8 +4214,7 @@ export default undefined;
             if (security.csp === false) {
               const unmarked =
                 _scriptTrustMarks() !== marksBefore ? _unmarkInline(content) : content;
-              const html = shell.head.join("") + unmarked + shell.tail.join("");
-              return new Response(html, pageInit);
+              return ownPage(shell.head.join("") + unmarked + shell.tail.join(""), null);
             }
             const nonce = _newNonce();
             const attribute = ` nonce="${nonce}"`;
@@ -4225,11 +4223,7 @@ export default undefined;
               shell.head.join(attribute) +
               (marked ? _fillMarks(content, attribute) : content) +
               shell.tail.join(attribute);
-            const source = `'nonce-${nonce}'`;
-            return _attachInlineSources(new Response(html, pageInit), {
-              scriptSrc: [source],
-              styleSrc: [source],
-            });
+            return ownPage(html, nonce);
           }
           // The shell is made once per route; only its <html> tag follows the request. Split,
           // not String.replace: the tag holds cookie values, where "$'" would be a pattern.
@@ -4452,6 +4446,14 @@ export default undefined;
           // PRD-143: a response holding the visitor's CSRF token is theirs alone: no shared
           // cache keeps it, cookie or not, and it is never compressed (BREACH).
           const issued = _csrfIssued(cookies);
+          if (ownResponses.has(response)) {
+            const noCookie = cookies.jar === undefined || _responseSetCookies(cookies).length === 0;
+            if (!issued && noCookie) return response;
+            // Now the visitor's own, answered as any response: the compressor leaves it
+            // alone, so it gets no Vary.
+            ownResponses.delete(response);
+            if (ownVary.length > 0) response.headers.delete("Vary");
+          }
           const own = withSetCookies(response, cookies);
           const answered = secured(issued ? privateResponse(own) : own, collected, req);
           return issued ? _leaveUncompressed(answered) : answered;
@@ -4532,6 +4534,43 @@ export default undefined;
     // ---- PRD-143: compression, on what sealing and the headers finished ----
     const compressor = !isDev && compression ? createCompressor() : null;
 
+    // ---- PRD-153: the responses Fast builds itself, built whole ----
+    // A route handler's JSON and a plain ssr page are made with the headers the wrapping
+    // below would add. With no middleware nothing can change one before it is sent, so the
+    // wrapping takes it as finished: no header is read or set again. With one, the
+    // headers are still made up front and the wrapping checks them as before.
+    const ownResponses = new WeakSet<Response>();
+    const ownFinished = !isDev && middlewareEntries.length === 0 && middlewareLoadError === null;
+    // Compression adds Vary to every text response it may encode; up front only where the
+    // response is finished, since a cookie or a middleware can still take it out of that.
+    const ownVary: [string, string][] =
+      ownFinished && compressor !== null ? [["Vary", "Accept-Encoding"]] : [];
+    const ownJsonHeaders = new Headers([
+      ["Content-Type", "application/json"],
+      ...securityHeaders,
+      ...ownVary,
+    ]);
+    const ownJsonInit: ResponseInit = { headers: ownJsonHeaders };
+
+    /** apiResponse, with the security headers (and Vary) already on a JSON answer. */
+    function ownJson(result: unknown): Response {
+      if (isDev || result instanceof Response) return apiResponse(result);
+      const response = new Response(JSON.stringify(result), ownJsonInit);
+      if (ownFinished) ownResponses.add(response);
+      return response;
+    }
+
+    /** A plain ssr page under `fast start`, its policy (when on) for `nonce`, finished. */
+    function ownPage(html: string, nonce: string | null): Response {
+      const source = nonce === null ? null : `'nonce-${nonce}'`;
+      const policy = source === null ? [] : pageCsp({ scriptSrc: [source], styleSrc: [source] });
+      const response = new Response(html, {
+        headers: [["Content-Type", "text/html"], ...policy, ...securityHeaders, ...ownVary],
+      });
+      ownResponses.add(response);
+      return response;
+    }
+
     function compressedAnswer<A extends unknown[]>(
       answer: (req: Request, ...rest: A) => AppAnswer,
     ): (req: Request, ...rest: A) => AppAnswer {
@@ -4541,8 +4580,12 @@ export default undefined;
         const result = answer(req, ...rest);
         const finish = (
           response: Response | undefined,
-        ): Response | Promise<Response> | undefined =>
-          response === undefined ? undefined : encoder.respond(req, response);
+        ): Response | Promise<Response> | undefined => {
+          if (response === undefined) return undefined;
+          return ownResponses.has(response)
+            ? encoder.respondFinished(req, response)
+            : encoder.respond(req, response);
+        };
         return result instanceof Promise ? result.then(finish) : finish(result);
       };
     }

@@ -424,6 +424,49 @@ describe("createCompressor(): Vary on HEAD and 304", () => {
   });
 });
 
+// PRD-153: a response the server built itself, Vary already on it, answered from the
+// request alone.
+describe("createCompressor(): respondFinished, the same answer as respond", () => {
+  function built(body: string, type: string): Response {
+    return new Response(body, {
+      headers: [
+        ["Content-Type", type],
+        ["X-Content-Type-Options", "nosniff"],
+        ["Vary", "Accept-Encoding"],
+      ],
+    });
+  }
+
+  async function snapshot(response: Response): Promise<object> {
+    const encoding = response.headers.get("content-encoding");
+    return {
+      status: response.status,
+      headers: [...response.headers.entries()].filter(([name]) => name !== "content-length"),
+      body: decode(new Uint8Array(await response.arrayBuffer()), encoding),
+    };
+  }
+
+  it("each method and Accept-Encoding, small and large, JSON and HTML", async () => {
+    const compressor = createCompressor();
+    for (const [body, type] of [
+      [BIG_TEXT, "text/html"],
+      ['{"a":1}', "application/json"],
+      [JSON.stringify({ text: BIG_TEXT }), "application/json"],
+    ] as const) {
+      for (const method of ["GET", "HEAD", "POST"]) {
+        for (const accept of [null, "br", "gzip", "identity", "br;q=0, gzip"]) {
+          const headers: Record<string, string> =
+            accept === null ? {} : { "accept-encoding": accept };
+          const req = new Request("http://localhost/x", { method, headers });
+          const general = await compressor.respond(req, built(body, type));
+          const finished = await compressor.respondFinished(req, built(body, type));
+          expect(await snapshot(finished)).toEqual(await snapshot(general));
+        }
+      }
+    }
+  });
+});
+
 describe("createCompressor(): the shared-page cache", () => {
   it("over its byte limit: the least recently used body is evicted and compressed again", async () => {
     const spy = counted();

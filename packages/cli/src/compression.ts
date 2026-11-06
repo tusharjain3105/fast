@@ -119,6 +119,12 @@ export interface Compressor {
   /** A finished response, compressed for `req` when it is text and large enough. */
   respond(req: Request, response: Response): Response | Promise<Response>;
   /**
+   * `respond` for a response the server built itself and knows to be a 200 of a compressible
+   * type, already carrying `Vary: Accept-Encoding`, with no cookie, CSRF token,
+   * Content-Encoding or Cache-Control: only the request is read.
+   */
+  respondFinished(req: Request, response: Response): Response | Promise<Response>;
+  /**
    * A static route's Response compressed in each encoding now, answered per request from
    * what was kept; the Response itself when it is not worth compressing.
    */
@@ -300,6 +306,13 @@ export function createCompressor(options: CompressorOptions = {}): Compressor {
     return compressed(withVaryHeader, withVaryHeader.headers, encoding);
   }
 
+  function respondFinished(req: Request, response: Response): Response | Promise<Response> {
+    if (Object.is(req.method, "HEAD")) return response;
+    const encoding = pickEncoding(req.headers.get("accept-encoding"));
+    if (encoding === null) return response;
+    return compressed(response, response.headers, encoding);
+  }
+
   async function staticRoute(
     response: Response,
     budget: StaticBudget = unlimitedBudget(),
@@ -374,5 +387,5 @@ export function createCompressor(options: CompressorOptions = {}): Compressor {
     };
   }
 
-  return { encode, respond, staticRoute };
+  return { encode, respond, respondFinished, staticRoute };
 }

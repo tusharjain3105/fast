@@ -36,6 +36,13 @@ const BARE: Record<string, string> = {
     `export default function Ssr() { const n = state(1); return <main><h1>Items</h1><button onClick={() => n.value++}>{n.value}</button></main>; }\n`,
   // A JSX <script src> on this origin gets Fast's mark as it renders.
   "routes/scripted.tsx": `export default function Scripted() { return <main><script src="/app.js"></script></main>; }\n`,
+  // A handler and a page that write a cookie or issue the CSRF token: the visitor's own.
+  "routes/cookie.ts":
+    `import { Fast } from "@fast/core/server";\n` +
+    `export function GET() { Fast.server?.cookies.set("seen", "1"); return { items: Array.from({ length: 200 }, (_, i) => i), on: Date.now() > 0 }; }\n`,
+  "routes/token.tsx":
+    `import { csrfToken } from "@fast/core/server";\n` +
+    `export default function Token() { return <main><input name="_csrf" value={csrfToken()} /><p>{"x".repeat(2000)}</p></main>; }\n`,
   "routes/items/[id].tsx": `export default function Item({ params }) { return <main><p id="item">{params.id}</p></main>; }\n`,
 };
 
@@ -429,6 +436,33 @@ for (const kind of ["bare", "batteries"] as const) {
       const small = await raw(server.port, "GET", "/json", { "Accept-Encoding": "br" });
       expect(small.headers["content-encoding"]).toBeUndefined();
       expect(small.headers.vary).toBe("Accept-Encoding");
+    });
+
+    it("a handler's cookie: Set-Cookie, private no-store, no Vary, never compressed", async () => {
+      const res = await raw(server.port, "GET", "/cookie", { "Accept-Encoding": "br" });
+      expect(res.status).toBe(200);
+      expect(res.headers["set-cookie"]).toBe("seen=1; Path=/; HttpOnly; Secure; SameSite=Lax");
+      expect(res.headers["cache-control"]).toBe("private, no-store");
+      expect(res.headers["content-encoding"]).toBeUndefined();
+      expect(res.headers.vary).toBeUndefined();
+      expect(res.headers).toMatchObject(COMMON);
+      expect(res.headers["content-type"]).toBe("application/json");
+    });
+
+    it("a page that issues the CSRF token: its policy and nonce, private, never compressed", async () => {
+      const res = await raw(server.port, "GET", "/token", { "Accept-Encoding": "br" });
+      expect(res.status).toBe(200);
+      expect(res.headers["set-cookie"]).toStartWith("__Host-fast-csrf=");
+      expect(res.headers["cache-control"]).toBe("private, no-store");
+      expect(res.headers["content-encoding"]).toBeUndefined();
+      expect(res.headers.vary).toBeUndefined();
+      expect(res.headers).toMatchObject(COMMON);
+      const nonce = nonceOf(res.headers["content-security-policy"]);
+      expect(res.headers["content-security-policy"]).toBe(
+        POLICY.replaceAll("nonce-N", `nonce-${nonce}`),
+      );
+      expect(res.body).toContain(`nonce="${nonce}"`);
+      expect(res.body).not.toMatch(SLOT);
     });
 
     it("an unknown path is a 404 with the security headers", async () => {
