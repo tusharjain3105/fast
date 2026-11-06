@@ -27,6 +27,7 @@ import {
 } from "../reactivity/cleanup";
 import { compute } from "../reactivity/compute";
 import { _readBootState, isHydrating, isSSR } from "../reactivity/env";
+import { applyPartialSeo } from "../router/client-seo";
 import { applyRouteTitle } from "../router/client-title";
 import { _pageSettled, _registerOutletAnchor, _setPageLoading } from "../router/hash-scroll";
 import { fetchLoaderData, LOADER_STATE_KEY, pageProps, takeBootLoaderData } from "../router/loader";
@@ -281,7 +282,7 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
         throw new Error(`Navigation refused with ${res.status}`);
       const partial = (await res.json()) as {
         html?: string;
-        head?: { title?: string };
+        head?: { title?: string; description?: unknown; image?: unknown };
         state?: Record<string, unknown>;
         redirect?: string;
       };
@@ -297,6 +298,7 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
       if (partial.head?.title && typeof document !== "undefined") {
         document.title = partial.head.title;
       }
+      if (partial.head !== undefined) applyPartialSeo(partial.head);
 
       const loaded = partial.state?.[LOADER_STATE_KEY] as { data?: unknown } | undefined;
       // Parse the partial HTML, then hydrate it scoped to the detached fragment

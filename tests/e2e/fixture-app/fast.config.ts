@@ -7,6 +7,9 @@
 //
 // PRD-144: preferences for tests/e2e/preferences.spec.ts. Every fixture page carries the
 // head script, as every page of an app that declares preferences does.
+//
+// PRD-127: a seo block, so every page carries the description and Open Graph tags that
+// tests/e2e/seo-tags.spec.ts follows through client navigation.
 import { defineConfig } from "@fast/core/config";
 
 const origin = process.env.FAST_E2E_ORIGIN;
@@ -14,6 +17,7 @@ const origin = process.env.FAST_E2E_ORIGIN;
 export default defineConfig({
   validation: "optional",
   ...(origin ? { server: { origin } } : {}),
+  seo: { description: "The Fast e2e fixture" },
   preferences: {
     theme: {
       values: ["light", "dark"],
@@ -33,7 +37,8 @@ export default defineConfig({
       values: ["comfortable", "compact"],
       default: "comfortable",
       target: { class: "density-" },
-      apply: (value, html) => html.style.setProperty("--row-h", value === "compact" ? "28px" : "40px"),
+      apply: (value, html) =>
+        html.style.setProperty("--row-h", value === "compact" ? "28px" : "40px"),
     },
   },
 });

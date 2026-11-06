@@ -24,7 +24,7 @@ import type { MiddlewareEntry } from "../../core/src/middleware/types";
 import { layoutChain } from "../../core/src/router/layout-chain";
 import { LOADER_STATE_KEY, pageProps } from "../../core/src/router/loader";
 import { matchPath, type RouteParams } from "../../core/src/router/match-path";
-import { type PageSeo, resolveSeo } from "../../core/src/router/seo";
+import { canonicalUrl, type PageSeo, resolveSeo, seoHeadHtml } from "../../core/src/router/seo";
 import {
   assertTitleTemplate,
   DEFAULT_TITLE,
@@ -1010,7 +1010,7 @@ export default function Page() {
       process.exit(1);
     }
     // PRD-127: the seo block; null leaves every shell, partial and client entry as it was.
-    const { readSeoConfig } = await import("./seo-config");
+    const { readSeoConfig, seoConfigStatements } = await import("./seo-config");
     const siteSeo = readSeoConfig(fastConfig);
     // PRD-126: `<html lang>` and the viewport meta in every shell.
     const { htmlOpenTag, readDocumentConfig, ssrHtmlOpenTag, viewportTag } =
@@ -2093,6 +2093,20 @@ export default function Page() {
       });
     }
 
+    /** The shell's SEO tags for a page at `pathname`; empty without a seo block. */
+    function seoTagsFor(
+      title: string | undefined,
+      seo: PageSeo | undefined,
+      pathname: string,
+    ): string {
+      if (siteSeo === null) return "";
+      return seoHeadHtml({
+        title: title ?? DEFAULT_TITLE,
+        ...seo,
+        url: canonicalUrl(pathname, siteSeo.config.origin),
+      });
+    }
+
     const prodApiHook = !isDev && existsSync(apiHookPath);
     const clientDistDir = pathResolve(projectPath, ".fast", "dist", "client");
     const staticDistDir = pathResolve(projectPath, ".fast", "dist", "static");
@@ -2880,9 +2894,9 @@ export default function Page() {
       ssrStyles: string,
       importMap: { imports: Record<string, string> } | null,
       spaBootScript: string,
-      options: { hydrate?: boolean; title?: string; html?: string } = {},
+      options: { hydrate?: boolean; title?: string; seoTags?: string; html?: string } = {},
     ): DocumentShell {
-      const { hydrate = false, title, html = htmlOpen } = options;
+      const { hydrate = false, title, seoTags = "", html = htmlOpen } = options;
       return {
         head: `
 <!DOCTYPE html>
@@ -2890,7 +2904,7 @@ ${html}
 <head>
     <meta charset="UTF-8">${documentConfig.preferenceHead}${DEV_HEAD_SCRIPT}${devValidationScript()}${devEnvScript()}
     ${viewportMeta}
-    ${titleTag(title)}
+    ${titleTag(title)}${seoTags}
     ${ssrStyles}
 ${prodCssLinks}    <style${_INLINE_MARK}>
       a.active { color: #fbbf24 !important; }
@@ -3084,18 +3098,15 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
                 full.replace(/<script id="fast-state"[\s\S]*?<\/script>/, ""),
               );
 
-              const title = pageTitle(
-                metaModule,
-                await loadLayoutModules(),
-                layoutFiles,
-                routeParams,
-                navLoad.kind === "data" ? navLoad.data : undefined,
-              );
+              const navLayouts = await loadLayoutModules();
+              const navData = navLoad.kind === "data" ? navLoad.data : undefined;
+              const title = pageTitle(metaModule, navLayouts, layoutFiles, routeParams, navData);
+              const seo = pageSeo(metaModule, navLayouts, routeParams, navData);
 
               return navPartialReply({
                 html: partialHtml,
                 // The default too, so a client navigation never keeps the last page's title.
-                head: { title: title ?? DEFAULT_TITLE },
+                head: { title: title ?? DEFAULT_TITLE, ...seo },
                 state: navState,
               });
             }
@@ -3261,19 +3272,21 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
             isDev ? routes.map((r) => layoutFilesFor(r)) : [],
             browserPath,
             (file) => routeIndex?.layoutExports(file) ?? [],
+            { seo: siteSeo !== null },
           );
           for (let i = 0; isDev && i < routes.length; i++) {
             const r = routes[i];
             routeImports.push(`import * as Route${i} from "${browserPath(r.filePath)}";`);
             // The server already parsed `navigation`, so the client does not read it off the module.
             routeEntries.push(
-              `{ path: "${r.path}", page: Route${i}.default, title: Route${i}.title${layoutsByRoute.fields[i]}, serverNav: ${r.serverNav === true}, loader: ${r.loader === true}${flowStepsField(r.flowSteps)} }`,
+              `{ path: "${r.path}", page: Route${i}.default, title: Route${i}.title${siteSeo === null ? "" : `, description: Route${i}.description, image: Route${i}.image`}${layoutsByRoute.fields[i]}, serverNav: ${r.serverNav === true}, loader: ${r.loader === true}${flowStepsField(r.flowSteps)} }`,
             );
           }
 
           const layoutImport = [
             ...layoutsByRoute.imports,
             ...titleConfigStatements(titleConfig),
+            ...seoConfigStatements(siteSeo),
             ...ariaCurrentStatements(fastConfig),
           ].join("\n        ");
 
@@ -3423,6 +3436,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
           const shell = documentShell(ssrStyles, importMap, spaBootScript, {
             hydrate: hydratePage && (pageRenderMode === "ssr" || isCachedPage),
             title: rendered.title,
+            seoTags: seoTagsFor(rendered.title, rendered.seo, url.pathname),
             html: pageRenderMode === "ssr" ? ssrHtmlOpen(req) : htmlOpen,
           });
           const html = shell.head + ssrContent + shell.tail;
@@ -4403,8 +4417,11 @@ export default undefined;
         const Page = pageModule.default as PageComponent;
         // A static path with no loader: the title is the same on every request.
         let title: string | undefined;
+        let seoTags: string;
         try {
           title = pageTitle(pageModule, layoutModules, layoutFiles, freshParams(params), undefined);
+          const seo = pageSeo(pageModule, layoutModules, freshParams(params), undefined);
+          seoTags = seoTagsFor(title, seo, path);
         } catch {
           // A malformed layout titleTemplate: the general path reports it per request.
           return null;
@@ -4413,7 +4430,7 @@ export default undefined;
           "",
           null,
           pageModule.hydrate === false ? "" : PROD_BOOT_SCRIPT,
-          { hydrate: pageModule.hydrate !== false, title },
+          { hydrate: pageModule.hydrate !== false, title, seoTags },
         );
         const planned = routeFor(plan);
 
@@ -5387,6 +5404,9 @@ export default undefined;
       console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
       process.exit(1);
     }
+    // PRD-127: null without a seo block, which leaves the build's output as it was.
+    const { readSeoConfig, seoConfigStatements } = await import("./seo-config");
+    const siteSeo = readSeoConfig(fastConfig);
     let routesDir: string;
     let routesName: string;
     const ssrConfig = await import("./ssr-templates-config");
@@ -5487,19 +5507,29 @@ export default undefined;
       layoutChains,
       (file) => file,
       (file) => routeIndex.layoutExports(file),
+      { seo: siteSeo !== null },
     );
     const pageExports = new Map(routeIndex.files().map((f) => [f.filePath, f.exports.names]));
     for (let i = 0; i < routes.length; i++) {
       const r = routes[i];
       // Named only when exported, so the bundler has no missing name to warn about.
-      const hasTitle = pageExports.get(r.filePath)?.includes("title") === true;
+      const names = pageExports.get(r.filePath) ?? [];
+      const named = [
+        ...(names.includes("title") ? [["title", "Title"]] : []),
+        // PRD-127: only with a seo block, so an app without one ships what it did.
+        ...(siteSeo !== null && names.includes("description")
+          ? [["description", "Description"]]
+          : []),
+        ...(siteSeo !== null && names.includes("image") ? [["image", "Image"]] : []),
+      ];
       routeImports.push(
-        hasTitle
-          ? `import Route${i}, { title as Route${i}Title } from ${JSON.stringify(r.filePath)};`
+        named.length > 0
+          ? `import Route${i}, { ${named.map(([name, suffix]) => `${name} as Route${i}${suffix}`).join(", ")} } from ${JSON.stringify(r.filePath)};`
           : `import Route${i} from ${JSON.stringify(r.filePath)};`,
       );
+      const namedFields = named.map(([name, suffix]) => `, ${name}: Route${i}${suffix}`).join("");
       routeEntries.push(
-        `{ path: "${r.path}", page: Route${i}${hasTitle ? `, title: Route${i}Title` : ""}${layoutsByRoute.fields[i]}, serverNav: ${r.serverNav}, loader: ${r.loader}${flowStepsField(r.flowSteps)} }`,
+        `{ path: "${r.path}", page: Route${i}${namedFields}${layoutsByRoute.fields[i]}, serverNav: ${r.serverNav}, loader: ${r.loader}${flowStepsField(r.flowSteps)} }`,
       );
     }
 
@@ -5513,7 +5543,7 @@ export default undefined;
 // Auto-generated SPA Boot Script
 ${persistImport}import { registerRoutes, Outlet } from "@fast/core";
 import { hydrateApp, initRouter } from "@fast/core/client";
-${[...layoutsByRoute.imports, ...titleConfigStatements(titleConfig), ...ariaCurrentStatements(fastConfig)].join("\n")}
+${[...layoutsByRoute.imports, ...titleConfigStatements(titleConfig), ...seoConfigStatements(siteSeo), ...ariaCurrentStatements(fastConfig)].join("\n")}
 ${routeImports.join("\n")}
 
 registerRoutes([
@@ -5984,6 +6014,7 @@ export const flowLinkPage = ${flowLinkEntry};
             onSkip: (path) => skippedStaticPaths.push(path),
             bootScript: PROD_BOOT_SCRIPT,
             titleConfig,
+            seo: siteSeo?.config,
             document: documentConfig,
             scriptSrc: appScriptSources(readSecurityConfig(fastConfig?.security)),
           });

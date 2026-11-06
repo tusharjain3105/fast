@@ -18,7 +18,19 @@ import { isEnvBuildError } from "../../core/src/env";
 import { LOADER_STATE_KEY } from "../../core/src/router/loader";
 import type { RouteComponent, RouteConfig } from "../../core/src/router/routes";
 import type { ScannedRoute } from "../../core/src/router/scanner";
-import { resolveTitle, type TitleConfig, type TitleModule } from "../../core/src/router/title";
+import {
+  canonicalUrl,
+  resolveSeo,
+  type SeoConfig,
+  seoHeadHtml,
+  type SeoModule,
+} from "../../core/src/router/seo";
+import {
+  DEFAULT_TITLE,
+  resolveTitle,
+  type TitleConfig,
+  type TitleModule,
+} from "../../core/src/router/title";
 import { _setSSRUrl } from "../../core/src/router/url";
 import {
   _INLINE_MARK,
@@ -198,6 +210,8 @@ export interface PrerenderOptions {
   bootScript?: string;
   /** fast.config.ts `title` and `titleTemplate`, already validated. */
   titleConfig?: TitleConfig;
+  /** The seo block's values and `server.origin` (PRD-127); absent, no SEO tags are written. */
+  seo?: SeoConfig;
   /** fast.config.ts `lang` and `viewport`; their defaults when absent. */
   document?: DocumentConfig;
   /** `security.csp.scriptSrc`: a `<script src>` in app JSX from one of these origins is trusted. */
@@ -225,12 +239,13 @@ export interface StaticBuildResult {
 
 // Wrap pre-rendered component HTML in a minimal full document. The fast-state
 // script is already embedded inside `content` by renderToString. `title` is the
-// raw resolved title; undefined keeps "Fast App".
+// raw resolved title; undefined keeps "Fast App". `seoTags` is empty without a seo block.
 function wrapDocument(
   content: string,
   bootScript: string,
   title: string | undefined,
   document: DocumentConfig,
+  seoTags: string,
 ): string {
   const root = bootScript === "" ? `<div id="root">` : `<div id="root" ${HYDRATE_ROOT_ATTRIBUTE}>`;
   return `<!DOCTYPE html>
@@ -238,13 +253,37 @@ ${htmlOpenTag(document)}
 <head>
     <meta charset="UTF-8">${document.preferenceHead}
     ${viewportTag(document)}
-    ${titleTag(title)}
+    ${titleTag(title)}${seoTags}
 </head>
 <body style="margin:0">
     ${root}${content}</div>
     ${bootScript}
 </body>
 </html>`;
+}
+
+// A pre-rendered page's SEO tags (PRD-127), resolved as the server resolves them.
+function staticSeoTags(
+  route: { description?: unknown; image?: unknown; layoutTitles?: readonly SeoModule[] },
+  urlPath: string,
+  params: Record<string, string>,
+  data: unknown,
+  title: string | undefined,
+  seo: SeoConfig | undefined,
+): string {
+  if (seo === undefined) return "";
+  const resolved = resolveSeo({
+    page: { description: route.description, image: route.image },
+    layouts: route.layoutTitles ?? [],
+    params,
+    data,
+    config: seo,
+  });
+  return seoHeadHtml({
+    title: title ?? DEFAULT_TITLE,
+    ...resolved,
+    url: canonicalUrl(urlPath, seo.origin),
+  });
 }
 
 // "/" → "index.html"; "/about" → "about/index.html".
@@ -294,8 +333,11 @@ type PrerenderRoute = Omit<RouteConfig, "loader"> & {
   hydrate?: boolean;
   /** The page module's `title` export. */
   title?: unknown;
-  /** The layouts' title exports, outermost first, as `layouts` lists their components. */
-  layoutTitles?: readonly TitleModule[];
+  /** The page module's `description` and `image` exports (PRD-127). */
+  description?: unknown;
+  image?: unknown;
+  /** The layouts' title and seo exports, outermost first, as `layouts` lists their components. */
+  layoutTitles?: readonly (TitleModule & SeoModule)[];
 };
 
 async function prerenderTrusted(
@@ -306,8 +348,11 @@ async function prerenderTrusted(
       hydrate?: boolean;
       /** The page module's `title` export. */
       title?: unknown;
-      /** The layouts' title exports, outermost first, as `layouts` lists their components. */
-      layoutTitles?: readonly TitleModule[];
+      /** The page module's `description` and `image` exports (PRD-127). */
+      description?: unknown;
+      image?: unknown;
+      /** The layouts' title and seo exports, outermost first, as `layouts` lists their components. */
+      layoutTitles?: readonly (TitleModule & SeoModule)[];
     }
   >,
   options: PrerenderOptions,
@@ -401,10 +446,17 @@ async function prerenderTrusted(
         data: loaded.data,
         config: options.titleConfig,
       });
+      const seoTags = staticSeoTags(route, urlPath, params, loaded.data, title, options.seo);
       // Served to everyone as written, so hashed: a nonce here would be a constant.
       const { html, sources } = _sealInline(
         injectStylesheets(
-          wrapDocument(content, bootScript, title, options.document ?? DEFAULT_DOCUMENT_CONFIG),
+          wrapDocument(
+            content,
+            bootScript,
+            title,
+            options.document ?? DEFAULT_DOCUMENT_CONFIG,
+            seoTags,
+          ),
           entry,
         ),
         "hash",
