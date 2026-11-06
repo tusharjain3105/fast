@@ -10,11 +10,11 @@ import type {
 import { TIMING_TOLERANCE } from "../../self/src/timing";
 import { SESSION_COOKIE } from "../apps/shared/batteries";
 import {
-  BARE_PROFILE,
-  BATTERIES_PROFILE,
   BATTERIES_ROUTES,
   checkConformance,
   checkSocketConformance,
+  profileFor,
+  responseBytes,
   ROUTES,
   SOCKET_ROUTES,
 } from "./conformance";
@@ -72,14 +72,21 @@ const LATENCY_METRICS = {
   errorRate: { unit: "fraction", better: "lower" },
 } as const;
 
+// Bytes of one response body, beside rps: a full-stack framework's /ssr carries its own
+// scripts and hydration data, and this shows how much. Exact, so no tolerance.
+const BYTES_METRIC = { unit: "B", better: "lower" } as const;
+
 function measuredScenario(
   target: ServerTarget,
   name: string,
   rpsUnit: string,
   guard: LoadGuard,
   load: (server: RunningServer) => Promise<LoadResult>,
+  /** HTTP scenarios: the size of one response body, read once per server start. */
+  bytes?: (server: RunningServer) => Promise<number>,
 ): MeasuredScenario {
   let server: RunningServer | null = null;
+  let size = 0;
   const label = `${target.id} ${name}`;
   return {
     name,
@@ -89,15 +96,18 @@ function measuredScenario(
     iterations: ITERATIONS,
     metrics: {
       rps: { unit: rpsUnit, better: "higher", tolerance: TIMING_TOLERANCE },
+      ...(bytes === undefined ? {} : { bytes: BYTES_METRIC }),
       ...LATENCY_METRICS,
     },
     setup: async () => {
       await guard.begin(label);
       server = await startServer(target);
+      if (bytes !== undefined) size = await bytes(server);
     },
     run: async () => {
       if (server === null) throw new Error(`${name} ${target.id}: no server running`);
-      return { ...(await load(server)) };
+      const result = await load(server);
+      return bytes === undefined ? { ...result } : { ...result, bytes: size };
     },
     teardown: async () => {
       await server?.stop();
@@ -116,15 +126,21 @@ function scenarioFor(
 ): MeasuredScenario {
   // Its own scenario name, so a batteries run is never compared with a bare one.
   const name = `${target.batteries === true ? "batteries-" : ""}${route.name}/c=${connections}`;
-  return measuredScenario(target, name, "req/s", guard, (server) =>
-    runK6({
-      url: `${server.url}${route.path}`,
-      method: route.method,
-      body: route.requestBody,
-      connections,
-      duration,
-      ...(target.batteries === true ? { cookie: SESSION_COOKIE } : {}),
-    }),
+  return measuredScenario(
+    target,
+    name,
+    "req/s",
+    guard,
+    (server) =>
+      runK6({
+        url: `${server.url}${route.path}`,
+        method: route.method,
+        body: route.requestBody,
+        connections,
+        duration,
+        ...(target.batteries === true ? { cookie: SESSION_COOKIE } : {}),
+      }),
+    (server) => responseBytes(server.url, route, profileFor(target)),
   );
 }
 
@@ -173,10 +189,7 @@ async function conformingTargets(
       prepareTarget(target);
       const server = await startServer(target);
       try {
-        problems = await checkConformance(
-          server.url,
-          target.batteries === true ? BATTERIES_PROFILE : BARE_PROFILE,
-        );
+        problems = await checkConformance(server.url, profileFor(target));
         if (wantsSockets) socketProblems = await checkSocketConformance(server.url);
       } finally {
         await server.stop();
@@ -189,6 +202,11 @@ async function conformingTargets(
       continue;
     }
     passed.push(target);
+    if (target.conformance === "full-stack") {
+      log(
+        `  ${target.id}: full-stack conformance, /ssr checked for the rendered list inside its own document; its size is in each scenario's bytes`,
+      );
+    }
     if (!wantsSockets) continue;
     if (socketProblems.length === 0) {
       sockets.add(target.id);

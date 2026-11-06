@@ -25,8 +25,9 @@ From the repository root:
 bun run bench               # every suite, Fast only
 bun run bench self          # Fast against its own previous runs
 bun run bench client        # js-framework-benchmark: Fast, Solid, Svelte, React, Vue
-bun run bench server        # Fast, Elysia, Hono, Express (Node and Bun), k6 at 50 and 200 connections
+bun run bench server        # Fast, Elysia, Hono, Express (Node and Bun), Next.js, SolidStart, k6 at 50 and 200 connections
 bun run bench server --only fast,elysia --runtime bun
+bun run bench server --only fast,elysia,nextjs,solid-start
 bun run bench server --only fast,elysia --routes ssr,json --connections 50 --duration 60 --no-batteries
 ```
 
@@ -94,25 +95,54 @@ Vue keyed entries from their own lockfiles at that commit. Later runs reuse them
 
 ## The server suite
 
-Five apps under `suites/server/apps/` serve PRD-68's five routes: `GET /plaintext`,
+The apps under `suites/server/apps/` serve PRD-68's five routes: `GET /plaintext`,
 `GET /json`, `GET /users/:id`, `POST /echo` and `GET /ssr`, and PRD-106's two static
 files, `GET /robots.txt` (`static-text`) and a 50KB `GET /hero.png` (`static-image`).
 The files live in the Fast app's `public/` folder; the others serve the same folder
 with `express.static`, Hono's `serveStatic` and, in Elysia (no static plugin
-installed), a `Bun.file` response. Before any load, each one must return exactly
-the bodies in `apps/shared/page.ts` and the files' bytes; one that does not is
-excluded with the routes it got wrong.
+installed), a `Bun.file` response. Next.js and SolidStart serve them from their own
+`public/`, which their build step copies from the Fast app's. Before any load, each one
+must return exactly the bodies in `apps/shared/page.ts` and the files' bytes; one that
+does not is excluded with the routes it got wrong.
 
-| Target | Runs | SSR |
-|---|---|---|
-| `fast` | `fast build`, then `fast start`, on Bun | a page route |
-| `elysia` | Bun | `@elysiajs/html` |
-| `hono` | Bun | `hono/jsx` |
-| `express-node`, `express-bun` | one app, on Node and on Bun | a template literal |
+| Target | Runs | SSR | `/ssr` check |
+|---|---|---|---|
+| `fast` | `fast build`, then `fast start`, on Bun | a page route | exact |
+| `elysia` | Bun | `@elysiajs/html` | exact |
+| `hono` | Bun | `hono/jsx` | exact |
+| `express-node`, `express-bun` | one app, on Node and on Bun | a template literal | exact |
+| `nextjs` | `next build`, then `next start`, on Node | an App Router page with `dynamic = "force-dynamic"` | full-stack |
+| `solid-start` | `vite build` (Nitro, `node-server` preset), then `node .output/server/index.mjs` | a page route, SolidStart's default streamed SSR | full-stack |
 
 `fast start` wraps every page in its document shell, so the other apps write the same
-shell around the list they render; the bodies match byte for byte. Competitors install
+shell around the list they render; the bodies match byte for byte, but for the `nonce`
+attributes `fast start` puts on its inline blocks, new for every response (with or without
+a CSP), which are dropped before comparing. Competitors install
 from their own `bun.lock`, inside bench/ only.
+
+### Full-stack targets: Next.js and SolidStart
+
+Both run as they deploy by default: their own production build, made before conformance
+on every suite run as `fast build` is, and their own production server on Node. The JSON,
+params and echo routes are Next route handlers (`app/**/route.ts`) and SolidStart API
+routes (`src/routes/**/*.ts`); `/ssr` is a page. Neither gets WebSocket routes.
+
+- `/ssr` is rendered on every request in both. Next: `export const dynamic = "force-dynamic"`
+  on the page, so it is never prerendered or served from the full-route cache (`next build`
+  lists it as `ƒ`, server-rendered on demand). SolidStart: SSR is on by default
+  (`ssr: true`), and its pages are always rendered per request; nothing is prerendered.
+- The relaxed check. Both frameworks write their own document around a page, with their
+  scripts and hydration data (Next's RSC payload, Solid's `$R` serialization), which cannot
+  be Fast's shell byte for byte. Such a target is checked in full-stack mode: its `/ssr`
+  must contain the rendered list from `apps/shared/page.ts` (`expectedSsrMarkup()`, the
+  `<main>` element), not the shell. Two spellings of the same DOM are made one first:
+  Solid's hydration keys (`data-hk`) are dropped, and a `>` in text is compared bare (React
+  writes `&gt;`, Solid leaves it, as HTML allows). Every other route stays byte-exact, and
+  every other target keeps the exact check.
+- `bytes`, printed beside `rps` for every HTTP scenario of every target, is the size of one
+  response body. On `/ssr` it shows what the full-stack documents carry beyond the list;
+  it is the uncompressed size, which is what k6 receives: k6 sends no `Accept-Encoding`, so
+  no server under load compresses.
 
 Each scenario is one route at 50 or 200 connections (k6 virtual users, keep-alive)
 for one server: it starts the server alone, does one warmup and 3 measured 5-second

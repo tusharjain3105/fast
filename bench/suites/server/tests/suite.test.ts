@@ -3,6 +3,7 @@ import { join } from "node:path";
 
 import { createLoadGuard } from "../../../harness/src/load";
 import type { MeasuredScenario, Scenario } from "../../../harness/src/runner";
+import { ECHO_BODY, expectedSsrBody } from "../apps/shared/page";
 import { connectionLevels, createServerSuite } from "../src/index";
 import type { ServerTarget } from "../src/servers";
 
@@ -81,7 +82,8 @@ describe("server suite: scenarios", () => {
     ).toEqual(["plaintext/c=50 one", "plaintext/c=50 two", "json/c=50 one", "json/c=50 two"]);
     expect(scenarios).toHaveLength(14);
     const first = measured(scenarios[0]);
-    expect(Object.keys(first.metrics)).toEqual(["rps", "p50", "p99", "errorRate"]);
+    expect(Object.keys(first.metrics)).toEqual(["rps", "bytes", "p50", "p99", "errorRate"]);
+    expect(first.metrics.bytes).toEqual({ unit: "B", better: "lower" });
     expect(first.metrics.rps?.better).toBe("higher");
     expect(first.iterations).toBe(3);
     expect(suite.conditions?.()).toMatchObject({ mode: "quick" });
@@ -172,6 +174,7 @@ describe("server suite: scenarios", () => {
       const sample = await scenario.run();
       expect(sample.rps).toBeGreaterThan(0);
       expect(sample.errorRate).toBe(0);
+      expect(sample.bytes).toBe(JSON.stringify(ECHO_BODY).length);
     } finally {
       await scenario.teardown?.();
     }
@@ -183,6 +186,44 @@ describe("server suite: scenarios", () => {
       load: { threshold: 5, records: [{ label: "one post-json/c=50", before: 1, after: 1 }] },
       invalid: [],
     });
+  }, 60_000);
+
+  it("a full-stack target: passes with its own document, says so, and /ssr's bytes show the extra", async () => {
+    const lines: string[] = [];
+    const fullStack: ServerTarget = {
+      ...fixtureTarget("full", "full-stack-server.ts"),
+      conformance: "full-stack",
+    };
+    const suite = createServerSuite({
+      quick: true,
+      loadGuard: quietGuard(),
+      targets: [fullStack, { ...fixtureTarget("exact", "full-stack-server.ts") }],
+    });
+    const scenarios = await suite.scenarios({
+      only: [],
+      runtime: null,
+      routes: ["ssr"],
+      log: (line) => lines.push(line),
+    });
+    expect(scenarios.map((scenario) => `${scenario.name} ${scenario.framework.name}`)).toEqual([
+      "ssr/c=50 full",
+    ]);
+    expect(lines.join("\n")).toMatch(
+      /full: full-stack conformance, \/ssr checked for the rendered list/,
+    );
+    expect(lines.join("\n")).toMatch(
+      /exact: fails conformance, excluded[^\n]*\n\s+ssr: body differs/,
+    );
+    const scenario = measured(scenarios[0]);
+    await scenario.setup?.();
+    try {
+      const sample = await scenario.run();
+      expect(sample.errorRate).toBe(0);
+      expect(sample.bytes).toBeGreaterThan(0);
+      expect(sample.bytes).not.toBe(expectedSsrBody().length);
+    } finally {
+      await scenario.teardown?.();
+    }
   }, 60_000);
 
   it("a busy machine: the run is marked invalid, naming the framework's run", async () => {

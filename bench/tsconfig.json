@@ -30,6 +30,8 @@
     "suites/server/apps/express",
     "suites/server/apps/elysia-batteries",
     "suites/server/apps/hono-batteries",
-    "suites/server/apps/express-batteries"
+    "suites/server/apps/express-batteries",
+    "suites/server/apps/nextjs",
+    "suites/server/apps/solid-start"
   ]
 }
