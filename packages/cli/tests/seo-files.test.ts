@@ -314,3 +314,63 @@ describe("fast build: create-fast's placeholders", () => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// PRD-127 review 1: a pre-rendered page's canonical, its file and the sitemap agree
+// ---------------------------------------------------------------------------
+
+const AWKWARD = ["a&b", "a?b", "a#b", "a b", "héllo"];
+
+describe("static pages with awkward param values", () => {
+  let dir: string;
+  let start: AppServer;
+
+  beforeAll(async () => {
+    dir = writeApp("seo-awkward", {
+      "fast.config.ts": config(`{}`),
+      "routes/index.tsx": `export default function Home() { return <p>home</p>; }\n`,
+      "routes/p/[id].tsx": `export const renderMode = "static";
+export function params() { return ${JSON.stringify(AWKWARD.map((id) => ({ id })))}; }
+export default function P(props: { params: { id: string } }) { return <p>id {props.params.id}</p>; }
+`,
+    });
+    const built = buildApp(dir);
+    if (built.exitCode !== 0) throw new Error(`fast build failed:\n${built.output}`);
+    start = await serveApp(dir, "start");
+  });
+
+  afterAll(async () => {
+    await start?.stop();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("writes each page at its encoded path, with the canonical the sitemap lists", () => {
+    const dist = join(dir, ".fast", "dist");
+    const sitemap = readFileSync(join(dist, "public", "sitemap.xml"), "utf8");
+    for (const id of AWKWARD) {
+      const encoded = encodeURIComponent(id);
+      const url = `https://example.com/p/${encoded}`;
+      const file = join(dist, "static", "p", encoded, "index.html");
+      expect(existsSync(file)).toBe(true);
+      const html = readFileSync(file, "utf8");
+      expect(html).toContain(`<link rel="canonical" href="${url}">`);
+      expect(html).toContain(`<meta property="og:url" content="${url}">`);
+      expect(sitemap).toContain(`<loc>${url}</loc>`);
+    }
+  });
+
+  it("fast start serves the pre-rendered file for the encoded and the raw request path", async () => {
+    for (const path of [
+      "/p/a%26b",
+      "/p/a&b",
+      "/p/a%20b",
+      "/p/h%C3%A9llo",
+      "/p/a%3Fb",
+      "/p/a%23b",
+    ]) {
+      const res = await fetch(`${start.origin}${path}`);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("x-fast-cache")).toBe("HIT");
+    }
+  });
+});

@@ -49,6 +49,7 @@ import {
   viewportTag,
 } from "./document-config";
 import { runLoader } from "./route-loader";
+import { fillPath } from "./seo-files";
 import { titleTag } from "./title-config";
 
 // Long-lived cache directive for content-hashed client assets. Safe to cache
@@ -293,11 +294,6 @@ function pathToFile(urlPath: string, outputDir: string): string {
   return path.join(dir, "index.html");
 }
 
-// "/blog/:slug" + { slug: "hello" } → "/blog/hello".
-function fillParams(template: string, params: Record<string, string>): string {
-  return template.replace(/:([a-zA-Z0-9_]+)/g, (_, name) => params[name] ?? name);
-}
-
 function isPrebuiltRefusal(failure: unknown): failure is Error {
   if (!(failure instanceof Error)) return false;
   const code = (failure as { code?: unknown }).code;
@@ -377,7 +373,12 @@ async function prerenderTrusted(
     const entry = route.filePath ? options.manifest[route.filePath] : undefined;
 
     for (const params of paramSets) {
-      const urlPath = Object.keys(params).length > 0 ? fillParams(route.path, params) : route.path;
+      // Encoded, so the file, the canonical URL and sitemap.xml name the page alike.
+      const urlPath = Object.keys(params).length > 0 ? fillPath(route.path, params) : route.path;
+      if (urlPath === null) {
+        skip(route.path, `params() gave ${JSON.stringify(params)}, which is missing a param`);
+        continue;
+      }
 
       const url = new URL(urlPath, "http://localhost");
       let loaded: Awaited<ReturnType<typeof runLoader>>;
@@ -533,7 +534,16 @@ export async function buildServerBundle(options: ServerBundleOptions): Promise<S
 // under `staticDir`. Returns null if the resolved path escapes staticDir
 // (directory-traversal guard).
 export function staticFilePath(pathname: string, staticDir: string): string | null {
-  const clean = pathname === "/" ? "index.html" : `${pathname.replace(/^\/+/, "")}/index.html`;
+  // The build writes each param encoded; a browser sends some characters (`&`) raw.
+  const segments: string[] = [];
+  for (const segment of pathname.replace(/^\/+/, "").split("/")) {
+    try {
+      segments.push(encodeURIComponent(decodeURIComponent(segment)));
+    } catch {
+      return null;
+    }
+  }
+  const clean = pathname === "/" ? "index.html" : `${segments.join("/")}/index.html`;
   const resolved = path.resolve(staticDir, clean);
   if (
     resolved !== path.resolve(staticDir) &&
