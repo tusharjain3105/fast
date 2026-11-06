@@ -188,33 +188,34 @@ function builtInKind(schema: StandardSchemaV1): EnvValidator<unknown>["~env"] | 
   return (schema as Partial<EnvValidator<unknown>>)["~env"];
 }
 
-// A schema's message may quote what it was given; a secret must never reach a log.
-function hideValue(message: string, raw: string | undefined): string {
-  if (raw === undefined || raw.length < 3) return message;
-  return message.split(raw).join("[hidden]");
+type KeyResult = { value: unknown } | { issues: ValidationIssue[] };
+
+function issue(key: string, message: string): { issues: ValidationIssue[] } {
+  return { issues: [{ path: [key], message }] };
 }
 
-function checkKey(
-  key: string,
-  schema: StandardSchemaV1,
-  raw: string | undefined,
-): { value: unknown } | { issues: ValidationIssue[] } {
+function checkKey(key: string, schema: StandardSchemaV1, raw: string | undefined): KeyResult {
   const input = raw === "" ? undefined : raw;
-  const result = schema["~standard"].validate(input);
+  let result: ReturnType<StandardSchemaV1["~standard"]["validate"]>;
+  try {
+    result = schema["~standard"].validate(input);
+  } catch {
+    // The error may quote the value, so it is not shown.
+    return issue(key, "invalid (validator threw)");
+  }
   if (result instanceof Promise) {
     // Settled, so an async validator's rejection is not reported as unhandled.
     result.catch(() => {});
-    return {
-      issues: [{ path: [key], message: "validator is async; env validators must be synchronous" }],
-    };
+    return issue(key, "validator is async; env validators must be synchronous");
   }
   if (result.issues === undefined) return { value: result.value };
-  return {
-    issues: result.issues.map((issue) => ({
-      path: [key],
-      message: hideValue(issue.message, input),
-    })),
-  };
+  // A built-in's messages never hold the value. Another schema's may quote it in any form
+  // (JSON-escaped, truncated), so only the key and the schema's name are shown.
+  if (builtInKind(schema) !== undefined) {
+    return { issues: result.issues.map((entry) => ({ path: [key], message: entry.message })) };
+  }
+  const state = input === undefined ? "missing" : "invalid";
+  return issue(key, `${state} (${schema["~standard"].vendor} schema)`);
 }
 
 function definitionIssues(definition: EnvDefinition): ValidationIssue[] {
@@ -336,10 +337,16 @@ function describeSchema(schema: StandardSchemaV1): Omit<EnvRow, "key" | "side"> 
   if (builtIn !== undefined) {
     return { type: builtIn.type, required: builtIn.required, hasDefault: builtIn.hasDefault };
   }
-  // A schema that accepts nothing is optional; one that answers asynchronously is taken as required.
-  const result = schema["~standard"].validate(undefined);
-  if (result instanceof Promise) result.catch(() => {});
-  const required = result instanceof Promise || result.issues !== undefined;
+  // A schema that accepts nothing is optional; one that throws or answers asynchronously is
+  // taken as required.
+  let required = true;
+  try {
+    const result = schema["~standard"].validate(undefined);
+    if (result instanceof Promise) result.catch(() => {});
+    else required = result.issues !== undefined;
+  } catch {
+    required = true;
+  }
   return { type: `${schema["~standard"].vendor} schema`, required, hasDefault: false };
 }
 

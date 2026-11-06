@@ -318,8 +318,62 @@ describe("defineEnv(): every problem listed at once", () => {
     );
     expect(error.message).not.toContain("hunter2-secret");
     expect(error.message).not.toContain("another-secret-value");
-    expect(error.message).toContain("T_ZOD");
-    expect(error.message).toContain("got [hidden]");
+    expect(error.issues).toEqual([
+      { path: ["T_NUMBER"], message: "invalid, expected a number" },
+      { path: ["T_ZOD"], message: "invalid (zod schema)" },
+    ]);
+  });
+
+  // Echoes a schema could make that no exact-match filter catches.
+  const echoing = (shape: (raw: string) => string): StandardSchemaV1<unknown, string> => ({
+    "~standard": {
+      version: 1,
+      vendor: "custom",
+      validate: (value) => ({ issues: [{ message: shape(String(value)) }] }),
+    },
+  });
+
+  it("a Standard Schema's message is never printed, however it quotes the value", () => {
+    setEnv({ T_STRING: 'pa"ss\\word-secret', T_SECRET: "truncated-secret-value", T_ZOD: "x" });
+    const error = failure(() =>
+      defineEnv({
+        server: {
+          T_STRING: echoing((raw) => `bad value ${JSON.stringify(raw)}`),
+          T_SECRET: echoing((raw) => `starts with ${raw.slice(0, 9)}...`),
+          T_ZOD: echoing(() => "a message that names no value"),
+        },
+      }),
+    );
+    expect(error.message).not.toContain("word-secret");
+    expect(error.message).not.toContain("truncated");
+    expect(error.message).not.toContain("names no value");
+    expect(error.issues).toEqual([
+      { path: ["T_STRING"], message: "invalid (custom schema)" },
+      { path: ["T_SECRET"], message: "invalid (custom schema)" },
+      { path: ["T_ZOD"], message: "invalid (custom schema)" },
+    ]);
+  });
+
+  it("a schema that rejects an unset key says it is missing", () => {
+    const error = failure(() => defineEnv({ server: { T_ZOD: z.string() } }));
+    expect(error.issues).toEqual([{ path: ["T_ZOD"], message: "missing (zod schema)" }]);
+  });
+
+  it("a validator that throws is reported without its error", () => {
+    setEnv({ T_STRING: "thrown-secret-value" });
+    const throwing: StandardSchemaV1<unknown, string> = {
+      "~standard": {
+        version: 1,
+        vendor: "custom",
+        validate: (value) => {
+          throw new Error(`cannot parse ${String(value)}`);
+        },
+      },
+    };
+    const error = failure(() => defineEnv({ server: { T_STRING: throwing } }));
+    expect(error.message).not.toContain("thrown-secret-value");
+    expect(error.message).not.toContain("cannot parse");
+    expect(error.issues).toEqual([{ path: ["T_STRING"], message: "invalid (validator threw)" }]);
   });
 });
 

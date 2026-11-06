@@ -253,6 +253,33 @@ describe("fast start and fast dev: an invalid environment stops them", () => {
     expect(result.output).not.toContain(SECRET);
   }, 60_000);
 
+  it("a validator that throws is listed without its error or the value", () => {
+    const app = makeApp("throwing-validator", {
+      "env.ts": `import { defineEnv } from "@fast/core/env";
+
+export const env = defineEnv({
+  server: {
+    TOKEN: {
+      "~standard": {
+        version: 1,
+        vendor: "custom",
+        validate: (value: unknown) => {
+          throw new Error("cannot parse " + String(value));
+        },
+      },
+    },
+  },
+});
+`,
+      "routes/index.tsx": PAGE.replace("env.WORKERS", "1"),
+    });
+    const result = runCli(["start", "--port", "0"], app, { TOKEN: SECRET });
+    expect(result.code, result.output).toBe(1);
+    expect(result.output).toContain("TOKEN   invalid (validator threw)");
+    expect(result.output).not.toContain(SECRET);
+    expect(result.output).not.toContain("cannot parse");
+  }, 60_000);
+
   it("a broken env.ts stops the server with its error", () => {
     const app = makeApp("throws", {
       "env.ts": 'throw new Error("env.ts exploded");\n',
