@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
-import { badParam, robotsTxt, sitemapPaths, sitemapXml } from "../src/seo-files";
+import { badParam, robotsTxt, SITEMAP_LIMIT, sitemapPaths, sitemapXml } from "../src/seo-files";
 import { type AppServer, buildApp, serveApp, writeApp } from "./helpers/app-server";
 
 // PRD-127 task 3: sitemap.xml and robots.txt, generated from the route table and params().
@@ -504,5 +504,37 @@ export default function P() { return <p>impostor</p>; }
       expect(readFileSync(home, "utf8")).toContain("the real home");
       expect(readFileSync(home, "utf8")).not.toContain("impostor");
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-127 review 5: at most 50,000 URLs
+// ---------------------------------------------------------------------------
+
+describe("sitemapPaths(): the 50,000 URL limit", () => {
+  it("keeps the first 50,000 and warns once", async () => {
+    const warnings: string[] = [];
+    const sets = Array.from({ length: 50_002 }, (_, i) => ({ id: String(i) }));
+    const paths = await sitemapPaths(
+      [page("/"), page("/items/:id", { params: () => sets })],
+      (message) => warnings.push(message),
+    );
+    expect(paths).toHaveLength(SITEMAP_LIMIT);
+    expect(SITEMAP_LIMIT).toBe(50_000);
+    expect(paths[0]).toBe("/");
+    expect(paths.at(-1)).toBe("/items/49998");
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain("50,000");
+    expect(warnings[0]).toContain("50,003");
+  });
+
+  it("exactly 50,000: no warning", async () => {
+    const warnings: string[] = [];
+    const sets = Array.from({ length: 50_000 }, (_, i) => ({ id: String(i) }));
+    const paths = await sitemapPaths([page("/items/:id", { params: () => sets })], (message) =>
+      warnings.push(message),
+    );
+    expect(paths).toHaveLength(50_000);
+    expect(warnings).toEqual([]);
   });
 });

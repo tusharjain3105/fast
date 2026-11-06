@@ -9,6 +9,8 @@ import { absoluteUrl } from "../../core/src/router/seo";
 
 export const SITEMAP_PATH = "/sitemap.xml";
 export const ROBOTS_PATH = "/robots.txt";
+/** The most URLs one sitemap file may list (sitemaps.org); a sitemap index is not written. */
+export const SITEMAP_LIMIT = 50_000;
 
 /** A page route and a way to load its module, for its `params` and `sitemap` exports. */
 export interface SitemapPage {
@@ -119,7 +121,12 @@ export async function sitemapPaths(
       if (filled !== null) paths.push(filled);
     }
   }
-  return [...new Set(paths)];
+  const unique = [...new Set(paths)];
+  if (unique.length <= SITEMAP_LIMIT) return unique;
+  warn(
+    `[seo] sitemap.xml lists the first ${SITEMAP_LIMIT.toLocaleString("en-US")} of ${unique.length.toLocaleString("en-US")} URLs, the most one sitemap file may hold.`,
+  );
+  return unique.slice(0, SITEMAP_LIMIT);
 }
 
 function escapeXml(text: string): string {
