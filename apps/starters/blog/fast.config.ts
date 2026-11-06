@@ -7,4 +7,11 @@ export default defineConfig({
   titleTemplate: "%s | Blog",
   // The document language, for screen readers and search engines.
   lang: "en",
+  // Search and link previews: a meta description, canonical and Open Graph tags on every
+  // page, and a generated robots.txt. Add server: { origin: "https://your.site" } for
+  // canonical URLs and a sitemap.xml; `fast build` reminds you until you do.
+  seo: {
+    description: "A blog built with Fast: posts, drafts, comments and likes.",
+    image: "/og.png",
+  },
 });

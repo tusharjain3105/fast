@@ -389,29 +389,40 @@ async function checkSeo(app: string, label: string, base: string, combo: Combo):
     );
     return;
   }
-  const origin = combo.starter === undefined ? "https://example.com" : "";
+  if (combo.starter !== undefined) {
+    // A starter sets no server.origin: tags without canonical URLs, and no sitemap yet.
+    record(
+      app,
+      `${label} serves the SEO head tags`,
+      /<meta name="description" content="[^"]+">/.test(home.body) &&
+        home.body.includes('<meta property="og:title"') &&
+        robots.status === 200 &&
+        sitemap.status === 404,
+      `sitemap ${sitemap.status}, robots ${robots.status}`,
+    );
+    return;
+  }
+  const origin = "https://example.com";
   record(
     app,
     `${label} serves the SEO head tags`,
     /<meta name="description" content="[^"]+">/.test(home.body) &&
-      home.body.includes(`<link rel="canonical" href="${origin}`) &&
-      home.body.includes('<meta property="og:image" content="'),
+      home.body.includes(`<link rel="canonical" href="${origin}/">`) &&
+      home.body.includes(`<meta property="og:image" content="${origin}/og.png">`),
   );
   record(
     app,
     `${label} serves sitemap.xml and robots.txt`,
     sitemap.status === 200 &&
-      sitemap.body.includes(`<loc>${origin}`) &&
+      sitemap.body.includes(`<loc>${origin}/</loc>`) &&
       // The auth option's admin page exports sitemap = false.
       !sitemap.body.includes("/admin</loc>") &&
       robots.status === 200 &&
-      robots.body.includes(`Sitemap: ${origin}`),
+      robots.body.includes(`Sitemap: ${origin}/sitemap.xml`),
     `sitemap ${sitemap.status}, robots ${robots.status}`,
   );
-  if (combo.starter === undefined) {
-    const og = await fetch(`${base}/og.png`).catch(() => null);
-    record(app, `${label} serves the placeholder og.png`, og?.status === 200);
-  }
+  const og = await fetch(`${base}/og.png`).catch(() => null);
+  record(app, `${label} serves the placeholder og.png`, og?.status === 200);
 }
 
 /**

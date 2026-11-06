@@ -10,6 +10,8 @@ export async function loader({ request }: LoaderArgs<"/drafts">): Promise<{ arti
 }
 
 export const title = "Drafts";
+// Per user, behind sign-in: not for search engines.
+export const sitemap = false;
 
 export default function Drafts({ data }: PageProps<typeof loader>) {
   const drafts = state<Article[]>(data.articles);

@@ -46,6 +46,12 @@ export async function loader({
 export const title = (_params: { slug: string }, { data }: TitleContext<typeof loader>): string =>
   data.article?.title ?? "Article not found";
 
+// The article's opening, as its meta and Open Graph description.
+export const description = (
+  _params: { slug: string },
+  { data }: TitleContext<typeof loader>,
+): string | undefined => data.article?.body.slice(0, 160);
+
 export default function ArticlePage({ params, data }: PageProps<typeof loader>) {
   const slug = String(params.slug);
   const current = state<ArticleData>(data);
