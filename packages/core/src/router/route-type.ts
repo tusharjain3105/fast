@@ -300,6 +300,16 @@ export interface Route<P extends RoutePath | undefined = undefined> {
   image?: string | ((params: ParamsFor<P>, context: TitleSlot) => string | undefined);
 
   /**
+   * `false` leaves the page out of the generated `sitemap.xml`. A static path is listed, and
+   * a dynamic page once per `params()` set; a dynamic page with no `params()` is never listed.
+   *
+   * Default: listed, for a static path or each `params()` set
+   *
+   * @example export const sitemap = false;
+   */
+  sitemap?: false;
+
+  /**
    * @deprecated Studio shows it, but file routes never run it. Use a `_middleware.ts`,
    * which runs on the server for pages, route handlers and `rpc()` calls.
    *

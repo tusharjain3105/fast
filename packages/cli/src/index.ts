@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
@@ -1174,6 +1174,58 @@ export default function Page() {
     } catch (e) {
       console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
       process.exit(1);
+    }
+
+    // ---- PRD-127: generated sitemap.xml and robots.txt in `fast dev` ----
+    const seoNoticesShown = new Set<string>();
+    function devSeoPlan(): import("./seo-files").SeoFilesPlan | null {
+      if (!isDev || siteSeo === null) return null;
+      const publicFolder = publicDir.resolvePublicDir(projectPath, fastConfig?.publicDir);
+      const plan = seoFilesModule.planSeoFiles({
+        sitemap: siteSeo.sitemap,
+        robots: siteSeo.robots,
+        origin: siteSeo.config.origin,
+        publicDir: publicFolder,
+        publicName: publicFolder === null ? "public" : relative(projectPath, publicFolder),
+        // Reached only when no route answered the path.
+        routeAt: () => false,
+      });
+      for (const file of plan.overridden) {
+        if (seoNoticesShown.has(file)) continue;
+        seoNoticesShown.add(file);
+        console.log(kleur.dim(`[seo] ${file} is served in place of the generated one.`));
+      }
+      return plan;
+    }
+    const seoFilesModule = await import("./seo-files");
+    devSeoPlan();
+
+    async function devSeoFile(req: Request, pathname: string): Promise<Response | null> {
+      if (req.method !== "GET" && req.method !== "HEAD") return null;
+      const isSitemap = pathname === seoFilesModule.SITEMAP_PATH;
+      if (!isSitemap && pathname !== seoFilesModule.ROBOTS_PATH) return null;
+      const plan = devSeoPlan();
+      const origin = siteSeo?.config.origin;
+      if (plan === null) return null;
+      if (isSitemap) {
+        if (!plan.sitemap || origin === undefined) return null;
+        const paths = await seoFilesModule.sitemapPaths(
+          routes.map((r) => ({
+            path: r.path,
+            load: async () => {
+              const mod = await loadRouteModule(r.filePath);
+              return { params: mod.params, sitemap: mod.sitemap };
+            },
+          })),
+        );
+        return new Response(seoFilesModule.sitemapXml(paths, origin), {
+          headers: { "Content-Type": "application/xml; charset=utf-8" },
+        });
+      }
+      if (!plan.robots) return null;
+      return new Response(seoFilesModule.robotsTxt(plan.sitemapUrl), {
+        headers: { "Content-Type": "text/plain; charset=utf-8" },
+      });
     }
 
     function placeholderPage(): null {
@@ -4148,6 +4200,12 @@ export default undefined;
           return privateIfCookie(pageResponse);
         }
 
+        // PRD-127: what no route or public file claims; `fast start` serves the built copies.
+        if (isDev && siteSeo !== null) {
+          const generated = await devSeoFile(req, url.pathname);
+          if (generated !== null) return generated;
+        }
+
         // Paths no route claims still run their chain: a middleware adding
         // security headers or refusing a caller has to cover the 404 too.
         return withMiddleware(req, async () => new Response("Not Found", { status: 404 }));
@@ -6026,6 +6084,49 @@ export const flowLinkPage = ${flowLinkEntry};
         }
         for (const res of staticResults) {
           console.log(kleur.dim(`  [static] ${res.path.padEnd(25, " ")} → ${res.file}`));
+        }
+      }
+
+      // PRD-127: sitemap.xml and robots.txt beside the copied public files, which
+      // `fast start` serves as it serves those. A hand-written file or a route wins.
+      if (siteSeo !== null) {
+        const seoFiles = await import("./seo-files");
+        const builtPublic = pathResolve(outDir, "public");
+        const plan = seoFiles.planSeoFiles({
+          sitemap: siteSeo.sitemap,
+          robots: siteSeo.robots,
+          origin: siteSeo.config.origin,
+          publicDir: builtPublic,
+          publicName: "public",
+          routeAt: (path) => routeTable.routes.some((route) => route.path === path),
+        });
+        if (siteSeo.sitemap && siteSeo.config.origin === undefined) {
+          console.warn(
+            kleur.yellow(
+              "⚠ No sitemap.xml written: set server.origin in fast.config.ts so its URLs can be absolute.",
+            ),
+          );
+        }
+        mkdirSync(builtPublic, { recursive: true });
+        if (plan.sitemap && siteSeo.config.origin !== undefined) {
+          const paths = await seoFiles.sitemapPaths(
+            routes.map((r) => ({
+              path: r.path,
+              load: async () => {
+                const mod = (await import(r.filePath)) as Record<string, unknown>;
+                return { params: mod.params, sitemap: mod.sitemap };
+              },
+            })),
+          );
+          const file = pathResolve(builtPublic, "sitemap.xml");
+          writeFileSync(file, seoFiles.sitemapXml(paths, siteSeo.config.origin));
+          console.log(kleur.dim(`🗺  sitemap.xml (${paths.length} URLs) → ${file}`));
+        }
+        if (plan.robots) {
+          writeFileSync(
+            pathResolve(builtPublic, "robots.txt"),
+            seoFiles.robotsTxt(plan.sitemapUrl),
+          );
         }
       }
 

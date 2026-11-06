@@ -1,0 +1,295 @@
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+
+import { robotsTxt, sitemapPaths, sitemapXml } from "../src/seo-files";
+import { type AppServer, buildApp, serveApp, writeApp } from "./helpers/app-server";
+
+// PRD-127 task 3: sitemap.xml and robots.txt, generated from the route table and params().
+
+function page(
+  path: string,
+  module: Record<string, unknown> = {},
+): {
+  path: string;
+  load: () => Promise<Record<string, unknown>>;
+} {
+  return { path, load: async () => module };
+}
+
+// ---------------------------------------------------------------------------
+// Task 3: the documents
+// ---------------------------------------------------------------------------
+
+describe("sitemapPaths(): what the sitemap lists", () => {
+  it("every static page, and each params() set of a dynamic page", async () => {
+    expect(
+      await sitemapPaths([
+        page("/"),
+        page("/about"),
+        page("/blog/:slug", { params: () => [{ slug: "hello" }, { slug: "world" }] }),
+        page("/docs/*rest", { params: async () => [{ rest: ["a", "b"] }] }),
+      ]),
+    ).toEqual(["/", "/about", "/blog/hello", "/blog/world", "/docs/a/b"]);
+  });
+
+  it("leaves out a dynamic page with no params(), and a page exporting sitemap = false", async () => {
+    expect(
+      await sitemapPaths([
+        page("/users/:id"),
+        page("/private", { sitemap: false }),
+        page("/drafts/:id", { sitemap: false, params: () => [{ id: "1" }] }),
+        page("/kept", { sitemap: true }),
+      ]),
+    ).toEqual(["/kept"]);
+  });
+
+  it("encodes param values, and skips a set missing a param", async () => {
+    expect(
+      await sitemapPaths([
+        page("/tags/:tag", { params: () => [{ tag: "a b&c" }, { other: "x" }, { tag: "a/b" }] }),
+      ]),
+    ).toEqual(["/tags/a%20b%26c", "/tags/a%2Fb"]);
+  });
+
+  it("lists a path once, and a page whose module fails to load is left out", async () => {
+    const errors: unknown[] = [];
+    const original = console.error;
+    console.error = (...args: unknown[]) => errors.push(args);
+    try {
+      expect(
+        await sitemapPaths([
+          page("/"),
+          page("/"),
+          {
+            path: "/broken/:id",
+            load: async () => {
+              throw new Error("boom");
+            },
+          },
+        ]),
+      ).toEqual(["/"]);
+    } finally {
+      console.error = original;
+    }
+    expect(errors).toHaveLength(1);
+  });
+});
+
+describe("sitemapXml() and robotsTxt(): the documents", () => {
+  it("absolute, XML-escaped URLs in a urlset", () => {
+    expect(sitemapXml(["/", "/a&b", "/q'\"<>"], "https://example.com")).toBe(
+      [
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+        "  <url><loc>https://example.com/</loc></url>",
+        "  <url><loc>https://example.com/a&amp;b</loc></url>",
+        "  <url><loc>https://example.com/q&apos;%22%3C%3E</loc></url>",
+        "</urlset>",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("robots.txt allows every crawler and names the sitemap when there is one", () => {
+    expect(robotsTxt("https://example.com/sitemap.xml")).toBe(
+      "User-agent: *\nAllow: /\nSitemap: https://example.com/sitemap.xml\n",
+    );
+    expect(robotsTxt(undefined)).toBe("User-agent: *\nAllow: /\n");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 3: fast build, fast dev and fast start
+// ---------------------------------------------------------------------------
+
+const PAGES: Record<string, string> = {
+  "routes/index.tsx": `export default function Home() { return <p>home</p>; }\n`,
+  "routes/about.tsx": `export default function About() { return <p>about</p>; }\n`,
+  "routes/blog/[slug].tsx": `export function params() { return [{ slug: "hello" }, { slug: "a&b" }]; }
+export default function Post() { return <p>post</p>; }
+`,
+  "routes/users/[id].tsx": `export default function User() { return <p>user</p>; }\n`,
+  "routes/account.tsx": `export const sitemap = false;
+export default function Account() { return <p>account</p>; }
+`,
+  "routes/api/ping.ts": `export function GET() { return { ok: true }; }\n`,
+};
+
+const EXPECTED_SITEMAP = [
+  '<?xml version="1.0" encoding="UTF-8"?>',
+  '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+  "  <url><loc>https://example.com/</loc></url>",
+  "  <url><loc>https://example.com/about</loc></url>",
+  "  <url><loc>https://example.com/blog/hello</loc></url>",
+  "  <url><loc>https://example.com/blog/a%26b</loc></url>",
+  "</urlset>",
+  "",
+].join("\n");
+
+const EXPECTED_ROBOTS = "User-agent: *\nAllow: /\nSitemap: https://example.com/sitemap.xml\n";
+
+function config(seo: string, origin = `server: { origin: "https://example.com" }, `): string {
+  return `export default { ${origin}seo: ${seo} };\n`;
+}
+
+async function body(
+  server: AppServer,
+  path: string,
+): Promise<{ status: number; text: string; type: string }> {
+  const res = await fetch(`${server.origin}${path}`);
+  return {
+    status: res.status,
+    text: await res.text(),
+    type: res.headers.get("content-type") ?? "",
+  };
+}
+
+describe("seo files: generated from the route table", () => {
+  let dir: string;
+  let dev: AppServer;
+  let start: AppServer;
+  let buildOutput: string;
+
+  beforeAll(async () => {
+    dir = writeApp("seo-files", { ...PAGES, "fast.config.ts": config(`{ description: "x" }`) });
+    const built = buildApp(dir);
+    if (built.exitCode !== 0) throw new Error(`fast build failed:\n${built.output}`);
+    buildOutput = built.output;
+    start = await serveApp(dir, "start");
+    dev = await serveApp(dir, "dev");
+  });
+
+  afterAll(async () => {
+    await dev?.stop();
+    await start?.stop();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("fast build writes sitemap.xml and robots.txt beside the public files", () => {
+    const pub = join(dir, ".fast", "dist", "public");
+    expect(readFileSync(join(pub, "sitemap.xml"), "utf8")).toBe(EXPECTED_SITEMAP);
+    expect(readFileSync(join(pub, "robots.txt"), "utf8")).toBe(EXPECTED_ROBOTS);
+    expect(buildOutput).toContain("sitemap.xml");
+  });
+
+  it("fast dev and fast start serve the same documents", async () => {
+    for (const server of [dev, start]) {
+      const sitemap = await body(server, "/sitemap.xml");
+      expect(sitemap.status).toBe(200);
+      expect(sitemap.type).toContain("xml");
+      expect(sitemap.text).toBe(EXPECTED_SITEMAP);
+      const robots = await body(server, "/robots.txt");
+      expect(robots.status).toBe(200);
+      expect(robots.type).toContain("text/plain");
+      expect(robots.text).toBe(EXPECTED_ROBOTS);
+    }
+  });
+});
+
+describe("seo files: a file in public/ wins", () => {
+  let dir: string;
+  let dev: AppServer;
+  let start: AppServer;
+
+  beforeAll(async () => {
+    dir = writeApp("seo-public", {
+      ...PAGES,
+      "fast.config.ts": config(`{}`),
+      "public/robots.txt": "User-agent: *\nDisallow: /\n",
+      "public/sitemap.xml": "<urlset>hand written</urlset>\n",
+    });
+    const built = buildApp(dir);
+    if (built.exitCode !== 0) throw new Error(`fast build failed:\n${built.output}`);
+    start = await serveApp(dir, "start");
+    dev = await serveApp(dir, "dev");
+  });
+
+  afterAll(async () => {
+    await dev?.stop();
+    await start?.stop();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("dev, start and the build all keep the hand-written files", async () => {
+    const pub = join(dir, ".fast", "dist", "public");
+    expect(readFileSync(join(pub, "robots.txt"), "utf8")).toBe("User-agent: *\nDisallow: /\n");
+    expect(readFileSync(join(pub, "sitemap.xml"), "utf8")).toBe("<urlset>hand written</urlset>\n");
+    for (const server of [dev, start]) {
+      expect((await body(server, "/robots.txt")).text).toBe("User-agent: *\nDisallow: /\n");
+      expect((await body(server, "/sitemap.xml")).text).toBe("<urlset>hand written</urlset>\n");
+    }
+  });
+
+  it("fast dev says so once per file", async () => {
+    await body(dev, "/robots.txt");
+    await body(dev, "/robots.txt");
+    const out = dev.output();
+    expect(out.match(/public\/robots\.txt is served in place of the generated one/g)).toHaveLength(
+      1,
+    );
+    expect(out.match(/public\/sitemap\.xml is served in place of the generated one/g)).toHaveLength(
+      1,
+    );
+  });
+});
+
+describe("seo files: turned off, or no origin", () => {
+  let dirs: string[] = [];
+
+  afterAll(() => {
+    for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("sitemap: false and robots: false: neither is written or served", async () => {
+    const dir = writeApp("seo-off-files", {
+      ...PAGES,
+      "fast.config.ts": config(`{ sitemap: false, robots: false }`),
+    });
+    dirs.push(dir);
+    const built = buildApp(dir);
+    expect(built.exitCode).toBe(0);
+    const pub = join(dir, ".fast", "dist", "public");
+    expect(existsSync(join(pub, "sitemap.xml"))).toBe(false);
+    expect(existsSync(join(pub, "robots.txt"))).toBe(false);
+    const dev = await serveApp(dir, "dev");
+    try {
+      expect((await body(dev, "/sitemap.xml")).status).toBe(404);
+      expect((await body(dev, "/robots.txt")).status).toBe(404);
+    } finally {
+      await dev.stop();
+    }
+  });
+
+  it("sitemap: false alone: robots.txt names no sitemap", async () => {
+    const dir = writeApp("seo-robots-only", {
+      ...PAGES,
+      "fast.config.ts": config(`{ sitemap: false }`),
+    });
+    dirs.push(dir);
+    expect(buildApp(dir).exitCode).toBe(0);
+    expect(readFileSync(join(dir, ".fast", "dist", "public", "robots.txt"), "utf8")).toBe(
+      "User-agent: *\nAllow: /\n",
+    );
+  });
+
+  it("no server.origin: no sitemap, one build warning, robots.txt without a Sitemap line", async () => {
+    const dir = writeApp("seo-no-origin", { ...PAGES, "fast.config.ts": config(`{}`, "") });
+    dirs.push(dir);
+    const built = buildApp(dir);
+    expect(built.exitCode).toBe(0);
+    const warnings = built.output.match(/No sitemap\.xml written/g) ?? [];
+    expect(warnings).toHaveLength(1);
+    expect(built.output).toContain("set server.origin in fast.config.ts");
+    const pub = join(dir, ".fast", "dist", "public");
+    expect(existsSync(join(pub, "sitemap.xml"))).toBe(false);
+    expect(readFileSync(join(pub, "robots.txt"), "utf8")).toBe("User-agent: *\nAllow: /\n");
+    const dev = await serveApp(dir, "dev");
+    try {
+      expect((await body(dev, "/sitemap.xml")).status).toBe(404);
+      expect((await body(dev, "/robots.txt")).text).toBe("User-agent: *\nAllow: /\n");
+    } finally {
+      await dev.stop();
+    }
+  });
+});

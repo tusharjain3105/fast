@@ -142,6 +142,13 @@ export const ROUTE_EXPORTS = [
       "With a `seo` block: the `og:image` social preview, a path in `public/` or an http or https URL. Read from a `_layout` too.",
   },
   {
+    name: "sitemap",
+    kind: "config",
+    type: "`false`",
+    defaultValue: "listed, for a static path or each `params()` set",
+    summary: "`false`: the page is left out of the generated `sitemap.xml`.",
+  },
+  {
     name: "csrf",
     kind: "config",
     type: "`false`",
