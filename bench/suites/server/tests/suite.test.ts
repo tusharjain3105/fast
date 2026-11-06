@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { createLoadGuard } from "../../../harness/src/load";
 import type { MeasuredScenario, Scenario } from "../../../harness/src/runner";
 import { ECHO_BODY, expectedSsrBody } from "../apps/shared/page";
-import { connectionLevels, createServerSuite } from "../src/index";
+import { connectionLevels, createServerSuite, QUICK_SECONDS } from "../src/index";
 import type { ServerTarget } from "../src/servers";
 
 const fixtures = join(import.meta.dir, "fixtures");
@@ -355,5 +355,46 @@ describe("server suite: WebSocket scenarios", () => {
     } finally {
       await scenario.teardown?.();
     }
+  }, 60_000);
+});
+
+// ---------------------------------------------------------------------------
+// PRD-153 task 1: --quick and --against from the command line
+// ---------------------------------------------------------------------------
+
+describe("server suite: --quick and --against", () => {
+  it("--quick: 50 connections only, short runs, recorded as quick mode and still a quick baseline", async () => {
+    const suite = createServerSuite({ loadGuard: quietGuard(), targets: [] });
+    await suite.scenarios({ only: [], runtime: null, quick: true, log: () => {} });
+    expect(suite.conditions?.()).toMatchObject({
+      mode: "quick",
+      overrides: {},
+      environment: { connections: "50", "load-duration": `${QUICK_SECONDS}s` },
+    });
+    expect(QUICK_SECONDS).toBeLessThan(5);
+  });
+
+  it("--against: leaves the WebSocket routes out unless --routes names them", async () => {
+    const sock: ServerTarget = {
+      ...fixtureTarget("sock", "good-server.ts"),
+      sockets: true,
+    };
+    const suite = createServerSuite({ quick: true, loadGuard: quietGuard(), targets: [sock] });
+    const scenarios = await suite.scenarios({
+      only: [],
+      runtime: null,
+      against: "elysia",
+      log: () => {},
+    });
+    expect(scenarios.some((scenario) => scenario.name.startsWith("ws-"))).toBe(false);
+    expect(scenarios).toHaveLength(7);
+    const named = await suite.scenarios({
+      only: [],
+      runtime: null,
+      against: "elysia",
+      routes: ["ws-echo"],
+      log: () => {},
+    });
+    expect(named.map((scenario) => scenario.name)).toEqual(["ws-echo/c=50"]);
   }, 60_000);
 });

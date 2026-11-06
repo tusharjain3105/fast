@@ -7,7 +7,7 @@
       "Step 2: Run it at a bisected set of commits on a quiet machine (load guard passing) and write the per-commit ratio table",
       "Step 3: Profile main on json, params and ssr to confirm the costs the bisection points at"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "non-functional",
