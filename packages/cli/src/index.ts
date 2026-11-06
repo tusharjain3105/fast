@@ -2115,6 +2115,8 @@ export default function Page() {
 
     /** A page document, its marked inline blocks sealed for this response. */
     function sealedPage(html: string, renderMode: string, init: ResponseInit): Response {
+      // PRD-153: with no policy to name them, a nonce or hash would only be noise in the page.
+      if (!isDev && security.csp === false) return new Response(_unmarkInline(html), init);
       // In dev a hashed page lends its dev tooling a nonce: HMR rewrites style text.
       const sealed = _sealInline(html, _inlinePolicyFor(renderMode), { lendNonce: isDev });
       return _attachInlineSources(new Response(sealed.html, init), sealed.sources);
