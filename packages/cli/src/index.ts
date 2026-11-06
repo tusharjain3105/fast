@@ -401,6 +401,16 @@ function compileErrorModule(error: unknown): Response {
   });
 }
 
+// PRD-129: a bundled server's boot module imports env.ts ahead of its routes, with
+// defineEnv() deferring, so `fast start` lists every problem rather than the first import
+// throwing. Nothing when the app has no env.ts.
+function envBootImports(pkgCoreDir: string, projectPath: string): string {
+  const envFile = join(projectPath, "env.ts");
+  if (!existsSync(envFile)) return "";
+  const defer = join(pkgCoreDir, "src", "env", "defer.ts");
+  return `import ${JSON.stringify(defer)};\nimport ${JSON.stringify(envFile)};\n`;
+}
+
 let _ssrPluginReady: Promise<void> | null = null;
 function ensureSsrPlugin(
   pkgCoreDir: string,
@@ -936,6 +946,22 @@ export default function Page() {
       }
       console.warn(kleur.yellow(`[config] Failed to load fast.config.ts: ${e}`));
     }
+    // PRD-129: env.ts is checked before any route loads, and a bad environment stops the
+    // server. A bundled server imported env.ts in its boot module, ahead of its routes.
+    const { ENV_FILE, envFilePath, envOverlayScript, isDotenvFile, loadAppEnv, recordedEnv } =
+      await import("./env-check");
+    const { _envState } = await import("../../core/src/env");
+    let appEnv =
+      (globalThis as Record<string, unknown>).__FAST_MANIFEST__ === undefined
+        ? await loadAppEnv(projectPath)
+        : recordedEnv();
+    _envState().mode = "throw";
+    if (appEnv !== null && appEnv.problem !== null) {
+      console.error(kleur.red(appEnv.problem));
+      process.exit(1);
+    }
+    // In dev, an edit to .env or env.ts re-runs the check into this, which the overlay shows.
+    let envProblem: string | null = null;
     // PRD-117 and PRD-116: before any route or store module loads, since the
     // shared-state check is decided when each state() or store() is made.
     // `fast start` never warns.
@@ -2786,6 +2812,11 @@ export default function Page() {
      * `title` is the page's resolved raw title; undefined is "Fast App". `html` replaces
      * the opening `<html>` tag. The preferences head script comes first in `<head>`.
      */
+    function devEnvScript(): string {
+      const script = isDev ? envOverlayScript(envProblem) : "";
+      return script === "" ? "" : `\n    ${script}`;
+    }
+
     function devValidationScript(): string {
       if (endpointCheck === null) return "";
       refreshEndpointIssues();
@@ -2805,7 +2836,7 @@ export default function Page() {
 <!DOCTYPE html>
 ${html}
 <head>
-    <meta charset="UTF-8">${documentConfig.preferenceHead}${DEV_HEAD_SCRIPT}${devValidationScript()}
+    <meta charset="UTF-8">${documentConfig.preferenceHead}${DEV_HEAD_SCRIPT}${devValidationScript()}${devEnvScript()}
     ${viewportMeta}
     ${titleTag(title)}
     ${ssrStyles}
@@ -5138,9 +5169,40 @@ export default undefined;
       const { resolvePublicDir } = await import("./public-dir");
       const publicRoot = resolvePublicDir(projectPath, fastConfig?.publicDir, routesDir);
       const publicName = publicRoot === null ? "" : relative(projectPath, publicRoot);
+      // PRD-129: with an env.ts, an edit to .env or env.ts re-runs the check. Without one,
+      // process.env stays as Bun loaded it.
+      const { createDotenvReloader } = await import("./dotenv");
+      const reloadDotenv = createDotenvReloader(projectPath, process.env);
+      let envRecheck: Promise<void> = Promise.resolve();
+      async function recheckEnv(dotenvChanged: boolean): Promise<void> {
+        const envPath = envFilePath(projectPath);
+        if (envPath === null) return;
+        if (dotenvChanged) reloadDotenv();
+        // The routes' copy of env.ts holds the old values; they import it again.
+        evictServerModules(envPath, projectPath);
+        appEnv = await loadAppEnv(projectPath, { fresh: true });
+        const problem = appEnv?.problem ?? null;
+        const changed = !Object.is(problem, envProblem);
+        envProblem = problem;
+        devGeneration += 1;
+        pageCaches.pages.clear();
+        pageCaches.shells.clear();
+        _clearISRCache();
+        if (problem !== null && changed) console.error(kleur.red(`[env] ${problem}`));
+        if (problem === null && changed) console.log(kleur.green("[env] environment is valid"));
+        scheduleHmr({ kind: "reload" });
+      }
       const projectWatcher = watch(projectPath, { recursive: true }, (event, filename) => {
         if (!filename) return;
         const path = filename.split("\\").join("/");
+        if (path === ENV_FILE || isDotenvFile(path)) {
+          const dotenvChanged = isDotenvFile(path);
+          envRecheck = envRecheck
+            .then(() => recheckEnv(dotenvChanged))
+            .catch((e: unknown) => {
+              console.error(kleur.red(`[env] ${e instanceof Error ? e.message : String(e)}`));
+            });
+        }
         if (!watchesOutsideRoutes(path, routesName, publicName)) return;
         const isCss = /\.css$/i.test(path);
         const evicted = isCss ? [] : evictServerModules(join(projectPath, path), projectPath);
@@ -5804,7 +5866,7 @@ export const flowLinkPage = ${flowLinkEntry};
       const serverBootPath = pathResolve(outDir, "server-boot.ts");
       const cliEntryPath = pathResolve(pkgCoreDir, "..", "cli", "src", "index.ts");
       const serverBootSource = `// Auto-generated by Fast build — production server entry.
-import * as manifest from ${JSON.stringify(manifestPath)};
+${envBootImports(pkgCoreDir, projectPath)}import * as manifest from ${JSON.stringify(manifestPath)};
 (globalThis as any).__FAST_MANIFEST__ = manifest;
 process.argv = [process.argv[0], "fast", "start", ${JSON.stringify(projectPath)}];
 import ${JSON.stringify(cliEntryPath)};
@@ -5895,7 +5957,7 @@ process.argv = [process.argv[0], "fast", "start", appDir];
       const dbFile = ["db/index.ts", "db/index.js"]
         .map((file) => pathResolve(projectPath, file))
         .find((file) => existsSync(file));
-      const setupSource = `import * as manifest from ${JSON.stringify(manifestPath)};
+      const setupSource = `${envBootImports(pkgCoreDir, projectPath)}import * as manifest from ${JSON.stringify(manifestPath)};
 (globalThis as any).__FAST_MANIFEST__ = manifest;
 ${embeddedAppSource({
   configFile: existsSync(configFile) ? configFile : null,
