@@ -1275,6 +1275,28 @@ export default function Page() {
       });
     }
 
+    const GENERATED_PATHS = new Set([
+      seoFilesModule.SITEMAP_PATH,
+      seoFilesModule.ROBOTS_PATH,
+      appManifest.MANIFEST_PATH,
+    ]);
+
+    /**
+     * A generated file in `fast dev`, unless a route has exactly its path, as the build
+     * decides. A pattern route such as `/:slug` does not claim it; a public file wins later.
+     */
+    async function devGeneratedFile(req: Request, pathname: string): Promise<Response | null> {
+      if (!GENERATED_PATHS.has(pathname)) return null;
+      if (routes.some((route) => route.path === pathname)) return null;
+      const table = await routeTableFor().catch((): RouteEntry[] => []);
+      if (table.some((entry) => entry.path === pathname)) return null;
+      if (siteSeo !== null) {
+        const generated = await devSeoFile(req, pathname);
+        if (generated !== null) return generated;
+      }
+      return devManifest(req, pathname);
+    }
+
     function placeholderPage(): null {
       return null;
     }
@@ -3870,6 +3892,13 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
           );
         }
 
+        // PRD-127 and PRD-128: ahead of the pattern routes, which would otherwise shadow
+        // them, as the built copies are ahead of them in `fast start`.
+        if (isDev) {
+          const generated = await devGeneratedFile(req, url.pathname);
+          if (generated !== null) return generated;
+        }
+
         // --- File-based API routes (GET/POST/... exports) ---
         // Dispatch a matching route handler. For GET, defer to the page when one
         // exists at this path and the client wants HTML (dual-response GET, PRD-25).
@@ -4245,16 +4274,6 @@ export default undefined;
           );
           // After the chain: a middleware may have set a cookie on a cacheable page.
           return privateIfCookie(pageResponse);
-        }
-
-        // PRD-127: what no route or public file claims; `fast start` serves the built copies.
-        if (isDev && siteSeo !== null) {
-          const generated = await devSeoFile(req, url.pathname);
-          if (generated !== null) return generated;
-        }
-        if (isDev) {
-          const manifest = devManifest(req, url.pathname);
-          if (manifest !== null) return manifest;
         }
 
         // Paths no route claims still run their chain: a middleware adding
