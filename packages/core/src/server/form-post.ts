@@ -156,23 +156,49 @@ function strings(data: FormData, name: string): string[] {
   return data.getAll(name).filter((value): value is string => typeof value === "string");
 }
 
-function decodeLeaf(initial: unknown, data: FormData, name: string): unknown {
+// What JSON.parse would accept as a number, and nothing it would not: no Infinity, hex,
+// separators or surrounding space. An exponent that overflows is refused after parsing.
+const DECIMAL = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
+
+const NOT_A_NUMBER = "Enter a number.";
+
+function decimal(raw: string): number | undefined {
+  if (!DECIMAL.test(raw)) return undefined;
+  const number = Number(raw);
+  return Number.isFinite(number) ? number : undefined;
+}
+
+interface DecodedLeaf {
+  /** What the action gets. */
+  readonly value: unknown;
+  /** What the re-render shows: as typed when it could not be decoded. */
+  readonly shown: unknown;
+  readonly error?: string;
+}
+
+function decodeLeaf(initial: unknown, data: FormData, name: string): DecodedLeaf {
   // A checkbox posts only when checked, so present is true and absent false.
-  if (typeof initial === "boolean") return data.has(name);
+  if (typeof initial === "boolean") return { value: data.has(name), shown: data.has(name) };
   const posted = strings(data, name);
   if (Array.isArray(initial)) {
-    return typeof initial[0] === "number" ? posted.map(Number) : posted;
+    if (typeof initial[0] !== "number") return { value: posted, shown: posted };
+    const numbers = posted.map(decimal);
+    if (numbers.some((number) => number === undefined)) {
+      return { value: null, shown: posted, error: NOT_A_NUMBER };
+    }
+    return { value: numbers, shown: numbers };
   }
   const raw = posted.at(-1);
   if (typeof initial === "number") {
-    // As bind:value writes a cleared number field: null, never 0 or NaN.
-    if (raw === undefined || raw.trim() === "") return null;
-    const number = Number(raw);
-    return Number.isNaN(number) ? null : number;
+    // As bind:value writes a cleared number field: null, never 0.
+    if (raw === undefined || raw === "") return { value: null, shown: null };
+    const number = decimal(raw);
+    if (number === undefined) return { value: null, shown: raw, error: NOT_A_NUMBER };
+    return { value: number, shown: number };
   }
   // Not posted (no control rendered it): the field keeps its initial value.
-  if (raw === undefined) return initial;
-  return raw;
+  const value = raw ?? initial;
+  return { value, shown: value };
 }
 
 // The item indexes posted under `name`: `tags.0.label` and `tags.2.label` are items 0, 2.
@@ -195,6 +221,8 @@ function postedIndexes(data: FormData, name: string): number[] {
 export interface DecodedForm {
   readonly values: Record<string, unknown>;
   readonly byName: Map<string, unknown>;
+  /** Fields whose posted text is not of the field's type, by name. */
+  readonly errors: Record<string, string>;
 }
 
 /** Decodes a post into the shape of `fields`. Only names the fields declare are read. */
@@ -203,6 +231,7 @@ export function decodeFormValues(
   data: FormData,
 ): DecodedForm {
   const byName = new Map<string, unknown>();
+  const errors: Record<string, string> = {};
   const walk = (
     defs: Readonly<Record<string, unknown>>,
     prefix: string,
@@ -217,23 +246,29 @@ export function decodeFormValues(
           const item = walk(def.fields, `${name}.${index}`);
           if (index !== position) {
             for (const field of Object.keys(def.fields)) {
-              byName.set(`${name}.${position}.${field}`, item[field]);
-              byName.delete(`${name}.${index}.${field}`);
+              const from = `${name}.${index}.${field}`;
+              const to = `${name}.${position}.${field}`;
+              byName.set(to, byName.get(from));
+              byName.delete(from);
+              const error = errors[from];
+              delete errors[from];
+              if (error !== undefined) errors[to] = error;
             }
           }
           return item;
         });
       } else if (isLeaf(def)) {
-        const value = decodeLeaf(def.value, data, name);
-        values[key] = value;
-        byName.set(name, value);
+        const leaf = decodeLeaf(def.value, data, name);
+        values[key] = leaf.value;
+        byName.set(name, leaf.shown);
+        if (leaf.error !== undefined) errors[name] = leaf.error;
       } else if (typeof def === "object" && def !== null) {
         values[key] = walk(def as Record<string, unknown>, name);
       }
     }
     return values;
   };
-  return { values: walk(fields, ""), byName };
+  return { values: walk(fields, ""), byName, errors };
 }
 
 /** Each field's error from the form's own validators, by field name. Empty when valid. */
@@ -367,7 +402,8 @@ export async function answerFormPost(
     return postedScope.run({ actionId, posted }, () => options.render(status, copy()));
   };
 
-  const errors = validateFormValues(definition.fields, decoded.values);
+  // A value not of its field's type never reaches the action; its error wins over a validator's.
+  const errors = { ...validateFormValues(definition.fields, decoded.values), ...decoded.errors };
   if (Object.keys(errors).length > 0) return show(errors, null, 422);
 
   const call = (): Promise<unknown> => entry.fn(decoded.values);

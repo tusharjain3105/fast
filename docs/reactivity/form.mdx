@@ -189,7 +189,7 @@ The same form works with JavaScript off, failed to load, or broken by an extensi
 |---|---|
 | The post | `<Form>` posts the page, form-encoded, with the action id and the CSRF token |
 | Refused first | A missing or wrong CSRF token is a `403` and a body over `security.bodyLimit` a `413`, before anything reads it. An id that names no registered server function is a `400` before any app code runs |
-| Decoding | Each field from its `name`, typed by its initial value: a string as posted, a number as a number (an empty one is `null`), a boolean true when present (a checkbox posts only when checked), an array of every value posted under the name. Only the names the fields declare are read |
+| Decoding | Each field from its `name`, typed by its initial value: a string as posted, a number as a number (an empty one is `null`; anything but a finite decimal, such as `Infinity` or `0x10`, is the field error "Enter a number." and a `422`), a boolean true when present (a checkbox posts only when checked), an array of every value posted under the name. Only the names the fields declare are read |
 | Invalid | The same validators the browser runs. Any failure re-renders the page with status `422`: the posted values in the inputs, each error where the client would show it. The action does not run |
 | The action | Called once, with `Fast.server` set from the request. Issues from its argument schema land on the fields they name (`422`); any other thrown `Error` re-renders with `submitError` (`400`). Under `fast start` an unexpected error shows a generic message, as `/__fast/rpc` does; `error(status, message)` keeps its message |
 | Success | A `303` to `redirect`, or to the same page. Post, redirect, get: a reload asks for the page again and never posts twice |

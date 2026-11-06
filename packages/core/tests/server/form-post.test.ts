@@ -71,9 +71,54 @@ describe("decodeFormValues(): by field type", () => {
     });
   });
 
-  it("a cleared or non-numeric number field is null, never 0 or NaN", () => {
-    expect(decodeFormValues(fields, body([["age", ""]])).values.age).toBeNull();
-    expect(decodeFormValues(fields, body([["age", "abc"]])).values.age).toBeNull();
+  it("a cleared number field is null, never 0", () => {
+    const decoded = decodeFormValues(fields, body([["age", ""]]));
+    expect(decoded.values.age).toBeNull();
+    expect(decoded.errors).toEqual({});
+  });
+
+  it("only finite decimal numbers decode, as JSON would carry them", () => {
+    for (const [raw, number] of [
+      ["36", 36],
+      ["-1.5", -1.5],
+      ["1e3", 1000],
+      ["0.25", 0.25],
+    ] as const) {
+      const decoded = decodeFormValues(fields, body([["age", raw]]));
+      expect(decoded.values.age).toBe(number);
+      expect(decoded.errors).toEqual({});
+    }
+  });
+
+  it("anything else in a number field is a field error, kept as typed for the re-render", () => {
+    for (const raw of ["abc", "Infinity", "-Infinity", "1e999", "0x10", "1_000", "NaN", " 12"]) {
+      const decoded = decodeFormValues(fields, body([["age", raw]]));
+      expect(decoded.errors).toEqual({ age: "Enter a number." });
+      expect(decoded.byName.get("age")).toBe(raw);
+    }
+  });
+
+  it("a number array refuses any value that is not a finite decimal number", () => {
+    const numbers = { scores: { value: [0] } };
+    expect(
+      decodeFormValues(
+        numbers,
+        body([
+          ["scores", "1"],
+          ["scores", "2.5"],
+        ]),
+      ).values,
+    ).toEqual({
+      scores: [1, 2.5],
+    });
+    const bad = decodeFormValues(
+      numbers,
+      body([
+        ["scores", "1"],
+        ["scores", "x"],
+      ]),
+    );
+    expect(bad.errors).toEqual({ scores: "Enter a number." });
   });
 
   it("array items by index, renumbered from zero, each field by its own type", () => {
@@ -564,6 +609,45 @@ describe("answerFormPost(): a no-JS post", () => {
     expect(res.status).toBe(303);
     expect(res.headers.get("location")).toBe("/other");
     expect(calls).toEqual([{ handle: "ada" }]);
+  });
+
+  it("a bad number never reaches the action: 422 with the field's error", async () => {
+    const save = rpc(async (values: unknown) => {
+      calls.push(values);
+    });
+    registerRpcModule("server/numbers.server.ts", { save });
+    const request = post([
+      [FORM_ACTION_FIELD, rpcId("server/numbers.server.ts", "save")],
+      ["age", "1e999"],
+    ]);
+    const ages = form({ fields: { age: { value: 0 } }, action: save });
+    const res = (await answerFormPost(request, {
+      ...options(request, {}),
+      discover: (fresh) => show(ages, "/signup", fresh),
+      render: async (status, fresh) =>
+        new Response(
+          await runWithServerUrl(fresh, "/signup", () =>
+            renderToString(() =>
+              h(
+                Form as never,
+                { of: ages } as never,
+                h("input", { type: "number", "bind:value": ages.age }),
+                h(
+                  "p",
+                  { class: "age-error" },
+                  compute(() => ages.age.error ?? ""),
+                ),
+              ),
+            ),
+          ),
+          { status },
+        ),
+    })) as Response;
+    expect(res.status).toBe(422);
+    const html = await res.text();
+    expect(html).toContain('value="1e999"');
+    expect(html).toMatch(/<p class="age-error"[^>]*>(<!--[^>]*-->)?Enter a number\./);
+    expect(calls).toEqual([]);
   });
 
   it("a body that is not a form, or names no action, is not a form post", async () => {
