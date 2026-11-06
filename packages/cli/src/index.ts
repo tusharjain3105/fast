@@ -2455,24 +2455,46 @@ export default function Page() {
       } | null;
     };
 
+    /**
+     * The plan for a pathname. The file and page lookups are made on first read: a request a
+     * route handler answers never reads them.
+     */
     function prodPlanFor(pathname: string): ProdPlan {
       const plan = planPath(prodTable ?? [], routes, pathname);
-      const distPath = pathResolve(clientDistDir, pathname.replace(/^\/+/, ""));
-      const staticHtml = staticFilePath(pathname, staticDistDir);
-      const match = matchRoute(pathname);
+      let clientFile: string | null | undefined;
+      let staticHtml: string | null | undefined;
+      let page: ProdPlan["page"] | undefined;
       return {
         ...plan,
-        clientFile:
-          distPath.startsWith(clientDistDir) && clientFiles.has(distPath) ? distPath : null,
-        staticHtml: staticHtml !== null && staticFiles.has(staticHtml) ? staticHtml : null,
-        page:
-          match === null
-            ? null
-            : {
-                route: match.route as LoadableRoute,
-                params: match.params as RouteParams,
-                step: match.step,
-              },
+        get clientFile(): string | null {
+          if (clientFile === undefined) {
+            const distPath = pathResolve(clientDistDir, pathname.replace(/^\/+/, ""));
+            clientFile =
+              distPath.startsWith(clientDistDir) && clientFiles.has(distPath) ? distPath : null;
+          }
+          return clientFile;
+        },
+        get staticHtml(): string | null {
+          if (staticHtml === undefined) {
+            const file = staticFilePath(pathname, staticDistDir);
+            staticHtml = file !== null && staticFiles.has(file) ? file : null;
+          }
+          return staticHtml;
+        },
+        get page(): ProdPlan["page"] {
+          if (page === undefined) {
+            const match = matchRoute(pathname);
+            page =
+              match === null
+                ? null
+                : {
+                    route: match.route as LoadableRoute,
+                    params: match.params as RouteParams,
+                    step: match.step,
+                  };
+          }
+          return page;
+        },
       };
     }
 
