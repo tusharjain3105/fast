@@ -5200,11 +5200,14 @@ export default undefined;
       // PRD-129: with an env.ts, an edit to .env or env.ts re-runs the check. Without one,
       // process.env stays as Bun loaded it.
       const { createDotenvReloader } = await import("./dotenv");
-      const reloadDotenv = createDotenvReloader(projectPath, process.env);
+      // Made only once the app has an env.ts: without one, the .env files are Bun's alone.
+      let reloadDotenv: (() => void) | null =
+        envFilePath(projectPath) === null ? null : createDotenvReloader(projectPath, process.env);
       let envRecheck: Promise<void> = Promise.resolve();
       async function recheckEnv(dotenvChanged: boolean): Promise<void> {
         const envPath = envFilePath(projectPath);
         if (envPath === null) return;
+        reloadDotenv ??= createDotenvReloader(projectPath, process.env);
         if (dotenvChanged) reloadDotenv();
         // The routes' copy of env.ts holds the old values; they import it again.
         evictServerModules(envPath, projectPath);

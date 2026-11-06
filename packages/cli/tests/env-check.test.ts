@@ -324,6 +324,23 @@ describe("fast dev: a valid environment", () => {
   }, 30_000);
 });
 
+describe("fast dev without env.ts: .env files are left to Bun", () => {
+  it("reads no .env file itself: an unreadable one does not stop the server", async () => {
+    const app = makeApp("no-env-ts-reader", {
+      "routes/index.tsx": "export default function Home() {\n  return <p>plain</p>;\n}\n",
+    });
+    // A directory where a file is expected: reading it throws, so any read shows.
+    mkdirSync(join(app, ".env.local"), { recursive: true });
+    const server = await serve(app, "dev");
+    try {
+      expect(await (await fetch(server.origin + "/")).text()).toContain("plain");
+      expect(server.output()).not.toContain("EISDIR");
+    } finally {
+      await server.stop();
+    }
+  }, 30_000);
+});
+
 describe("fast dev: an .env change re-runs the check into the overlay", () => {
   it("shows the listing on every page, then clears it once fixed", async () => {
     const app = makeApp("dev-overlay", {
