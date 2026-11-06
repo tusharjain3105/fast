@@ -9,6 +9,7 @@ import {
   isHydrating,
   isSSR,
 } from "../reactivity/env";
+import { fieldNameOf } from "../reactivity/form-post";
 import {
   _ensureActiveLinkUpdater,
   _hasLink,
@@ -542,6 +543,9 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
       if (binding !== null) {
         const bound = renderBoundSSR(tag, binding.attribute, binding.box, props, escapeAttr);
         attrStr += bound.attr;
+        // PRD-49: a field of a form with an action posts under its name without JavaScript.
+        const fieldName = props.name === undefined ? fieldNameOf(binding.box) : null;
+        if (fieldName !== null) attrStr += ` name="${escapeAttr(fieldName)}"`;
         boundContent = bound.content ?? boundContent;
         boundSelected = bound.selected ?? boundSelected;
         // The marker is how hydration finds the element to bind.
@@ -945,6 +949,8 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
       } else if (binding !== null) {
         validateBinding(tag, binding.attribute, binding.box, props);
         pendingBindings.push(binding);
+        const fieldName = props.name === undefined ? fieldNameOf(binding.box) : null;
+        if (fieldName !== null) el.setAttribute("name", fieldName);
       } else if (isReactive(value)) {
         // Reactive prop value — apply immediately and re-apply on every signal change.
         // This covers reactive style strings, className, and generic attributes.

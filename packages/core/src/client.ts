@@ -3,6 +3,7 @@
 export { conditional, ErrorBoundary, For, Match, Show, Switch } from "./dom/control-flow";
 export { registerEvent, registerLifecycle } from "./dom/events";
 export { setAriaCurrent } from "./dom/active-link";
+export { Form, type FormProps } from "./dom/form";
 export { Fragment, h } from "./dom/h";
 export { Outlet } from "./dom/layout-outlet";
 export type { LazyProps } from "./dom/lazy-component";
@@ -25,6 +26,7 @@ export type { ChannelConnection, ChannelOptions } from "./reactivity/channel";
 export { channel } from "./reactivity/channel";
 export { socket, type SocketClient, type SocketStatus } from "./socket/client";
 export { compute } from "./reactivity/compute";
+export { form } from "./reactivity/form";
 export { snapshot } from "./reactivity/context";
 export type { LiveConnection, ReconnectOptions } from "./reactivity/live";
 export { live } from "./reactivity/live";

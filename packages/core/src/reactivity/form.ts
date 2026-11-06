@@ -1,4 +1,16 @@
+import { navigate } from "../router/url";
+import { rpcIdOf } from "../rpc/id";
+import { isValidationError, type ValidationIssue } from "../validation/error";
 import { compute } from "./compute";
+import { _readBootState, isSSR } from "./env";
+import {
+  _formServerHooks,
+  _registerFormDefinition,
+  FIELD_NAME,
+  FORM_META,
+  type FormMeta,
+  type PostedForm,
+} from "./form-post";
 import { state } from "./state";
 
 export type ValidateOn = "blur" | "change" | "submit" | "blur+change";
@@ -44,7 +56,7 @@ type AnyArrayDef = {
 
 type FieldValue<D extends AnyLeafDef> = D["value"];
 
-interface FormMeta {
+interface FormMembers {
   readonly valid: boolean;
   readonly submitting: boolean;
   readonly submitError: unknown;
@@ -59,7 +71,41 @@ type AnyFieldDef = AnyLeafDef | AnyArrayDef | Record<string, unknown>;
 
 export type FormInstance<F extends Record<string, AnyFieldDef>> = {
   [K in keyof F]: F[K] extends AnyLeafDef ? FormField<FieldValue<F[K]>> : unknown;
-} & FormMeta;
+} & FormMembers & { readonly [FORM_META]: FormMeta };
+
+/** The plain values a form submits: what its action and onSubmit receive. */
+export type FormValues<F> = {
+  [K in keyof F]: F[K] extends AnyLeafDef
+    ? FieldValue<F[K]>
+    : F[K] extends { type: "array"; fields: infer I }
+      ? FormValues<I>[]
+      : F[K] extends Record<string, unknown>
+        ? FormValues<F[K]>
+        : unknown;
+};
+
+/** `form()`'s config. */
+export interface FormConfig<F extends Record<string, AnyFieldDef>> {
+  fields: F;
+  validateOn?: ValidateOn;
+  onSubmit?: (values: { [K in keyof F]: unknown }) => Promise<void> | void;
+  /**
+   * A server function (`rpc()` in a `.server.ts` module) taking the form's values. With
+   * JavaScript submit() calls it over RPC; without, `<Form of>` posts the page and the
+   * server calls it (PRD-49). Given an action, submit() does not call onSubmit.
+   */
+  action?: (values: FormValues<F>) => Promise<unknown>;
+  /** Where a successful submit goes: a 303 without JavaScript, a navigation with it. */
+  redirect?: string;
+}
+
+// What every field of one form shares: whether it is named, and the post it shows.
+interface FormContext {
+  readonly named: boolean;
+  posted(): PostedForm | undefined;
+}
+
+const UNNAMED: FormContext = { named: false, posted: () => undefined };
 
 // ---------------------------------------------------------------------------
 // Detection helpers
@@ -80,7 +126,12 @@ function isArrayDef(def: unknown): def is AnyArrayDef {
 // array item groups without duplicating the subscription wiring logic.
 // ---------------------------------------------------------------------------
 
-function createLeafInternal(def: AnyLeafDef, globalValidateOn: ValidateOn): InternalField<unknown> {
+function createLeafInternal(
+  def: AnyLeafDef,
+  globalValidateOn: ValidateOn,
+  context: FormContext = UNNAMED,
+  nameOf: () => string = () => "",
+): InternalField<unknown> {
   const initial = def.value;
   const effectiveValidateOn = def.validateOn ?? globalValidateOn;
   const validateFn = def.validate as ((v: unknown) => string | null) | undefined;
@@ -113,20 +164,27 @@ function createLeafInternal(def: AnyLeafDef, globalValidateOn: ValidateOn): Inte
     // 'submit' mode: no subscriptions — validation only runs inside submit().
   }
 
+  // On the server a field is a constant (PRD-117); the re-render of a no-JS post shows
+  // what was posted through the request's PostedForm instead.
   const field: FormField<unknown> = {
     get value() {
+      const posted = context.posted();
+      if (posted !== undefined && posted.values.has(nameOf())) return posted.values.get(nameOf());
       return _value.value;
     },
     set value(v: unknown) {
       _value.value = v;
     },
     get error() {
+      const posted = context.posted();
+      if (posted !== undefined) return posted.errors[nameOf()] ?? null;
       return _error.value;
     },
     set error(v: string | null) {
       _error.value = v;
     },
     get touched() {
+      if (context.posted() !== undefined) return true;
       return _touched.value;
     },
     set touched(v: boolean) {
@@ -136,6 +194,9 @@ function createLeafInternal(def: AnyLeafDef, globalValidateOn: ValidateOn): Inte
       return _dirty.value;
     },
   };
+  if (context.named) {
+    Object.defineProperty(field, FIELD_NAME, { get: nameOf, enumerable: false });
+  }
 
   return { field, validate: validateFn, initialValue: initial, _value, _error, _touched };
 }
@@ -156,12 +217,19 @@ function createItemGroup(
   fieldsDef: Record<string, AnyLeafDef>,
   initialValues: Record<string, unknown>,
   globalValidateOn: ValidateOn,
+  context: FormContext = UNNAMED,
+  prefixOf: () => string = () => "",
 ): Record<string, InternalField<unknown>> {
   const group: Record<string, InternalField<unknown>> = {};
   for (const key of Object.keys(fieldsDef)) {
     const def = fieldsDef[key];
     const overrideValue = key in initialValues ? initialValues[key] : def.value;
-    group[key] = createLeafInternal({ ...def, value: overrideValue }, globalValidateOn);
+    group[key] = createLeafInternal(
+      { ...def, value: overrideValue },
+      globalValidateOn,
+      context,
+      () => `${prefixOf()}.${key}`,
+    );
   }
   return group;
 }
@@ -204,21 +272,31 @@ function createArrayNode(
   fieldsDef: Record<string, AnyLeafDef>,
   initial: Record<string, unknown>[],
   globalValidateOn: ValidateOn,
+  context: FormContext = UNNAMED,
+  path = "",
 ): ArrayNode {
   type Items = ItemEntry[];
 
-  let _itemsArr: Items = initial.map((initValues) => {
-    const group = createItemGroup(fieldsDef, initValues, globalValidateOn);
-    const output = makeItemOutput(group);
-    return { group, output };
-  });
+  // An item's name holds its current position, so a move or a remove renames it.
+  function makeEntry(initValues: Record<string, unknown>): ItemEntry {
+    const entry: ItemEntry = { group: {}, output: {} };
+    entry.group = createItemGroup(
+      fieldsDef,
+      initValues,
+      globalValidateOn,
+      context,
+      () => `${path}.${_itemsArr.indexOf(entry)}`,
+    );
+    entry.output = makeItemOutput(entry.group);
+    return entry;
+  }
+
+  let _itemsArr: Items = initial.map(makeEntry);
 
   const _items = state<Items>(_itemsArr);
 
   function add(initialValues: Record<string, unknown> = {}): void {
-    const group = createItemGroup(fieldsDef, initialValues, globalValidateOn);
-    const output = makeItemOutput(group);
-    _itemsArr = [..._itemsArr, { group, output }];
+    _itemsArr = [..._itemsArr, makeEntry(initialValues)];
     _items.value = _itemsArr;
   }
 
@@ -269,11 +347,7 @@ function createArrayNode(
   });
 
   function resetToInitial(): void {
-    _itemsArr = initial.map((initValues) => {
-      const group = createItemGroup(fieldsDef, initValues, globalValidateOn);
-      const output = makeItemOutput(group);
-      return { group, output };
-    });
+    _itemsArr = initial.map(makeEntry);
     _items.value = _itemsArr;
   }
 
@@ -302,6 +376,8 @@ interface ProcessedFields {
 function processFieldDefs(
   fieldsDef: Record<string, unknown>,
   globalValidateOn: ValidateOn,
+  context: FormContext = UNNAMED,
+  prefix = "",
 ): ProcessedFields {
   const output: Record<string, unknown> = {};
   const leafInternals: InternalField<unknown>[] = [];
@@ -309,18 +385,24 @@ function processFieldDefs(
 
   for (const key of Object.keys(fieldsDef)) {
     const def = fieldsDef[key];
+    const path = prefix === "" ? key : `${prefix}.${key}`;
 
     if (isArrayDef(def)) {
-      const node = createArrayNode(def.fields, def.initial ?? [], globalValidateOn);
+      const node = createArrayNode(def.fields, def.initial ?? [], globalValidateOn, context, path);
       output[key] = node.proxy;
       arrayNodes.push(node);
     } else if (isLeafDef(def)) {
-      const internal = createLeafInternal(def, globalValidateOn);
+      const internal = createLeafInternal(def, globalValidateOn, context, () => path);
       output[key] = internal.field;
       leafInternals.push(internal);
     } else {
       // Nested field group — recurse into it.
-      const nested = processFieldDefs(def as Record<string, unknown>, globalValidateOn);
+      const nested = processFieldDefs(
+        def as Record<string, unknown>,
+        globalValidateOn,
+        context,
+        path,
+      );
       output[key] = nested.output;
       leafInternals.push(...nested.leafInternals);
       arrayNodes.push(...nested.arrayNodes);
@@ -344,17 +426,42 @@ function processFieldDefs(
 // Creates per-field reactive stores (value, error, touched) and a computed
 // dirty flag per leaf field. The top-level valid field is a compute() over all
 // leaf field errors (including nested and array items).
-export function form<F extends Record<string, AnyFieldDef>>(config: {
-  fields: F;
-  validateOn?: ValidateOn;
-  onSubmit?: (values: { [K in keyof F]: unknown }) => Promise<void> | void;
-}): FormInstance<F> {
+export function form<F extends Record<string, AnyFieldDef>>(
+  config: FormConfig<F>,
+): FormInstance<F> {
   const globalValidateOn: ValidateOn = config.validateOn ?? "blur+change";
+  const action = config.action;
 
-  const { output, leafInternals, arrayNodes } = processFieldDefs(config.fields, globalValidateOn);
+  // Only a form with an action names its fields: without one, nothing reads the names
+  // and the markup stays as it was before PRD-49.
+  const context: FormContext =
+    action === undefined
+      ? UNNAMED
+      : {
+          named: true,
+          posted(): PostedForm | undefined {
+            if (!isSSR) return undefined;
+            const id = rpcIdOf(action);
+            return id === undefined ? undefined : _formServerHooks().posted(id);
+          },
+        };
+
+  const { output, leafInternals, arrayNodes } = processFieldDefs(
+    config.fields,
+    globalValidateOn,
+    context,
+  );
 
   const _submitting = state(false);
   const _submitError = state<unknown>(null);
+
+  const actionId = rpcIdOf(action);
+  if (actionId !== undefined) {
+    // The server decodes and validates a no-JS post against this definition.
+    if (isSSR)
+      _registerFormDefinition(actionId, { fields: config.fields, redirect: config.redirect });
+    else adoptPostedState(actionId, leafInternals, _submitError);
+  }
 
   // valid: true when every leaf error (top-level, nested, and per-array-item) is null.
   // Reads each leaf's _error state and each array node's items state so this
@@ -369,14 +476,22 @@ export function form<F extends Record<string, AnyFieldDef>>(config: {
     return leafsOk && arraysOk;
   });
 
+  function allInternals(): InternalField<unknown>[] {
+    const all = [...leafInternals];
+    for (const node of arrayNodes) {
+      for (const group of node.getAllGroups()) all.push(...Object.values(group));
+    }
+    return all;
+  }
+
   async function submit(): Promise<void> {
     // Guard against double submission.
     if (_submitting.value) return;
 
     let hasError = false;
 
-    // Validate all leaf internals: top-level and nested.
-    for (const internal of leafInternals) {
+    // Validate every leaf: top-level, nested and each array item's own fields.
+    for (const internal of allInternals()) {
       if (internal.validate) {
         const error = internal.validate(internal._value.value) ?? null;
         internal._error.value = error;
@@ -384,35 +499,39 @@ export function form<F extends Record<string, AnyFieldDef>>(config: {
       }
     }
 
-    // Validate all array item internals — each item's field group is independent.
-    for (const node of arrayNodes) {
-      for (const group of node.getAllGroups()) {
-        for (const internal of Object.values(group)) {
-          if (internal.validate) {
-            const error = internal.validate(internal._value.value) ?? null;
-            internal._error.value = error;
-            if (error !== null) hasError = true;
-          }
-        }
-      }
-    }
-
     if (hasError) return;
 
-    // Extract plain values from all leaf fields and pass to onSubmit.
-    // For nested/array forms, values are the raw output structure with .value reads.
     const values = extractValues(output) as { [K in string]: unknown };
 
     _submitting.value = true;
     _submitError.value = null;
 
     try {
-      await config.onSubmit?.(values as { [K in keyof F]: unknown });
+      if (action === undefined) {
+        await config.onSubmit?.(values as { [K in keyof F]: unknown });
+      } else {
+        await action(values as FormValues<F>);
+        // As a no-JS post's 303 does: to the redirect, or the same page afresh.
+        if (config.redirect !== undefined) navigate(config.redirect);
+        else reset();
+      }
     } catch (err) {
-      _submitError.value = err;
+      // The action's schema refused the values: each issue lands on its field, as the
+      // server's re-render of a no-JS post shows it.
+      const unplaced = isValidationError(err) ? placeIssues(err.issues, leafErrorsByName()) : 1;
+      if (unplaced > 0) _submitError.value = err;
     } finally {
       _submitting.value = false;
     }
+  }
+
+  function leafErrorsByName(): Map<string, InternalField<unknown>> {
+    const byName = new Map<string, InternalField<unknown>>();
+    for (const internal of allInternals()) {
+      const name = (internal.field as { [FIELD_NAME]?: string })[FIELD_NAME];
+      if (name !== undefined) byName.set(name, internal);
+    }
+    return byName;
   }
 
   function reset(): void {
@@ -432,45 +551,113 @@ export function form<F extends Record<string, AnyFieldDef>>(config: {
     _submitError.value = null;
   }
 
+  const meta: FormMeta = {
+    action: action as FormMeta["action"],
+    redirect: config.redirect,
+  };
+
   return {
     ...output,
     get valid() {
+      const posted = context.posted();
+      if (posted !== undefined) return Object.keys(posted.errors).length === 0;
       return _valid.value;
     },
     get submitting() {
       return _submitting.value;
     },
     get submitError() {
+      const posted = context.posted();
+      if (posted !== undefined) return posted.submitError;
       return _submitError.value;
     },
     submit,
     reset,
+    [FORM_META]: meta,
   } as unknown as FormInstance<F>;
 }
 
-// Recursively extract plain values from the output object.
-// FormField accessors are proxied getters — reading .value triggers reactive tracking,
-// which we intentionally avoid here by reading the underlying raw value through
-// the getter (no withTracking context active during submit).
+// Each issue's path below the argument index is a field name: [0, "address", "city"]
+// is `address.city`. Returns how many issues named no field.
+function placeIssues(
+  issues: readonly ValidationIssue[],
+  byName: ReadonlyMap<string, InternalField<unknown>>,
+): number {
+  let unplaced = 0;
+  for (const issue of issues) {
+    const internal = byName.get(issue.path.slice(1).join("."));
+    if (internal === undefined) {
+      unplaced++;
+      continue;
+    }
+    internal._error.value = issue.message;
+  }
+  return unplaced;
+}
+
+// Read once per page: a later form made with the same action is a fresh form.
+const adoptedPosts = new Set<string>();
+
+// A no-JS post's re-render hydrating: the browser shows the posted values and errors, so
+// the form starts from them rather than wiping them with its initial values.
+function adoptPostedState(
+  actionId: string,
+  internals: readonly InternalField<unknown>[],
+  submitError: { value: unknown },
+): void {
+  const key = `form:${actionId}`;
+  if (adoptedPosts.has(key)) return;
+  const posted = _readBootState(key) as
+    | { values?: Record<string, unknown>; errors?: Record<string, string>; submitError?: string }
+    | undefined;
+  if (posted === undefined || posted === null || typeof posted !== "object") return;
+  adoptedPosts.add(key);
+  for (const internal of internals) {
+    const name = (internal.field as { [FIELD_NAME]?: string })[FIELD_NAME];
+    if (name === undefined) continue;
+    if (posted.values !== undefined && Object.hasOwn(posted.values, name)) {
+      internal._value.value = posted.values[name];
+    }
+    const error = posted.errors?.[name];
+    if (typeof error === "string") internal._error.value = error;
+    internal._touched.value = true;
+  }
+  if (typeof posted.submitError === "string") submitError.value = new Error(posted.submitError);
+}
+
+/** Test seam: the posted state a page carries is adopted once. */
+export function _resetAdoptedPosts(): void {
+  adoptedPosts.clear();
+}
+
+// Recursively extract plain values from the output object. Reading through the
+// FormField getters outside any tracking scope subscribes nothing.
 function extractValues(output: Record<string, unknown>): Record<string, unknown> {
   const result: Record<string, unknown> = {};
   for (const key of Object.keys(output)) {
-    const node = output[key];
-    if (
-      node !== null &&
-      typeof node === "object" &&
-      "value" in (node as object) &&
-      "error" in (node as object)
-    ) {
-      // Leaf FormField
-      result[key] = (node as FormField<unknown>).value;
-    } else if (typeof node === "object" && node !== null) {
-      // Nested group or array proxy — skip array proxies for submit values;
-      // nested groups are extracted recursively.
-      result[key] = extractValues(node as Record<string, unknown>);
-    }
+    result[key] = extractNode(output[key]);
   }
   return result;
+}
+
+function extractNode(node: unknown): unknown {
+  if (node === null || (typeof node !== "object" && typeof node !== "function")) return undefined;
+  const record = node as Record<string, unknown>;
+  if ("value" in record && "error" in record) return (node as FormField<unknown>).value;
+  // An array field's proxy reports its items by index; it has no own keys to walk.
+  if (typeof record.add === "function" && typeof record.length === "number") {
+    const items: unknown[] = [];
+    for (let index = 0; index < record.length; index++) {
+      const item = record[String(index)] as Record<string, unknown>;
+      const values: Record<string, unknown> = {};
+      for (const key of Object.keys(item)) {
+        if (key !== "valid") values[key] = extractNode(item[key]);
+      }
+      items.push(values);
+    }
+    return items;
+  }
+  return extractValues(record);
 }
 
 // bind(field) spreads bind:value={field}, which h() binds two way and which sets
