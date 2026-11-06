@@ -4441,25 +4441,34 @@ export default undefined;
         const result = _runInResponseScope({ cookies, inline: collected }, () =>
           answer(req, ...rest),
         );
-        const finish = (response: Response | undefined): Response | undefined => {
-          if (response === undefined) return undefined;
-          // PRD-143: a response holding the visitor's CSRF token is theirs alone: no shared
-          // cache keeps it, cookie or not, and it is never compressed (BREACH).
-          const issued = _csrfIssued(cookies);
-          if (ownResponses.has(response)) {
-            const noCookie = cookies.jar === undefined || _responseSetCookies(cookies).length === 0;
-            if (!issued && noCookie) return response;
-            // Now the visitor's own, answered as any response: the compressor leaves it
-            // alone, so it gets no Vary.
-            ownResponses.delete(response);
-            if (ownVary.length > 0) response.headers.delete("Vary");
-          }
-          const own = withSetCookies(response, cookies);
-          const answered = secured(issued ? privateResponse(own) : own, collected, req);
-          return issued ? _leaveUncompressed(answered) : answered;
-        };
+        const finish = (response: Response | undefined): Response | undefined =>
+          finishSecured(req, response, cookies, collected);
         return result instanceof Promise ? result.then(finish) : finish(result);
       };
+    }
+
+    /** What secureAnswer does with the response once the app has answered. */
+    function finishSecured(
+      req: Request,
+      response: Response | undefined,
+      cookies: ResponseCookies,
+      collected: readonly InlineSources[],
+    ): Response | undefined {
+      if (response === undefined) return undefined;
+      // PRD-143: a response holding the visitor's CSRF token is theirs alone: no shared
+      // cache keeps it, cookie or not, and it is never compressed (BREACH).
+      const issued = _csrfIssued(cookies);
+      if (ownResponses.has(response)) {
+        const noCookie = cookies.jar === undefined || _responseSetCookies(cookies).length === 0;
+        if (!issued && noCookie) return response;
+        // Now the visitor's own, answered as any response: the compressor leaves it
+        // alone, so it gets no Vary.
+        ownResponses.delete(response);
+        if (ownVary.length > 0) response.headers.delete("Vary");
+      }
+      const own = withSetCookies(response, cookies);
+      const answered = secured(issued ? privateResponse(own) : own, collected, req);
+      return issued ? _leaveUncompressed(answered) : answered;
     }
 
     // ---- PRD-78: request bodies over security.bodyLimit are a 413, inside the headers ----
@@ -4580,11 +4589,48 @@ export default undefined;
         const result = answer(req, ...rest);
         const finish = (
           response: Response | undefined,
+        ): Response | Promise<Response> | undefined =>
+          response === undefined ? undefined : finishCompressed(encoder, req, response);
+        return result instanceof Promise ? result.then(finish) : finish(result);
+      };
+    }
+
+    function finishCompressed(
+      encoder: import("./compression").Compressor,
+      req: Request,
+      response: Response,
+    ): Response | Promise<Response> {
+      return ownResponses.has(response)
+        ? encoder.respondFinished(req, response)
+        : encoder.respond(req, response);
+    }
+
+    /**
+     * A GET or HEAD in one closure (PRD-153). Bun reads no body for either and neither is
+     * checked for CSRF, so of the wrapping only the declared-length cap, the response
+     * scope, the headers and compression apply: the steps the general path takes for them,
+     * without a closure per layer. Anything else, a declared length included, takes the
+     * general path.
+     */
+    function safeMethodRoute(answer: AppRoute, general: AppRoute): AppRoute {
+      const encoder = compressor;
+      return (req, server) => {
+        const method = req.method;
+        if (!Object.is(method, "GET") && !Object.is(method, "HEAD")) return general(req, server);
+        if (bodyLimit !== false && req.headers.get("content-length") !== null) {
+          return general(req, server);
+        }
+        const collected: InlineSources[] = [];
+        const cookies: ResponseCookies = { request: req, jar: undefined };
+        const result = _runInResponseScope({ cookies, inline: collected }, () =>
+          answer(req, server),
+        );
+        const finish = (
+          response: Response | undefined,
         ): Response | Promise<Response> | undefined => {
-          if (response === undefined) return undefined;
-          return ownResponses.has(response)
-            ? encoder.respondFinished(req, response)
-            : encoder.respond(req, response);
+          const answered = finishSecured(req, response, cookies, collected);
+          if (answered === undefined || encoder === null) return answered;
+          return finishCompressed(encoder, req, answered);
         };
         return result instanceof Promise ? result.then(finish) : finish(result);
       };
@@ -4592,7 +4638,8 @@ export default undefined;
 
     function secureRoute<R extends AppRoute | Response>(route: R): R {
       if (route instanceof Response) return secured(route, [], null) as R;
-      return compressedAnswer(secureAnswer(limited(csrfChecked(route as AppRoute)))) as R;
+      const general = compressedAnswer(secureAnswer(limited(csrfChecked(route as AppRoute))));
+      return safeMethodRoute(route as AppRoute, general) as R;
     }
 
     /** Bun's static Responses, each compressed once now and answered per encoding. */
