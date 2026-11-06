@@ -25,6 +25,7 @@ import { compileSSRTemplates, prependInLine } from "./ssr-templates";
 
 export { type RpcParam, type RpcSignature, rpcSignatures } from "./signatures";
 export { compileSSRTemplates } from "./ssr-templates";
+export { type EnvReadOptions, inlineEnvReads } from "./env-reads";
 
 // ---------------------------------------------------------------------------
 // AST helpers — reactive .value detection

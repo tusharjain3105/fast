@@ -1,6 +1,6 @@
 // Accounts, devices and sign-in codes for flows/login.flow.ts. Server only.
 import db from "../db";
-import { resolveSessionSecret } from "../session";
+import { sessionSecret } from "../session";
 import { signInLimits } from "./sign-in-limits";
 
 export { mailReady } from "./mail";
@@ -142,7 +142,7 @@ export function newCodeNonce(): string {
 }
 
 export function signInCode(nonce: string): string {
-  const mac = new Bun.CryptoHasher("sha256", resolveSessionSecret(process.env))
+  const mac = new Bun.CryptoHasher("sha256", sessionSecret())
     .update(`sign-in-code:${nonce}`)
     .digest();
   return String(mac.readUInt32BE(0) % 1_000_000).padStart(6, "0");

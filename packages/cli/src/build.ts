@@ -14,6 +14,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { _renderOutletSSR } from "../../core/src/dom/layout-outlet";
+import { isEnvBuildError } from "../../core/src/env";
 import { LOADER_STATE_KEY } from "../../core/src/router/loader";
 import type { RouteComponent, RouteConfig } from "../../core/src/router/routes";
 import type { ScannedRoute } from "../../core/src/router/scanner";
@@ -268,6 +269,12 @@ function isPrebuiltRefusal(failure: unknown): failure is Error {
 // HTML file with its stylesheets and the boot script, written to dist/static/{path}.
 // The output requires no SSR middleware to serve. A route's loader runs once per
 // path, with that path's params, and its data rides in the hydration state.
+/** PRD-129: an env build error, prefixed with the page it stopped. */
+export function onPage(urlPath: string, failure: Error): Error {
+  failure.message = `${urlPath}: ${failure.message}`;
+  return failure;
+}
+
 export async function prerenderStaticRoutes(
   routes: PrerenderRoute[],
   options: PrerenderOptions,
@@ -342,6 +349,8 @@ async function prerenderTrusted(
           ),
         );
       } catch (failure) {
+        // An unset server key is not a page to answer live: the build says which page and key.
+        if (isEnvBuildError(failure)) throw onPage(urlPath, failure);
         skip(urlPath, failure instanceof Error ? failure.message : String(failure));
         continue;
       }
@@ -379,6 +388,7 @@ async function prerenderTrusted(
       } catch (failure) {
         // A page that renders a flow depends on the visitor: `fast start` renders it per
         // request instead (PRD-150). Any other render error still fails the build.
+        if (isEnvBuildError(failure)) throw onPage(urlPath, failure);
         if (!isPrebuiltRefusal(failure)) throw failure;
         skip(urlPath, failure.message);
         continue;

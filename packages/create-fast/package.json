@@ -9,6 +9,7 @@
     "releases.ts",
     "starters.ts",
     "manifest.ts",
+    "env-files.ts",
     "templates",
     "starters"
   ],

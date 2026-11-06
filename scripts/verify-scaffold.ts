@@ -1,8 +1,8 @@
 // bun run verify:scaffold [--mode repo|release|all] [--only <combo>] [--keep]
 //
 // End to end check that create-fast produces working apps. For each option
-// combination it scaffolds, installs, type-checks, lints, migrates and seeds,
-// then drives the app in a real browser under `fast dev` and again under
+// combination it scaffolds, installs, type-checks, lints, checks .env.example,
+// migrates and seeds, then drives the app in a real browser under `fast dev` and again under
 // `fast build` + `fast start`.
 //
 //   repo     scaffold inside apps/, on workspace:* deps (the checkout)
@@ -475,6 +475,14 @@ async function verify(mode: string, combo: Combo, port: number, home: string): P
     await expectCommand(app, "format", ["bun", "run", "format"], appDir, env);
     const fast = join(appDir, "node_modules", ".bin", "fast");
     await checkConfig(app, appDir, fast, combo.starter === undefined ? name : "Blog", env);
+    // PRD-129: every scaffold ships env.ts, and its .env.example is what env.ts writes.
+    await expectCommand(
+      app,
+      "env example up to date",
+      ["bun", fast, "env", "example", "--check"],
+      appDir,
+      env,
+    );
     if (combo.db) {
       await expectCommand(app, "db:migrate", ["bun", fast, "db:migrate"], appDir, env);
       await expectCommand(app, "db:seed", ["bun", fast, "db:seed"], appDir, env);

@@ -101,6 +101,7 @@ import {
   rpcIdsPlugin,
   withRpcIds,
 } from "./rpc-modules";
+import { hasDotSegment } from "./served-paths";
 import { evictServerModules } from "./server-module-cache";
 import { buildServerModuleStub, isServerModuleSpecifier } from "./server-modules";
 import {
@@ -152,6 +153,8 @@ const { positionals, values: globalValues } = parseArgs({
     version: { type: "boolean", short: "v" },
     // `fast config --json` prints the resolved object instead of the table.
     json: { type: "boolean" },
+    // `fast env example --check` compares instead of writing.
+    check: { type: "boolean" },
   },
 });
 
@@ -200,6 +203,7 @@ if (!command) {
   console.log("  dev      Start development server");
   console.log("  build    Build for production");
   console.log("  config   Print the resolved fast.config.ts (--json for an object)");
+  console.log("  env      Write .env.example from env.ts (env example [--check])");
   console.log("  db       Database management");
   // PRD-151: offered only to an app with flows; `fast flows --db <path>` still works anywhere.
   const { findFlowFiles } = await import("./flows");
@@ -399,6 +403,16 @@ function compileErrorModule(error: unknown): Response {
   return new Response(`throw new Error(${JSON.stringify(err.message)});\n`, {
     headers: { "Content-Type": "application/javascript" },
   });
+}
+
+// PRD-129: a bundled server's boot module imports env.ts ahead of its routes, with
+// defineEnv() deferring, so `fast start` lists every problem rather than the first import
+// throwing. Nothing when the app has no env.ts.
+function envBootImports(pkgCoreDir: string, projectPath: string): string {
+  const envFile = join(projectPath, "env.ts");
+  if (!existsSync(envFile)) return "";
+  const defer = join(pkgCoreDir, "src", "env", "defer.ts");
+  return `import ${JSON.stringify(defer)};\nimport ${JSON.stringify(envFile)};\n`;
 }
 
 let _ssrPluginReady: Promise<void> | null = null;
@@ -936,6 +950,30 @@ export default function Page() {
       }
       console.warn(kleur.yellow(`[config] Failed to load fast.config.ts: ${e}`));
     }
+    // PRD-129: env.ts is checked before any route loads, and a bad environment stops the
+    // server. A bundled server imported env.ts in its boot module, ahead of its routes.
+    const {
+      ENV_FILE,
+      envClientModule,
+      envFilePath,
+      envModuleMatcher,
+      envOverlayScript,
+      isDotenvFile,
+      loadAppEnv,
+      recordedEnv,
+    } = await import("./env-check");
+    const { _envState } = await import("../../core/src/env");
+    let appEnv =
+      (globalThis as Record<string, unknown>).__FAST_MANIFEST__ === undefined
+        ? await loadAppEnv(projectPath)
+        : recordedEnv();
+    _envState().mode = "throw";
+    if (appEnv !== null && appEnv.problem !== null) {
+      console.error(kleur.red(appEnv.problem));
+      process.exit(1);
+    }
+    // In dev, an edit to .env or env.ts re-runs the check into this, which the overlay shows.
+    let envProblem: string | null = null;
     // PRD-117 and PRD-116: before any route or store module loads, since the
     // shared-state check is decided when each state() or store() is made.
     // `fast start` never warns.
@@ -2625,12 +2663,25 @@ export default function Page() {
           : filePath;
         return buildFlowModuleStub(shown, raw, "/@fast/core/flow/client-handle.ts");
       }
-      if (!filePath.startsWith(routesDir)) return raw;
-      if (process.env.FAST_NO_STRIP === "1") return raw;
-      // No fallback to the raw source: it would ship the handlers' server code to
-      // the browser. A parse error throws, and the caller answers with it.
-      const { stripServerExports } = await import(join(pkgCompilerDir, "src/index"));
-      return (stripServerExports(filePath, raw) as { code: string }).code;
+      // PRD-129: env.ts reaches the browser as its client values only.
+      const envPath = appEnv === null ? null : envFilePath(projectPath);
+      if (appEnv !== null && envPath !== null && Object.is(filePath, envPath)) {
+        return envClientModule(appEnv.client);
+      }
+      let source = raw;
+      if (filePath.startsWith(routesDir) && process.env.FAST_NO_STRIP !== "1") {
+        // No fallback to the raw source: it would ship the handlers' server code to
+        // the browser. A parse error throws, and the caller answers with it.
+        const { stripServerExports } = await import(join(pkgCompilerDir, "src/index"));
+        source = (stripServerExports(filePath, raw) as { code: string }).code;
+      }
+      if (appEnv === null || envPath === null) return source;
+      const { inlineEnvReads } = await import("../../compiler/src/index");
+      return inlineEnvReads(relative(projectPath, filePath), source, {
+        isEnvModule: envModuleMatcher(envPath, filePath),
+        client: appEnv.client,
+        serverKeys: appEnv.serverKeys,
+      }).code;
     }
 
     function remapImports(code: string, currentFilePath: string): string {
@@ -2786,6 +2837,11 @@ export default function Page() {
      * `title` is the page's resolved raw title; undefined is "Fast App". `html` replaces
      * the opening `<html>` tag. The preferences head script comes first in `<head>`.
      */
+    function devEnvScript(): string {
+      const script = isDev ? envOverlayScript(envProblem) : "";
+      return script === "" ? "" : `\n    ${script}`;
+    }
+
     function devValidationScript(): string {
       if (endpointCheck === null) return "";
       refreshEndpointIssues();
@@ -2805,7 +2861,7 @@ export default function Page() {
 <!DOCTYPE html>
 ${html}
 <head>
-    <meta charset="UTF-8">${documentConfig.preferenceHead}${DEV_HEAD_SCRIPT}${devValidationScript()}
+    <meta charset="UTF-8">${documentConfig.preferenceHead}${DEV_HEAD_SCRIPT}${devValidationScript()}${devEnvScript()}
     ${viewportMeta}
     ${titleTag(title)}
     ${ssrStyles}
@@ -3762,6 +3818,9 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
               headers: { "Content-Type": "application/javascript" },
             });
           }
+
+          // No handler below serves a dotfile: .env files, .git, .fast internals.
+          if (hasDotSegment(url.pathname)) return new Response("Not Found", { status: 404 });
 
           // Serve CSS files and CSS imports
           if (
@@ -5138,9 +5197,43 @@ export default undefined;
       const { resolvePublicDir } = await import("./public-dir");
       const publicRoot = resolvePublicDir(projectPath, fastConfig?.publicDir, routesDir);
       const publicName = publicRoot === null ? "" : relative(projectPath, publicRoot);
+      // PRD-129: with an env.ts, an edit to .env or env.ts re-runs the check. Without one,
+      // process.env stays as Bun loaded it.
+      const { createDotenvReloader } = await import("./dotenv");
+      // Made only once the app has an env.ts: without one, the .env files are Bun's alone.
+      let reloadDotenv: (() => void) | null =
+        envFilePath(projectPath) === null ? null : createDotenvReloader(projectPath, process.env);
+      let envRecheck: Promise<void> = Promise.resolve();
+      async function recheckEnv(dotenvChanged: boolean): Promise<void> {
+        const envPath = envFilePath(projectPath);
+        if (envPath === null) return;
+        reloadDotenv ??= createDotenvReloader(projectPath, process.env);
+        if (dotenvChanged) reloadDotenv();
+        // The routes' copy of env.ts holds the old values; they import it again.
+        evictServerModules(envPath, projectPath);
+        appEnv = await loadAppEnv(projectPath, { fresh: true });
+        const problem = appEnv?.problem ?? null;
+        const changed = !Object.is(problem, envProblem);
+        envProblem = problem;
+        devGeneration += 1;
+        pageCaches.pages.clear();
+        pageCaches.shells.clear();
+        _clearISRCache();
+        if (problem !== null && changed) console.error(kleur.red(`[env] ${problem}`));
+        if (problem === null && changed) console.log(kleur.green("[env] environment is valid"));
+        scheduleHmr({ kind: "reload" });
+      }
       const projectWatcher = watch(projectPath, { recursive: true }, (event, filename) => {
         if (!filename) return;
         const path = filename.split("\\").join("/");
+        if (path === ENV_FILE || isDotenvFile(path)) {
+          const dotenvChanged = isDotenvFile(path);
+          envRecheck = envRecheck
+            .then(() => recheckEnv(dotenvChanged))
+            .catch((e: unknown) => {
+              console.error(kleur.red(`[env] ${e instanceof Error ? e.message : String(e)}`));
+            });
+        }
         if (!watchesOutsideRoutes(path, routesName, publicName)) return;
         const isCss = /\.css$/i.test(path);
         const evicted = isCss ? [] : evictServerModules(join(projectPath, path), projectPath);
@@ -5212,6 +5305,31 @@ export default undefined;
         process.exit(1);
       }
       console.warn(kleur.yellow(`[config] Failed to load fast.config.ts: ${e}`));
+    }
+    // PRD-129: the build inlines the client keys, so they must be valid here. Server keys are
+    // checked by fast start: a secret need not exist on the build machine.
+    const { envClientModule, envFilePath, envModuleMatcher, loadAppEnv } =
+      await import("./env-check");
+    const buildEnv = await loadAppEnv(projectPath, { mode: "client" });
+    if (buildEnv !== null && buildEnv.problem !== null) {
+      console.error(kleur.red(buildEnv.problem));
+      process.exit(1);
+    }
+    // Pre-rendering imports routes, and with them env.ts: the same rule applies there.
+    if (buildEnv !== null) {
+      const { _envState } = await import("../../core/src/env");
+      _envState().mode = "client";
+    }
+    const buildEnvPath = envFilePath(projectPath);
+    /** A browser-bound module with its env.ts reads inlined, or the error naming a server key. */
+    async function clientEnvReads(path: string, source: string): Promise<string> {
+      if (buildEnv === null || buildEnvPath === null) return source;
+      const { inlineEnvReads } = await import("../../compiler/src/index");
+      return inlineEnvReads(relative(projectPath, path), source, {
+        isEnvModule: envModuleMatcher(buildEnvPath, path),
+        client: buildEnv.client,
+        serverKeys: buildEnv.serverKeys,
+      }).code;
     }
     // Pre-rendered pages render as `fast start` would (PRD-117).
     {
@@ -5618,12 +5736,42 @@ export const flowLinkPage = ${flowLinkEntry};
             // Route modules lose their GET/POST/... exports on the way to the
             // browser. Scoped to the routes directory: elsewhere an uppercase GET export is
             // just a name.
-            const source = args.path.startsWith(routesDir)
+            const stripped = args.path.startsWith(routesDir)
               ? stripServerExports(args.path, raw).code
               : raw;
+            const source = await clientEnvReads(args.path, stripped);
             const { code } = transform(args.path, source, { icons: iconOptions });
             routeTimings.set(args.path, performance.now() - tStart);
             return { contents: code, loader: "tsx" };
+          } catch (error) {
+            throw compileError(error);
+          }
+        });
+        // PRD-129: with an env.ts, the app's other modules are checked too, and env.ts
+        // itself ships as its client values only.
+        if (buildEnv === null) return;
+        build.onLoad({ filter: /\.(ts|js|jsx|mjs)$/ }, async (args: { path: string }) => {
+          const inApp =
+            args.path.startsWith(`${projectPath}/`) &&
+            !args.path.includes("/node_modules/") &&
+            !args.path.startsWith(`${projectPath}/.fast/`);
+          if (!inApp) return undefined;
+          if (Object.is(args.path, buildEnvPath)) {
+            return { contents: envClientModule(buildEnv.client), loader: "js" as const };
+          }
+          const loader = args.path.endsWith(".ts")
+            ? "ts"
+            : args.path.endsWith(".jsx")
+              ? "jsx"
+              : "js";
+          try {
+            const raw = await Bun.file(args.path).text();
+            const { stripServerExports } = await import("../../compiler/src/index");
+            const stripped =
+              args.path.startsWith(routesDir) && loader === "ts"
+                ? stripServerExports(args.path, raw).code
+                : raw;
+            return { contents: await clientEnvReads(args.path, stripped), loader };
           } catch (error) {
             throw compileError(error);
           }
@@ -5774,6 +5922,12 @@ export const flowLinkPage = ${flowLinkEntry};
             })),
           });
         } catch (err) {
+          // PRD-129: a server key unset at build time stops the build, naming the page.
+          const { isEnvBuildError } = await import("../../core/src/env");
+          if (isEnvBuildError(err)) {
+            console.error(kleur.red(`✗ ${r.path}: ${err.message}`));
+            process.exit(1);
+          }
           console.warn(kleur.yellow(`  ⚠ Skipped static pre-render for ${r.path}: ${err}`));
         }
       }
@@ -5783,15 +5937,23 @@ export const flowLinkPage = ${flowLinkEntry};
         // A pre-rendered page that reads preference(name) renders its default (PRD-144).
         const { _setPreferenceSpecs } = await import("../../core/src/preferences/server");
         _setPreferenceSpecs(documentConfig.preferences);
-        const staticResults = await prerenderStaticRoutes(staticRoutes, {
-          outputDir: pathResolve(outDir, "static"),
-          manifest: assetManifest,
-          onSkip: (path) => skippedStaticPaths.push(path),
-          bootScript: PROD_BOOT_SCRIPT,
-          titleConfig,
-          document: documentConfig,
-          scriptSrc: appScriptSources(readSecurityConfig(fastConfig?.security)),
-        });
+        let staticResults: Awaited<ReturnType<typeof prerenderStaticRoutes>>;
+        try {
+          staticResults = await prerenderStaticRoutes(staticRoutes, {
+            outputDir: pathResolve(outDir, "static"),
+            manifest: assetManifest,
+            onSkip: (path) => skippedStaticPaths.push(path),
+            bootScript: PROD_BOOT_SCRIPT,
+            titleConfig,
+            document: documentConfig,
+            scriptSrc: appScriptSources(readSecurityConfig(fastConfig?.security)),
+          });
+        } catch (err) {
+          const { isEnvBuildError } = await import("../../core/src/env");
+          if (!isEnvBuildError(err)) throw err;
+          console.error(kleur.red(`✗ ${err.message}`));
+          process.exit(1);
+        }
         for (const res of staticResults) {
           console.log(kleur.dim(`  [static] ${res.path.padEnd(25, " ")} → ${res.file}`));
         }
@@ -5804,7 +5966,7 @@ export const flowLinkPage = ${flowLinkEntry};
       const serverBootPath = pathResolve(outDir, "server-boot.ts");
       const cliEntryPath = pathResolve(pkgCoreDir, "..", "cli", "src", "index.ts");
       const serverBootSource = `// Auto-generated by Fast build — production server entry.
-import * as manifest from ${JSON.stringify(manifestPath)};
+${envBootImports(pkgCoreDir, projectPath)}import * as manifest from ${JSON.stringify(manifestPath)};
 (globalThis as any).__FAST_MANIFEST__ = manifest;
 process.argv = [process.argv[0], "fast", "start", ${JSON.stringify(projectPath)}];
 import ${JSON.stringify(cliEntryPath)};
@@ -5895,7 +6057,7 @@ process.argv = [process.argv[0], "fast", "start", appDir];
       const dbFile = ["db/index.ts", "db/index.js"]
         .map((file) => pathResolve(projectPath, file))
         .find((file) => existsSync(file));
-      const setupSource = `import * as manifest from ${JSON.stringify(manifestPath)};
+      const setupSource = `${envBootImports(pkgCoreDir, projectPath)}import * as manifest from ${JSON.stringify(manifestPath)};
 (globalThis as any).__FAST_MANIFEST__ = manifest;
 ${embeddedAppSource({
   configFile: existsSync(configFile) ? configFile : null,
@@ -6012,6 +6174,58 @@ ${embeddedAppSource({
   }
 
   // PRD-126: the resolved fast.config.ts, each value marked as from the file or a default.
+  // PRD-129: .env.example from env.ts. It documents and does not check, so it runs whether
+  // or not the environment is valid; `--check` exits 1 when the file is out of date.
+  case "env": {
+    if (positionals[1] !== "example") {
+      console.error(kleur.red("Usage: fast env example [path] [--check]"));
+      process.exit(1);
+    }
+    const { resolve: pathResolve } = await import("node:path");
+    const {
+      existsSync: exists,
+      readFileSync: read,
+      writeFileSync: write,
+    } = await import("node:fs");
+    const projectPath = positionals[2] ? pathResolve(process.cwd(), positionals[2]) : process.cwd();
+    const { ENV_FILE, loadAppEnv } = await import("./env-check");
+    const { describeEnv } = await import("../../core/src/env");
+    const { envExampleText } = await import("./env-example");
+    const loaded = await loadAppEnv(projectPath, { mode: "defer" });
+    if (loaded === null) {
+      console.error(kleur.red(`No ${ENV_FILE} in ${projectPath}: nothing to write.`));
+      process.exit(1);
+    }
+    // env.ts threw, or never called defineEnv(): there is nothing to document. A missing or
+    // invalid value is no problem here.
+    const { _envState } = await import("../../core/src/env");
+    if (_envState().last === undefined) {
+      console.error(kleur.red(loaded.problem ?? `${ENV_FILE} did not call defineEnv().`));
+      process.exit(1);
+    }
+    const rows = describeEnv(loaded.definition);
+    const text = envExampleText(rows);
+    const examplePath = pathResolve(projectPath, ".env.example");
+    if (globalValues.check === true) {
+      const current = exists(examplePath) ? read(examplePath, "utf8") : null;
+      if (current !== text) {
+        console.error(
+          kleur.red(
+            `.env.example is out of date with ${ENV_FILE}. Run \`fast env example\` and commit the result.`,
+          ),
+        );
+        process.exit(1);
+      }
+      console.log(kleur.green(`.env.example is up to date with ${ENV_FILE}.`));
+      break;
+    }
+    write(examplePath, text);
+    console.log(
+      kleur.green(`Wrote .env.example (${rows.length} variable${rows.length === 1 ? "" : "s"}).`),
+    );
+    break;
+  }
+
   case "config": {
     const projectPath = positionals[1] ? resolve(process.cwd(), positionals[1]) : process.cwd();
     const { loadFastConfig } = await import("./routes-dir");
