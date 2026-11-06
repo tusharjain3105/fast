@@ -56,14 +56,15 @@ bun run bench server --against elysia --quick
 #     plaintext/c=50  fast  81.1k  elysia  73.0k  1.11 ±0.02   ok
 #     json/c=50       fast  57.7k  elysia  69.3k  0.83 ±0.02   LOSS
 #     ...
-#     1 loss(es) beyond the spread, 0 missing: FAIL
+#     1 loss(es) beyond the spread, 0 missing, 0 failed: FAIL
 ```
 
 PRD-153: Fast's throughput must be at least Elysia's on every HTTP route. `--against <rival>`
 runs Fast and that one framework only, bare and batteries targets, interleaved as in every
 server run, and after the usual output prints one line per route: both medians in requests per
-second, Fast's over the rival's, and the ratio's spread, the two runs' relative spreads (IQR
-over median) added.
+second, Fast's over the rival's, and the ratio's spread: the ratio times the two runs'
+relative spreads (IQR over median) combined in quadrature, sqrt(a^2 + b^2). A single-sample
+run has an IQR of 0, so any ratio below 1.0 is then a `LOSS`.
 
 | Verdict | When |
 |---|---|
@@ -71,9 +72,12 @@ over median) added.
 | `within spread` | below 1.0, but 1.0 is within the spread |
 | `LOSS` | below 1.0 beyond the spread |
 | `MISSING` | one side did not run the route, e.g. it failed conformance |
+| `FAILED` | one side ran the route but served 0 rps; the row names which |
 
-It exits 1 on any `LOSS` or `MISSING` row, and, like any run, when the load guard tripped
-(then the numbers are printed but mean nothing). It runs the HTTP routes only; `--routes`
+It exits 1 on any `LOSS`, `MISSING` or `FAILED` row. When the load guard trips, no verdict
+table is printed: one line says the comparison is void, and it exits 1. With no suite named,
+`--against` runs the server suite; naming any other suite is an error, as is a rival the
+server suite does not know. It runs the HTTP routes only; `--routes`
 can name `ws-echo` or `ws-broadcast` to add them. It combines with `--routes`,
 `--connections`, `--duration` and `--no-batteries`, not with `--only`. With `--quick` it
 takes under 10 minutes on a quiet machine. Run it before merging a PRD that touches the

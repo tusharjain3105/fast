@@ -1,6 +1,6 @@
 import type { ScenarioResult } from "./schema";
 
-export type AgainstStatus = "ok" | "within spread" | "loss" | "missing";
+export type AgainstStatus = "ok" | "within spread" | "loss" | "missing" | "failed";
 
 export interface AgainstRow {
   scenario: string;
@@ -17,7 +17,7 @@ const FAST = "fast";
 
 /**
  * Fast against one rival per scenario, on a higher-is-better metric (rps). The ratio's
- * spread adds the two relative spreads (IQR over median), the first-order error of a quotient.
+ * spread combines the two relative spreads (IQR over median) in quadrature, as independent errors.
  */
 export function compareAgainst(
   results: ScenarioResult[],
@@ -50,20 +50,22 @@ export function compareAgainst(
         rival: other?.[0] ?? null,
         ratio: null,
         spread: 0,
-        status: "missing",
+        status: fast === undefined || other === undefined ? "missing" : "failed",
       };
     }
     const ratio = fast[0] / other[0];
-    const spread = ratio * (fast[1] / fast[0] + other[1] / other[0]);
+    const spread = ratio * Math.hypot(fast[1] / fast[0], other[1] / other[0]);
     const status: AgainstStatus =
       ratio >= 1 ? "ok" : ratio + spread >= 1 ? "within spread" : "loss";
     return { scenario, fast: fast[0], rival: other[0], ratio, spread, status };
   });
 }
 
-/** A loss beyond the spread, a scenario one side lacks, or nothing compared at all. */
+/** A loss beyond the spread, a scenario one side lacks or served at 0 rps, or nothing compared. */
 export function againstFailed(rows: AgainstRow[]): boolean {
-  return rows.length === 0 || rows.some((row) => row.status === "loss" || row.status === "missing");
+  return (
+    rows.length === 0 || rows.some((row) => row.status !== "ok" && row.status !== "within spread")
+  );
 }
 
 function thousands(value: number | null): string {
@@ -76,7 +78,16 @@ const VERDICT: Record<AgainstStatus, string> = {
   "within spread": "within spread",
   loss: "LOSS",
   missing: "MISSING",
+  failed: "FAILED",
 };
+
+function verdict(row: AgainstRow, rival: string): string {
+  if (row.status !== "failed") return VERDICT[row.status];
+  const zero = [row.fast === 0 ? "fast" : null, row.rival === 0 ? rival : null].filter(
+    (side) => side !== null,
+  );
+  return `FAILED (${zero.join(" and ")} 0 rps)`;
+}
 
 export function formatAgainst(rows: AgainstRow[], rival: string): string[] {
   const width = Math.max(0, ...rows.map((row) => row.scenario.length));
@@ -84,13 +95,14 @@ export function formatAgainst(rows: AgainstRow[], rival: string): string[] {
   for (const row of rows) {
     const ratio = row.ratio === null ? "-" : `${row.ratio.toFixed(2)} ±${row.spread.toFixed(2)}`;
     lines.push(
-      `  ${row.scenario.padEnd(width)}  fast ${thousands(row.fast).padStart(6)}  ${rival} ${thousands(row.rival).padStart(6)}  ${ratio.padEnd(11)}  ${VERDICT[row.status]}`,
+      `  ${row.scenario.padEnd(width)}  fast ${thousands(row.fast).padStart(6)}  ${rival} ${thousands(row.rival).padStart(6)}  ${ratio.padEnd(11)}  ${verdict(row, rival)}`,
     );
   }
   const losses = rows.filter((row) => row.status === "loss").length;
   const missing = rows.filter((row) => row.status === "missing").length;
+  const failed = rows.filter((row) => row.status === "failed").length;
   lines.push(
-    `  ${losses} loss(es) beyond the spread, ${missing} missing: ${againstFailed(rows) ? "FAIL" : "pass"}`,
+    `  ${losses} loss(es) beyond the spread, ${missing} missing, ${failed} failed: ${againstFailed(rows) ? "FAIL" : "pass"}`,
   );
   return lines;
 }

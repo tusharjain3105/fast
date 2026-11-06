@@ -90,6 +90,8 @@ export interface Suite {
   scenarios: (context: SuiteContext) => Scenario[] | Promise<Scenario[]>;
   /** Read after scenarios(), so a suite can report what it loaded. Defaults: standard, none, none. */
   conditions?: () => Partial<RunConditions>;
+  /** Framework names the suite can run; `--against` checks its rival against these. */
+  frameworks?: string[];
 }
 
 export interface BenchArgs {
@@ -140,6 +142,10 @@ export function parseBenchArgs(argv: string[]): BenchArgs {
   if (against !== null && values.only !== undefined) {
     throw new Error("--against picks the frameworks itself (fast and the rival); drop --only");
   }
+  const others = positionals.filter((name) => name !== "server");
+  if (against !== null && others.length > 0) {
+    throw new Error(`--against runs the server suite only, got ${others.join(", ")}`);
+  }
   const runtime = values.runtime ?? null;
   if (runtime !== null && runtime !== "node" && runtime !== "bun") {
     throw new Error(`--runtime must be node or bun, got "${runtime}"`);
@@ -150,7 +156,7 @@ export function parseBenchArgs(argv: string[]): BenchArgs {
   const durationSeconds =
     values.duration === undefined ? null : positiveInteger(values.duration, "--duration");
   return {
-    suites: positionals,
+    suites: against !== null && positionals.length === 0 ? ["server"] : positionals,
     only: splitList(values.only),
     runtime,
     routes: splitList(values.routes),
@@ -324,6 +330,8 @@ function environmentNotesFor(
 
 interface SuiteOutcome {
   saved: boolean;
+  /** The load guard tripped: the numbers mean nothing. */
+  busy: boolean;
   results: ScenarioResult[];
 }
 
@@ -380,7 +388,7 @@ async function runSuite(
     const threshold = conditions.load?.threshold;
     const limit = threshold === undefined ? "" : ` (load guard threshold ${threshold.toFixed(2)})`;
     log(`  not saved: the machine was busy${limit}. Rerun with nothing else running.`);
-    return { saved: false, results };
+    return { saved: false, busy: true, results };
   }
   const path = saveResult(options.resultsDir, result);
   const overridden = Object.entries(overrides).map(([name, value]) => `${name}=${value}`);
@@ -396,7 +404,7 @@ async function runSuite(
     log(`  compared with runs from ${baseline.from.join(", ")}: ${regressions} regression(s)`);
   }
   log(`  saved ${path}`);
-  return { saved: true, results };
+  return { saved: true, busy: false, results };
 }
 
 /**
@@ -427,6 +435,14 @@ export async function runBench(options: RunBenchOptions): Promise<number> {
     return 0;
   }
 
+  const rival = args.against;
+  const known = options.suites.find((suite) => suite.name === "server")?.frameworks;
+  if (rival !== null && known !== undefined && !known.includes(rival)) {
+    const rivals = known.filter((name) => name !== "fast");
+    log(`unknown rival "${rival}"; known: ${rivals.join(", ")}`);
+    return 1;
+  }
+
   const chosen =
     args.suites.length === 0
       ? options.suites
@@ -455,6 +471,11 @@ export async function runBench(options: RunBenchOptions): Promise<number> {
     const outcome = await runSuite(suite, context, options);
     allSaved &&= outcome.saved;
     if (args.against === null) continue;
+    if (outcome.busy) {
+      log(`comparison with ${args.against} is void: the machine was busy. Rerun when it is quiet.`);
+      lost = true;
+      continue;
+    }
     const rows = compareAgainst(outcome.results, args.against);
     for (const line of formatAgainst(rows, args.against)) log(line);
     lost ||= againstFailed(rows);

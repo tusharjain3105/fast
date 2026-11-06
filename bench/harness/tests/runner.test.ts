@@ -258,6 +258,19 @@ describe("runner: parseBenchArgs", () => {
     });
   });
 
+  it("--against with no suite named: runs the server suite", () => {
+    expect(parseBenchArgs(["--against", "elysia"]).suites).toEqual(["server"]);
+  });
+
+  it("--against with another suite named: throws", () => {
+    expect(() => parseBenchArgs(["dom", "--against", "elysia"])).toThrow(
+      /--against runs the server suite only/,
+    );
+    expect(() => parseBenchArgs(["server", "client", "--against", "elysia"])).toThrow(
+      /--against runs the server suite only/,
+    );
+  });
+
   it("--against with --only, or against fast itself: throws", () => {
     expect(() => parseBenchArgs(["--against", "elysia", "--only", "hono"])).toThrow(/--only/);
     expect(() => parseBenchArgs(["--against", "fast"])).toThrow(/--against/);
@@ -711,9 +724,15 @@ describe("runner: runBench --against", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  function rivalSuite(rps: Record<string, number>, seen: SuiteContext[] = []): Suite {
+  function rivalSuite(
+    rps: Record<string, number>,
+    seen: SuiteContext[] = [],
+    invalid: string[] = [],
+  ): Suite {
     return {
       name: "server",
+      frameworks: ["fast", "elysia", "hono"],
+      conditions: () => ({ invalid }),
       scenarios: (context) => {
         seen.push(context);
         return Object.entries(rps).map(([framework, value]) => ({
@@ -754,7 +773,9 @@ describe("runner: runBench --against", () => {
       log,
     });
     expect(code).toBe(1);
-    expect(lines.join("\n")).toMatch(/LOSS[\s\S]*1 loss\(es\) beyond the spread, 0 missing: FAIL/);
+    expect(lines.join("\n")).toMatch(
+      /LOSS[\s\S]*1 loss\(es\) beyond the spread, 0 missing, 0 failed: FAIL/,
+    );
   });
 
   it("the rival excluded from the run: exits 1, a check with nothing to compare never passes", async () => {
@@ -766,6 +787,32 @@ describe("runner: runBench --against", () => {
     });
     expect(code).toBe(1);
     expect(lines.join("\n")).toMatch(/MISSING/);
+  });
+
+  it("an unknown rival: throws before running anything, naming the known ones", async () => {
+    const seen: SuiteContext[] = [];
+    const code = await runBench({
+      argv: ["--against", "elysai"],
+      suites: [rivalSuite({ fast: 100 }, seen)],
+      resultsDir: dir,
+      log,
+    });
+    expect(code).toBe(1);
+    expect(seen).toEqual([]);
+    expect(lines).toContain('unknown rival "elysai"; known: elysia, hono');
+  });
+
+  it("the load guard tripped: no verdict table, one line saying the comparison is void, exits 1", async () => {
+    const code = await runBench({
+      argv: ["server", "--against", "elysia"],
+      suites: [rivalSuite({ fast: 110, elysia: 100 }, [], ["load 9.0 above 4.0"])],
+      resultsDir: dir,
+      log,
+    });
+    expect(code).toBe(1);
+    const output = lines.join("\n");
+    expect(output).not.toMatch(/fast against elysia/);
+    expect(output).toMatch(/comparison with elysia is void: the machine was busy/);
   });
 });
 

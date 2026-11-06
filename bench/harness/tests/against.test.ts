@@ -48,13 +48,51 @@ describe("against: compareAgainst", () => {
     ]);
   });
 
-  it("the ratio's spread is the ratio times the two relative spreads added", () => {
+  it("the ratio's spread is the ratio times the two relative spreads in quadrature", () => {
     const [row] = compareAgainst(
       [result("json/c=50", "fast", 50_000, 1_000), result("json/c=50", "elysia", 40_000, 2_000)],
       "elysia",
     );
-    // 1.25 * (1000/50000 + 2000/40000) = 1.25 * 0.07
-    expect(row?.spread).toBeCloseTo(0.0875, 10);
+    // 1.25 * sqrt(0.02^2 + 0.05^2)
+    expect(row?.spread).toBeCloseTo(1.25 * Math.sqrt(0.0029), 10);
+  });
+
+  it("an 8% loss with 5% spreads on both sides: loss, though the summed spreads would cover it", () => {
+    const [row] = compareAgainst(
+      [result("json/c=50", "fast", 92, 4.6), result("json/c=50", "elysia", 100, 5)],
+      "elysia",
+    );
+    expect(row?.status).toBe("loss");
+  });
+
+  it("single-sample runs (IQR 0): spread 0, so any ratio below 1.0 is a loss", () => {
+    const [row] = compareAgainst(
+      [result("json/c=50", "fast", 99, 0), result("json/c=50", "elysia", 100, 0)],
+      "elysia",
+    );
+    expect(row?.spread).toBe(0);
+    expect(row?.status).toBe("loss");
+  });
+
+  it("a median of 0 on either side: failed, not missing", () => {
+    const rows = compareAgainst(
+      [
+        result("a/c=50", "fast", 0),
+        result("a/c=50", "elysia", 100),
+        result("b/c=50", "fast", 100),
+        result("b/c=50", "elysia", 0),
+      ],
+      "elysia",
+    );
+    expect(rows.map((row) => [row.status, row.ratio])).toEqual([
+      ["failed", null],
+      ["failed", null],
+    ]);
+    expect(againstFailed(rows)).toBe(true);
+    const lines = formatAgainst(rows, "elysia");
+    expect(lines[1]).toMatch(/a\/c=50 +fast +0 +elysia +100 +- +FAILED \(fast 0 rps\)$/);
+    expect(lines[2]).toMatch(/b\/c=50 +fast +100 +elysia +0 +- +FAILED \(elysia 0 rps\)$/);
+    expect(lines.at(-1)).toBe("  0 loss(es) beyond the spread, 0 missing, 2 failed: FAIL");
   });
 
   it("at or above 1.0: ok; below 1.0 but within the spread: within spread; beyond it: loss", () => {
@@ -62,7 +100,7 @@ describe("against: compareAgainst", () => {
       [
         result("ahead/c=50", "fast", 100, 0),
         result("ahead/c=50", "elysia", 100, 0),
-        result("close/c=50", "fast", 97, 2),
+        result("close/c=50", "fast", 98, 2),
         result("close/c=50", "elysia", 100, 2),
         result("behind/c=50", "fast", 90, 2),
         result("behind/c=50", "elysia", 100, 2),
@@ -137,11 +175,11 @@ describe("against: againstFailed and formatAgainst", () => {
       "elysia",
     );
     expect(lines[0]).toBe("fast against elysia (rps, median of each run; ratio fast/elysia):");
-    expect(lines[1]).toMatch(/^ {2}json\/c=50 +fast +71\.2k +elysia +69\.8k +1\.02 ±0\.02 +ok$/);
+    expect(lines[1]).toMatch(/^ {2}json\/c=50 +fast +71\.2k +elysia +69\.8k +1\.02 ±0\.01 +ok$/);
     expect(lines[2]).toMatch(
       /^ {2}params\/c=50 +fast +42\.3k +elysia +69\.0k +0\.61 ±0\.01 +LOSS$/,
     );
-    expect(lines.at(-1)).toBe("  1 loss(es) beyond the spread, 0 missing: FAIL");
+    expect(lines.at(-1)).toBe("  1 loss(es) beyond the spread, 0 missing, 0 failed: FAIL");
   });
 
   it("a missing side prints as such", () => {
@@ -150,6 +188,6 @@ describe("against: againstFailed and formatAgainst", () => {
       "elysia",
     );
     expect(lines[1]).toMatch(/me\/c=50 +fast +100 +elysia +- +- +MISSING/);
-    expect(lines.at(-1)).toBe("  0 loss(es) beyond the spread, 1 missing: FAIL");
+    expect(lines.at(-1)).toBe("  0 loss(es) beyond the spread, 1 missing, 0 failed: FAIL");
   });
 });

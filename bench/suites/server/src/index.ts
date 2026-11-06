@@ -230,6 +230,9 @@ export function createServerSuite(options: ServerSuiteOptions = {}): Suite {
   let guard: LoadGuard | null = null;
   return {
     name: "server",
+    frameworks: [
+      ...new Set((options.targets ?? SERVER_TARGETS).map((target) => target.framework.name)),
+    ],
     scenarios: async (context: SuiteContext): Promise<Scenario[]> => {
       quick = (options.quick ?? false) || context.quick === true;
       guard = (options.loadGuard ?? ((log) => createLoadGuard({ log })))(context.log);
