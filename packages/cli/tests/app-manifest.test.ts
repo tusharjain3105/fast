@@ -188,7 +188,7 @@ describe("app manifest: fast dev, fast start and fast build", () => {
       "fast.config.ts": `export default {
   title: "Titled",
   ${APP_BLOCK},
-  security: { csp: { manifestSrc: ["https://cdn.example.com"] } },
+  security: { csp: { manifestSrc: ["https://cdn.example"] } },
 };
 `,
       ...ICON_FILES,
@@ -257,13 +257,17 @@ describe("app manifest: fast dev, fast start and fast build", () => {
     expect(headOf(html)).toContain(EXPECTED_TAGS);
   });
 
-  it("the CSP lets the page load its same-origin manifest", async () => {
+  it("a user-set manifestSrc keeps 'self', so the same-origin manifest still loads", async () => {
     for (const server of [dev, start]) {
-      const res = await fetch(`${server.origin}/`);
-      const csp = res.headers.get("content-security-policy") ?? "";
-      const manifestSrc = csp.split(";").find((part) => part.trim().startsWith("manifest-src"));
-      expect(manifestSrc?.trim().split(/\s+/)).toContain("'self'");
-      expect(manifestSrc).toContain("https://cdn.example.com");
+      for (const path of ["/", "/fixed"]) {
+        const res = await fetch(`${server.origin}${path}`);
+        const csp = res.headers.get("content-security-policy") ?? "";
+        const manifestSrc = csp
+          .split(";")
+          .map((part) => part.trim())
+          .find((part) => part.startsWith("manifest-src"));
+        expect(manifestSrc).toBe("manifest-src 'self' https://cdn.example");
+      }
     }
   });
 });
