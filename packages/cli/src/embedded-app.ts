@@ -17,6 +17,21 @@ export interface EmbeddedApp {
 
 const KEY = "__FAST_EMBEDDED_APP__";
 
+// Set by the boot module of `fast build`'s server bundle (.fast/dist/server/index.js).
+const SERVER_BUNDLE_KEY = "__FAST_SERVER_BUNDLE__";
+
+/** The source line a server bundle's boot module runs before the CLI loads. */
+export function serverBundleMarkSource(): string {
+  return `(globalThis as any).${SERVER_BUNDLE_KEY} = true;\n`;
+}
+
+/** Whether this process is a built server, the binary or the bundle, not `fast start`. */
+export function isBuiltServer(): boolean {
+  return (
+    embeddedApp() !== null || (globalThis as Record<string, unknown>)[SERVER_BUNDLE_KEY] === true
+  );
+}
+
 export function embeddedApp(): EmbeddedApp | null {
   return ((globalThis as Record<string, unknown>)[KEY] as EmbeddedApp | undefined) ?? null;
 }
