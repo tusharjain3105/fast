@@ -92,6 +92,16 @@ Every key Fast reads:
 | `seo.image` | string | none | The default social preview: a path in `public/`, such as `/og.png`, or an http or https URL. |
 | `seo.sitemap` | boolean | true | Generate `sitemap.xml` from the route table and `params()`. `false` turns it off. |
 | `seo.robots` | boolean | true | Generate `robots.txt`, naming the sitemap. `false` turns it off. |
+| `app` | object | none, no manifest or icon tags | A generated `manifest.webmanifest` and the manifest, theme color and icon tags in every page. |
+| `app.name` | string | `title` | The installed app's name. |
+| `app.shortName` | string | `app.name` | The name under a home screen icon, where the full name does not fit. |
+| `app.themeColor` | string | none | A CSS color for the browser toolbar and the installed app's title bar. |
+| `app.backgroundColor` | string | none | A CSS color behind the installed app while it starts. |
+| `app.icons` | object | none | Icon files in `public/`, each checked to exist when `fast dev` and `fast build` start. |
+| `app.icons.svg` | string | none | The browser tab icon, an SVG, such as `/icon.svg`. |
+| `app.icons.png192` | string | none | A 192x192 PNG for the manifest, such as `/icon-192.png`. |
+| `app.icons.png512` | string | none | A 512x512 PNG for the manifest and install prompts, such as `/icon-512.png`. |
+| `app.icons.apple` | string | none | The 180x180 PNG iOS uses on the home screen, such as `/apple-touch-icon.png`. |
 
 The table is the list Fast validates against (`CONFIG_KEYS` in `@fast/core`); a test fails when the two differ, or when the CLI reads a key the list lacks.
 

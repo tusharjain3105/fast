@@ -951,6 +951,16 @@ export default function Page() {
       }
       console.warn(kleur.yellow(`[config] Failed to load fast.config.ts: ${e}`));
     }
+    // PRD-128: each app icon must be in public/. `fast start` serves the copy the build checked.
+    const { checkAppIconFiles } = await import("./app-manifest");
+    if (isDev) {
+      try {
+        checkAppIconFiles(fastConfig, projectPath);
+      } catch (e) {
+        console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
+        process.exit(1);
+      }
+    }
     // PRD-129: env.ts is checked before any route loads, and a bad environment stops the
     // server. A bundled server imported env.ts in its boot module, ahead of its routes.
     const {
@@ -5418,6 +5428,14 @@ export default undefined;
         process.exit(1);
       }
       console.warn(kleur.yellow(`[config] Failed to load fast.config.ts: ${e}`));
+    }
+    // PRD-128: each app icon must be in public/, which the build copies for `fast start`.
+    const { checkAppIconFiles } = await import("./app-manifest");
+    try {
+      checkAppIconFiles(fastConfig, projectPath);
+    } catch (e) {
+      console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
+      process.exit(1);
     }
     // PRD-129: the build inlines the client keys, so they must be valid here. Server keys are
     // checked by fast start: a secret need not exist on the build machine.
