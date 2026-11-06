@@ -872,6 +872,7 @@ export default function Page() {
     type EndpointProblem = import("./validation-check").EndpointProblem;
     const { validationProblem } = await import("../../core/src/validation/error");
     const { bunMaxRequestBodySize, limitBody } = await import("./body-limit");
+    const { readBodyOnce } = await import("./request-body");
     // Imported once here, not per request: an import() of a loaded module still
     // resolves the specifier and awaits a promise on every call.
     const { getRequestType } = await import("../../core/src/server/request-type");
@@ -2248,8 +2249,8 @@ export default function Page() {
     }
 
     /**
-     * `ctx.body`: the body parsed as JSON when its Content-Type says JSON, else undefined. Read from a copy, so the handler
-     * can still read the request itself (`formData()`, `text()`). A body the guard refuses
+     * `ctx.body`: the body parsed as JSON when its Content-Type says JSON, else undefined. Read
+     * once and kept, so the handler can still read the request itself (`formData()`, `text()`). A body the guard refuses
      * (PRD-145 FR4) is answered 400 here, so no handler or schema sees it. Malformed JSON
      * stays undefined, as before: a handler may read the raw text itself.
      */
@@ -2259,7 +2260,7 @@ export default function Page() {
       }
       let text: string;
       try {
-        text = await req.clone().text();
+        text = await readBodyOnce(req);
       } catch {
         return { body: undefined };
       }
