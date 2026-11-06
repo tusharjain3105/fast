@@ -70,7 +70,8 @@ The action options:
 `<Form of={f}>` renders `<form method="post" action="<this page's URL>">` with two hidden
 inputs, the action's id (`_fast_action`) and the visitor's CSRF token (`_csrf`), then its
 children. Any other prop is an attribute of the `<form>`. With JavaScript it intercepts
-submit and calls `f.submit()`; the clicked submit button's `name` and `value` are written to
+submit and calls `f.submit()`. An `onSubmit` you pass runs first, and calling
+`event.preventDefault()` in it takes the submit over: Fast's does not run; the clicked submit button's `name` and `value` are written to
 that field first, as a native post would carry them. Given a form without an action it
 renders a plain `<form>` that only intercepts submit.
 

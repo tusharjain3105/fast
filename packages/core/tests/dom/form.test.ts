@@ -156,6 +156,44 @@ describe("Form(): in the browser", () => {
     el.remove();
   });
 
+  it("a user onSubmit runs first; preventDefault() in it skips Fast's submit", async () => {
+    const calls: unknown[] = [];
+    const seen: string[] = [];
+    const f = form({
+      fields: { handle: { value: "ada" } },
+      action: stamped(async (values) => {
+        calls.push(values);
+      }, "act-4"),
+      redirect: "/done",
+    });
+    let block = false;
+    const el = h(
+      Form as never,
+      {
+        of: f,
+        onSubmit: (event: Event) => {
+          seen.push("user");
+          if (block) event.preventDefault();
+        },
+      } as never,
+    ) as HTMLFormElement;
+    document.body.appendChild(el);
+    const send = async (): Promise<Event> => {
+      const event = new Event("submit", { bubbles: true, cancelable: true });
+      el.dispatchEvent(event);
+      await Bun.sleep(0);
+      return event;
+    };
+    expect((await send()).defaultPrevented).toBe(true);
+    expect(seen).toEqual(["user"]);
+    expect(calls).toEqual([{ handle: "ada" }]);
+    block = true;
+    await send();
+    expect(seen).toEqual(["user", "user"]);
+    expect(calls).toHaveLength(1);
+    el.remove();
+  });
+
   it("the clicked submit button's name and value reach the field, as a native post", async () => {
     const calls: unknown[] = [];
     const f = form({

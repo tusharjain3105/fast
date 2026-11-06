@@ -26,12 +26,17 @@ function pageUrl(): string {
 
 /** A `<form>` for a `form()`: posts to this page without JavaScript, calls submit() with it. */
 export function Form(props: FormProps): Node {
-  const { of: target, children, ...attributes } = props;
+  const { of: target, children, onSubmit: userSubmit, ...attributes } = props;
   const meta = formMetaOf(target);
   if (meta === undefined) {
     throw new Error("[fast] <Form of={...}> takes the result of form().");
   }
   const submit = (event: Event): void => {
+    // The page's own handler first: preventing the default there takes over the submit.
+    if (typeof userSubmit === "function") {
+      (userSubmit as (event: Event) => void)(event);
+      if (event.defaultPrevented) return;
+    }
     event.preventDefault();
     // The clicked button's name=value is part of a native post: the same here.
     const submitter = (event as SubmitEvent).submitter as HTMLButtonElement | null | undefined;
