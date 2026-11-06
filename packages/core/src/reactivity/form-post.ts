@@ -26,7 +26,7 @@ export interface FormLeafDefinition {
 /** What the server needs to decode and validate a post for one action. */
 export interface FormDefinition {
   readonly fields: Readonly<Record<string, unknown>>;
-  readonly redirect: string | undefined;
+  readonly redirect: string | ((result: never) => string) | undefined;
 }
 
 interface FormServerHooks {
@@ -107,6 +107,8 @@ export function fieldNameOf(box: unknown): string | null {
 /** What <Form> reads off a form() result. */
 export interface FormMeta extends FormDefinition {
   readonly action: ((values: never) => Promise<unknown>) | undefined;
+  /** Writes `value` to the field posted as `name`, as a clicked submit button posts it. */
+  setField(name: string, value: string): void;
 }
 
 export const FORM_META: unique symbol = Symbol.for("fast.formMeta");

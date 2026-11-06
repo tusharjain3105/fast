@@ -72,7 +72,8 @@ test.describe("Fast Blog - reading", () => {
 test.describe("Fast Blog - input value binding", () => {
   test("inputs render empty values, never [object Object]", async ({ page }) => {
     await page.goto("/new");
-    const inputs = page.locator("input");
+    // The form's own hidden inputs (action id, CSRF token) are not fields.
+    const inputs = page.locator("input:not([type=hidden])");
     await expect(inputs.first()).toBeVisible();
     const values = await inputs.evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value));
     for (const v of values) expect(v).not.toContain("[object Object]");
@@ -132,5 +133,36 @@ test.describe("Fast Blog - authoring (signed in)", () => {
 
     await page.goto("/");
     await expect(page.getByText("A Secret Draft")).toHaveCount(0);
+  });
+});
+
+test.describe("Fast Blog - writing with JavaScript off", () => {
+  test("the form posts, shows its errors, then publishes once", async ({ browser }) => {
+    // Signed in with JavaScript (the nav shows the user from script), then the same
+    // cookies in a browser with JavaScript off.
+    const signingIn = await browser.newContext();
+    const author = await signInAuthor(await signingIn.newPage());
+    const storageState = await signingIn.storageState();
+    await signingIn.close();
+    const context = await browser.newContext({ javaScriptEnabled: false, storageState });
+    const page = await context.newPage();
+
+    await page.goto("/new");
+    await page.getByTestId("publish-btn").click();
+    await expect(page.getByTestId("error")).toHaveText("A title is required.");
+
+    const title = `No Script ${Date.now()}`;
+    await page.getByPlaceholder("Title").fill(title);
+    await page.getByTestId("body-input").fill("Posted without JavaScript.");
+    await page.getByTestId("publish-btn").click();
+    await expect(page).toHaveURL(/\/articles\/no-script-/);
+    await expect(page.getByTestId("article-title")).toHaveText(title);
+    await expect(page.getByText(`by ${author}`)).toBeVisible();
+
+    // The post answered with a redirect, so a reload does not publish it again.
+    await page.reload();
+    await page.goto("/");
+    await expect(page.getByText(title)).toHaveCount(1);
+    await context.close();
   });
 });

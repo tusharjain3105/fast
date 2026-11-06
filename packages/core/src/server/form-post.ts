@@ -10,6 +10,7 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 
+import { redirectTarget } from "../reactivity/form";
 import {
   _formDefinition,
   _setFormServerHooks,
@@ -323,8 +324,11 @@ export async function answerFormPost(
   if (Object.keys(errors).length > 0) return show(errors, null, 422);
 
   const call = (): Promise<unknown> => entry.fn(decoded.values);
+  let result: unknown;
   try {
-    await (serverStorage.getStore() === undefined ? withRequestContext(request, call) : call());
+    result = await (serverStorage.getStore() === undefined
+      ? withRequestContext(request, call)
+      : call());
   } catch (error: unknown) {
     if (isValidationError(error)) {
       const placed = issuesToFieldErrors(error.issues, new Set(decoded.byName.keys()));
@@ -344,10 +348,14 @@ export async function answerFormPost(
   }
 
   const url = new URL(request.url);
+  const target = redirectTarget(
+    definition.redirect as string | ((result: unknown) => string) | undefined,
+    result,
+  );
   return new Response(null, {
     status: 303,
     headers: {
-      Location: definition.redirect ?? url.pathname + url.search,
+      Location: target ?? url.pathname + url.search,
       "Cache-Control": "no-store",
     },
   });

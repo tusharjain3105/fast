@@ -27,9 +27,11 @@ export const listTodos = rpc(async (): Promise<Todo[]> => {
   return rows.map((row) => ({ id: row.id, title: row.title, done: row.done === 1 }));
 });
 
+// The todos form's action: called over RPC with JavaScript, and by the server when the
+// form is posted without it. It takes the form's values.
 export const addTodo = rpc(
-  z.tuple([z.string().trim().min(1, "A todo needs a title.").max(200)]),
-  async (title): Promise<void> => {
+  z.tuple([z.object({ title: z.string().trim().min(1, "A todo needs a title.").max(200) })]),
+  async ({ title }): Promise<void> => {
     db._db.run("INSERT INTO todos (title, done) VALUES (?, 0)", [title]);
   },
 );

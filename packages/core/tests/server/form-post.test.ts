@@ -282,6 +282,31 @@ describe("answerFormPost(): a no-JS post", () => {
     expect(res.headers.get("location")).toBe("/signup?ref=x");
   });
 
+  it("a function redirect is called with the action's result, kept to this site", async () => {
+    const save = rpc(async (values: { slug: string }) => ({ slug: values.slug }));
+    registerRpcModule("server/save.server.ts", { save });
+    const saveId = rpcId("server/save.server.ts", "save");
+    for (const [slug, location] of [
+      ["hello", "/articles/hello"],
+      ["/evil.example", "/"],
+    ]) {
+      const f = form({
+        fields: { slug: { value: "" } },
+        action: save,
+        redirect: (result: { slug: string }) =>
+          `/${slug === "hello" ? "articles/" : ""}${result.slug}`,
+      });
+      await show(f);
+      const request = post([
+        [FORM_ACTION_FIELD, saveId],
+        ["slug", slug],
+      ]);
+      const res = (await answerFormPost(request, options(request, {}))) as Response;
+      expect(res.status).toBe(303);
+      expect(res.headers.get("location")).toBe(location);
+    }
+  });
+
   it("an invalid post is a 422 re-render with the values kept and each error in place", async () => {
     const request = post([
       [FORM_ACTION_FIELD, id],

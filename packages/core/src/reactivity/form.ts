@@ -84,7 +84,7 @@ export type FormValues<F> = {
 };
 
 /** `form()`'s config. */
-export interface FormConfig<F extends Record<string, AnyFieldDef>> {
+export interface FormConfig<F extends Record<string, AnyFieldDef>, R = unknown> {
   fields: F;
   validateOn?: ValidateOn;
   onSubmit?: (values: { [K in keyof F]: unknown }) => Promise<void> | void;
@@ -93,9 +93,18 @@ export interface FormConfig<F extends Record<string, AnyFieldDef>> {
    * JavaScript submit() calls it over RPC; without, `<Form of>` posts the page and the
    * server calls it (PRD-49). Given an action, submit() does not call onSubmit.
    */
-  action?: (values: FormValues<F>) => Promise<unknown>;
-  /** Where a successful submit goes: a 303 without JavaScript, a navigation with it. */
-  redirect?: string;
+  action?: (values: FormValues<F>) => Promise<R>;
+  /**
+   * Where a successful submit goes: a 303 without JavaScript, a navigation with it.
+   * Without one, the same page afresh. A function gets the action's result and must
+   * answer a path on this site.
+   */
+  redirect?: string | ((result: R) => string);
+  /**
+   * Runs in the browser after the action succeeds, before the redirect: refetch a list,
+   * show a toast. Without JavaScript the 303's fresh page is the same moment.
+   */
+  onSuccess?: (result: R) => Promise<void> | void;
 }
 
 // What every field of one form shares: whether it is named, and the post it shows.
@@ -425,8 +434,8 @@ function processFieldDefs(
 // Creates per-field reactive stores (value, error, touched) and a computed
 // dirty flag per leaf field. The top-level valid field is a compute() over all
 // leaf field errors (including nested and array items).
-export function form<F extends Record<string, AnyFieldDef>>(
-  config: FormConfig<F>,
+export function form<F extends Record<string, AnyFieldDef>, R = unknown>(
+  config: FormConfig<F, R>,
 ): FormInstance<F> {
   const globalValidateOn: ValidateOn = config.validateOn ?? "blur+change";
   const action = config.action;
@@ -504,22 +513,25 @@ export function form<F extends Record<string, AnyFieldDef>>(
       if (action === undefined) {
         await config.onSubmit?.(values as { [K in keyof F]: unknown });
       } else {
-        await action(values as FormValues<F>);
+        const result = await action(values as FormValues<F>);
+        await config.onSuccess?.(result);
         // As a no-JS post's 303 does: to the redirect, or the same page afresh.
-        if (config.redirect !== undefined) navigate(config.redirect);
-        else reset();
+        const target = redirectTarget(config.redirect, result);
+        if (target === undefined) reset();
+        else if (target.startsWith("/")) navigate(target);
+        else location.assign(target);
       }
     } catch (err) {
       // The action's schema refused the values: each issue lands on its field, as the
       // server's re-render of a no-JS post shows it.
-      const unplaced = isValidationError(err) ? placeIssues(err.issues, leafErrorsByName()) : 1;
+      const unplaced = isValidationError(err) ? placeIssues(err.issues, fieldsByName()) : 1;
       if (unplaced > 0) _submitError.value = err;
     } finally {
       _submitting.value = false;
     }
   }
 
-  function leafErrorsByName(): Map<string, InternalField<unknown>> {
+  function fieldsByName(): Map<string, InternalField<unknown>> {
     const byName = new Map<string, InternalField<unknown>>();
     for (const internal of allInternals()) {
       const name = (internal.field as { [FIELD_NAME]?: string })[FIELD_NAME];
@@ -548,7 +560,17 @@ export function form<F extends Record<string, AnyFieldDef>>(
   const meta: FormMeta = {
     action: action as FormMeta["action"],
     fields: config.fields,
-    redirect: config.redirect,
+    redirect: config.redirect as FormMeta["redirect"],
+    setField(name: string, value: string): void {
+      const internal = fieldsByName().get(name);
+      if (internal === undefined) return;
+      const initial = internal.initialValue;
+      // Typed as the server decodes the same post.
+      if (typeof initial === "boolean") internal._value.value = true;
+      else if (typeof initial === "number")
+        internal._value.value = value === "" ? null : Number(value);
+      else internal._value.value = value;
+    },
   };
 
   return {
@@ -570,6 +592,28 @@ export function form<F extends Record<string, AnyFieldDef>>(
     reset,
     [FORM_META]: meta,
   } as unknown as FormInstance<F>;
+}
+
+/** Where a successful submit goes, or undefined for the same page. Shared with the server. */
+export function redirectTarget<R>(
+  redirect: string | ((result: R) => string) | undefined,
+  result: R,
+): string | undefined {
+  if (typeof redirect !== "function") return redirect;
+  // Built from the action's result, which may carry what the visitor typed: this site only.
+  return safeLocalPath(redirect(result));
+}
+
+// "/path?query" on this origin, or "/" for anything a browser would take elsewhere.
+function safeLocalPath(value: unknown): string {
+  if (typeof value !== "string" || !value.startsWith("/") || value.startsWith("//")) return "/";
+  for (let index = 0; index < value.length; index++) {
+    const code = value.charCodeAt(index);
+    if (code < 32 || Object.is(code, 127) || Object.is(code, 92)) return "/";
+  }
+  const url = new URL(value, "http://fast.invalid");
+  if (url.origin !== "http://fast.invalid" || url.pathname.startsWith("//")) return "/";
+  return `${url.pathname}${url.search}`;
 }
 
 // Each issue's path below the argument index is a field name: [0, "address", "city"]

@@ -346,8 +346,8 @@ describe("create-fast: home page binds an input two way", () => {
     it(`${styling} - the todos draft binds with bind:value`, async () => {
       await runScaffold(tmpDir, "app", [styling, "--db", "--no-git", "--no-install", "--no-auth"]);
       const page = readFileSync(join(tmpDir, "app", "routes/todos/index.tsx"), "utf8");
-      expect(page).toContain("bind:value={draft}");
-      expect(page).not.toMatch(/[^:]value=\{draft\}/);
+      expect(page).toContain("bind:value={draft.title}");
+      expect(page).not.toMatch(/[^:]value=\{draft/);
     });
   }
 });
@@ -374,6 +374,10 @@ describe("create-fast: --db wires a todos page to the database", () => {
       const page = readFileSync(join(appDir, "routes/todos/index.tsx"), "utf8");
       expect(page).toContain('from "../../server/todos.server"');
       expect(page).toContain("query(");
+      // PRD-49: the add form works with JavaScript off, through the same action.
+      expect(page).toContain("<Form of={draft}");
+      expect(page).toContain("action: addTodo");
+      expect(server).toContain("async ({ title })");
       const layout = readFileSync(join(appDir, "routes/_layout.tsx"), "utf8");
       expect(layout).toContain('href="/todos"');
       expect(layout).not.toContain("fast:nav");
@@ -679,11 +683,13 @@ describe("create-fast: fast dev serves the db and auth overlays", () => {
       const admin = await fetch(`${base}/admin`, { headers: { cookie }, redirect: "manual" });
       expect(admin.status).toBe(200);
 
-      // The list itself arrives after hydration: the SSR pipeline only awaits
-      // module-level queries, so a component's query renders its loading state.
+      // The list is a module-level query, which the server awaits: it is in the HTML,
+      // with the add form posting the page for a browser without JavaScript.
       const todos = await fetch(`${base}/todos`);
       expect(todos.status).toBe(200);
-      expect(await todos.text()).toContain("Loading…");
+      const html = await todos.text();
+      expect(html).toContain("Try Fast Studio");
+      expect(html).toMatch(/<form method="post" action="\/todos"/);
     } finally {
       server.kill();
       await server.exited;

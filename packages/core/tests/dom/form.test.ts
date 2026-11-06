@@ -155,4 +155,24 @@ describe("Form(): in the browser", () => {
     expect(calls).toEqual([{ handle: "ada" }]);
     el.remove();
   });
+
+  it("the clicked submit button's name and value reach the field, as a native post", async () => {
+    const calls: unknown[] = [];
+    const f = form({
+      fields: { title: { value: "x" }, status: { value: "draft" } },
+      action: stamped(async (values) => {
+        calls.push(values);
+      }, "act-3"),
+      redirect: "/done",
+    });
+    const publish = h("button", { name: "status", value: "published" }) as HTMLButtonElement;
+    const el = h(Form as never, { of: f } as never, publish) as HTMLFormElement;
+    document.body.appendChild(el);
+    const event = new Event("submit", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "submitter", { value: publish });
+    el.dispatchEvent(event);
+    await Bun.sleep(0);
+    expect(calls).toEqual([{ title: "x", status: "published" }]);
+    el.remove();
+  });
 });

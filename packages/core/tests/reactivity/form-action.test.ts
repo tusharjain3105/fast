@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
 import { _setSSR } from "../../src/reactivity/env";
-import { form } from "../../src/reactivity/form";
+import { form, redirectTarget } from "../../src/reactivity/form";
 import { FIELD_NAME, fieldNameOf, formMetaOf } from "../../src/reactivity/form-post";
 import { _nameRpc } from "../../src/rpc/id";
 import { validationError } from "../../src/validation/error";
@@ -148,6 +148,30 @@ describe("form(): submit() with an action", () => {
     expect(f.handle.value).toBe("ada");
   });
 
+  it("onSuccess gets the action's result; not called when the action throws", async () => {
+    const seen: unknown[] = [];
+    const ok = form({
+      fields: { handle: { value: "ada" } },
+      action: action(async () => ({ id: 7 })),
+      onSuccess: (result) => {
+        seen.push(result);
+      },
+    });
+    await ok.submit();
+    expect(seen).toEqual([{ id: 7 }]);
+    const failing = form({
+      fields: { handle: { value: "ada" } },
+      action: action(async () => {
+        throw new Error("no");
+      }),
+      onSuccess: () => {
+        seen.push("ran");
+      },
+    });
+    await failing.submit();
+    expect(seen).toEqual([{ id: 7 }]);
+  });
+
   it("an Error the action throws is submitError", async () => {
     const f = form({
       fields: { handle: { value: "ada" } },
@@ -191,5 +215,23 @@ describe("form(): submit() with an action", () => {
     });
     await f.submit();
     expect(calls).toEqual([{ handle: "ada" }]);
+  });
+});
+
+describe("form(): redirect", () => {
+  it("a string redirect is used as written", () => {
+    expect(redirectTarget("/welcome", undefined)).toBe("/welcome");
+    expect(redirectTarget(undefined, undefined)).toBeUndefined();
+  });
+
+  it("a function redirect gets the action's result", () => {
+    const to = (result: { slug: string }): string => `/articles/${result.slug}?new=1`;
+    expect(redirectTarget(to, { slug: "hello" })).toBe("/articles/hello?new=1");
+  });
+
+  it("a function redirect leaving this site lands on the home page", () => {
+    for (const bad of ["//evil.example", "https://evil.example", "/\\evil.example", "/a\nb"]) {
+      expect(redirectTarget(() => bad, undefined)).toBe("/");
+    }
   });
 });

@@ -38,6 +38,9 @@ export function Form(props: FormProps): Node {
   }
   const submit = (event: Event): void => {
     event.preventDefault();
+    // The clicked button's name=value is part of a native post: the same here.
+    const submitter = (event as SubmitEvent).submitter as HTMLButtonElement | null | undefined;
+    if (submitter?.name) meta.setField(submitter.name, submitter.value);
     void (target as { submit(): Promise<void> }).submit();
   };
   // Without an action there is nothing a post could call: a plain form, as written by hand.
