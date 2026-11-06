@@ -167,6 +167,14 @@ describe("seo head tags: fast dev and fast start", () => {
     for (const server of [dev, start]) expectEvilInert(await headAt(server, "/evil"));
   });
 
+  it("a trailing slash: the canonical URL is the path the sitemap lists", async () => {
+    for (const server of [dev, start]) {
+      const head = await headAt(server, "/blog/hello/");
+      expect(canonical(head)).toBe("https://example.com/blog/hello");
+      expect(meta(head, "og:url")).toBe("https://example.com/blog/hello");
+    }
+  });
+
   it("the canonical URL leaves out the query", async () => {
     expect(canonical(await headAt(dev, "/?utm_source=x"))).toBe("https://example.com/");
   });

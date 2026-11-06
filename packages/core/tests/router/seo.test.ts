@@ -152,6 +152,12 @@ describe("absoluteUrl(): image and page URLs", () => {
     expect(canonicalUrl("/blog/a b", ORIGIN)).toBe("https://example.com/blog/a%20b");
     expect(canonicalUrl("/blog/hello", undefined)).toBeUndefined();
   });
+
+  it("canonicalUrl(): drops one trailing slash, as the sitemap lists the path, but keeps /", () => {
+    expect(canonicalUrl("/grp/", ORIGIN)).toBe("https://example.com/grp");
+    expect(canonicalUrl("/a/b/", ORIGIN)).toBe("https://example.com/a/b");
+    expect(canonicalUrl("/", ORIGIN)).toBe("https://example.com/");
+  });
 });
 
 describe("seoHeadHtml(): the head tags", () => {

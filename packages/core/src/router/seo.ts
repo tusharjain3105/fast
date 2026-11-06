@@ -110,9 +110,14 @@ export interface SeoTag {
   value: string | undefined;
 }
 
-/** The page's absolute URL: `pathname` (no query) on the origin. */
+/**
+ * The page's absolute URL: `pathname` (no query) on the origin, without a trailing slash
+ * other than the root's, as the route table and sitemap.xml write the path.
+ */
 export function canonicalUrl(pathname: string, origin: string | undefined): string | undefined {
-  return origin === undefined ? undefined : absoluteUrl(pathname, origin);
+  if (origin === undefined) return undefined;
+  const path = pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname;
+  return absoluteUrl(path, origin);
 }
 
 /** The tags in the order the shell writes them. */
