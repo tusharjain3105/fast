@@ -229,9 +229,17 @@ describe("form(): redirect", () => {
     expect(redirectTarget(to, { slug: "hello" })).toBe("/articles/hello?new=1");
   });
 
-  it("a function redirect leaving this site lands on the home page", () => {
-    for (const bad of ["//evil.example", "https://evil.example", "/\\evil.example", "/a\nb"]) {
-      expect(redirectTarget(() => bad, undefined)).toBe("/");
-    }
+  it("a function redirect leaving this site lands on a local path", () => {
+    const cases: [string, string][] = [
+      ["//evil.com", "/"],
+      ["/\\evil.com", "/"],
+      ["https://evil.com", "/"],
+      ["\t//evil.com", "/"],
+      ["/a\nb", "/"],
+      ["/a/../..//evil.com", "/"],
+      // Percent-encoded slashes are a path segment on this site, not a host.
+      ["/%2F%2Fevil.com", "/%2F%2Fevil.com"],
+    ];
+    for (const [to, local] of cases) expect(redirectTarget(() => to, undefined)).toBe(local);
   });
 });

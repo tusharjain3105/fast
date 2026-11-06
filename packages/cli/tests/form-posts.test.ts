@@ -397,6 +397,82 @@ for (const command of ["dev", "start"] as const) {
       expect(await res.text()).toMatch(/loader saw (<!--[^>]*-->)?zz/);
     });
 
+    it("a 422 re-render asked for compressed is sent uncompressed and private", async () => {
+      const res = await fetch(`${server.origin}/signup`, {
+        method: "POST",
+        redirect: "manual",
+        decompress: false,
+        headers: {
+          "content-type": "application/x-www-form-urlencoded",
+          "accept-encoding": "gzip, br",
+          cookie: signup.cookie,
+        },
+        body: new URLSearchParams({
+          _fast_action: signup.actionId,
+          _csrf: signup.token,
+          ...VALID,
+          handle: "x".repeat(2) + " ".repeat(10),
+          email: "nope ".repeat(200),
+        }).toString(),
+      } as RequestInit);
+      expect(res.status).toBe(422);
+      expect(res.headers.get("content-encoding")).toBeNull();
+      expect(res.headers.get("cache-control")).toBe("private, no-store");
+      expect(await res.text()).toContain(signup.token);
+    });
+
+    it("a posted </script> stays text: in the input and in the hydration state", async () => {
+      const attack = "</script><script>alert(1)</script>";
+      const res = await post(
+        server.origin,
+        "/signup",
+        { _fast_action: signup.actionId, _csrf: signup.token, ...VALID, email: attack },
+        signup.cookie,
+      );
+      expect(res.status).toBe(422);
+      const html = await res.text();
+      const scripts: string[] = [];
+      let emailValue = null as string | null;
+      let stateText = "";
+      // oxlint-disable-next-line no-undef -- a Bun global, declared by bun-types
+      new HTMLRewriter()
+        .on("script", {
+          element(el) {
+            scripts.push(el.getAttribute("id") ?? el.getAttribute("src") ?? "inline");
+          },
+        })
+        .on('input[name="email"]', {
+          element(el) {
+            emailValue = el.getAttribute("value");
+          },
+        })
+        .on("script#fast-state", {
+          text(chunk) {
+            stateText += chunk.text;
+          },
+        })
+        .transform(html);
+      expect(emailValue).toBe(attack);
+      // No script element came from the value: the page's own scripts only.
+      expect(scripts.filter((s) => s === "inline").length).toBe(
+        (signup.html.match(/<script(?![^>]*\bsrc=)(?![^>]*id="fast-state")[^>]*>/g) ?? []).length,
+      );
+      expect(stateText).not.toContain("</script>");
+      expect(stateText).toContain("\\u003c/script>");
+    });
+
+    for (const mode of ["isr", "ppr"]) {
+      it(`two visitors of a ${mode} page get their own CSRF tokens`, async () => {
+        const first = await open(server.origin, `/${mode}`);
+        const second = await open(server.origin, `/${mode}`);
+        expect(first.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+        expect(second.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+        expect(first.token).not.toBe(second.token);
+        expect(first.headers.get("x-fast-cache")).not.toBe("HIT");
+        expect(second.headers.get("x-fast-cache")).not.toBe("HIT");
+      });
+    }
+
     it("a page post that is not a form keeps its 405", async () => {
       const res = await fetch(`${server.origin}/signup`, { method: "POST" });
       expect(res.status).toBe(405);
