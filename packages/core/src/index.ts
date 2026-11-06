@@ -86,7 +86,15 @@ export { getActiveEffect, snapshot, withTracking } from "./reactivity/context";
 export type { DevtoolsHooks, NodeType } from "./reactivity/devtools-hooks";
 export { __fastDevName, _installDevtools } from "./reactivity/devtools-hooks";
 export { _getEventHandlerMap, _nextEventId, _resetEventRegistry, _setSSR } from "./reactivity/env";
-export type { BindProps, FormField, FormInstance, ValidateOn } from "./reactivity/form";
+export { Form, type FormProps } from "./dom/form";
+export type {
+  BindProps,
+  FormConfig,
+  FormField,
+  FormInstance,
+  FormValues,
+  ValidateOn,
+} from "./reactivity/form";
 export { bind, form } from "./reactivity/form";
 export type { QueryResult } from "./reactivity/query";
 export { query } from "./reactivity/query";

@@ -10,6 +10,7 @@
 // it is reading the built module.
 
 import type { StandardSchemaV1 } from "../socket/standard-schema";
+import { _nameRpc, rpcIdOf } from "./id";
 import { isRpc, rpcId, rpcSchemaOf } from "./marker";
 
 export interface RpcEntry {
@@ -52,6 +53,9 @@ export function registerRpcModule(modulePath: string, module: Record<string, unk
   for (const [exportName, value] of Object.entries(module)) {
     if (!isRpc(value)) continue;
     const id = rpcId(modulePath, exportName);
+    // Where the server build did not stamp it (a test, a module loaded around the
+    // transform), the registered copy still knows its id.
+    if (rpcIdOf(value) === undefined) _nameRpc(value, id);
     entries.set(id, {
       fn: value as RpcEntry["fn"],
       describe: `${modulePath}#${exportName}`,

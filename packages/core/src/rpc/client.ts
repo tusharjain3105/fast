@@ -6,10 +6,11 @@
 import { problemIssues, validationError } from "../validation/error";
 import { decode, encode } from "./codec";
 import { RPC_PATH } from "./endpoint";
+import { _nameRpc } from "./id";
 
 /** The caller a client-build stub emits in place of a wrapped export. */
 export function rpcClient(id: string): (...args: unknown[]) => Promise<unknown> {
-  return async (...args: unknown[]): Promise<unknown> => {
+  const call = async (...args: unknown[]): Promise<unknown> => {
     const response = await fetch(RPC_PATH, {
       method: "POST",
       // Deliberate, and matched by the server: a cross-origin form can post
@@ -40,4 +41,7 @@ export function rpcClient(id: string): (...args: unknown[]) => Promise<unknown> 
     }
     return decode(body.value);
   };
+  // A form() given this caller as its action names it in <Form>'s hidden input (PRD-49).
+  _nameRpc(call, id);
+  return call;
 }

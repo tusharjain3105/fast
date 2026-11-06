@@ -13,6 +13,9 @@ export function Button(props: {
   variant?: Variant;
   className?: string;
   type?: "button" | "submit";
+  /** Posted with the form as name=value when this button submits it. */
+  name?: string;
+  value?: string;
   disabled?: JSX.MaybeReactive<boolean>;
   onClick?: (e: Event) => void;
   "data-testid"?: string;
@@ -21,6 +24,8 @@ export function Button(props: {
   return (
     <button
       type={props.type ?? "button"}
+      name={props.name}
+      value={props.value}
       disabled={props.disabled}
       onClick={props.onClick}
       data-testid={props["data-testid"]}

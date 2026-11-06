@@ -4,8 +4,14 @@
 // any import that survives resolves to the `.server` stub. Keeping the queries
 // here is what keeps the SQL, and the schema it discloses, out of the browser
 // bundle.
+import { error, Fast, rpc } from "@fast/core/server";
+import { z } from "zod";
+
 import db from "../db";
-import { session } from "../session";
+import { onboarding } from "../flows/onboarding.flow";
+import { session, type SessionData } from "../session";
+import { userIdFor } from "./accounts.server";
+import { CreateArticle } from "./schemas";
 
 export interface Article {
   id: number;
@@ -83,3 +89,42 @@ export async function draftsForRequest(request: Request): Promise<Article[]> {
     )
     .all(user.email) as Article[];
 }
+
+/** Stores a new article by `user` under a fresh slug. */
+export async function insertArticle(
+  user: SessionData,
+  input: z.output<typeof CreateArticle>,
+): Promise<{ slug: string; status: "published" | "draft" }> {
+  const { title, body: content, status } = input;
+  const base =
+    title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 50) || "post";
+  const slug = `${base}-${Date.now().toString(36)}`;
+
+  db._db.run(
+    "INSERT INTO articles (slug, title, body, status, author, likes, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    [slug, title, content, status, user.email, 0, new Date().toISOString()],
+  );
+  // A first article ends onboarding: its nudge and follow-up emails are cancelled.
+  const userId = user.id ?? userIdFor(user.email);
+  if (status === "published" && userId !== null) {
+    const ref = { user: String(userId) };
+    // send() to a key with no run would start one; only a live run is told.
+    if ((await onboarding.get(ref)) !== null) await onboarding.send(ref, "finished");
+  }
+  return { slug, status };
+}
+
+/**
+ * The new-article form's action: called over RPC with JavaScript, and by the server for
+ * a post without it. The author is whoever is signed in on this request.
+ */
+export const createArticle = rpc(z.tuple([CreateArticle]), async (input) => {
+  const request = Fast.server?.request;
+  const user = request === undefined ? null : await session.get(request);
+  if (!user) throw error(401, "You must be signed in to publish.");
+  return insertArticle(user, input);
+});

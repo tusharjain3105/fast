@@ -199,6 +199,12 @@ function localRpcName(source: string): string | undefined {
   return undefined;
 }
 
+/** One export assigned from `rpc()`: the module's own name for it and the exported name. */
+export interface RpcExportBinding {
+  readonly local: string;
+  readonly exported: string;
+}
+
 /**
  * The exported names in `source` that are assigned from a framework `rpc()`.
  *
@@ -206,12 +212,17 @@ function localRpcName(source: string): string | undefined {
  * register an endpoint that no longer exists.
  */
 export function rpcExportNames(source: string): string[] {
+  return rpcExportBindings(source).map((binding) => binding.exported);
+}
+
+/** rpcExportNames, with the local name each export is declared under. */
+export function rpcExportBindings(source: string): RpcExportBinding[] {
   const stripped = source.replace(BLOCK_COMMENT, "").replace(LINE_COMMENT, "");
   const local = localRpcName(stripped);
   if (local === undefined) return [];
 
   const escaped = local.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const found: string[] = [];
+  const found: RpcExportBinding[] = [];
   const seen = new Set<string>();
 
   // export const listRiffs = rpc(...)
@@ -223,7 +234,7 @@ export function rpcExportNames(source: string): string[] {
     const name = match[1];
     if (name !== undefined && !seen.has(name)) {
       seen.add(name);
-      found.push(name);
+      found.push({ local: name, exported: name });
     }
   }
 
@@ -244,11 +255,27 @@ export function rpcExportNames(source: string): string[] {
       if (source_ !== undefined && exported !== undefined && declared.has(source_)) {
         if (!seen.has(exported)) {
           seen.add(exported);
-          found.push(exported);
+          found.push({ local: source_, exported });
         }
       }
     }
   }
 
   return found;
+}
+
+/**
+ * What the server build appends to a `.server` module (PRD-49): each `rpc()` export
+ * stamped with its wire id, so a form can name the function it was given whichever copy
+ * of the module that function came from. Empty when the module has no rpc() export.
+ */
+export function rpcIdStamps(moduleName: string, source: string): string {
+  const lines = rpcExportBindings(source)
+    .filter((binding) => binding.exported !== "default")
+    .map(
+      ({ local, exported }) =>
+        `if (typeof ${local} === "function") Object.defineProperty(${local}, ` +
+        `Symbol.for("fast.rpc.id"), { value: ${JSON.stringify(rpcId(moduleName, exported))}, configurable: true });`,
+    );
+  return lines.length === 0 ? "" : `\n${lines.join("\n")}\n`;
 }

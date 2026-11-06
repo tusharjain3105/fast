@@ -80,7 +80,7 @@ thrown error is retried with backoff. Emails carry links, so set `server.origin`
 |---|---|
 | `routes/index.tsx` | Server-rendered list, hydrated in the browser |
 | `routes/articles/[slug]/index.tsx` | Dynamic routes, a loader per request |
-| `routes/new/index.tsx` | `bind:value` two-way binding, posting to an API route |
+| `routes/new/index.tsx` | `form()` with a server function as its action and `<Form of>`: validates in the browser and on the server, works without JavaScript |
 | `routes/drafts/index.tsx` | Per-user data, the loader reads the session |
 | `routes/login/index.tsx` | Sign up and sign in through `login.use()`: the server renders the current step, forms work without JavaScript |
 | `flows/login.flow.ts` | Sign-in as a flow: password or emailed code, lockout after 5 tries, a code on a new device, sign-up for an unknown email |
