@@ -1217,6 +1217,12 @@ export default function Page() {
               return { params: mod.params, sitemap: mod.sitemap };
             },
           })),
+          // Once per message: the sitemap is rebuilt on every request.
+          (message) => {
+            if (seoNoticesShown.has(message)) return;
+            seoNoticesShown.add(message);
+            console.warn(kleur.yellow(message));
+          },
         );
         return new Response(seoFilesModule.sitemapXml(paths, origin), {
           headers: { "Content-Type": "application/xml; charset=utf-8" },
@@ -6121,6 +6127,7 @@ export const flowLinkPage = ${flowLinkEntry};
                 return { params: mod.params, sitemap: mod.sitemap };
               },
             })),
+            (message) => console.warn(kleur.yellow(`⚠ ${message}`)),
           );
           const file = pathResolve(builtPublic, "sitemap.xml");
           writeFileSync(file, seoFiles.sitemapXml(paths, siteSeo.config.origin));

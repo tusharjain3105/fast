@@ -46,7 +46,10 @@ export function fillPath(pattern: string, params: Record<string, unknown>): stri
  * of a dynamic page. A dynamic page with no `params()`, or a page exporting
  * `sitemap = false`, is left out.
  */
-export async function sitemapPaths(pages: readonly SitemapPage[]): Promise<string[]> {
+export async function sitemapPaths(
+  pages: readonly SitemapPage[],
+  warn: (message: string) => void = (message) => console.warn(message),
+): Promise<string[]> {
   const paths: string[] = [];
   for (const page of pages) {
     let mod: Record<string, unknown>;
@@ -63,7 +66,15 @@ export async function sitemapPaths(pages: readonly SitemapPage[]): Promise<strin
       continue;
     }
     if (typeof mod.params !== "function") continue;
-    const sets: unknown = await (mod.params as () => unknown)();
+    let sets: unknown;
+    try {
+      sets = await (mod.params as () => unknown)();
+    } catch (error) {
+      // The rest of the sitemap still stands; the page is only missing from it.
+      const reason = error instanceof Error ? error.message : String(error);
+      warn(`[seo] ${page.path} is left out of sitemap.xml: its params() threw: ${reason}`);
+      continue;
+    }
     if (!Array.isArray(sets)) continue;
     for (const set of sets) {
       if (typeof set !== "object" || set === null) continue;

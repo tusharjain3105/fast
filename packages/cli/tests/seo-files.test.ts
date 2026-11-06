@@ -374,3 +374,73 @@ export default function P(props: { params: { id: string } }) { return <p>id {pro
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// PRD-127 review 3: a params() that throws leaves its page out, with one warning
+// ---------------------------------------------------------------------------
+
+describe("sitemapPaths(): a params() that throws", () => {
+  it("leaves that page out and warns once, naming the page and the error", async () => {
+    const warnings: string[] = [];
+    const paths = await sitemapPaths(
+      [
+        page("/"),
+        page("/a/:id", {
+          params: () => {
+            throw new Error("db down");
+          },
+        }),
+        page("/b/:id", { params: async () => Promise.reject(new Error("timeout")) }),
+        page("/c/:id", { params: () => [{ id: "1" }] }),
+      ],
+      (message) => warnings.push(message),
+    );
+    expect(paths).toEqual(["/", "/c/1"]);
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0]).toContain("/a/:id");
+    expect(warnings[0]).toContain("db down");
+    expect(warnings[1]).toContain("/b/:id");
+    expect(warnings[1]).toContain("timeout");
+  });
+});
+
+describe("seo files: a params() that throws in an app", () => {
+  let dir: string;
+  let dev: AppServer;
+  let buildOutput: string;
+
+  beforeAll(async () => {
+    dir = writeApp("seo-throwing-params", {
+      ...PAGES,
+      "fast.config.ts": config(`{}`),
+      "routes/broken/[id].tsx": `export function params(): { id: string }[] { throw new Error("params exploded"); }
+export default function Broken() { return <p>broken</p>; }
+`,
+    });
+    const built = buildApp(dir);
+    buildOutput = built.output;
+    if (built.exitCode !== 0) throw new Error(`fast build failed:\n${built.output}`);
+    dev = await serveApp(dir, "dev");
+  });
+
+  afterAll(async () => {
+    await dev?.stop();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("fast build writes the sitemap without the page and warns once", () => {
+    expect(readFileSync(join(dir, ".fast", "dist", "public", "sitemap.xml"), "utf8")).toBe(
+      EXPECTED_SITEMAP,
+    );
+    expect(buildOutput.match(/\/broken\/:id.*params exploded/g)).toHaveLength(1);
+  });
+
+  it("fast dev serves the sitemap and warns once, however often it is asked", async () => {
+    for (let i = 0; i < 2; i++) {
+      const sitemap = await body(dev, "/sitemap.xml");
+      expect(sitemap.status).toBe(200);
+      expect(sitemap.text).toBe(EXPECTED_SITEMAP);
+    }
+    expect(dev.output().match(/\/broken\/:id.*params exploded/g)).toHaveLength(1);
+  });
+});
