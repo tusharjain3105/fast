@@ -7,6 +7,7 @@ import { parseArgs } from "node:util";
 import kleur from "kleur";
 import prompts, { type PromptObject } from "prompts";
 
+import { envExampleSource, envSource } from "./env-files";
 import { initRepo } from "./git";
 import { pinFastDeps } from "./manifest";
 import {
@@ -312,10 +313,9 @@ async function scaffoldBlank(): Promise<void> {
   await writeFile(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
 
   // Extras
-  await writeFile(
-    join(targetDir, ".env.example"),
-    "# Environment variables for your Fast app\n# DATABASE_URL=./db/app.db\n",
-  );
+  // PRD-129: typed environment variables, and their .env.example.
+  await writeFile(join(targetDir, "env.ts"), envSource({ useDb, useAuth }));
+  await writeFile(join(targetDir, ".env.example"), envExampleSource({ useDb, useAuth }));
   await writeFile(
     join(targetDir, "README.md"),
     readme(name, { useTailwind, useDb, useAuth, fromRelease: release !== null }),

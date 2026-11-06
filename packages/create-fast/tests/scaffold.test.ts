@@ -143,6 +143,7 @@ describe("create-fast: base project", () => {
       "routes/about/index.tsx",
       "README.md",
       ".env.example",
+      "env.ts",
       "public/favicon.ico",
       "public/robots.txt",
     ]) {
@@ -1237,6 +1238,8 @@ describe("create-fast - blank file lists are unchanged", () => {
 
   const PLAIN = [
     ".env.example",
+    // PRD-129: the app's typed environment variables.
+    "env.ts",
     // PRD-151: ignores .fast (build output, flows.db, caught dev mail).
     ".gitignore",
     ".oxlintrc.json",
@@ -1280,4 +1283,58 @@ describe("create-fast - blank file lists are unchanged", () => {
       expect(files(join(tmpDir, "app")).sort()).toEqual([...expected].sort());
     });
   }
+});
+
+// ---------------------------------------------------------------------------
+// PRD-129: env.ts and .env.example for every combination
+// ---------------------------------------------------------------------------
+describe("create-fast: env.ts and .env.example (PRD-129)", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "create-fast-env-"));
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const COMBINATIONS: { flags: string[]; keys: string[] }[] = [
+    { flags: ["--no-db", "--no-auth"], keys: [] },
+    { flags: ["--db", "--no-auth"], keys: ["DATABASE_URL"] },
+    { flags: ["--no-db", "--auth"], keys: ["SESSION_SECRET"] },
+    { flags: ["--db", "--auth"], keys: ["DATABASE_URL", "SESSION_SECRET"] },
+  ];
+
+  for (const { flags, keys } of COMBINATIONS) {
+    it(`${flags.join(" ")}: declares ${keys.join(", ") || "no keys"}, and .env.example matches`, async () => {
+      await runScaffold(dir, "app", ["--no-tailwind", "--no-git", "--no-install", ...flags]);
+      const appDir = join(dir, "app");
+      const envTs = readFileSync(join(appDir, "env.ts"), "utf8");
+      expect(envTs).toContain('from "@fast/core/env"');
+      expect(envTs).toContain("export const env = defineEnv(");
+      const example = readFileSync(join(appDir, ".env.example"), "utf8");
+      for (const key of ["DATABASE_URL", "SESSION_SECRET"]) {
+        expect(new RegExp(`^\\s+${key}:`, "m").test(envTs)).toBe(keys.includes(key));
+        expect(example.includes(`\n${key}=\n`)).toBe(keys.includes(key));
+      }
+      expect(readFileSync(join(appDir, ".gitignore"), "utf8").split("\n")).toContain(".env");
+
+      linkWorkspacePackages(appDir);
+      const check = Bun.spawnSync(["bun", CLI, "env", "example", "--check"], { cwd: appDir });
+      expect(check.exitCode, check.stdout.toString() + check.stderr.toString()).toBe(0);
+    }, 60_000);
+  }
+
+  it("--db: the database reads DATABASE_URL through env", async () => {
+    await runScaffold(dir, "app", [
+      "--no-tailwind",
+      "--no-git",
+      "--no-install",
+      "--db",
+      "--no-auth",
+    ]);
+    const db = readFileSync(join(dir, "app", "db", "index.ts"), "utf8");
+    expect(db).toContain('import { env } from "../env";');
+    expect(db).toContain("env.DATABASE_URL");
+    expect(db).not.toContain("process.env");
+  });
 });

@@ -10,6 +10,8 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { env } from "../env";
+
 export interface Mail {
   to: string;
   subject: string;
@@ -20,7 +22,7 @@ export interface Mail {
 type Transport = (mail: Mail, key: string) => Promise<void>;
 
 function outboxDir(): string {
-  return process.env.MAIL_OUTBOX ?? join(process.cwd(), ".fast", "outbox");
+  return env.MAIL_OUTBOX ?? join(process.cwd(), ".fast", "outbox");
 }
 
 async function writeToOutbox(mail: Mail, key: string): Promise<void> {
@@ -37,7 +39,7 @@ const transports: Record<string, Transport> = {
 };
 
 function transportName(): string {
-  const chosen = process.env.MAIL_TRANSPORT;
+  const chosen = env.MAIL_TRANSPORT;
   if (chosen !== undefined && chosen !== "") return chosen;
   return process.env.NODE_ENV === "production" ? "none" : "outbox";
 }

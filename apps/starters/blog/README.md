@@ -90,6 +90,7 @@ thrown error is retried with backoff. Emails carry links, so set `server.origin`
 | `routes/api/**/index.ts` | File-based API routes (GET, POST), input checked by `route()` schemas |
 | `lib/schemas.ts` | Zod schemas: normalised emails, and the only user fields `/api/auth/me` sends |
 | `session.ts` | Cookie sessions with `@fast/session`, signed in from a flow with `signIn()` |
+| `env.ts` | Typed environment variables, checked at startup; `.env.example` is generated from it |
 | `db/` | SQLite schema, migrations and seed through `@fast/core/server` |
 | `routes/_ui/` | Tailwind v4 UI kit: Button, Card, Input |
 

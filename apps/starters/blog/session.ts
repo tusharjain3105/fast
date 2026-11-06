@@ -3,6 +3,7 @@ import { Fast } from "@fast/core";
 import { createSession } from "@fast/session";
 
 import db from "./db";
+import { env } from "./env";
 
 export interface SessionData {
   email: string;
@@ -30,9 +31,17 @@ export function resolveSessionSecret(env: Record<string, string | undefined>): s
   return provided;
 }
 
+/** The secret this process signs with. NODE_ENV is Fast's own, so it stays on process.env. */
+export function sessionSecret(): string {
+  return resolveSessionSecret({
+    SESSION_SECRET: env.SESSION_SECRET,
+    NODE_ENV: process.env.NODE_ENV,
+  });
+}
+
 const cookieSession = createSession<SessionData>({
   adapter: "cookie",
-  secret: resolveSessionSecret(process.env),
+  secret: sessionSecret(),
 });
 
 // A cookie session cannot be deleted on the server, so "sign out everywhere" (the new-device

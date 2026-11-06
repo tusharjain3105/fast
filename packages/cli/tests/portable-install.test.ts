@@ -10,6 +10,8 @@ import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+import { envSource } from "../../create-fast/env-files";
+
 const REPO_ROOT = resolve(import.meta.dir, "..", "..", "..");
 const PACKAGES = ["core", "cli", "compiler"] as const;
 
@@ -54,6 +56,8 @@ describe("portable install: tarballs outside the monorepo", () => {
         recursive: true,
       });
     }
+    // create-fast writes env.ts in code, not from a template folder (PRD-129).
+    writeFileSync(join(appDir, "env.ts"), envSource({ useDb: true, useAuth: false }));
     const layout = join(appDir, "routes", "_layout.tsx");
     writeFileSync(layout, readFileSync(layout, "utf8").replace(/^ *\{\/\* fast:nav \*\/\}\n/m, ""));
     const manifest = JSON.parse(readFileSync(join(appDir, "package.json"), "utf8")) as {

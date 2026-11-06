@@ -152,6 +152,8 @@ const { positionals, values: globalValues } = parseArgs({
     version: { type: "boolean", short: "v" },
     // `fast config --json` prints the resolved object instead of the table.
     json: { type: "boolean" },
+    // `fast env example --check` compares instead of writing.
+    check: { type: "boolean" },
   },
 });
 
@@ -200,6 +202,7 @@ if (!command) {
   console.log("  dev      Start development server");
   console.log("  build    Build for production");
   console.log("  config   Print the resolved fast.config.ts (--json for an object)");
+  console.log("  env      Write .env.example from env.ts (env example [--check])");
   console.log("  db       Database management");
   // PRD-151: offered only to an app with flows; `fast flows --db <path>` still works anywhere.
   const { findFlowFiles } = await import("./flows");
@@ -6150,6 +6153,58 @@ ${embeddedAppSource({
   }
 
   // PRD-126: the resolved fast.config.ts, each value marked as from the file or a default.
+  // PRD-129: .env.example from env.ts. It documents and does not check, so it runs whether
+  // or not the environment is valid; `--check` exits 1 when the file is out of date.
+  case "env": {
+    if (positionals[1] !== "example") {
+      console.error(kleur.red("Usage: fast env example [path] [--check]"));
+      process.exit(1);
+    }
+    const { resolve: pathResolve } = await import("node:path");
+    const {
+      existsSync: exists,
+      readFileSync: read,
+      writeFileSync: write,
+    } = await import("node:fs");
+    const projectPath = positionals[2] ? pathResolve(process.cwd(), positionals[2]) : process.cwd();
+    const { ENV_FILE, loadAppEnv } = await import("./env-check");
+    const { describeEnv } = await import("../../core/src/env");
+    const { envExampleText } = await import("./env-example");
+    const loaded = await loadAppEnv(projectPath, { mode: "defer" });
+    if (loaded === null) {
+      console.error(kleur.red(`No ${ENV_FILE} in ${projectPath}: nothing to write.`));
+      process.exit(1);
+    }
+    // env.ts threw, or never called defineEnv(): there is nothing to document. A missing or
+    // invalid value is no problem here.
+    const { _envState } = await import("../../core/src/env");
+    if (_envState().last === undefined) {
+      console.error(kleur.red(loaded.problem ?? `${ENV_FILE} did not call defineEnv().`));
+      process.exit(1);
+    }
+    const rows = describeEnv(loaded.definition);
+    const text = envExampleText(rows);
+    const examplePath = pathResolve(projectPath, ".env.example");
+    if (globalValues.check === true) {
+      const current = exists(examplePath) ? read(examplePath, "utf8") : null;
+      if (current !== text) {
+        console.error(
+          kleur.red(
+            `.env.example is out of date with ${ENV_FILE}. Run \`fast env example\` and commit the result.`,
+          ),
+        );
+        process.exit(1);
+      }
+      console.log(kleur.green(`.env.example is up to date with ${ENV_FILE}.`));
+      break;
+    }
+    write(examplePath, text);
+    console.log(
+      kleur.green(`Wrote .env.example (${rows.length} variable${rows.length === 1 ? "" : "s"}).`),
+    );
+    break;
+  }
+
   case "config": {
     const projectPath = positionals[1] ? resolve(process.cwd(), positionals[1]) : process.cwd();
     const { loadFastConfig } = await import("./routes-dir");

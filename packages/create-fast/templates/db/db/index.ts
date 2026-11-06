@@ -4,8 +4,10 @@ import { join } from "node:path";
 // panel and the `fast db:*` commands understand ({ _db, _config }).
 import { column, createDb, table } from "@fast/core/server";
 
+import { env } from "../env";
+
 export default createDb({
-  url: join(import.meta.dir, "app.db"),
+  url: env.DATABASE_URL ?? join(import.meta.dir, "app.db"),
   schema: {
     todos: table("todos", {
       id: column.integer().primaryKey().autoIncrement(),
