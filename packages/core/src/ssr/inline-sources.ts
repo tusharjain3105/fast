@@ -57,6 +57,29 @@ function newNonce(): string {
   return randomBytes(16).toString("base64");
 }
 
+/** A fresh nonce, as `_sealInline` makes one per response. */
+export function _newNonce(): string {
+  return newNonce();
+}
+
+const ANY_MARK = new RegExp(` nonce="${_INLINE_SLOT}(?:-r)?"`);
+
+/**
+ * A fixed piece of a document (a shell made once per route) split at its marks, so each
+ * response seals it with `parts.join(attribute)` instead of searching it again. Joined with
+ * ` nonce="..."` it is what `_sealInline` makes of it with the "nonce" policy; joined with ""
+ * it is `_unmarkInline`'s.
+ */
+export function _splitAtMarks(html: string): string[] {
+  return html.split(ANY_MARK);
+}
+
+/** Every mark in `html` turned into `attribute`, as `_sealInline` seals with a nonce. */
+export function _fillMarks(html: string, attribute: string): string {
+  if (!html.includes(_INLINE_SLOT)) return html;
+  return html.replaceAll(_PER_REQUEST_MARK, attribute).replaceAll(_INLINE_MARK, attribute);
+}
+
 function sha256Source(content: string): string {
   return `'sha256-${createHash("sha256").update(content, "utf8").digest("base64")}'`;
 }
@@ -144,11 +167,7 @@ export function _sealInline(
     sources.scriptSrc.push(`'nonce-${nonce}'`);
     sources.styleSrc.push(`'nonce-${nonce}'`);
     // The slot is in nothing but Fast's marks, so a plain replace finds every one.
-    const attribute = ` nonce="${nonce}"`;
-    return {
-      html: html.replaceAll(_PER_REQUEST_MARK, attribute).replaceAll(_INLINE_MARK, attribute),
-      sources,
-    };
+    return { html: _fillMarks(html, ` nonce="${nonce}"`), sources };
   }
   let nonce: string | undefined;
   if (options.lendNonce === true) {

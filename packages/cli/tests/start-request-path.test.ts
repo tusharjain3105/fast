@@ -34,6 +34,8 @@ const BARE: Record<string, string> = {
   "routes/ssr.tsx":
     `import { state } from "@fast/core";\n` +
     `export default function Ssr() { const n = state(1); return <main><h1>Items</h1><button onClick={() => n.value++}>{n.value}</button></main>; }\n`,
+  // A JSX <script src> on this origin gets Fast's mark as it renders.
+  "routes/scripted.tsx": `export default function Scripted() { return <main><script src="/app.js"></script></main>; }\n`,
   "routes/items/[id].tsx": `export default function Item({ params }) { return <main><p id="item">{params.id}</p></main>; }\n`,
 };
 
@@ -405,6 +407,16 @@ for (const kind of ["bare", "batteries"] as const) {
       expect(res.headers.vary).toBe("Accept-Encoding");
     });
 
+    it("GET /scripted: an app's <script src> rendered in the page gets the page's nonce", async () => {
+      for (let round = 0; round < 2; round++) {
+        const res = await raw(server.port, "GET", "/scripted");
+        const nonce = nonceOf(res.headers["content-security-policy"]);
+        expect(nonce).not.toBe("");
+        expect(res.body).toContain(`<script src="/app.js" nonce="${nonce}"></script>`);
+        expect(res.body).not.toMatch(SLOT);
+      }
+    });
+
     it("compression: br when asked for, Vary either way, small bodies sent as they are", async () => {
       const asked = await raw(server.port, "GET", "/big", { "Accept-Encoding": "br" });
       expect(asked.headers["content-encoding"]).toBe("br");
@@ -466,6 +478,12 @@ describe("fast start with security.csp false", () => {
       expect(res.body).not.toMatch(SLOT);
       expect(res.body).toContain('<script type="module" src="/.fast/dist/client-entry.js">');
     }
+  });
+
+  it("an app's <script src> has no nonce either", async () => {
+    const res = await raw(server.port, "GET", "/scripted");
+    expect(res.body).toContain('<script src="/app.js"></script>');
+    expect(res.body).not.toMatch(SLOT);
   });
 
   it("a route handler is answered as with the policy on", async () => {

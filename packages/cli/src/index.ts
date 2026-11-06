@@ -843,13 +843,16 @@ export default function Page() {
       _inlinePolicyFor,
       _inlineSourcesOf,
       _trustAppScripts,
+      _fillMarks,
       _mergeInlineSources,
+      _newNonce,
       _sealInline,
       _sealUnmarked,
+      _splitAtMarks,
       _unmarkInline,
     } = await import("../../core/src/ssr/inline-sources");
     type InlineSources = import("../../core/src/ssr/inline-sources").InlineSources;
-    const { _setSecurityHeaders, commonSecurityHeaders, cspHeaders, isHtmlResponse } =
+    const { _setSecurityHeaders, commonSecurityHeaders, createCspHeaders, isHtmlResponse } =
       await import("../../core/src/security/headers");
     type CspAdditions = import("../../core/src/security/headers").CspAdditions;
     const {
@@ -880,6 +883,7 @@ export default function Page() {
     const { _routes, matchRoute, registerRoutes } = await import("../../core/src/router/routes");
     const { _setSSRUrl } = await import("../../core/src/router/url");
     const { _renderOutletSSR } = await import("../../core/src/dom/layout-outlet");
+    const { _scriptTrustMarks } = await import("../../core/src/dom/h");
     const { _pageResultSSR } = await import("../../core/src/dom/page-result");
     const { _renderPageInScope, renderToString } = await import("../../core/src/ssr/render");
     const {
@@ -4196,7 +4200,37 @@ export default undefined;
         );
         const planned = routeFor(plan);
 
-        function respond(content: string, request: Request): Response {
+        // With no preferences the shell is the same on every request: split at its marks
+        // once, it is sealed by joining the parts with the response's nonce (PRD-153).
+        const shell =
+          documentConfig.preferences.length === 0
+            ? { head: _splitAtMarks(head), tail: _splitAtMarks(tail) }
+            : null;
+        const pageInit = { headers: { "Content-Type": "text/html" } };
+
+        // `marksBefore`: the script marks count when the render began. Unchanged, the
+        // content has no mark of its own and is not searched for one.
+        function respond(content: string, request: Request, marksBefore: number): Response {
+          if (shell !== null) {
+            if (security.csp === false) {
+              const unmarked =
+                _scriptTrustMarks() !== marksBefore ? _unmarkInline(content) : content;
+              const html = shell.head.join("") + unmarked + shell.tail.join("");
+              return new Response(html, pageInit);
+            }
+            const nonce = _newNonce();
+            const attribute = ` nonce="${nonce}"`;
+            const marked = _scriptTrustMarks() !== marksBefore;
+            const html =
+              shell.head.join(attribute) +
+              (marked ? _fillMarks(content, attribute) : content) +
+              shell.tail.join(attribute);
+            const source = `'nonce-${nonce}'`;
+            return _attachInlineSources(new Response(html, pageInit), {
+              scriptSrc: [source],
+              styleSrc: [source],
+            });
+          }
           // The shell is made once per route; only its <html> tag follows the request. Split,
           // not String.replace: the tag holds cookie values, where "$'" would be a pattern.
           const at = head.indexOf(htmlOpen);
@@ -4218,13 +4252,14 @@ export default undefined;
         ): Response | Promise<Response> {
           try {
             _setSSRUrl(url.pathname + url.search, route.path);
+            const marksBefore = _scriptTrustMarks();
             const content = _renderPageInScope(
               () => _renderOutletSSR({ layouts, page: Page, params: freshParams(params) }),
               { styles: scope.styles, state: {} },
             );
             return typeof content === "string"
-              ? respond(content, scope.request)
-              : content.then((html) => respond(html, scope.request), renderFailed);
+              ? respond(content, scope.request, marksBefore)
+              : content.then((html) => respond(html, scope.request, marksBefore), renderFailed);
           } catch (err) {
             return renderFailed(err);
           }
@@ -4318,6 +4353,7 @@ export default undefined;
     // Wraps the fetch (and with it the middleware chain, Studio and every framework
     // path) and each of fast start's routes, so no path is answered without them.
     const securityHeaders = commonSecurityHeaders(security, !isDev);
+    const pageCsp = createCspHeaders(security);
 
     // Only the origins Fast's own dev tooling needs: the HMR and Studio sockets on
     // this host, and the fonts Studio's page loads.
@@ -4365,10 +4401,7 @@ export default undefined;
       const inline = _inlineSourcesOf(response) ?? _mergeInlineSources(collected);
       if (isDev && req !== null && inline !== undefined) warnOwnPolicy(req, response);
       const extra = req === null ? undefined : devAdditions(req);
-      return _setSecurityHeaders(response, [
-        ...cspHeaders(security, inline, extra),
-        ...securityHeaders,
-      ]);
+      return _setSecurityHeaders(response, [...pageCsp(inline, extra), ...securityHeaders]);
     }
 
     /**

@@ -473,6 +473,15 @@ export function _setScriptTrust(decide: ((src: string) => string) | null): void 
   scriptTrust = decide;
 }
 
+// How many marks scriptTrust has handed out in this process. A render during which it did not
+// change rendered none, so the server need not search its markup for them (PRD-153).
+let trustMarks = 0;
+
+/** The count of `<script src>` marks rendered so far. Internal. */
+export function _scriptTrustMarks(): number {
+  return trustMarks;
+}
+
 function scriptTrustAttribute(props: Props): string {
   if (scriptTrust === null || props === null || props === undefined) return "";
   if (props.nonce !== undefined) return "";
@@ -482,7 +491,9 @@ function scriptTrustAttribute(props: Props): string {
   if (spellings.length !== 1 || !Object.is(spellings[0], "src")) return "";
   const src = isReactive(props.src) ? deepResolveReactive(props.src).value : props.src;
   if (src === null || src === undefined) return "";
-  return scriptTrust(String(src));
+  const mark = scriptTrust(String(src));
+  if (mark !== "") trustMarks++;
+  return mark;
 }
 
 // Build an HTML string from tag + props + children in SSR string mode.

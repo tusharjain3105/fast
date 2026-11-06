@@ -5,6 +5,7 @@ import {
   _setSecurityHeaders,
   buildCsp,
   commonSecurityHeaders,
+  createCspHeaders,
   cspHeaders,
   type CspSettings,
   DEFAULT_SECURITY,
@@ -278,5 +279,61 @@ describe("_setSecurityHeaders(): onto a response", () => {
     ).toBe(true);
     expect(isHtmlResponse(Response.json({}))).toBe(false);
     expect(isHtmlResponse(new Response(null))).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-153: the one-nonce policy worked out once
+// ---------------------------------------------------------------------------
+
+describe("createCspHeaders(): cspHeaders with the one-nonce policy made once", () => {
+  const variants: SecuritySettings[] = [
+    DEFAULT_SECURITY,
+    {
+      ...DEFAULT_SECURITY,
+      csp: {
+        ...CSP,
+        additions: {
+          scriptSrc: ["https://cdn.example.com"],
+          styleSrc: ["https://fonts.example.com"],
+          connectSrc: ["wss://live.example.com"],
+          frameSrc: ["https://player.example.com"],
+          frameAncestors: ["https://host.example.com"],
+        },
+      },
+    },
+    { ...DEFAULT_SECURITY, csp: { ...CSP, reportOnly: true, reportTo: "/csp-report" } },
+    { ...DEFAULT_SECURITY, csp: { ...CSP, styleAttributes: false } },
+  ];
+  const nonce = (value: string): { scriptSrc: string[]; styleSrc: string[] } => ({
+    scriptSrc: [`'nonce-${value}'`],
+    styleSrc: [`'nonce-${value}'`],
+  });
+
+  it("a page with one nonce: the same headers as cspHeaders, for each nonce", () => {
+    for (const settings of variants) {
+      const headersFor = createCspHeaders(settings);
+      for (const value of ["abc", "Q736pYcXJkCEHe56vXYflA==", "$&$'"]) {
+        expect(headersFor(nonce(value))).toEqual(cspHeaders(settings, nonce(value)));
+      }
+    }
+  });
+
+  it("hashes, two nonces, none, or dev additions: built as cspHeaders builds them", () => {
+    const mixed = { scriptSrc: ["'nonce-a'"], styleSrc: ["'nonce-b'"] };
+    const two = { scriptSrc: ["'nonce-a'", "'nonce-b'"], styleSrc: ["'nonce-a'"] };
+    const extra = { connectSrc: ["ws://localhost:3000"] };
+    for (const settings of variants) {
+      const headersFor = createCspHeaders(settings);
+      for (const inline of [HASHES, mixed, two, undefined]) {
+        expect(headersFor(inline)).toEqual(cspHeaders(settings, inline));
+      }
+      expect(headersFor(nonce("abc"), extra)).toEqual(cspHeaders(settings, nonce("abc"), extra));
+    }
+  });
+
+  it("csp: false sends no policy", () => {
+    const off = { ...DEFAULT_SECURITY, csp: false as const };
+    expect(createCspHeaders(off)(NONCE)).toEqual([]);
   });
 });
