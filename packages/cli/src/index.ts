@@ -5463,8 +5463,12 @@ export default undefined;
       process.exit(1);
     }
     // PRD-127: null without a seo block, which leaves the build's output as it was.
-    const { readSeoConfig, seoConfigStatements } = await import("./seo-config");
+    const { readSeoConfig, seoConfigStatements, seoPlaceholderWarnings } =
+      await import("./seo-config");
     const siteSeo = readSeoConfig(fastConfig);
+    for (const warning of seoPlaceholderWarnings(fastConfig)) {
+      console.warn(kleur.yellow(`⚠ ${warning}`));
+    }
     let routesDir: string;
     let routesName: string;
     const ssrConfig = await import("./ssr-templates-config");

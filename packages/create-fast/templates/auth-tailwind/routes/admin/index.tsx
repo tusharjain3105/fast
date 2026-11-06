@@ -3,6 +3,9 @@ import { CSRF_FIELD, csrfToken } from "@fast/core/server";
 import { Button } from "../_ui/button";
 import { Card, CardBody, CardTitle } from "../_ui/card";
 
+// A private page: kept out of the generated sitemap.xml when the app has a seo block.
+export const sitemap = false;
+
 // Only reachable through routes/admin/_middleware.ts. The session it sets is for
 // server code (route handlers, rpc functions): a page hydrates in the browser,
 // where server state does not exist, so it should not render from it.

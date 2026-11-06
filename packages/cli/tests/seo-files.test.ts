@@ -293,3 +293,24 @@ describe("seo files: turned off, or no origin", () => {
     }
   });
 });
+
+describe("fast build: create-fast's placeholders", () => {
+  it("warns naming each key and the file while they remain", () => {
+    const dir = writeApp("seo-placeholders", {
+      ...PAGES,
+      "fast.config.ts": `export default {
+  server: { origin: "https://example.com" },
+  seo: { description: "TODO: one sentence about My App", image: "/og.png" },
+};
+`,
+    });
+    try {
+      const built = buildApp(dir);
+      expect(built.exitCode).toBe(0);
+      expect(built.output).toContain("fast.config.ts server.origin is still the placeholder");
+      expect(built.output).toContain('fast.config.ts seo.description still starts with "TODO"');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

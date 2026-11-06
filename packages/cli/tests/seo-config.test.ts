@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 
 import { isInvalidConfig, resolvedConfigRows, validateFastConfig } from "../src/config";
-import { readSeoConfig, seoConfigStatements } from "../src/seo-config";
+import { readSeoConfig, seoConfigStatements, seoPlaceholderWarnings } from "../src/seo-config";
 
 // PRD-127 task 1: the seo block of fast.config.ts.
 
@@ -109,5 +109,33 @@ describe("seoConfigStatements(): the client entry lines", () => {
     expect(lines[0]).toBe('import { setSeoConfig } from "@fast/core/client";');
     expect(lines[1]).not.toContain("</script>");
     expect(lines[1]).toContain("\\u003c/script>");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 4: placeholders left from create-fast
+// ---------------------------------------------------------------------------
+
+describe("seoPlaceholderWarnings(): what create-fast's placeholders still say", () => {
+  it("names each key and the file", () => {
+    expect(
+      seoPlaceholderWarnings({
+        server: { origin: "https://example.com" },
+        seo: { description: "TODO: one sentence about My App" },
+      }),
+    ).toEqual([
+      'fast.config.ts server.origin is still the placeholder "https://example.com": set it to your site\'s public URL.',
+      'fast.config.ts seo.description still starts with "TODO": write one sentence about the app.',
+    ]);
+  });
+
+  it("none once both are filled in, and none without a seo block", () => {
+    expect(
+      seoPlaceholderWarnings({
+        server: { origin: "https://my.site" },
+        seo: { description: "A real sentence" },
+      }),
+    ).toEqual([]);
+    expect(seoPlaceholderWarnings({ server: { origin: "https://example.com" } })).toEqual([]);
   });
 });

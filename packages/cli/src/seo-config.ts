@@ -47,3 +47,27 @@ export function seoConfigStatements(seo: SiteSeo | null): string[] {
   const json = JSON.stringify(seo.config).replace(/</g, "\\u003c");
   return [`import { setSeoConfig } from "@fast/core/client";`, `setSeoConfig(${json});`];
 }
+
+/** The origin create-fast writes until the app has its own. */
+export const PLACEHOLDER_ORIGIN = "https://example.com";
+
+/**
+ * `fast build`'s reminders while create-fast's placeholders remain, each naming the key and
+ * file; none without a seo block.
+ */
+export function seoPlaceholderWarnings(config: Record<string, unknown> | undefined): string[] {
+  const seo = readSeoConfig(config);
+  if (seo === null) return [];
+  const warnings: string[] = [];
+  if (Object.is(seo.config.origin, PLACEHOLDER_ORIGIN)) {
+    warnings.push(
+      `fast.config.ts server.origin is still the placeholder "${PLACEHOLDER_ORIGIN}": set it to your site's public URL.`,
+    );
+  }
+  if (seo.config.description?.startsWith("TODO") === true) {
+    warnings.push(
+      'fast.config.ts seo.description still starts with "TODO": write one sentence about the app.',
+    );
+  }
+  return warnings;
+}

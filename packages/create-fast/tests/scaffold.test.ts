@@ -60,13 +60,22 @@ writeRelease(FIXTURE_HOME, VERSION);
 // Non-interactive base flags — no styling/db/git/install prompts, nothing installed.
 const BASE = ["--no-tailwind", "--no-db", "--no-auth", "--no-git", "--no-install"];
 
+// PRD-127: a blank app is asked "Set up SEO?". Tests about other options answer no unless
+// they say otherwise, so their file lists stay as they were.
+function withSeoAnswer(args: string[]): string[] {
+  const answered = args.some((arg) =>
+    ["--seo", "--no-seo", "--yes", "-y", "--template", "--tutorial"].includes(arg),
+  );
+  return answered ? args : [...args, "--no-seo"];
+}
+
 async function runScaffold(
   cwd: string,
   name: string,
   args: string[] = BASE,
   home: string = FIXTURE_HOME,
 ): Promise<{ code: number; output: string }> {
-  const proc = Bun.spawn(["bun", CREATE_FAST, name, ...args], {
+  const proc = Bun.spawn(["bun", CREATE_FAST, name, ...withSeoAnswer(args)], {
     cwd,
     stdout: "pipe",
     stderr: "pipe",
@@ -81,7 +90,7 @@ async function runScaffold(
 
 // No name argument — flag every boolean so ONLY the name text-prompt fires; feed stdin.
 async function runScaffoldInteractive(cwd: string, name: string): Promise<void> {
-  const proc = Bun.spawn(["bun", CREATE_FAST, ...BASE], {
+  const proc = Bun.spawn(["bun", CREATE_FAST, ...withSeoAnswer(BASE)], {
     cwd,
     env: { ...process.env, FAST_HOME: FIXTURE_HOME },
     stdin: "pipe",
@@ -897,7 +906,7 @@ describe("create-fast: --git ignores a git hook's environment", () => {
     const headBefore = git(outer, "rev-parse", "HEAD");
     const configBefore = readFileSync(join(outerGit, "config"), "utf8");
 
-    const args = ["--no-tailwind", "--no-db", "--no-auth", "--git", "--no-install"];
+    const args = ["--no-tailwind", "--no-db", "--no-auth", "--no-seo", "--git", "--no-install"];
     const proc = Bun.spawn(["bun", CREATE_FAST, "app", ...args], {
       cwd: dir,
       stdout: "pipe",
@@ -1131,6 +1140,7 @@ describe("create-fast - starters", () => {
     [["--tutorial", "--template", "blog"], "--tutorial and --template cannot be used together"],
     [["--template", "blog", "--tailwind"], "--tailwind only applies to a blank app"],
     [["--tutorial", "--no-db"], "--db only applies to a blank app"],
+    [["--template", "blog", "--seo"], "--seo only applies to a blank app"],
   ] as const) {
     it(`${args.join(" ")} - exits 1 and creates nothing`, async () => {
       const { code, output } = await runWithStarters(tmpDir, starters, [
@@ -1189,6 +1199,7 @@ describe("create-fast - starters", () => {
       "--db",
       "--no-tailwind",
       "--no-auth",
+      "--no-seo",
       ...GIT_INSTALL,
     ]);
     expect(code).toBe(0);
@@ -1337,4 +1348,57 @@ describe("create-fast: env.ts and .env.example (PRD-129)", () => {
     expect(db).toContain("env.DATABASE_URL");
     expect(db).not.toContain("process.env");
   });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-127: "Set up SEO?"
+// ---------------------------------------------------------------------------
+describe("create-fast: --seo and --no-seo", () => {
+  let tmpDir: string;
+  beforeEach(() => {
+    tmpDir = mkdtempSync(join(tmpdir(), "fast-create-seo-"));
+  });
+  afterEach(() => rmSync(tmpDir, { recursive: true, force: true }));
+
+  it("--seo writes the seo block and origin placeholders, og.png, and drops robots.txt", async () => {
+    const { code } = await runScaffold(tmpDir, "my-site", [...BASE, "--seo"]);
+    expect(code).toBe(0);
+    const appDir = join(tmpDir, "my-site");
+    const config = readFileSync(join(appDir, "fast.config.ts"), "utf8");
+    expect(config).toContain('server: { origin: "https://example.com" }');
+    expect(config).toContain("// TODO: your site's public URL");
+    expect(config).toContain('description: "TODO: one sentence about my-site"');
+    expect(config).toContain('image: "/og.png"');
+    const png = readFileSync(join(appDir, "public", "og.png"));
+    expect([...png.subarray(0, 4)]).toEqual([0x89, 0x50, 0x4e, 0x47]);
+    expect(existsSync(join(appDir, "public", "robots.txt"))).toBe(false);
+  });
+
+  it("--no-seo writes neither, and keeps the template's robots.txt", async () => {
+    await runScaffold(tmpDir, "app", [...BASE, "--no-seo"]);
+    const appDir = join(tmpDir, "app");
+    const config = readFileSync(join(appDir, "fast.config.ts"), "utf8");
+    expect(config).not.toContain("seo:");
+    expect(config).not.toContain("server: {");
+    expect(existsSync(join(appDir, "public", "og.png"))).toBe(false);
+    expect(existsSync(join(appDir, "public", "robots.txt"))).toBe(true);
+  });
+
+  it("is on by default under --yes", async () => {
+    await runScaffold(tmpDir, "app", ["--yes", "--no-git", "--no-install"]);
+    expect(readFileSync(join(tmpDir, "app", "fast.config.ts"), "utf8")).toContain("seo: {");
+  });
+});
+
+describe("create-fast: --auth keeps the admin page out of the sitemap", () => {
+  for (const styling of ["--tailwind", "--no-tailwind"]) {
+    it(`${styling}: the admin page exports sitemap = false`, () => {
+      const dir = styling === "--tailwind" ? "auth-tailwind" : "auth";
+      const page = readFileSync(
+        join(import.meta.dir, "..", "templates", dir, "routes", "admin", "index.tsx"),
+        "utf8",
+      );
+      expect(page).toContain("export const sitemap = false;");
+    });
+  }
 });
