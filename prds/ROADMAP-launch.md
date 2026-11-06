@@ -31,6 +31,7 @@ Other sessions report to it rather than editing this file. Last updated 2026-11-
 
 ### Next, in order
 
+00. PRD-153 Fast's server beats Elysia on every route again (approved 2026-11-06): the 2026-11-06 server run has Fast at 0.61 to 0.83 of Elysia on params, json and ssr, where PRD-68 had it ahead on 2026-10-14. Attribute by bisecting from `693608d`, fix without loosening security defaults, and add `bench server --against elysia`. Launch blocker: "proven faster" is a launch claim.
 0. PRD-104 fast start renders with the Fast compiler (production skips every compiler transform today).
 1. PRD-103 done (merged `44a1a15`, 2026-10-15). PRD-110 nested layouts and PRD-111 `fast start` hydrates SSR pages done
    (2026-10-15). PRD-112 `bind:` and reads on imported stores done (2026-10-16). PRD-113 imported reads stay plain done (2026-10-16). Then, from the user's
