@@ -38,6 +38,8 @@ interface FormServerHooks {
   pageUrl(): string | null;
   /** The route pattern of the page being rendered, such as `/signup`. */
   pagePattern(): string | null;
+  /** <Form> rendered on the server: the form a post to this page is decoded against. */
+  register(pagePattern: string, actionId: string, definition: FormDefinition): void;
 }
 
 const NO_HOOKS: FormServerHooks = {
@@ -45,17 +47,14 @@ const NO_HOOKS: FormServerHooks = {
   posted: () => undefined,
   pageUrl: () => null,
   pagePattern: () => null,
+  register: () => {},
 };
 
 // On globalThis, as the JSON limits are: the CLI's copy of core and the app's may be two
-// module instances, and both must see one set of hooks and definitions.
+// module instances, and both must see one set of hooks.
 const HOOKS = Symbol.for("fast.form.hooks");
-const DEFINITIONS = Symbol.for("fast.form.definitions");
 
-type FormGlobals = {
-  [HOOKS]?: FormServerHooks;
-  [DEFINITIONS]?: Map<string, FormDefinition>;
-};
+type FormGlobals = { [HOOKS]?: FormServerHooks };
 
 const globals = globalThis as FormGlobals;
 
@@ -66,32 +65,6 @@ export function _setFormServerHooks(next: FormServerHooks | null): void {
 
 export function _formServerHooks(): FormServerHooks {
   return globals[HOOKS] ?? NO_HOOKS;
-}
-
-// Keyed by the page and the action, registered as <Form> renders on the server: the post
-// is decoded by the form that page showed. Newest wins: `fast dev` re-imports a page per
-// request, and a form made in a component is made again on every render.
-globals[DEFINITIONS] ??= new Map<string, FormDefinition>();
-const definitions = globals[DEFINITIONS];
-
-function definitionKey(pagePattern: string, actionId: string): string {
-  return `${pagePattern}#${actionId}`;
-}
-
-export function _registerFormDefinition(
-  pagePattern: string,
-  actionId: string,
-  definition: FormDefinition,
-): void {
-  definitions.set(definitionKey(pagePattern, actionId), definition);
-}
-
-export function _formDefinition(pagePattern: string, actionId: string): FormDefinition | undefined {
-  return definitions.get(definitionKey(pagePattern, actionId));
-}
-
-export function _clearFormDefinitions(): void {
-  definitions.clear();
 }
 
 /** The `name` a bound control renders for a form field, on a form with an action. */

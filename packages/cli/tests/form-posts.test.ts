@@ -68,6 +68,15 @@ const APP: Record<string, string> = {
     `import { createAccount } from "../server/signup.server";\n` +
     `export default function Page() {\n  const inner = form({${FIELDS}\n  action: createAccount, redirect: "/welcome" });\n` +
     `  return (<main>${MARKUP("inner")}</main>);\n}\n`,
+  // A loader that reads the posted body: each render of the post can still read it.
+  "routes/reads.tsx":
+    `import { Form, form, Show } from "@fast/core";\n` +
+    `import { createAccount } from "../server/signup.server";\n` +
+    `export async function loader({ request }) {\n` +
+    `  const seen = request.method === "POST" ? String((await request.formData()).get("handle")) : "none";\n` +
+    `  return { seen };\n}\n` +
+    `const reads = form({${FIELDS}\n  action: createAccount, redirect: "/welcome" });\n` +
+    `export default function Page({ data }) {\n  return (<main><p class="seen">loader saw {data.seen}</p>${MARKUP("reads")}</main>);\n}\n`,
   "fast.config.ts": `export default { security: { bodyLimit: 4096 } };\n`,
 };
 
@@ -374,6 +383,18 @@ for (const command of ["dev", "start"] as const) {
       );
       expect(bad.status).toBe(422);
       expect(await bad.text()).toMatch(/<input value="x" name="handle"/);
+    });
+
+    it("a loader that reads the posted body still can, on every render of the post", async () => {
+      const reads = await open(server.origin, "/reads", signup.cookie);
+      const res = await post(
+        server.origin,
+        "/reads",
+        { _fast_action: reads.actionId, _csrf: signup.token, ...VALID, handle: "zz" },
+        signup.cookie,
+      );
+      expect(res.status).toBe(422);
+      expect(await res.text()).toMatch(/loader saw (<!--[^>]*-->)?zz/);
     });
 
     it("a page post that is not a form keeps its 405", async () => {

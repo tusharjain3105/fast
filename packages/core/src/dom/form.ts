@@ -5,12 +5,7 @@
 // is intercepted and runs f.submit(), so the page never reloads.
 
 import { isSSR } from "../reactivity/env";
-import {
-  _formServerHooks,
-  _registerFormDefinition,
-  FORM_ACTION_FIELD,
-  formMetaOf,
-} from "../reactivity/form-post";
+import { _formServerHooks, FORM_ACTION_FIELD, formMetaOf } from "../reactivity/form-post";
 import { rpcIdOf } from "../rpc/id";
 import { h } from "./h";
 
@@ -56,7 +51,7 @@ export function Form(props: FormProps): Node {
   if (isSSR) {
     // The server decodes and validates a post to this page against the form it showed.
     const pattern = _formServerHooks().pagePattern();
-    if (pattern !== null) _registerFormDefinition(pattern, actionId, meta);
+    if (pattern !== null) _formServerHooks().register(pattern, actionId, meta);
   }
   return h(
     "form",

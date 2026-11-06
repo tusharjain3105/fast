@@ -3462,14 +3462,21 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
       const match = matchRoute(url.pathname);
       if (match === null) return refuse();
       const route = match.route as LoadableRoute;
-      const render = (status: number): Promise<Response> => {
-        formPostRenders.set(req, status);
-        return renderMatched(req, url, route, freshParams(match.params as RouteParams), match.step);
+      // Each render gets the post's own copy (its body still readable), forced fresh.
+      const render = (status: number, fresh: Request): Promise<Response> => {
+        formPostRenders.set(fresh, status);
+        return renderMatched(
+          fresh,
+          url,
+          route,
+          freshParams(match.params as RouteParams),
+          match.step,
+        );
       };
       const answered = await answerFormPost(req, {
         page: route.path,
-        discover: async () => {
-          await render(200);
+        discover: async (fresh) => {
+          await render(200, fresh);
         },
         render,
         hideErrors,

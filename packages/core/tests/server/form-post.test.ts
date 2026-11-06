@@ -7,11 +7,12 @@ import { Form } from "../../src/dom/form";
 import { h } from "../../src/dom/h";
 import { compute } from "../../src/reactivity/compute";
 import { form, type FormInstance } from "../../src/reactivity/form";
-import { _clearFormDefinitions, FORM_ACTION_FIELD } from "../../src/reactivity/form-post";
+import { FORM_ACTION_FIELD } from "../../src/reactivity/form-post";
 import { rpc, rpcId } from "../../src/rpc/marker";
 import { _clearRpcRegistry, registerRpcModule } from "../../src/rpc/registry";
 import { serverStorage } from "../../src/server/context";
 import {
+  _clearFormDefinitions,
   _formPostState,
   _isFormPost,
   answerFormPost,
@@ -168,13 +169,14 @@ describe("answerFormPost(): a no-JS post", () => {
     calls.push(values);
   });
   const id = rpcId(MODULE, "createAccount");
+  const other = rpc(async () => {});
 
   beforeEach(() => {
     calls = [];
     failWith = undefined;
     _clearRpcRegistry();
     _clearFormDefinitions();
-    registerRpcModule(MODULE, { createAccount });
+    registerRpcModule(MODULE, { createAccount, other });
   });
   afterEach(() => _clearFormDefinitions());
 
@@ -220,9 +222,13 @@ describe("answerFormPost(): a no-JS post", () => {
     return new Request(url, { method: "POST", body: body(entries) });
   }
 
-  // A GET of the page: <Form> registers what the page's posts are decoded against.
-  async function show(f: { submit(): Promise<void> }, page = "/signup"): Promise<void> {
-    await runWithServerUrl(new Request(`http://localhost${page}`), page, () =>
+  // A render of the page: <Form> records what the page's posts are decoded against.
+  async function show(
+    f: { submit(): Promise<void> },
+    page = "/signup",
+    request = new Request(`http://localhost${page}`),
+  ): Promise<void> {
+    await runWithServerUrl(request, page, () =>
       renderToString(() => h(Form as never, { of: f } as never)),
     );
   }
@@ -235,10 +241,10 @@ describe("answerFormPost(): a no-JS post", () => {
     const result = {
       page: "/signup",
       discovers: 0,
-      async discover(): Promise<void> {
+      async discover(fresh: Request): Promise<void> {
         result.discovers++;
         made.form ??= makeForm();
-        await show(made.form);
+        await show(made.form, "/signup", fresh);
       },
       async render(status: number): Promise<Response> {
         const f = (made.form ??= makeForm());
@@ -276,32 +282,43 @@ describe("answerFormPost(): a no-JS post", () => {
     );
     const res = (await answerFormPost(request, {
       ...options(request, {}),
-      discover: () => show(plain),
+      discover: (fresh) => show(plain, "/signup", fresh),
     })) as Response;
     expect(res.status).toBe(303);
     expect(res.headers.get("location")).toBe("/signup?ref=x");
   });
 
   it("a function redirect is called with the action's result, kept to this site", async () => {
-    const save = rpc(async (values: { slug: string }) => ({ slug: values.slug }));
+    const save = rpc(async (values: { to: string }) => ({ to: values.to }));
     registerRpcModule("server/save.server.ts", { save });
     const saveId = rpcId("server/save.server.ts", "save");
-    for (const [slug, location] of [
-      ["hello", "/articles/hello"],
-      ["/evil.example", "/"],
-    ]) {
-      const f = form({
-        fields: { slug: { value: "" } },
-        action: save,
-        redirect: (result: { slug: string }) =>
-          `/${slug === "hello" ? "articles/" : ""}${result.slug}`,
-      });
-      await show(f);
+    const cases: [string, string][] = [
+      ["/articles/hello", "/articles/hello"],
+      ["//evil.com", "/"],
+      ["/\\evil.com", "/"],
+      ["https://evil.com", "/"],
+      ["/%2F%2Fevil.com", "/%2F%2Fevil.com"],
+      ["\t//evil.com", "/"],
+      ["/a/../..//evil.com", "/"],
+    ];
+    for (const [to, location] of cases) {
       const request = post([
         [FORM_ACTION_FIELD, saveId],
-        ["slug", slug],
+        ["to", to],
       ]);
-      const res = (await answerFormPost(request, options(request, {}))) as Response;
+      const res = (await answerFormPost(request, {
+        ...options(request, {}),
+        discover: (fresh) =>
+          show(
+            form({
+              fields: { to: { value: "" } },
+              action: save,
+              redirect: (result: { to: string }) => result.to,
+            }),
+            "/signup",
+            fresh,
+          ),
+      })) as Response;
       expect(res.status).toBe(303);
       expect(res.headers.get("location")).toBe(location);
     }
@@ -399,31 +416,138 @@ describe("answerFormPost(): a no-JS post", () => {
     ]);
     const res = (await answerFormPost(request, {
       ...options(request, {}),
-      discover: () => show(makeForm(), "/elsewhere"),
+      // The page renders a form, but not one with this action.
+      discover: (fresh) => show(form({ fields: {}, action: other }), "/signup", fresh),
     })) as Response;
     expect(res.status).toBe(400);
     expect(calls).toEqual([]);
   });
 
-  it("a page not rendered since start is rendered once to find its form", async () => {
+  it("a form made per render is found by rendering the page for each post", async () => {
     const entries: [string, string][] = [
       [FORM_ACTION_FIELD, id],
       ["handle", "ada"],
       ["email", "ada@fast.dev"],
     ];
-    const first = post(entries);
-    const opts = options(first, {});
-    expect(((await answerFormPost(first, opts)) as Response).status).toBe(303);
-    expect(opts.discovers).toBe(1);
-    const second = post(entries);
-    const again = options(second, {});
-    expect(((await answerFormPost(second, again)) as Response).status).toBe(303);
-    expect(again.discovers).toBe(0);
+    for (let n = 0; n < 2; n++) {
+      const request = post(entries);
+      const opts = options(request, {});
+      expect(((await answerFormPost(request, opts)) as Response).status).toBe(303);
+      expect(opts.discovers).toBe(1);
+    }
   });
 
-  it("each page's post is decoded by the form that page showed", async () => {
-    await show(makeForm(), "/signup");
-    await show(form({ fields: { handle: { value: "" } }, action: createAccount }), "/other");
+  it("a module-level form, the same instance on two requests' renders, skips the render", async () => {
+    const shared = makeForm();
+    await show(shared, "/signup", new Request("http://localhost/signup"));
+    await show(shared, "/signup", new Request("http://localhost/signup"));
+    const request = post([
+      [FORM_ACTION_FIELD, id],
+      ["handle", "ada"],
+      ["email", "ada@fast.dev"],
+    ]);
+    const opts = options(request, { form: shared });
+    expect(((await answerFormPost(request, opts)) as Response).status).toBe(303);
+    expect(opts.discovers).toBe(0);
+  });
+
+  it("each visitor's post runs the closures of a render for their own request", async () => {
+    const save = rpc(async () => {});
+    registerRpcModule("server/visit.server.ts", { save });
+    const saveId = rpcId("server/visit.server.ts", "save");
+    const VISIT_FIELDS = { handle: { value: "" } };
+    // Made in the component, closing over who is asking.
+    const visitorForm = (): FormInstance<typeof VISIT_FIELDS> => {
+      const who = serverStorage.getStore()?.request.headers.get("x-user") ?? "nobody";
+      return form({
+        fields: {
+          handle: { value: "", validate: (v: string) => (v === who ? null : `Must be ${who}.`) },
+        },
+        action: save,
+        redirect: () => `/u/${who}`,
+      });
+    };
+    const as = (user: string, method = "GET", handle?: string): Request =>
+      new Request("http://localhost/visit", {
+        method,
+        headers: { "x-user": user },
+        body:
+          handle === undefined
+            ? undefined
+            : body([
+                [FORM_ACTION_FIELD, saveId],
+                ["handle", handle],
+              ]),
+      });
+    const page = (f: ReturnType<typeof visitorForm>): Node =>
+      h(Form as never, { of: f } as never, h("input", { "bind:value": f.handle }));
+    const visit = (request: Request): Promise<string> =>
+      runWithServerUrl(request, "/visit", () => renderToString(() => page(visitorForm())));
+    const answer = async (request: Request): Promise<Response> =>
+      (await answerFormPost(request, {
+        page: "/visit",
+        discover: async (fresh) => {
+          await visit(fresh);
+        },
+        render: async (status, fresh) => new Response(await visit(fresh), { status }),
+        hideErrors: false,
+      })) as Response;
+
+    await visit(as("ada"));
+    await visit(as("bob"));
+    const ada = await answer(as("ada", "POST", "ada"));
+    expect(ada.status).toBe(303);
+    expect(ada.headers.get("location")).toBe("/u/ada");
+    const bob = await answer(as("bob", "POST", "bob"));
+    expect(bob.headers.get("location")).toBe("/u/bob");
+    await visit(as("bob"));
+    const wrong = await answer(as("ada", "POST", "bob"));
+    expect(wrong.status).toBe(422);
+    expect(await wrong.text()).toContain('value="bob"');
+  });
+
+  it("an action not on the page costs one render per post, then a 400", async () => {
+    for (let n = 0; n < 3; n++) {
+      const request = post([
+        [FORM_ACTION_FIELD, id],
+        ["handle", "ada"],
+      ]);
+      const opts = options(request, {}, {});
+      opts.discover = async (fresh) => {
+        opts.discovers++;
+        await show(form({ fields: {}, action: other }), "/signup", fresh);
+      };
+      expect(((await answerFormPost(request, opts)) as Response).status).toBe(400);
+      expect(opts.discovers).toBe(1);
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it("each render gets a request whose body it can still read", async () => {
+    const read: string[] = [];
+    const entries: [string, string][] = [
+      [FORM_ACTION_FIELD, id],
+      ["handle", "ad"],
+      ["email", "ada@fast.dev"],
+    ];
+    const request = post(entries);
+    const base = options(request, {});
+    const res = (await answerFormPost(request, {
+      ...base,
+      async discover(fresh) {
+        read.push(String((await fresh.formData()).get("handle")));
+        await base.discover(fresh);
+      },
+      async render(status, fresh) {
+        read.push(String((await fresh.formData()).get("handle")));
+        return base.render(status, fresh);
+      },
+    })) as Response;
+    expect(res.status).toBe(422);
+    expect(read).toEqual(["ad", "ad"]);
+  });
+
+  it("each page's post is decoded by the form that page shows", async () => {
     const request = post(
       [
         [FORM_ACTION_FIELD, id],
@@ -434,6 +558,8 @@ describe("answerFormPost(): a no-JS post", () => {
     const res = (await answerFormPost(request, {
       ...options(request, {}),
       page: "/other",
+      discover: (fresh) =>
+        show(form({ fields: { handle: { value: "" } }, action: createAccount }), "/other", fresh),
     })) as Response;
     expect(res.status).toBe(303);
     expect(res.headers.get("location")).toBe("/other");
@@ -475,7 +601,7 @@ describe("answerFormPost(): a no-JS post", () => {
     });
     const res = await answerFormPost(request, {
       ...options(request, {}),
-      discover: () => show(form({ fields: {}, action: watch })),
+      discover: (fresh) => show(form({ fields: {}, action: watch }), "/signup", fresh),
     });
     expect((res as Response).status).toBe(303);
     expect(seen).toBe("ada");

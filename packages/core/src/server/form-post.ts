@@ -12,7 +12,6 @@ import { AsyncLocalStorage } from "node:async_hooks";
 
 import { redirectTarget } from "../reactivity/form";
 import {
-  _formDefinition,
   _setFormServerHooks,
   FORM_ACTION_FIELD,
   type FormDefinition,
@@ -36,6 +35,30 @@ interface PostedEntry {
   readonly posted: PostedForm;
 }
 
+// What one page has shown for one action: the definition, the requests that rendered that
+// very instance, and whether two different requests did. A form made at module level is
+// the same instance on every render, and holds no request's data; a form made in a
+// component is new on each render and may close over the request that made it.
+interface Shown {
+  readonly definition: FormDefinition;
+  readonly requests: WeakSet<Request>;
+  shared: boolean;
+}
+
+const shown = new Map<string, Shown>();
+
+// The forms the discovery render for one post shows, by action id.
+const discovery = new AsyncLocalStorage<Map<string, FormDefinition>>();
+
+function shownKey(pagePattern: string, actionId: string): string {
+  return `${pagePattern}#${actionId}`;
+}
+
+/** Test seam: what pages have shown. */
+export function _clearFormDefinitions(): void {
+  shown.clear();
+}
+
 // The post the re-render running in this scope shows. A scope rather than a map keyed by
 // the Request: a middleware may hand the render a different Request object.
 const postedScope = new AsyncLocalStorage<PostedEntry>();
@@ -55,6 +78,19 @@ _setFormServerHooks({
   posted(actionId: string): PostedForm | undefined {
     const entry = postedScope.getStore();
     return entry !== undefined && Object.is(entry.actionId, actionId) ? entry.posted : undefined;
+  },
+  register(pagePattern: string, actionId: string, definition: FormDefinition): void {
+    discovery.getStore()?.set(actionId, definition);
+    const request = serverStorage.getStore()?.request;
+    if (request === undefined) return;
+    const key = shownKey(pagePattern, actionId);
+    const known = shown.get(key);
+    if (known !== undefined && Object.is(known.definition, definition)) {
+      if (!known.requests.has(request)) known.shared = true;
+      known.requests.add(request);
+      return;
+    }
+    shown.set(key, { definition, requests: new WeakSet([request]), shared: false });
   },
   pagePattern(): string | null {
     return serverStorage.getStore()?.routeUrl?.pattern ?? null;
@@ -259,10 +295,13 @@ export function issuesToFieldErrors(
 export interface FormPostOptions {
   /** The posted page's route pattern, such as `/signup`. */
   page: string;
-  /** Renders the page once and discards it, so the forms it shows register. */
-  discover(): Promise<void>;
-  /** Renders the page for this request with `status`; its forms show what was posted. */
-  render(status: number): Promise<Response>;
+  /**
+   * Renders the page for `request` (the post, its body still readable) and discards it,
+   * so the forms it shows for this visitor are found.
+   */
+  discover(request: Request): Promise<void>;
+  /** Renders the page for `request` with `status`; its forms show what was posted. */
+  render(status: number, request: Request): Promise<Response>;
   /** Answer an unexpected throw with a generic message, as /__fast/rpc does. */
   hideErrors: boolean;
   /** A throw from the action, for the server log. */
@@ -286,9 +325,14 @@ export async function answerFormPost(
   options: FormPostOptions,
 ): Promise<Response | null> {
   if (!isFormBody(request)) return null;
+  // Read once; each render gets a copy whose body its loader can still read.
+  let bytes = new ArrayBuffer(0);
   let data: FormData;
+  const copy = (): Request =>
+    new Request(request.url, { method: request.method, headers: request.headers, body: bytes });
   try {
-    data = await request.formData();
+    bytes = await request.arrayBuffer();
+    data = await copy().formData();
   } catch {
     return badRequest();
   }
@@ -298,12 +342,15 @@ export async function answerFormPost(
   const entry = typeof actionId === "string" ? lookupRpc(actionId) : undefined;
   if (entry === undefined || typeof actionId !== "string") return badRequest();
 
-  // Registered when <Form> last rendered on this page; a server that has not rendered it
-  // since it started renders it once to see.
-  let definition: FormDefinition | undefined = _formDefinition(options.page, actionId);
+  // The form this visitor's own render of the page shows: closures in a form made per
+  // render may hold that request's data. Only a module-level form, the same instance on
+  // two requests' renders, is reused without rendering.
+  const known = shown.get(shownKey(options.page, actionId));
+  let definition = known?.shared === true ? known.definition : undefined;
   if (definition === undefined) {
-    await options.discover();
-    definition = _formDefinition(options.page, actionId);
+    const found = new Map<string, FormDefinition>();
+    await discovery.run(found, () => options.discover(copy()));
+    definition = found.get(actionId);
   }
   if (definition === undefined) return badRequest();
 
@@ -317,7 +364,7 @@ export async function answerFormPost(
     status: number,
   ): Promise<Response> => {
     const posted = { values: decoded.byName, errors, submitError };
-    return postedScope.run({ actionId, posted }, () => options.render(status));
+    return postedScope.run({ actionId, posted }, () => options.render(status, copy()));
   };
 
   const errors = validateFormValues(definition.fields, decoded.values);
