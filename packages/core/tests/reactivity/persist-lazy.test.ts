@@ -1,9 +1,9 @@
 // PRD-140: persist code an app does not ship until a state asks for it. Without ./persist.ts
 // installed, a persisted state starts from its initial value and gets the stored one when the
 // code arrives; a write made meanwhile is kept and saved.
-import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { useDom } from "../setup/dom";
 
-if (typeof document === "undefined") GlobalRegistrator.register();
+useDom();
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 

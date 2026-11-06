@@ -1,9 +1,9 @@
 // PRD-144: the head script Fast generates from `preferences`, run in a DOM, and the server's
 // copy of its rules.
 
-import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { useDom } from "../setup/dom";
 
-if (typeof document === "undefined") GlobalRegistrator.register();
+useDom();
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { createHash } from "node:crypto";

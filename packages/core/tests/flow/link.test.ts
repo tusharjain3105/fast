@@ -1,7 +1,5 @@
 import { Database } from "bun:sqlite";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
-
-import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
 import {
   _setFlowEngine,
@@ -33,15 +31,6 @@ import { objectSchema } from "./helpers";
 // PRD-150 task 4 (FR6): link(event, { expires, otherDevice }) in a step. A random token,
 // stored hashed; a GET never applies the event; one click applies it once; another device
 // continues here, gets a code, or approves; used and expired links explain themselves.
-
-let restoreDom = false;
-beforeAll(() => {
-  restoreDom = GlobalRegistrator.isRegistered;
-  if (restoreDom) void GlobalRegistrator.unregister();
-});
-afterAll(() => {
-  if (restoreDom) GlobalRegistrator.register();
-});
 
 const CSRF = "b".repeat(43);
 const LAPTOP = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/130.0 Safari/537.36";

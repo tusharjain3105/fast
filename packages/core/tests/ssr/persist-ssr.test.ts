@@ -1,9 +1,9 @@
 // PRD-140: persisted state and the first paint. local and session render the initial value
 // and apply the stored one right after hydration; cookie renders the request's own value.
 
-import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { useDom } from "../setup/dom";
 
-if (typeof document === "undefined") GlobalRegistrator.register();
+useDom();
 
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 

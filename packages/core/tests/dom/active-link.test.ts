@@ -1,9 +1,9 @@
 // PRD-133: data-* attributes are always the app's, and active links get aria-current
 // and an optional activeClass, on the server, while hydrating and on navigation.
 
-import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { useDom } from "../setup/dom";
 
-if (typeof document === "undefined") GlobalRegistrator.register();
+useDom();
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
