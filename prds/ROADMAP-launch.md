@@ -44,7 +44,7 @@ Other sessions report to it rather than editing this file. Last updated 2026-11-
    (`For` touches only what changed; swap rows 174.8 ms against Solid 20.4), PRD-90 (linear
    hydration, proven with the `self` suite).
 2. PRD-88 route types (done 2026-11-07).
-3. PRD-69 lazy client routes, proven on `apps/starters/blog`.
+3. PRD-69 lazy client routes (done 2026-11-07).
 4. PRD-89 and PRD-102 designs together (loaders that return `query()`, async components and streaming), for user approval. PRD-101 (Dynamic children) is a small bug fix that can run any time.
 4b. PRD-100 @fast/auth on Fast's server and in the browser (after PRD-68 and PRD-88), then PRD-98 create-fast's auth option.
 5. PRD-79 tasks 4 and 5 (reference app suite, `/benchmarks` page).

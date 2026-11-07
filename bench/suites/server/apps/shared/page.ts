@@ -55,8 +55,10 @@ export const SHELL_HEAD = `
 <body style="margin:0">
     <div id="root" data-fast-hydrate><!--outlet-0-start-->`;
 
+// Fast's chunk names carry an 8-character content hash (PRD-69); zeros here keep every app's
+// page the same length as Fast's, and the conformance test reads Fast's hashes as zeros.
 export const SHELL_TAIL = `<!--outlet-0-end--><script id="fast-state" type="application/json">{}</script></div>
-    <script type="module" src="/.fast/dist/client-entry.js"></script>
+    <link rel="modulepreload" href="/routes/ssr-00000000.js"><script type="module" src="/.fast/dist/client-entry-00000000.js"></script>
     
     
     

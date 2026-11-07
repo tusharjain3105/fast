@@ -196,7 +196,7 @@ describe("seo head tags: fast dev and fast start", () => {
     expect(entry).toContain(
       'setSeoConfig({"description":"Default description","image":"/og.png","origin":"https://example.com"});',
     );
-    expect(entry).toMatch(/description as Route\d+Description/);
+    expect(entry).toMatch(/description: m0\.description/);
   });
 });
 

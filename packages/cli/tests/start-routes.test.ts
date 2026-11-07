@@ -3,6 +3,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
+import { CLIENT_ENTRY_URL } from "./helpers/client-build";
+
 // PRD-68: `fast start` serves route paths through Bun's router with a plan made
 // at startup. These pin what that must not change.
 
@@ -453,7 +455,8 @@ describe("fast start - pages and the fetch fallback", () => {
   });
 
   it("serves the built client entry", async () => {
-    const res = await fetch(`${origin}/.fast/dist/client-entry.js`);
+    const page = await (await fetch(`${origin}/page`)).text();
+    const res = await fetch(`${origin}${CLIENT_ENTRY_URL.exec(page)?.[0] ?? "/missing"}`);
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("application/javascript");
   });

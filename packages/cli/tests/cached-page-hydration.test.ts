@@ -1,6 +1,3 @@
-// PRD-103: static, ISR and PPR pages boot the client and hydrate, in `fast dev`
-// and in `fast build` + `fast start`, and `export const hydrate = false` sends no
-// client script.
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import {
   mkdirSync,
@@ -13,6 +10,11 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+
+// PRD-103: static, ISR and PPR pages boot the client and hydrate, in `fast dev`
+// and in `fast build` + `fast start`, and `export const hydrate = false` sends no
+// client script.
+import { CLIENT_ENTRY_URL } from "./helpers/client-build";
 
 const REPO = resolve(import.meta.dir, "..", "..", "..");
 const CLI = join(REPO, "packages", "cli", "src", "index.ts");
@@ -156,7 +158,7 @@ function describeHydration(command: "dev" | "start"): void {
           expect(html).toContain("hydrateApp(Outlet)");
         } else {
           // A tag carrying the nonce, or on a hashed page the loader that inserts it (PRD-77).
-          expect(html).toContain('"/.fast/dist/client-entry.js"');
+          expect(html).toMatch(CLIENT_ENTRY_URL);
           // The built client entry mounts unless the server marks the page for hydration.
           expect(html).toContain('<div id="root" data-fast-hydrate>');
         }
@@ -171,7 +173,7 @@ function describeHydration(command: "dev" | "start"): void {
           expect(html).toContain("hydrateApp(Outlet)");
         } else {
           // A tag carrying the nonce, or on a hashed page the loader that inserts it (PRD-77).
-          expect(html).toContain('"/.fast/dist/client-entry.js"');
+          expect(html).toMatch(CLIENT_ENTRY_URL);
           expect(html).toContain('<div id="root" data-fast-hydrate>');
         }
       });
@@ -205,7 +207,7 @@ function describeHydration(command: "dev" | "start"): void {
         expect(html).toContain('data-testid="layout"');
         expect(html).toContain("<!--outlet-0-start-->");
         expect(html).toContain("<!--outlet-1-start-->");
-        expect(html).toContain('"/.fast/dist/client-entry.js"');
+        expect(html).toMatch(CLIENT_ENTRY_URL);
       });
 
       it("a pre-rendered static page with hydrate = false has its layout and no module script", () => {

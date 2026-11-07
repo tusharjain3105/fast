@@ -36,7 +36,7 @@ export { state } from "./reactivity/state";
 export { store } from "./reactivity/store";
 export { setSeoConfig } from "./router/client-seo";
 export { setTitleConfig } from "./router/client-title";
-export { registerRoutes } from "./router/routes";
+export { _loadRouteFor, registerRoutes } from "./router/routes";
 export { resolveTitle } from "./router/title";
 export type { SeoConfig } from "./router/seo";
 export type { ResolveTitleInput, TitleConfig, TitleModule } from "./router/title";
@@ -53,6 +53,7 @@ import {
 } from "./reactivity/cleanup";
 import { _isPageLoading } from "./router/hash-scroll";
 import { navigationUrl } from "./router/nav-url";
+import { triggerPrefetch } from "./router/prefetch";
 import { _samePageHashLink, navigate } from "./router/url";
 import { _takeHydratedAppScope, hydrateApp } from "./ssr/hydrate";
 
@@ -141,6 +142,18 @@ export function initRouter(): void {
     event.preventDefault();
     navigate(resolved.pathname + resolved.search + resolved.hash);
   });
+
+  // A server-rendered <a prefetch> is adopted by hydration, not built by h(), so its
+  // hover and focus are heard here (PRD-69). One h() builds wires itself.
+  const prefetchFrom = (event: Event): void => {
+    const target = event.target as Element | null;
+    const anchor = target?.closest?.("a[prefetch]") ?? null;
+    if (anchor === null || Object.is(anchor.getAttribute("prefetch"), "false")) return;
+    const href = anchor.getAttribute("href");
+    if (href !== null) triggerPrefetch(href);
+  };
+  document.addEventListener("pointerover", prefetchFrom);
+  document.addEventListener("focusin", prefetchFrom);
 }
 
 function isSamePageHash(resolved: URL, href: string): boolean {

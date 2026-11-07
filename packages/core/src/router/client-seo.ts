@@ -2,7 +2,7 @@
 // same resolveSeo() the server uses, and a server navigation takes what its partial sends.
 
 import type { RouteParams } from "./match-path";
-import type { RouteConfig } from "./routes";
+import type { MatchedRoute } from "./routes";
 import {
   canonicalUrl,
   type PageSeo,
@@ -56,7 +56,7 @@ function applyHead(seo: PageSeo): void {
 }
 
 /** After the title is set for a page the client rendered: its description and Open Graph tags. */
-export function applyRouteSeo(route: RouteConfig, params: RouteParams, data: unknown): void {
+export function applyRouteSeo(route: MatchedRoute, params: RouteParams, data: unknown): void {
   if (seoConfig === null) return;
   applyHead(
     resolveSeo({

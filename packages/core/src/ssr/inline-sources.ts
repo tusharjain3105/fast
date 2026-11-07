@@ -48,6 +48,9 @@ const MARKED_BLOCK = new RegExp(
   "g",
 );
 
+// A run of marked <link> tags: a built page's modulepreload links (PRD-69).
+const MARKED_LINKS = new RegExp(`(?:<link\\b[^>]*? nonce="${_INLINE_SLOT}"[^>]*>)+`, "g");
+
 /** Static, ISR and PPR HTML is generated once and served to everyone, so it is hashed. */
 export function _inlinePolicyFor(renderMode: string): InlinePolicy {
   return renderMode === "static" || renderMode === "isr" || renderMode === "ppr" ? "hash" : "nonce";
@@ -126,6 +129,24 @@ function loaderFor(attributes: string): string {
 }
 
 /**
+ * Modulepreload links on a hashed page. A link has no bytes to hash, so a hashed script
+ * adds them; links a script adds are allowed by 'strict-dynamic'.
+ */
+function preloadLoaderFor(links: string): string {
+  const hrefs = [...links.matchAll(/<link\b([^>]*)>/g)].flatMap((match) =>
+    attributesOf(match[1] ?? "").flatMap(([name, value]) =>
+      Object.is(name, "href") ? [value] : [],
+    ),
+  );
+  const list = JSON.stringify(hrefs).replace(/</g, "\\u003c");
+  return (
+    `(function(){var c=document.currentScript;${list}.forEach(function(h){` +
+    `var l=document.createElement("link");l.rel="modulepreload";l.href=h;` +
+    `c.parentNode.insertBefore(l,c)})})()`
+  );
+}
+
+/**
  * An inline module on a hashed page (the dev boot script). Its hash lets it run,
  * but its static imports inherit "parser-inserted" and 'strict-dynamic' refuses
  * them. Inserted by a hashed loader it is not parser-inserted, so its imports are
@@ -176,31 +197,44 @@ export function _sealInline(
     sources.styleSrc.push(`'nonce-${nonce}'`);
   }
   if (!html.includes(_INLINE_SLOT)) return { html, sources };
-  const sealed = html.replace(
-    MARKED_BLOCK,
-    (_match, tag: string, before: string, perRequest: string | undefined, after: string, body) => {
-      const list = Object.is(tag, "script") ? sources.scriptSrc : sources.styleSrc;
-      if (perRequest !== undefined) {
-        nonce ??= newNonce();
-        addOnce(list, `'nonce-${nonce}'`);
-        return `<${tag}${before} nonce="${nonce}"${after}>${body}</${tag}>`;
-      }
-      const attributes = `${before}${after}`;
-      if (Object.is(tag, "script") && /\ssrc=/.test(attributes)) {
-        const loader = loaderFor(attributes);
-        addOnce(list, sha256Source(loader));
-        return `<script>${loader}</script>`;
-      }
-      if (Object.is(tag, "script") && /\stype="module"/.test(attributes)) {
-        const loader = moduleLoaderFor(attributes, body as string);
+  const sealed = html
+    .replace(MARKED_LINKS, (links) => {
+      const loader = preloadLoaderFor(links);
+      addOnce(sources.scriptSrc, sha256Source(loader));
+      return `<script>${loader}</script>`;
+    })
+    .replace(
+      MARKED_BLOCK,
+      (
+        _match,
+        tag: string,
+        before: string,
+        perRequest: string | undefined,
+        after: string,
+        body,
+      ) => {
+        const list = Object.is(tag, "script") ? sources.scriptSrc : sources.styleSrc;
+        if (perRequest !== undefined) {
+          nonce ??= newNonce();
+          addOnce(list, `'nonce-${nonce}'`);
+          return `<${tag}${before} nonce="${nonce}"${after}>${body}</${tag}>`;
+        }
+        const attributes = `${before}${after}`;
+        if (Object.is(tag, "script") && /\ssrc=/.test(attributes)) {
+          const loader = loaderFor(attributes);
+          addOnce(list, sha256Source(loader));
+          return `<script>${loader}</script>`;
+        }
+        if (Object.is(tag, "script") && /\stype="module"/.test(attributes)) {
+          const loader = moduleLoaderFor(attributes, body as string);
+          addOnce(list, sha256Source(body as string));
+          addOnce(list, sha256Source(loader));
+          return `<script>${loader}</script>`;
+        }
         addOnce(list, sha256Source(body as string));
-        addOnce(list, sha256Source(loader));
-        return `<script>${loader}</script>`;
-      }
-      addOnce(list, sha256Source(body as string));
-      return `<${tag}${attributes}>${body}</${tag}>`;
-    },
-  );
+        return `<${tag}${attributes}>${body}</${tag}>`;
+      },
+    );
   return { html: sealed, sources };
 }
 

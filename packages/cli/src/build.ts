@@ -69,7 +69,7 @@ export interface AssetManifestEntry {
 // server can resolve a matched route → its hashed assets without re-scanning.
 export type AssetManifest = Record<string, AssetManifestEntry>;
 
-/** The script a built page boots from: the client entry `fast build` writes. */
+/** The script a page built before the client manifest boots from (PRD-69 hashes the entry). */
 export const PROD_BOOT_SCRIPT = `<script type="module" src="/.fast/dist/client-entry.js"${_INLINE_MARK}></script>`;
 
 /**
@@ -100,6 +100,115 @@ function routeIdentity(filePath: string, projectRoot: string): string {
   const rel = path.relative(projectRoot, filePath).split(path.sep).join("/");
   const ext = path.extname(rel);
   return ext ? rel.slice(0, -ext.length) : rel;
+}
+
+/**
+ * What a client build serves, read by `fast start` (PRD-69): the client entry's URL, each
+ * page and layout module's chunk URL keyed by its project-relative source path, and the
+ * URLs whose names carry a content hash, which alone may be cached forever.
+ */
+export interface ClientManifest {
+  entry: string;
+  modules: Record<string, string>;
+  hashed: string[];
+}
+
+export const CLIENT_MANIFEST_FILE = "client.json";
+
+/** Stands in for a module's chunk URL in the generated client entry until the build names it. */
+export function preloadPlaceholder(projectRoot: string, filePath: string): string {
+  return `__FAST_PRELOAD__${projectRelative(projectRoot, filePath)}__`;
+}
+
+function projectRelative(projectRoot: string, filePath: string): string {
+  return path.relative(projectRoot, filePath).split(path.sep).join("/");
+}
+
+type HashedOutput = BuildOutput & { hash?: string | null };
+
+/**
+ * Names each module's chunk from the build's outputs, writes those URLs over the client
+ * entry's placeholders, and saves the client manifest. Bun's hash of the entry already
+ * covers the chunk names it imports, so the URLs written in do not make its name stale.
+ */
+export function finishClientBuild(input: {
+  outputs: HashedOutput[];
+  clientDir: string;
+  outDir: string;
+  projectRoot: string;
+  entryFile: string;
+  modules: readonly string[];
+}): ClientManifest {
+  const { outputs, clientDir, projectRoot } = input;
+  const urlOf = (output: BuildOutput): string =>
+    `/${path.relative(clientDir, output.path).split(path.sep).join("/")}`;
+  function chunkFor(file: string): BuildOutput | undefined {
+    const identity = routeIdentity(file, projectRoot);
+    return outputs.find(
+      (o) =>
+        o.kind === "entry-point" &&
+        o.path.endsWith(".js") &&
+        sameSource(normaliseOutput(o.path, clientDir), identity),
+    );
+  }
+  const entryOutput = chunkFor(input.entryFile);
+  if (entryOutput === undefined) throw new Error("The client build wrote no client entry.");
+  const modules: Record<string, string> = {};
+  for (const file of input.modules) {
+    const output = chunkFor(file);
+    if (output === undefined) throw new Error(`The client build wrote no chunk for ${file}.`);
+    modules[projectRelative(projectRoot, file)] = urlOf(output);
+  }
+  const code = readFileSync(entryOutput.path, "utf8").replace(
+    /__FAST_PRELOAD__(.+?)__/g,
+    (placeholder, source: string) => modules[source] ?? placeholder,
+  );
+  if (code.includes("__FAST_PRELOAD__")) {
+    throw new Error("The client entry names a module the client build wrote no chunk for.");
+  }
+  writeFileSync(entryOutput.path, code);
+  const hashed = outputs
+    .filter((o) => typeof o.hash === "string" && path.basename(o.path).includes(`-${o.hash}.`))
+    .map(urlOf);
+  const manifest: ClientManifest = { entry: urlOf(entryOutput), modules, hashed };
+  writeFileSync(path.join(input.outDir, CLIENT_MANIFEST_FILE), JSON.stringify(manifest, null, 2));
+  return manifest;
+}
+
+/** The client manifest `fast build` wrote; null for a build from before it. */
+export function readClientManifest(outDir: string): ClientManifest | null {
+  const file = path.join(outDir, CLIENT_MANIFEST_FILE);
+  if (!existsSync(file)) return null;
+  return JSON.parse(readFileSync(file, "utf8")) as ClientManifest;
+}
+
+/** The script a built page boots from, the client entry at `entryUrl`. */
+export function bootScriptFor(entryUrl: string): string {
+  return `<script type="module" src="${entryUrl}"${_INLINE_MARK}></script>`;
+}
+
+/** A built page's or layout's chunk URL, from the client manifest. */
+export function builtModuleUrl(
+  manifest: ClientManifest,
+  projectRoot: string,
+  filePath: string,
+): string | undefined {
+  return manifest.modules[projectRelative(projectRoot, filePath)];
+}
+
+/**
+ * `<link rel="modulepreload">` for a built page's route and layout chunks (PRD-69): the
+ * client entry imports them after it loads, and these fetch them alongside it instead.
+ */
+export function modulePreloadLinks(urls: readonly string[]): string {
+  // Marked like Fast's scripts: sealing gives each the nonce, or on a hashed page a
+  // hashed script that adds them.
+  return urls
+    .map(
+      (url) =>
+        `<link rel="modulepreload" href="${url.replace(/&/g, "&amp;").replace(/"/g, "&quot;")}"${_INLINE_MARK}>`,
+    )
+    .join("");
 }
 
 // Bun roots output at the common ancestor of every entrypoint and resolved
@@ -219,6 +328,8 @@ export interface PrerenderOptions {
   document?: DocumentConfig;
   /** `security.csp.scriptSrc`: a `<script src>` in app JSX from one of these origins is trusted. */
   scriptSrc?: readonly string[];
+  /** The URLs of a page's built route and layout modules, preloaded with the boot script. */
+  preloads?: (filePath: string) => readonly string[];
 }
 
 /**
@@ -460,7 +571,12 @@ async function prerenderTrusted(
         skip(urlPath, failure.message);
         continue;
       }
-      const bootScript = route.hydrate === false ? "" : (options.bootScript ?? "");
+      const preloads =
+        route.filePath === undefined ? [] : (options.preloads?.(route.filePath) ?? []);
+      const bootScript =
+        route.hydrate === false || options.bootScript === undefined
+          ? ""
+          : modulePreloadLinks(preloads) + options.bootScript;
       const title = resolveTitle({
         page: { title: route.title },
         layouts: route.layoutTitles ?? [],

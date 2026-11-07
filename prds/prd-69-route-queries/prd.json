@@ -7,6 +7,6 @@
       "Step 2: Load other route modules on navigation, keeping SPA navigation and prefetch working",
       "Step 3: Write the eager-route-queries spec again against apps/starters/blog as a normal passing test; run all e2e suites"
     ],
-    "passes": false
+    "passes": true
   }
 ]

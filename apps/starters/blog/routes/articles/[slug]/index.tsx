@@ -1,9 +1,9 @@
 import { compute, For, Show, state, type TitleContext } from "@fast/core";
 
+import { articleListChanged } from "../../../lib/article-list";
 import { articleForRequest } from "../../../lib/articles.server";
 import { Button } from "../../_ui/button";
 import { Input } from "../../_ui/input";
-import { articlesQuery } from "../../index";
 import type { LoaderArgs, PageProps } from "./$types";
 
 interface ArticleRow {
@@ -66,8 +66,8 @@ export default function ArticlePage({ params, data }: PageProps<typeof loader>) 
       body: "{}",
     });
     await refresh();
-    // Home shows like counts from its own query, which nothing else refreshes.
-    articlesQuery.refetch();
+    // Home shows like counts from its own query, which refetches on this.
+    articleListChanged.value++;
   }
 
   async function addComment(): Promise<void> {

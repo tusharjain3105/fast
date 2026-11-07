@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
@@ -91,10 +91,10 @@ import {
 } from "./hmr";
 import { HMR_REGISTRY_STUB, isHmrRegistryModule } from "./hmr-stub";
 import { ImportGraph, projectImports } from "./import-graph";
-import { layoutRegistrations } from "./layout-imports";
 import { readLatestRelease, shouldCheckForUpdate, updateNotice } from "./releases";
 import { resolveSourceFile } from "./resolve-source";
 import { loaderReply, navPartialReply, runLoader } from "./route-loader";
+import { routeRegistrations } from "./route-registrations";
 import {
   findServerModules,
   moduleNameFor,
@@ -129,11 +129,6 @@ const pkgCliDir = resolve(import.meta.dir, "..");
 const pkgCoreDir = resolve(pkgCliDir, "..", "core");
 const pkgCompilerDir = resolve(pkgCliDir, "..", "compiler");
 const pkgAuthDir = resolve(pkgCliDir, "..", "auth");
-
-/** A client route registration's `flowSteps` field, empty for a page without step paths. */
-function flowStepsField(steps: readonly string[] | undefined): string {
-  return steps === undefined ? "" : `, flowSteps: ${JSON.stringify(steps)}`;
-}
 
 /** Where an app replaces Fast's link pages: `routes/_flow-link.<ext>`. */
 const FLOW_LINK_PAGE_EXTENSIONS = ["tsx", "ts", "jsx", "js"] as const;
@@ -870,9 +865,13 @@ export default function Page() {
     const {
       staticFilePath,
       IMMUTABLE_CACHE_CONTROL,
+      bootScriptFor,
+      builtModuleUrl,
       HYDRATE_ROOT_ATTRIBUTE,
+      modulePreloadLinks,
       PROD_BOOT_SCRIPT,
       INLINE_SOURCES_FILE,
+      readClientManifest,
       readInlineSourcesFile,
     } = await import("./build");
     // PRD-77: Fast's inline blocks are marked as the document is built, then
@@ -2184,6 +2183,47 @@ export default function Page() {
       return layoutChain(routesDir, pageFile, (file) => existsSync(builtLayoutPath(file)));
     }
 
+    /**
+     * The dev boot script's route registrations (PRD-69): `current` and its layouts are
+     * imported up front, every other route registers a loader for when it is visited.
+     */
+    function devRouteRegistrations(
+      current: LoadableRoute,
+      browserPath: (file: string) => string,
+    ): { imports: string[]; entries: string[] } {
+      const pageExports = new Map(
+        (routeIndex?.files() ?? []).map((file) => [file.filePath, file.exports.names]),
+      );
+      return routeRegistrations(
+        routes.map((r) => ({
+          path: r.path,
+          file: r.filePath,
+          layouts: layoutFilesFor(r),
+          serverNav: r.serverNav === true,
+          loader: r.loader === true,
+          flowSteps: r.flowSteps,
+        })),
+        {
+          specifier: browserPath,
+          preloadUrl: browserPath,
+          exportsOf: (file) => pageExports.get(file) ?? routeIndex?.layoutExports(file) ?? [],
+          seo: siteSeo !== null,
+          eager: routes.findIndex(
+            (r) => Object.is(r.filePath, current.filePath) && Object.is(r.path, current.path),
+          ),
+        },
+      );
+    }
+
+    /** A built page's boot script, with its route and layout chunks preloaded (PRD-69). */
+    function prodBootScript(route: LoadableRoute): string {
+      // A build from before the client manifest boots from its unhashed entry, unpreloaded.
+      if (clientManifest === null) return PROD_BOOT_SCRIPT;
+      const files = [pathResolve(projectPath, route.filePath), ...layoutFilesFor(route)];
+      const urls = files.flatMap((file) => builtModuleUrl(clientManifest, projectPath, file) ?? []);
+      return modulePreloadLinks(urls) + bootScriptFor(clientManifest.entry);
+    }
+
     /** Loads a layout file's module: from source in dev, from the build otherwise. */
     function loadLayoutModule(file: string): PageModule | Promise<PageModule> {
       if (isDev) return import(`${file}?update=${Date.now()}`);
@@ -2270,6 +2310,13 @@ export default function Page() {
     const clientDistDir = pathResolve(projectPath, ".fast", "dist", "client");
     const staticDistDir = pathResolve(projectPath, ".fast", "dist", "static");
     const clientFiles = isDev ? new Set<string>() : listFiles(clientDistDir);
+    // PRD-69: the hashed entry and chunk URLs `fast build` wrote, and which files are hashed.
+    const clientManifest = isDev
+      ? null
+      : readClientManifest(pathResolve(projectPath, ".fast", "dist"));
+    const hashedClientFiles = new Set(
+      (clientManifest?.hashed ?? []).map((url) => join(clientDistDir, url)),
+    );
     const staticFiles = isDev ? new Set<string>() : listFiles(staticDistDir);
     // The hashes `fast build` took from each pre-rendered page's bytes.
     const prerenderedSources = isDev ? {} : readInlineSourcesFile(staticDistDir);
@@ -2296,14 +2343,24 @@ export default function Page() {
       json: "application/json",
     };
 
-    function serveClientFile(distPath: string): Response {
+    function serveClientFile(distPath: string, req: Request): Response {
       const ext = distPath.split(".").pop();
       const headers: Record<string, string> = {
         "Content-Type": ASSET_TYPES[ext ?? ""] ?? "application/octet-stream",
       };
-      // Content-hashed client code (js/css) is safe to cache forever.
-      if (Object.is(ext, "js") || Object.is(ext, "css")) {
+      // Only a name that changes with its content may be cached forever. Anything else
+      // (a build from before hashing, a hand-copied file) is revalidated on every use, or
+      // a returning visitor would mix chunks from two builds.
+      if (hashedClientFiles.has(distPath)) {
         headers["Cache-Control"] = IMMUTABLE_CACHE_CONTROL;
+        return new Response(Bun.file(distPath), { headers });
+      }
+      const stats = statSync(distPath);
+      const etag = `W/"${stats.size.toString(36)}-${Math.floor(stats.mtimeMs).toString(36)}"`;
+      headers["Cache-Control"] = "no-cache";
+      headers.ETag = etag;
+      if (Object.is(req.headers.get("if-none-match"), etag)) {
+        return new Response(null, { status: 304, headers });
       }
       return new Response(Bun.file(distPath), { headers });
     }
@@ -2815,7 +2872,7 @@ export default function Page() {
 
     /** answerPlanned past the route handlers: built files, pre-rendered and rendered pages. */
     function answerUnhandled(req: Request, url: URL, plan: ProdPlan): Response | Promise<Response> {
-      if (plan.clientFile !== null) return serveClientFile(plan.clientFile);
+      if (plan.clientFile !== null) return serveClientFile(plan.clientFile, req);
       // A client navigation's data or partial request is answered by the route, not the file.
       if (plan.staticHtml !== null && !isNavigationFetch(req)) {
         const htmlFile = Bun.file(plan.staticHtml);
@@ -3422,30 +3479,16 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
           }
           const tSsr = performance.now() - tSsrStart - tCompile;
 
-          // Generate client-side route registration code.
-          // Each page (except _layout.tsx) gets an import + registerRoutes entry.
-          // Only the dev boot script reads it; a build boots from client-entry.js.
-          const routeImports: string[] = [];
-          const routeEntries: string[] = [];
+          // Client-side route registrations, for the dev boot script only; a build boots
+          // from client-entry.js. This page's route and its layouts are imported up front,
+          // every other route when it is visited (PRD-69).
           const browserPath = (file: string): string =>
             `/${routesName}${file.replace(routesDir, "").split("\\").join("/")}`;
-          const layoutsByRoute = layoutRegistrations(
-            isDev ? routes.map((r) => layoutFilesFor(r)) : [],
-            browserPath,
-            (file) => routeIndex?.layoutExports(file) ?? [],
-            { seo: siteSeo !== null },
-          );
-          for (let i = 0; isDev && i < routes.length; i++) {
-            const r = routes[i];
-            routeImports.push(`import * as Route${i} from "${browserPath(r.filePath)}";`);
-            // The server already parsed `navigation`, so the client does not read it off the module.
-            routeEntries.push(
-              `{ path: "${r.path}", page: Route${i}.default, title: Route${i}.title${siteSeo === null ? "" : `, description: Route${i}.description, image: Route${i}.image`}${layoutsByRoute.fields[i]}, serverNav: ${r.serverNav === true}, loader: ${r.loader === true}${flowStepsField(r.flowSteps)} }`,
-            );
-          }
+          const { imports: routeImports, entries: routeEntries } = isDev
+            ? devRouteRegistrations(route, browserPath)
+            : { imports: [], entries: [] };
 
           const layoutImport = [
-            ...layoutsByRoute.imports,
             ...titleConfigStatements(titleConfig),
             ...seoConfigStatements(siteSeo),
             ...ariaCurrentStatements(fastConfig),
@@ -3529,20 +3572,23 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
         // Persist sets up synchronously in dev, as in a build of an app that uses it (PRD-140).
         import "/@fast/core/reactivity/persist.ts";
         _setHmrEnabled(true);
-        ${studioBridgeImport}import { registerRoutes, hydrateApp, initRouter, Outlet } from "@fast/core/client";
+        ${studioBridgeImport}import { _loadRouteFor, registerRoutes, hydrateApp, initRouter, Outlet } from "@fast/core/client";
         ${layoutImport}
         ${routeImports.join("\n        ")}
 
-        // Register all file-system routes for client-side navigation
+        // Every file route, for client-side navigation: this page's is imported above, the
+        // others load when visited (PRD-69).
         registerRoutes([${routeEntries.join(", ")}]);
 
-        // Intercept same-origin <a> clicks for SPA navigation (no full reload)
-        initRouter();
+        if (await _loadRouteFor(location.pathname)) {
+          // Intercept same-origin <a> clicks for SPA navigation (no full reload)
+          initRouter();
 
-        // Hydrate the existing SSR DOM instead of wiping it
-        hydrateApp(Outlet);
+          // Hydrate the existing SSR DOM instead of wiping it
+          hydrateApp(Outlet);
 
-        console.log("⚡ Fast: Hydrated!");
+          console.log("⚡ Fast: Hydrated!");
+        }
     </script>`;
               } else {
                 spaBootScript = `<script type="module"${_INLINE_MARK}>
@@ -3554,23 +3600,26 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
         // Persist sets up synchronously in dev, as in a build of an app that uses it (PRD-140).
         import "/@fast/core/reactivity/persist.ts";
         _setHmrEnabled(true);
-        ${studioBridgeImport}import { registerRoutes, Outlet } from "@fast/core/client";
+        ${studioBridgeImport}import { _loadRouteFor, registerRoutes, Outlet } from "@fast/core/client";
         ${layoutImport}
         ${routeImports.join("\n        ")}
 
-        // Register all file-system routes for client-side navigation
+        // Every file route, for client-side navigation: this page's is imported above, the
+        // others load when visited (PRD-69).
         registerRoutes([${routeEntries.join(", ")}]);
 
-        // Mount SPA (Wipe DOM - CSR mode)
-        const root = document.getElementById("root");
-        root.innerHTML = "";
-        root.appendChild(Outlet());
+        if (await _loadRouteFor(location.pathname)) {
+          // Mount SPA (Wipe DOM - CSR mode)
+          const root = document.getElementById("root");
+          root.innerHTML = "";
+          root.appendChild(Outlet());
 
-        console.log("⚡ Fast: SPA mounted!");
+          console.log("⚡ Fast: SPA mounted!");
+        }
     </script>`;
               }
             } else {
-              spaBootScript = PROD_BOOT_SCRIPT;
+              spaBootScript = prodBootScript(route);
             }
           }
 
@@ -3988,7 +4037,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
         // the manifest could not be read; otherwise answerPlanned served them.
         if (!isDev) {
           const plan = prodPlanFor(url.pathname);
-          if (plan.clientFile !== null) return serveClientFile(plan.clientFile);
+          if (plan.clientFile !== null) return serveClientFile(plan.clientFile, req);
           // PRD-35.2/35.5 — serve pre-rendered static pages directly (no SSR).
           // A request for a route path (e.g. /about) maps to
           // .fast/dist/static/about/index.html when that route was pre-rendered.
@@ -4600,7 +4649,7 @@ export default undefined;
         const { head, tail } = documentShell(
           "",
           null,
-          pageModule.hydrate === false ? "" : PROD_BOOT_SCRIPT,
+          pageModule.hydrate === false ? "" : prodBootScript(route),
           { hydrate: pageModule.hydrate !== false, title, seoTags },
         );
         const planned = routeFor(plan);
@@ -5553,7 +5602,7 @@ export default undefined;
     const { resolve: pathResolve, join } = await import("node:path");
     const { rm } = await import("node:fs/promises");
     const { scanRoutes } = await import("../../core/src/router/scanner");
-    const { HYDRATE_ROOT_ATTRIBUTE, PROD_BOOT_SCRIPT } = await import("./build");
+    const { bootScriptFor, HYDRATE_ROOT_ATTRIBUTE, preloadPlaceholder } = await import("./build");
 
     const projectPath = positionals[1] ? pathResolve(process.cwd(), positionals[1]) : process.cwd();
     const { loadFastConfig, resolveRoutesDir } = await import("./routes-dir");
@@ -5729,38 +5778,26 @@ export default undefined;
 
     // Generate client-entry.ts so Bun.build incorporates the routing and @fast/core
     const clientEntryPath = pathResolve(outDir, "client-entry.ts");
-    const routeImports: string[] = [];
-    const routeEntries: string[] = [];
-    // Absolute paths for import resolution in the generated temp file.
-    const layoutsByRoute = layoutRegistrations(
-      layoutChains,
-      (file) => file,
-      (file) => routeIndex.layoutExports(file),
-      { seo: siteSeo !== null },
-    );
+    // PRD-69: every route loads its page and layouts when visited, the page a visitor lands
+    // on included. Each is an entrypoint, so its import is the chunk Bun writes for it; the
+    // URL `<a prefetch>` preloads is written in once the build has named that chunk.
     const pageExports = new Map(routeIndex.files().map((f) => [f.filePath, f.exports.names]));
-    for (let i = 0; i < routes.length; i++) {
-      const r = routes[i];
-      // Named only when exported, so the bundler has no missing name to warn about.
-      const names = pageExports.get(r.filePath) ?? [];
-      const named = [
-        ...(names.includes("title") ? [["title", "Title"]] : []),
-        // PRD-127: only with a seo block, so an app without one ships what it did.
-        ...(siteSeo !== null && names.includes("description")
-          ? [["description", "Description"]]
-          : []),
-        ...(siteSeo !== null && names.includes("image") ? [["image", "Image"]] : []),
-      ];
-      routeImports.push(
-        named.length > 0
-          ? `import Route${i}, { ${named.map(([name, suffix]) => `${name} as Route${i}${suffix}`).join(", ")} } from ${JSON.stringify(r.filePath)};`
-          : `import Route${i} from ${JSON.stringify(r.filePath)};`,
-      );
-      const namedFields = named.map(([name, suffix]) => `, ${name}: Route${i}${suffix}`).join("");
-      routeEntries.push(
-        `{ path: "${r.path}", page: Route${i}${namedFields}${layoutsByRoute.fields[i]}, serverNav: ${r.serverNav}, loader: ${r.loader}${flowStepsField(r.flowSteps)} }`,
-      );
-    }
+    const { entries: routeEntries } = routeRegistrations(
+      routes.map((r, i) => ({
+        path: r.path,
+        file: r.filePath,
+        layouts: layoutChains[i] ?? [],
+        serverNav: r.serverNav,
+        loader: r.loader,
+        flowSteps: r.flowSteps,
+      })),
+      {
+        specifier: (file) => file,
+        preloadUrl: (file) => preloadPlaceholder(projectPath, file),
+        exportsOf: (file) => pageExports.get(file) ?? routeIndex.layoutExports(file),
+        seo: siteSeo !== null,
+      },
+    );
 
     // PRD-140: persist's code ships only with an app whose source uses it; first, so a
     // module-level persisted state finds it installed.
@@ -5771,26 +5808,27 @@ export default undefined;
     const clientEntrySource = `
 // Auto-generated SPA Boot Script
 ${persistImport}import { registerRoutes, Outlet } from "@fast/core";
-import { hydrateApp, initRouter } from "@fast/core/client";
-${[...layoutsByRoute.imports, ...titleConfigStatements(titleConfig), ...seoConfigStatements(siteSeo), ...ariaCurrentStatements(fastConfig)].join("\n")}
-${routeImports.join("\n")}
+import { _loadRouteFor, hydrateApp, initRouter } from "@fast/core/client";
+${[...titleConfigStatements(titleConfig), ...seoConfigStatements(siteSeo), ...ariaCurrentStatements(fastConfig)].join("\n")}
 
+// Every route loads its modules when visited, this page's first (PRD-69).
 registerRoutes([
   ${routeEntries.join(",\n  ")}
 ]);
 
-// Same-origin links are client navigations on every page mode, as in dev.
-initRouter();
-
 const root = document.getElementById("root");
-// An SSR, static, ISR or PPR page keeps its server HTML: it is hydrated, not re-rendered.
-if (root && root.hasAttribute(${JSON.stringify(HYDRATE_ROOT_ATTRIBUTE)})) {
-  hydrateApp(Outlet);
-  console.log("⚡ Fast: Production page hydrated!");
-} else if (root) {
-  root.innerHTML = "";
-  root.appendChild(Outlet());
-  console.log("⚡ Fast: Production SPA mounted!");
+if (await _loadRouteFor(location.pathname)) {
+  // Same-origin links are client navigations on every page mode, as in dev.
+  initRouter();
+  // An SSR, static, ISR or PPR page keeps its server HTML: it is hydrated, not re-rendered.
+  if (root && root.hasAttribute(${JSON.stringify(HYDRATE_ROOT_ATTRIBUTE)})) {
+    hydrateApp(Outlet);
+    console.log("⚡ Fast: Production page hydrated!");
+  } else if (root) {
+    root.innerHTML = "";
+    root.appendChild(Outlet());
+    console.log("⚡ Fast: Production SPA mounted!");
+  }
 }
 `;
     await Bun.write(clientEntryPath, clientEntrySource);
@@ -6099,10 +6137,11 @@ export const flowLinkPage = ${flowLinkEntry};
       minify: true,
       // Dev-only code reads process.env.NODE_ENV: a constant here, so it is dropped.
       define: clientDefine("production"),
-      // Content-hash shared chunks and CSS assets (where the bulk of code lives)
-      // so they can be served immutable. Entry stubs keep stable, route-namespaced
-      // paths so the SPA boot script and asset manifest can reference them.
+      // Every output is content-hashed, so each can be served immutable: a stable name
+      // would let a returning visitor mix one build's chunks with another's (PRD-69). The
+      // client manifest records the names for the boot script and preloads.
       naming: {
+        entry: "[dir]/[name]-[hash].[ext]",
         chunk: "[name]-[hash].[ext]",
         asset: "[name]-[hash].[ext]",
       },
@@ -6170,6 +6209,22 @@ export const flowLinkPage = ${flowLinkEntry};
       );
       const manifestJsonPath = writeAssetManifest(assetManifest, outDir);
       console.log(kleur.dim(`📦 Asset manifest → ${manifestJsonPath}`));
+
+      const { builtModuleUrl, finishClientBuild } = await import("./build");
+      let clientManifest: import("./build").ClientManifest;
+      try {
+        clientManifest = finishClientBuild({
+          outputs: buildResult.outputs.map((o) => ({ path: o.path, kind: o.kind, hash: o.hash })),
+          clientDir: clientOutDir,
+          outDir,
+          projectRoot: projectPath,
+          entryFile: clientEntryPath,
+          modules: [...routes.map((r) => r.filePath), ...layoutFiles],
+        });
+      } catch (e) {
+        console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
+        process.exit(1);
+      }
 
       // -------------------------------------------------------------------
       // PRD-35.2 — Static pre-render: render render:'static' routes to HTML
@@ -6244,12 +6299,18 @@ export const flowLinkPage = ${flowLinkEntry};
             outputDir: pathResolve(outDir, "static"),
             manifest: assetManifest,
             onSkip: (path) => skippedStaticPaths.push(path),
-            bootScript: PROD_BOOT_SCRIPT,
+            bootScript: bootScriptFor(clientManifest.entry),
             titleConfig,
             seo: siteSeo?.config,
             appTags: appManifest.appHeadTags(siteApp),
             document: documentConfig,
             scriptSrc: appScriptSources(readSecurityConfig(fastConfig?.security)),
+            preloads: (filePath) => {
+              const i = routes.findIndex((r) => Object.is(r.filePath, filePath));
+              return [filePath, ...(layoutChains[i] ?? [])].flatMap(
+                (file) => builtModuleUrl(clientManifest, projectPath, file) ?? [],
+              );
+            },
           });
         } catch (err) {
           const { isEnvBuildError } = await import("../../core/src/env");

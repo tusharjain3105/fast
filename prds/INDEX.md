@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**114 of 138 PRDs complete**, 457 of 524 tasks ticked.
+**115 of 138 PRDs complete**, 458 of 524 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (24)
+## Open (23)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -31,7 +31,6 @@ its own commits and solution note saying the old number.
 | 44 | [comparison](./prd-44-comparison/) | Website React comparison page | Not started |
 | 54 | [one-database-layer](./prd-54-one-database-layer/) | A user changes their database by following one documented layer | In progress (1/5) |
 | 68 | [own-server](./prd-68-own-server/) | Fast's own server, no Elysia, proven faster | In progress (1/4) |
-| 69 | [route-queries](./prd-69-route-queries/) | Route queries run for the route being visited | Not started |
 | 70 | [server-parity](./prd-70-server-parity/) | Server code style and feature parity with Express and Elysia | Not started |
 | 79 | [benchmarks](./prd-79-benchmarks/) | Fast is measured against the frameworks people would pick instead | In progress (3/5) |
 | 80 | [fresh-data-after-a-change](./prd-80-fresh-data-after-a-change/) | A page shows fresh data after a change made on another page | Not started |
@@ -49,7 +48,7 @@ its own commits and solution note saying the old number.
 | 153 | [server-speed-regression](./prd-153-server-speed-regression/) | Fast's server beats Elysia on every route again, and a check keeps it there | In progress (1/4) |
 | 154 | [studio-workbench](./prd-154-studio-workbench/) | Fast Studio is where you build the app, not only where you inspect it | Not started |
 
-## Complete (114)
+## Complete (115)
 
 | # | PRD | Title | Tasks | Solution note |
 |---|-----|-------|-------|---------------|
@@ -104,6 +103,7 @@ its own commits and solution note saying the old number.
 | 61 | [local-releases](./prd-61-local-releases/) | Local releases, update warnings and scaffold sync | 5 | yes |
 | 62 | [starters](./prd-62-starters/) | Starters (tutorial and templates in create-fast) | 5 | yes |
 | 63 | [css-first-paint](./prd-63-css-first-paint/) | CSS arrives with the HTML | 3 | yes |
+| 69 | [route-queries](./prd-69-route-queries/) | Route queries run for the route being visited | 1 | yes |
 | 74 | [export-routes](./prd-74-export-routes/) | Routes are files, exports decide what they serve | 5 | yes |
 | 77 | [headers-and-csp](./prd-77-headers-and-csp/) | A new app serves a strict CSP and the recommended security headers with no setup | 5 | yes |
 | 78 | [request-boundary](./prd-78-request-boundary/) | The request boundary refuses forged forms, oversized bodies, and leaking errors by default | 4 | yes |

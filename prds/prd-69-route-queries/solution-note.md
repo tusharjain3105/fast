@@ -1,37 +1,23 @@
 # PRD-69 solution note
 
-Task 2 (apps/blog drafts private) is done. Task 1 (lazy client route modules) is
-open, so this note covers task 2 only.
+## What shipped
 
-## What shipped (task 2)
-
-- `apps/blog` ports `findVisibleArticle` from the blog template
-  (`lib/articles.server.ts`). GET by slug, like and comments read the session
-  viewer and answer a non-author's draft with the same 404 as a missing article.
-- `/drafts` renders no drafts on the server; the browser fetches the
-  session-checked `GET /api/articles?status=draft`, as the template does.
-- The server-rendered article page passes no viewer, so it renders published
-  articles only and the browser fetches the author's own draft.
-- Merged into `feat/export-routes` as `0e5ef17` (commits `3dcce22`, `6c0f7fb`).
+- Route modules load when their route is visited. The dev boot script imports the current page and its layouts; every other route loads on navigation. In production the client entry holds no route code, each route and layout is its own chunk, and a built page preloads its route's and layouts' chunks with `<link rel="modulepreload">`, carrying the response's nonce on SSR pages and added by one hashed script on static, ISR and PPR pages.
+- Navigation keeps the current page until the next route's code arrives, and starts the route's data (loader or server-nav partial) at the same time; the newest navigation wins. A failed chunk load does exactly one full page load.
+- `<a prefetch>` preloads a route's code without running it, so its queries wait for the visit; server-rendered links prefetch too.
+- Every client file from `fast build` has a content hash; `.fast/dist/client.json` maps entry, page and layout chunks. `fast start` serves only hashed files as `immutable`; anything else gets `no-cache` with an ETag.
+- Blog starter first-load JS: every page shipped 139,165 B (50,401 B gzip); now `/` is 101,038 B (37,258 B gzip) and other pages 100,279 to 120,028 B, each firing only its own queries. `apps/starters/blog/e2e/eager-route-queries.spec.ts` pins it.
 
 ## Decided
 
-- A non-author gets 404 for a draft, not 403, matching the template.
-- The like route returns the loaded count plus one, as the template does; under
-  concurrent likes the reported count can be one behind.
+PM, not asked (implementer proposals accepted on review, 2026-11-07):
+- In production every route loads lazily, the landing page included; preload tags replace a static import.
+- Prefetch fetches code only, never runs it.
+- The blog article page no longer imports the home module; a shared value in `lib/article-list.ts` refreshes like counts.
+- A build without `client.json` (older output) boots from the unhashed entry without preloads.
 
 ## What running it found
 
-- The first pass fixed every slug route and missed `/drafts`: its module-level
-  `query()` rendered every author's drafts into the server HTML for anonymous
-  visitors. The independent review caught it; the implementer's own 20 passing
-  tests did not cover it.
-- The server-HTML test for the article page could not fail: the article query
-  resolves once per server, so any earlier test fixed its value. It now starts
-  its own server on an OS-chosen port and checks it is the blog before testing.
-  Port 3398 was taken by another agent's website server, which made the first
-  version pass against the wrong app.
-- The author loading their own draft directly passes only because the browser
-  refetches after the server render. Retest after task 1 changes client loading.
-- `listArticles("draft")` and `loadArticles("draft")` still return every
-  author's drafts if called on the server; nothing calls them that way now.
+- Review: route chunks had stable names but were cached `immutable` for a year, so a redeploy could mix old and new code (two copies of `@fast/core`) or 404; fixed with content hashes everywhere. Preload links lacked the nonce mark (browsers allowed them under `'strict-dynamic'`, but the policy should not depend on that); fixed. First visits fetched code then data in sequence; now in parallel.
+- The 404 test found that under a layout each layout level triggered its own full load (two page loads); now one.
+- `tests/e2e-prod/ssr-hydration.spec.ts` was checking an empty 404 body at the old fixed entry URL; it now finds the real entry in the page.

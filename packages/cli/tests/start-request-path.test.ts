@@ -3,6 +3,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
+import { CLIENT_ENTRY_URL } from "./helpers/client-build";
+
 // PRD-153: what `fast start` answers on the paths its speed fixes touch, pinned on the wire
 // before and after them. Each route below is one of the server bench's, or the security
 // behaviour around it: the headers, a fresh nonce per page, the request boundary,
@@ -423,7 +425,10 @@ for (const kind of ["bare", "batteries"] as const) {
           ...added,
         });
         const marks = [...res.body.matchAll(/ nonce="([^"]*)"/g)].map((match) => match[1]);
-        expect(marks.length).toBe(2);
+        // The style, the boot script and each modulepreload link (PRD-69).
+        const preloads = res.body.match(/<link rel="modulepreload"/g)?.length ?? 0;
+        expect(preloads).toBeGreaterThan(0);
+        expect(marks.length).toBe(2 + preloads);
         expect(new Set(marks)).toEqual(new Set([nonce]));
         expect(res.body).not.toMatch(SLOT);
         expect(res.body).toContain("<main><h1>Items</h1><button");
@@ -439,8 +444,10 @@ for (const kind of ["bare", "batteries"] as const) {
       expect(res.body).toContain('<p id="item">a b</p>');
       const nonce = nonceOf(res.headers["content-security-policy"]);
       expect(nonce).not.toBe("");
-      expect(res.body).toContain(
-        `<script type="module" src="/.fast/dist/client-entry.js" nonce="${nonce}">`,
+      expect(res.body).toMatch(
+        new RegExp(
+          `<script type="module" src="${CLIENT_ENTRY_URL.source}" nonce="${nonce.replace(/[+/=]/g, "\\$&")}">`,
+        ),
       );
       expect(res.headers.vary).toBe("Accept-Encoding");
     });
@@ -562,7 +569,9 @@ describe("fast start with security.csp false", () => {
       expect(res.headers).toMatchObject(COMMON);
       expect(res.body).not.toContain("nonce=");
       expect(res.body).not.toMatch(SLOT);
-      expect(res.body).toContain('<script type="module" src="/.fast/dist/client-entry.js">');
+      expect(res.body).toMatch(
+        new RegExp(`<script type="module" src="${CLIENT_ENTRY_URL.source}">`),
+      );
     }
   });
 
@@ -579,7 +588,9 @@ describe("fast start with security.csp false", () => {
         expect(res.body).not.toContain("nonce=");
         expect(res.body).not.toMatch(SLOT);
         expect(res.body).toContain(text);
-        expect(res.body).toContain('<script type="module" src="/.fast/dist/client-entry.js">');
+        expect(res.body).toMatch(
+          new RegExp(`<script type="module" src="${CLIENT_ENTRY_URL.source}">`),
+        );
       }
     }
   });
