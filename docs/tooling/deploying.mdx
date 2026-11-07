@@ -43,7 +43,7 @@ Set `server.health` to a literal path: a slash, then the path, with no `[param]`
 - `fast start`, the server bundle (`bun .fast/dist/server/index.js`) and a `fast build --compile` binary answer 200 while serving and 503 once the process gets SIGTERM or SIGINT.
 - `fast dev` answers 200, and stops at once on Ctrl-C as it always has.
 
-When a shutdown signal arrives, `fast start` turns the route to 503, lets the requests in flight finish, stops the flow runner if there is one, and exits with 143 (SIGTERM) or 130 (SIGINT). All of that is capped at 5 seconds, inside Docker's 10 second grace period. A request that arrives during the drain is still served; the 503 tells the balancer to stop sending more.
+When a shutdown signal arrives, `fast start` turns the route to 503, lets the requests in flight finish, stops the flow runner if there is one, and exits with 143 (SIGTERM) or 130 (SIGINT). All of that is capped at 5 seconds, inside Docker's 10 second grace period. A request that arrives during the drain is still served; the 503 tells the balancer to stop sending more. A second SIGTERM or SIGINT quits at once, with the same exit code, without waiting for the drain. The handlers are in place before the server starts listening, so a signal during startup is handled the same way.
 
 A route file or a public file at the same path is a conflict: `fast dev` and `fast start` refuse to start and name both. A pattern route that would match the path, such as `routes/[slug].tsx` for `/healthz`, is not a conflict: the health route answers first. The check runs once, at startup: a route or public file added under a running `fast dev` is shadowed by the health route until the next start, which refuses it.
 

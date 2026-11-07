@@ -5233,6 +5233,30 @@ export default undefined;
             ...appRoutes,
           }),
         );
+    // Registered before the server listens, so a signal during startup is handled too. The health
+    // route's 503 and the drain are fast start's: fast dev stops at once, as before.
+    let listening: import("bun").Server<WsData> | null = null;
+    const reportsShutdown = health !== null && !isDev;
+    if (reportsShutdown || shutdownTasks.length > 0) {
+      const exitCodes = { SIGINT: 130, SIGTERM: 143 } as const;
+      let shuttingDown = false;
+      for (const signal of ["SIGINT", "SIGTERM"] as const) {
+        process.on(signal, () => {
+          // A second signal quits at once. Said explicitly: as PID 1 in a container, a signal
+          // with no handler is ignored rather than fatal.
+          if (shuttingDown) process.exit(exitCodes[signal]);
+          shuttingDown = true;
+          void healthModule
+            .shutdownSequence({
+              health: reportsShutdown ? health : null,
+              tasks: shutdownTasks,
+              pending: () => listening?.pendingRequests ?? 0,
+              limitMs: SHUTDOWN_LIMIT_MS,
+            })
+            .finally(() => process.exit(exitCodes[signal]));
+        });
+      }
+    }
     // PRD-130: outside the tracing wrapper too, so Studio never sees a health poll.
     function healthFirst(options: typeof serveOptions): typeof serveOptions {
       if (health === null) return options;
@@ -5274,26 +5298,9 @@ export default undefined;
             } as typeof serveOptions),
       ),
     );
+    listening = server;
     // Startup allocated the plans, modules and file lists once; collect the rest now.
     if (!isDev) Bun.gc(false);
-
-    // The health route's 503 and the drain are fast start's: fast dev stops at once, as before.
-    const reportsShutdown = health !== null && !isDev;
-    if (reportsShutdown || shutdownTasks.length > 0) {
-      const exitCodes = { SIGINT: 130, SIGTERM: 143 } as const;
-      for (const signal of ["SIGINT", "SIGTERM"] as const) {
-        process.once(signal, () => {
-          void healthModule
-            .shutdownSequence({
-              health: reportsShutdown ? health : null,
-              tasks: shutdownTasks,
-              pending: () => server.pendingRequests,
-              limitMs: SHUTDOWN_LIMIT_MS,
-            })
-            .finally(() => process.exit(exitCodes[signal]));
-        });
-      }
-    }
 
     function reportSocketError(error: unknown, phase: string): void {
       console.error(kleur.red(`[ws] handler threw during ${phase}:`), error);

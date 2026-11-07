@@ -78,6 +78,45 @@ describe("server.health: fast start", () => {
   }, 30_000);
 });
 
+describe("server.health: fast start signals", () => {
+  let dir: string;
+
+  beforeAll(() => {
+    dir = writeApp("health-signals", { ...FILES, "fast.config.ts": HEALTH_CONFIG });
+    const built = buildApp(dir);
+    if (built.exitCode !== 0) throw new Error(built.output);
+  }, 120_000);
+
+  afterAll(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("SIGINT: 503, drains, then exits 130", async () => {
+    const server = await serveApp(dir, "start");
+    const slow = fetch(`${server.origin}/api/slow`);
+    await Bun.sleep(200);
+    server.signal("SIGINT");
+    await Bun.sleep(100);
+    expect((await fetch(`${server.origin}/healthz`)).status).toBe(503);
+    expect((await slow).status).toBe(200);
+    expect(await server.exited).toBe(130);
+  }, 30_000);
+
+  it("a second SIGTERM force-quits without waiting for the drain", async () => {
+    const server = await serveApp(dir, "start");
+    const slow = fetch(`${server.origin}/api/slow`).catch(() => null);
+    await Bun.sleep(200);
+    server.signal("SIGTERM");
+    await Bun.sleep(100);
+    const second = Date.now();
+    server.signal("SIGTERM");
+    expect(await server.exited).toBe(143);
+    // The slow request had over a second left: the process did not wait for it.
+    expect(Date.now() - second).toBeLessThan(700);
+    await slow;
+  }, 30_000);
+});
+
 // ---------------------------------------------------------------------------
 // Task 1: fast dev
 // ---------------------------------------------------------------------------
