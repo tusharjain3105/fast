@@ -1,0 +1,91 @@
+// PRD-154 step 2: the command line Studio runs the user's own `claude` with, one per turn.
+// Headless print mode never asks: what is not allowed here is denied (dontAsk), so a turn can
+// read and edit the app, call Fast's MCP tools and run its checks, and nothing else.
+
+import { STUDIO_TOOL_NAMES } from "./mcp-tools";
+
+/** The only shell commands a Studio turn may run: the app's checks, tests, build and types. */
+export const STUDIO_BASH_COMMANDS = [
+  "bun run check",
+  "bun run test",
+  "bun test",
+  "bun run build",
+  "bunx tsc --noEmit",
+  "bun run types",
+] as const;
+
+// Test runners take a file or a name filter; the others run as written.
+const TAKES_ARGUMENTS = new Set<string>(["bun run test", "bun test"]);
+
+export const STUDIO_SYSTEM_PROMPT = [
+  "You are building a Fast app inside Fast Studio. Fast is a web framework on Bun with",
+  "fine-grained reactivity: components run once and only the DOM that reads a changed signal",
+  "updates. The working directory is the app.",
+  "Prefer Fast's MCP tools (mcp__fast__*) for standard plumbing: create_entity for data models,",
+  "add_route for pages, API routes, layouts and middleware, add_auth, add_socket, add_flow,",
+  "add_seo and add_deploy. Read the live app with list_routes, read_schema, read_config,",
+  "last_error, recent_requests and trace before guessing. Write the app's own code (components,",
+  "domain rules, UI) yourself with Edit and Write.",
+  "After a change, run the checks: `bun run check` when package.json defines it, otherwise",
+  "`bun run types` then `bunx tsc --noEmit`, and `bun test` when the app has tests. Fix what fails.",
+  "Only those commands can run here; there is no git and no other shell. Studio makes a git",
+  "checkpoint before each turn, so the user can undo it.",
+  "Keep replies short: say what changed and what to look at in the running app.",
+].join(" ");
+
+export function studioAllowedTools(): string[] {
+  const bash = STUDIO_BASH_COMMANDS.flatMap((command) =>
+    TAKES_ARGUMENTS.has(command)
+      ? [`Bash(${command})`, `Bash(${command}:*)`]
+      : [`Bash(${command})`],
+  );
+  return [
+    "Read",
+    "Glob",
+    "Grep",
+    "Edit",
+    "Write",
+    ...STUDIO_TOOL_NAMES.map((name) => `mcp__fast__${name}`),
+    ...bash,
+  ];
+}
+
+export interface ClaudeArgvOptions {
+  bin: string;
+  /** Absolute path of `.fast/studio/mcp.json`. */
+  mcpConfig: string;
+  /** The thread's Claude session. */
+  sessionId: string;
+  /** False for a thread's first turn: the session is created with this id. */
+  resume: boolean;
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** The argv of one turn. The prompt is not in it: it goes on stdin, so no prompt reads as a flag. */
+export function buildClaudeArgv(options: ClaudeArgvOptions): string[] {
+  if (!UUID.test(options.sessionId)) throw new Error("A Claude session id is a UUID.");
+  return [
+    options.bin,
+    "-p",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--mcp-config",
+    options.mcpConfig,
+    // Only Fast's server: the user's other MCP servers would be denied anyway, and each one
+    // slows the start of every turn.
+    "--strict-mcp-config",
+    "--permission-mode",
+    "dontAsk",
+    // User-level settings can allow more (a broad `Bash(*)` rule); the app's own project
+    // settings still apply.
+    "--setting-sources",
+    "project,local",
+    ...(options.resume ? ["--resume", options.sessionId] : ["--session-id", options.sessionId]),
+    "--allowedTools",
+    ...studioAllowedTools(),
+    "--append-system-prompt",
+    STUDIO_SYSTEM_PROMPT,
+  ];
+}

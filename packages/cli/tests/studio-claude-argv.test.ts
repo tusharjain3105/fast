@@ -1,0 +1,110 @@
+import { describe, expect, it } from "bun:test";
+
+import {
+  buildClaudeArgv,
+  STUDIO_BASH_COMMANDS,
+  STUDIO_SYSTEM_PROMPT,
+  studioAllowedTools,
+} from "../src/studio/claude-argv";
+import { STUDIO_TOOL_NAMES } from "../src/studio/mcp-tools";
+
+const BASE = {
+  bin: "/usr/local/bin/claude",
+  mcpConfig: "/work/app/.fast/studio/mcp.json",
+  sessionId: "6f1c2c1e-1111-4a4a-9b9b-000000000001",
+};
+
+/** The values that follow a variadic flag, up to the next flag. */
+function valuesOf(argv: string[], flag: string): string[] {
+  const at = argv.indexOf(flag);
+  if (at === -1) return [];
+  const rest = argv.slice(at + 1);
+  const end = rest.findIndex((arg) => arg.startsWith("--"));
+  return end === -1 ? rest : rest.slice(0, end);
+}
+
+// ---------------------------------------------------------------------------
+// Task 3: the headless claude command line and its permissions
+// ---------------------------------------------------------------------------
+
+describe("claude-argv: studioAllowedTools", () => {
+  it("allows reading and editing files, every Fast MCP tool and nothing else broad", () => {
+    const tools = studioAllowedTools();
+    for (const name of ["Read", "Glob", "Grep", "Edit", "Write"]) expect(tools).toContain(name);
+    for (const name of STUDIO_TOOL_NAMES) expect(tools).toContain(`mcp__fast__${name}`);
+    expect(tools).not.toContain("Bash");
+    expect(tools).not.toContain("WebFetch");
+    expect(tools).not.toContain("mcp__fast");
+    expect(tools.some((tool) => tool.includes("*") && !tool.startsWith("Bash(bun"))).toBe(false);
+  });
+
+  it("allows Bash only for the check, test, build and types commands", () => {
+    const bash = studioAllowedTools().filter((tool) => tool.startsWith("Bash"));
+    expect(STUDIO_BASH_COMMANDS).toEqual([
+      "bun run check",
+      "bun run test",
+      "bun test",
+      "bun run build",
+      "bunx tsc --noEmit",
+      "bun run types",
+    ]);
+    expect(bash).toEqual([
+      "Bash(bun run check)",
+      "Bash(bun run test)",
+      "Bash(bun run test:*)",
+      "Bash(bun test)",
+      "Bash(bun test:*)",
+      "Bash(bun run build)",
+      "Bash(bunx tsc --noEmit)",
+      "Bash(bun run types)",
+    ]);
+  });
+});
+
+describe("claude-argv: buildClaudeArgv", () => {
+  it("a new thread: print mode, stream-json, Fast's MCP config, its own session id", () => {
+    const argv = buildClaudeArgv({ ...BASE, resume: false });
+    expect(argv[0]).toBe(BASE.bin);
+    expect(argv).toContain("-p");
+    expect(valuesOf(argv, "--output-format")).toEqual(["stream-json"]);
+    expect(argv).toContain("--verbose");
+    expect(valuesOf(argv, "--mcp-config")).toEqual([BASE.mcpConfig]);
+    expect(argv).toContain("--strict-mcp-config");
+    expect(valuesOf(argv, "--session-id")).toEqual([BASE.sessionId]);
+    expect(argv).not.toContain("--resume");
+  });
+
+  it("a later turn resumes the thread's session", () => {
+    const argv = buildClaudeArgv({ ...BASE, resume: true });
+    expect(valuesOf(argv, "--resume")).toEqual([BASE.sessionId]);
+    expect(argv).not.toContain("--session-id");
+  });
+
+  it("denies whatever is not allowed instead of prompting, and ignores user-level allow rules", () => {
+    const argv = buildClaudeArgv({ ...BASE, resume: false });
+    expect(valuesOf(argv, "--permission-mode")).toEqual(["dontAsk"]);
+    expect(valuesOf(argv, "--allowedTools")).toEqual(studioAllowedTools());
+    expect(valuesOf(argv, "--setting-sources")).toEqual(["project,local"]);
+    expect(argv).not.toContain("--dangerously-skip-permissions");
+    expect(argv.join(" ")).not.toContain("bypassPermissions");
+  });
+
+  it("appends Studio's system prompt about building a Fast app", () => {
+    const argv = buildClaudeArgv({ ...BASE, resume: false });
+    expect(valuesOf(argv, "--append-system-prompt")).toEqual([STUDIO_SYSTEM_PROMPT]);
+    expect(STUDIO_SYSTEM_PROMPT).toContain("Fast");
+    expect(STUDIO_SYSTEM_PROMPT).toContain("mcp__fast__");
+    expect(STUDIO_SYSTEM_PROMPT).toContain("bunx tsc --noEmit");
+  });
+
+  it("never carries an API key or a model choice: Claude runs on the user's own login", () => {
+    const argv = buildClaudeArgv({ ...BASE, resume: false });
+    expect(argv.some((arg) => /api[-_]?key/i.test(arg))).toBe(false);
+    expect(argv).not.toContain("--model");
+    expect(argv).not.toContain("--bare");
+  });
+
+  it("rejects a session id that is not a UUID", () => {
+    expect(() => buildClaudeArgv({ ...BASE, sessionId: "--dangerously", resume: true })).toThrow();
+  });
+});

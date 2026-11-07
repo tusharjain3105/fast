@@ -1,0 +1,260 @@
+import { afterAll, afterEach, describe, expect, it } from "bun:test";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { type ClaudeService, createClaudeService } from "../src/studio/claude-service";
+import type { Thread } from "../src/studio/threads";
+
+const BASE = process.env.FAST_STUDIO_GIT_TMP ?? tmpdir();
+const FAKE = join(import.meta.dir, "fixtures", "claude-stream", "fake-claude.ts");
+const dirs: string[] = [];
+let service: ClaudeService | null = null;
+
+function freshDir(prefix: string): string {
+  mkdirSync(BASE, { recursive: true });
+  const dir = realpathSync(mkdtempSync(join(BASE, prefix)));
+  dirs.push(dir);
+  return dir;
+}
+
+/** A `claude` on its own folder that runs the fake, with its options baked into the script. */
+function fakeClaude(env: Record<string, string> = {}): { bin: string; log: string } {
+  const dir = freshDir("fast-fake-claude-");
+  const log = join(dir, "calls.jsonl");
+  const exports = Object.entries({ FAKE_CLAUDE_LOG: log, ...env })
+    .map(([key, value]) => `export ${key}=${JSON.stringify(value)}`)
+    .join("\n");
+  const bin = join(dir, "claude");
+  writeFileSync(
+    bin,
+    `#!/bin/sh\n${exports}\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(FAKE)} "$@"\n`,
+  );
+  chmodSync(bin, 0o755);
+  return { bin, log };
+}
+
+function app(withGit: boolean): string {
+  const root = freshDir("fast-studio-claude-app-");
+  writeFileSync(join(root, "package.json"), JSON.stringify({ name: "shop" }));
+  writeFileSync(join(root, ".gitignore"), "node_modules\n.fast\n");
+  mkdirSync(join(root, "routes"));
+  writeFileSync(join(root, "routes", "index.tsx"), "export default () => <h1>home</h1>;\n");
+  // What the supervisor writes for Claude Code; the fake never reads it.
+  mkdirSync(join(root, ".fast", "studio"), { recursive: true });
+  writeFileSync(join(root, ".fast", "studio", "mcp.json"), '{ "mcpServers": {} }\n');
+  if (withGit) {
+    const git = (args: string[]): void => {
+      // Without GIT_*: a git hook running this suite would aim git at the repo being committed.
+      const env = Object.fromEntries(
+        Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_")),
+      );
+      Bun.spawnSync(["git", "-c", "user.name=t", "-c", "user.email=t@t", ...args], {
+        cwd: root,
+        env,
+      });
+    };
+    git(["init", "-q", "-b", "main"]);
+    git(["add", "-A"]);
+    git(["commit", "-q", "-m", "first"]);
+  }
+  return root;
+}
+
+function calls(log: string): { argv: string[]; stdin: string }[] {
+  if (!existsSync(log)) return [];
+  return readFileSync(log, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as { argv: string[]; stdin: string });
+}
+
+async function settled(svc: ClaudeService, threadId: string): Promise<Thread> {
+  const deadline = Date.now() + 15_000;
+  for (;;) {
+    const thread = svc.getThread(threadId);
+    if (thread !== null && thread.turns.at(-1)?.status !== "running") return thread;
+    if (Date.now() > deadline) throw new Error(`turn did not finish: ${JSON.stringify(thread)}`);
+    await Bun.sleep(25);
+  }
+}
+
+function start(root: string, bin: string | null): { svc: ClaudeService; sent: unknown[] } {
+  const sent: unknown[] = [];
+  const svc = createClaudeService({
+    root,
+    mcpConfig: join(root, ".fast", "studio", "mcp.json"),
+    broadcast: (message) => sent.push(message),
+    findBin: () => bin,
+  });
+  service = svc;
+  return { svc, sent };
+}
+
+afterEach(async () => {
+  await service?.shutdown();
+  service = null;
+});
+
+afterAll(() => {
+  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+});
+
+// ---------------------------------------------------------------------------
+// Task 3: a turn runs the user's claude, streams into the thread, checkpoints and undoes
+// ---------------------------------------------------------------------------
+
+describe("claude-service: availability", () => {
+  it("reports a missing claude, and refuses a turn without running anything", async () => {
+    const { svc } = start(app(true), null);
+    expect(await svc.availability()).toEqual({ state: "missing" });
+    const answer = await svc.send({ threadId: null, prompt: "hi", context: null });
+    expect(answer).toMatchObject({ ok: false, status: 409 });
+    expect(svc.listThreads()).toEqual([]);
+  });
+
+  it("reports a logged-out claude", async () => {
+    const { bin } = fakeClaude({ FAKE_CLAUDE_STATE: "logged-out" });
+    const { svc } = start(app(true), bin);
+    expect(await svc.availability()).toEqual({ state: "logged-out", version: "9.9.9" });
+  });
+});
+
+describe("claude-service: a turn", () => {
+  it("streams the recorded turn into a new thread, labelled, with a checkpoint and changed files", async () => {
+    const root = app(true);
+    writeFileSync(join(root, "routes", "index.tsx"), "uncommitted work\n");
+    const { bin, log } = fakeClaude({ FAKE_CLAUDE_WRITE: "routes/hello.tsx" });
+    const { svc, sent } = start(root, bin);
+    const answer = await svc.send({ threadId: null, prompt: "Add posts", context: null });
+    expect(answer.ok).toBe(true);
+    const threadId = (answer as { threadId: string }).threadId;
+    const thread = await settled(svc, threadId);
+    expect(thread.title).toBe("Add posts");
+    expect(thread.started).toBe(true);
+    const turn = thread.turns[0];
+    expect(turn?.status).toBe("done");
+    const tools = turn?.items.filter((item) => item.type === "tool") ?? [];
+    expect(tools.map((t) => (t.type === "tool" ? [t.tool, t.label, t.ok] : []))).toEqual([
+      ["create_entity", "Fast tool", true],
+      ["Write", "Claude", true],
+      ["Bash", "Claude", true],
+      ["Bash", "Claude", false],
+    ]);
+    expect(turn?.result).toMatchObject({ ok: true, denied: [{ tool: "Bash" }] });
+    // The uncommitted edit went into the checkpoint, so only Claude's file is this turn's.
+    expect(turn?.checkpoint?.created).toBe(true);
+    expect(turn?.files).toEqual([{ path: "routes/hello.tsx", status: "added", by: "claude" }]);
+    const [call] = calls(log);
+    expect(call?.stdin).toBe("Add posts");
+    expect(call?.argv).toContain("--session-id");
+    expect(call?.argv).toContain(thread.sessionId);
+    expect(sent.some((m) => (m as { type: string }).type === "thread")).toBe(true);
+    expect(svc.listThreads()).toHaveLength(1);
+  });
+
+  it("a second turn resumes the thread's session and carries the context first", async () => {
+    const root = app(true);
+    const { bin, log } = fakeClaude();
+    const { svc } = start(root, bin);
+    const first = (await svc.send({ threadId: null, prompt: "one", context: null })) as {
+      threadId: string;
+    };
+    await settled(svc, first.threadId);
+    await svc.send({ threadId: first.threadId, prompt: "why so slow?", context: "Trace GET /x" });
+    const thread = await settled(svc, first.threadId);
+    expect(thread.turns).toHaveLength(2);
+    expect(thread.turns[1]?.context).toBe("Trace GET /x");
+    const second = calls(log)[1];
+    expect(second?.argv).toContain("--resume");
+    expect(second?.argv).not.toContain("--session-id");
+    expect(second?.stdin).toBe("Trace GET /x\n\nwhy so slow?");
+  });
+
+  it("one turn at a time", async () => {
+    const { bin } = fakeClaude({ FAKE_CLAUDE_HANG: "1" });
+    const { svc } = start(app(true), bin);
+    const first = await svc.send({ threadId: null, prompt: "one", context: null });
+    expect(first.ok).toBe(true);
+    expect(await svc.send({ threadId: null, prompt: "two", context: null })).toMatchObject({
+      ok: false,
+      status: 409,
+    });
+  });
+
+  it("Stop kills the turn's process and marks it stopped", async () => {
+    const { bin } = fakeClaude({ FAKE_CLAUDE_HANG: "1" });
+    const { svc } = start(app(true), bin);
+    const answer = (await svc.send({ threadId: null, prompt: "one", context: null })) as {
+      threadId: string;
+    };
+    await Bun.sleep(300);
+    expect(svc.stop()).toBe(true);
+    const thread = await settled(svc, answer.threadId);
+    expect(thread.turns[0]?.status).toBe("stopped");
+    expect(svc.running()).toBeNull();
+  });
+
+  it("an app that is not a git repo runs without a checkpoint and says so", async () => {
+    const { bin } = fakeClaude({ FAKE_CLAUDE_WRITE: "routes/hello.tsx" });
+    const { svc } = start(app(false), bin);
+    const answer = (await svc.send({ threadId: null, prompt: "one", context: null })) as {
+      threadId: string;
+    };
+    const turn = (await settled(svc, answer.threadId)).turns[0];
+    expect(turn?.checkpoint).toBeNull();
+    expect(turn?.files).toEqual([]);
+    expect(turn?.notes.join(" ")).toContain("not a git repository");
+  });
+
+  it("an error result is an error turn with Claude's message", async () => {
+    const { bin } = fakeClaude({
+      FAKE_CLAUDE_FIXTURE: join(import.meta.dir, "fixtures", "claude-stream", "error.jsonl"),
+    });
+    const { svc } = start(app(true), bin);
+    const answer = (await svc.send({ threadId: null, prompt: "one", context: null })) as {
+      threadId: string;
+    };
+    const thread = await settled(svc, answer.threadId);
+    expect(thread.turns[0]?.status).toBe("error");
+    expect(thread.turns[0]?.error).toContain("Please run /login");
+  });
+});
+
+describe("claude-service: undo and git", () => {
+  it("undo puts the app back to the turn's checkpoint", async () => {
+    const root = app(true);
+    const { bin } = fakeClaude({ FAKE_CLAUDE_WRITE: "routes/hello.tsx" });
+    const { svc } = start(root, bin);
+    const answer = (await svc.send({ threadId: null, prompt: "one", context: null })) as {
+      threadId: string;
+    };
+    await settled(svc, answer.threadId);
+    expect(existsSync(join(root, "routes", "hello.tsx"))).toBe(true);
+    const undo = await svc.undo(answer.threadId, 0);
+    expect(undo).toMatchObject({ ok: true });
+    expect(existsSync(join(root, "routes", "hello.tsx"))).toBe(false);
+    const turn = svc.getThread(answer.threadId)?.turns[0];
+    expect(turn?.undone).not.toBeNull();
+    expect(await svc.undo(answer.threadId, 0)).toMatchObject({ ok: false, status: 409 });
+  });
+
+  it("git init on request, after which turns are checkpointed", async () => {
+    const root = app(false);
+    const { bin } = fakeClaude();
+    const { svc } = start(root, bin);
+    expect(svc.git()).toMatchObject({ repo: false });
+    expect(svc.initGit()).toMatchObject({ ok: true });
+    expect(svc.git()).toMatchObject({ repo: true, top: root });
+    expect(svc.history().length).toBe(1);
+  });
+});
