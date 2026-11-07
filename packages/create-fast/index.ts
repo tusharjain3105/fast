@@ -415,8 +415,8 @@ async function writeNavLinks(
 }
 
 /**
- * PRD-125 and PRD-126: the app's name as the title and in the titleTemplate of the
- * template's fast.config.ts, which ships "My App".
+ * PRD-125, PRD-126 and PRD-128: the app's name as the title, in the titleTemplate and as
+ * the app block's names in the template's fast.config.ts, which ships "My App".
  */
 async function writeTitles(dir: string, appName: string): Promise<void> {
   const configPath = join(dir, "fast.config.ts");
@@ -424,7 +424,7 @@ async function writeTitles(dir: string, appName: string): Promise<void> {
   await writeFile(
     configPath,
     config
-      .replace('"My App"', JSON.stringify(appName))
+      .replaceAll('"My App"', JSON.stringify(appName))
       .replace('"%s | My App"', JSON.stringify(`%s | ${appName}`)),
   );
 }
@@ -495,6 +495,9 @@ function readme(
       "Any other Fast command runs as `bunx fast <command>`, for example `bunx fast db:rollback`.",
     ].join("\n\n"),
   ];
+  sections.push(
+    "## Installable app\n\nThe `app` block in `fast.config.ts` serves `/manifest.webmanifest` and puts the theme color and icon tags on every page, so the app can be added to a home screen. The icons in `public/` (`icon.svg`, `icon-192.png`, `icon-512.png`, `apple-touch-icon.png`) are a neutral placeholder: replace them with your own at the same sizes.",
+  );
   if (o.useDb) {
     sections.push(
       [

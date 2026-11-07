@@ -4,8 +4,8 @@ import { join } from "node:path";
 
 import { type AppServer, buildApp, serveApp, writeApp } from "./helpers/app-server";
 
-// PRD-127 off switch: an app with no `seo` block serves exactly what it served before
-// PRD-127, byte for byte, and gains no routes. The expected bytes in fixtures/seo-off were
+// PRD-127 and PRD-128 off switches: an app with no `seo` and no `app` block serves exactly
+// what it served before PRD-127, byte for byte, and gains no routes. The expected bytes in fixtures/seo-off were
 // captured from the commit before PRD-127; FAST_UPDATE_GOLDEN=1 rewrites them after a
 // deliberate shell change.
 
@@ -76,7 +76,7 @@ function filesUnder(dir: string): string[] {
 // Task 2: no seo block, no change
 // ---------------------------------------------------------------------------
 
-describe("no seo block: output byte for byte as before PRD-127", () => {
+describe("no seo or app block: output byte for byte as before PRD-127", () => {
   let dir: string;
   let dev: AppServer;
   let start: AppServer;
@@ -130,19 +130,19 @@ describe("no seo block: output byte for byte as before PRD-127", () => {
     }
   });
 
-  it("adds no sitemap.xml or robots.txt route, and no file to the build", async () => {
+  it("adds no sitemap.xml, robots.txt or manifest route, and no file to the build", async () => {
     for (const server of [dev, start]) {
-      for (const path of ["/sitemap.xml", "/robots.txt"]) {
+      for (const path of ["/sitemap.xml", "/robots.txt", "/manifest.webmanifest"]) {
         expect((await fetch(`${server.origin}${path}`)).status).toBe(404);
       }
     }
     const dist = join(dir, ".fast", "dist");
     const names = filesUnder(dist);
-    expect(names.filter((name) => /sitemap|robots/.test(name))).toEqual([]);
+    expect(names.filter((name) => /sitemap|robots|manifest\.webmanifest/.test(name))).toEqual([]);
     expect(existsSync(join(dist, "public"))).toBe(false);
   });
 
-  it("fast build prints no SEO warning", () => {
-    expect(buildOutput).not.toMatch(/seo|sitemap|server\.origin/i);
+  it("fast build prints no SEO or manifest line", () => {
+    expect(buildOutput).not.toMatch(/seo|sitemap|server\.origin|webmanifest/i);
   });
 });

@@ -358,6 +358,7 @@ async function serveAndCheck(
       );
     }
     await checkSeo(app, label, base, combo);
+    await checkManifest(app, label, base, combo);
     await browserFlow(app, label, base, combo);
   } finally {
     server.kill();
@@ -423,6 +424,62 @@ async function checkSeo(app: string, label: string, base: string, combo: Combo):
   );
   const og = await fetch(`${base}/og.png`).catch(() => null);
   record(app, `${label} serves the placeholder og.png`, og?.status === 200);
+}
+
+const ICON_TYPES: Record<string, string> = { svg: "image/svg+xml", png: "image/png" };
+
+/**
+ * PRD-128: every combination serves a manifest named for the app, each icon it lists and the
+ * Apple touch icon, with the manifest, theme color and icon tags in the page.
+ */
+async function checkManifest(
+  app: string,
+  label: string,
+  base: string,
+  combo: Combo,
+): Promise<void> {
+  const res = await fetch(`${base}/manifest.webmanifest`).catch(() => null);
+  let manifest: {
+    name?: string;
+    start_url?: string;
+    display?: string;
+    icons?: { src: string; sizes: string; type: string }[];
+  } = {};
+  try {
+    manifest = JSON.parse((await res?.text()) ?? "") as typeof manifest;
+  } catch {
+    // Reported below.
+  }
+  const name = combo.starter === undefined ? `verify-${combo.name}` : "Blog";
+  const icons = manifest.icons ?? [];
+  record(
+    app,
+    `${label} serves manifest.webmanifest`,
+    res?.status === 200 &&
+      (res.headers.get("content-type") ?? "").startsWith("application/manifest+json") &&
+      manifest.name === name &&
+      manifest.start_url === "/" &&
+      manifest.display === "standalone" &&
+      ["any", "192x192", "512x512"].every((size) => icons.some((icon) => icon.sizes === size)),
+    `${res?.status ?? "no response"} ${JSON.stringify(manifest).slice(0, 80)}`,
+  );
+  const bad: string[] = [];
+  for (const src of [...icons.map((icon) => icon.src), "/apple-touch-icon.png"]) {
+    const icon = await fetch(`${base}${src}`).catch(() => null);
+    const type = ICON_TYPES[src.split(".").at(-1) ?? ""] ?? "";
+    if (icon?.status !== 200 || !(icon.headers.get("content-type") ?? "").startsWith(type)) {
+      bad.push(`${src} ${icon?.status ?? "no response"}`);
+    }
+  }
+  record(app, `${label} serves every icon`, bad.length === 0, bad.join(", "));
+  const home = await (await fetch(`${base}/`)).text().catch(() => "");
+  const tags = [
+    '<link rel="manifest" href="/manifest.webmanifest">',
+    '<meta name="theme-color" content="#0f172a">',
+    '<link rel="icon" href="/icon.svg" type="image/svg+xml">',
+    '<link rel="apple-touch-icon" href="/apple-touch-icon.png">',
+  ].filter((tag) => !home.includes(tag));
+  record(app, `${label} carries the manifest and icon tags`, tags.length === 0, tags.join(", "));
 }
 
 /**

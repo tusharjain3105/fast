@@ -14,4 +14,18 @@ export default defineConfig({
     description: "A blog built with Fast: posts, drafts, comments and likes.",
     image: "/og.png",
   },
+  // An installable app: /manifest.webmanifest, and the theme color and icon tags on every
+  // page. Each icon is a file in public/; swap in your own. Remove to turn it off.
+  app: {
+    name: "Blog",
+    shortName: "Blog",
+    themeColor: "#0f172a",
+    backgroundColor: "#ffffff",
+    icons: {
+      svg: "/icon.svg",
+      png192: "/icon-192.png",
+      png512: "/icon-512.png",
+      apple: "/apple-touch-icon.png",
+    },
+  },
 });

@@ -213,6 +213,8 @@ export interface PrerenderOptions {
   titleConfig?: TitleConfig;
   /** The seo block's values and `server.origin` (PRD-127); absent, no SEO tags are written. */
   seo?: SeoConfig;
+  /** The manifest, theme color and icon tags (PRD-128); empty or absent without an app block. */
+  appTags?: string;
   /** fast.config.ts `lang` and `viewport`; their defaults when absent. */
   document?: DocumentConfig;
   /** `security.csp.scriptSrc`: a `<script src>` in app JSX from one of these origins is trusted. */
@@ -240,13 +242,13 @@ export interface StaticBuildResult {
 
 // Wrap pre-rendered component HTML in a minimal full document. The fast-state
 // script is already embedded inside `content` by renderToString. `title` is the
-// raw resolved title; undefined keeps "Fast App". `seoTags` is empty without a seo block.
+// raw resolved title; undefined keeps "Fast App". `headTags` is empty without a seo or app block.
 function wrapDocument(
   content: string,
   bootScript: string,
   title: string | undefined,
   document: DocumentConfig,
-  seoTags: string,
+  headTags: string,
 ): string {
   const root = bootScript === "" ? `<div id="root">` : `<div id="root" ${HYDRATE_ROOT_ATTRIBUTE}>`;
   return `<!DOCTYPE html>
@@ -254,7 +256,7 @@ ${htmlOpenTag(document)}
 <head>
     <meta charset="UTF-8">${document.preferenceHead}
     ${viewportTag(document)}
-    ${titleTag(title)}${seoTags}
+    ${titleTag(title)}${headTags}
 </head>
 <body style="margin:0">
     ${root}${content}</div>
@@ -475,7 +477,7 @@ async function prerenderTrusted(
             bootScript,
             title,
             options.document ?? DEFAULT_DOCUMENT_CONFIG,
-            seoTags,
+            seoTags + (options.appTags ?? ""),
           ),
           entry,
         ),

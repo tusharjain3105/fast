@@ -4,6 +4,7 @@
 
 import { CONFIG_KEYS, type ConfigKeyInfo, type ConfigValueKind } from "../../core/src/config/keys";
 import { DEFAULT_CACHE_MAX_ENTRIES } from "../../core/src/ssr/isr";
+import { APP_VALUE_CHECKS } from "./app-manifest";
 import { readConstantRoutes } from "./constant-routes";
 import { constantStateEnabled } from "./dev-config";
 import { readIconScale, readIconSets } from "./icon-config";
@@ -44,6 +45,7 @@ const OWN_CHECKS: Record<string, Check> = {
   validation: (validation) => checkValidationValue(validation),
   preferences: (preferences) => checkPreferences(preferences),
   "seo.image": (image) => checkSeoImage(image),
+  ...APP_VALUE_CHECKS,
 };
 
 // A value as `fast config` shows it, where JSON would drop a function or a RegExp.

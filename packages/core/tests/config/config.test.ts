@@ -6,6 +6,8 @@ import {
   type CrossOriginOpenerPolicyValue,
   type CrossOriginResourcePolicyValue,
   defineConfig,
+  type FastAppConfig,
+  type FastAppIconsConfig,
   type FastCacheConfig,
   type FastConfig,
   type FastCspConfig,
@@ -65,6 +67,8 @@ const BLOCK_VARIABLES: Record<string, string> = {
   flows: "flows",
   security: "security",
   seo: "seo",
+  app: "app",
+  appIcons: "app.icons",
   csp: "security.csp",
   headers: "security.headers",
   hsts: "security.headers.hsts",
@@ -161,10 +165,14 @@ describe("FastConfig: one documented member per listed key", () => {
     const json: Equal<keyof FastSecurityJsonConfig, FieldsOf<"security.json">> = true;
     const validation: Equal<keyof FastValidationConfig, FieldsOf<"validation">> = true;
     const seo: Equal<keyof FastSeoConfig, FieldsOf<"seo">> = true;
+    const app: Equal<keyof FastAppConfig, FieldsOf<"app">> = true;
+    const appIcons: Equal<keyof FastAppIconsConfig, FieldsOf<"app.icons">> = true;
     expect([top, server, cache, dev, ssr, routes, studio, flows, memory, icons]).not.toContain(
       false,
     );
-    expect([security, csp, headers, hsts, json, validation, seo]).not.toContain(false);
+    expect([security, csp, headers, hsts, json, validation, seo, app, appIcons]).not.toContain(
+      false,
+    );
   });
 
   it("the literal unions are the values the validator accepts", () => {

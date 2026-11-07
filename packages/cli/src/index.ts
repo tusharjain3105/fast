@@ -951,6 +951,17 @@ export default function Page() {
       }
       console.warn(kleur.yellow(`[config] Failed to load fast.config.ts: ${e}`));
     }
+    // PRD-128: each app icon must be in public/. `fast start` serves the copy the build checked.
+    const appManifest = await import("./app-manifest");
+    const { checkAppIconFiles } = appManifest;
+    if (isDev) {
+      try {
+        checkAppIconFiles(fastConfig, projectPath);
+      } catch (e) {
+        console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
+        process.exit(1);
+      }
+    }
     // PRD-129: env.ts is checked before any route loads, and a bad environment stops the
     // server. A bundled server imported env.ts in its boot module, ahead of its routes.
     const {
@@ -1012,6 +1023,9 @@ export default function Page() {
     // PRD-127: the seo block; null leaves every shell, partial and client entry as it was.
     const { readSeoConfig, seoConfigStatements } = await import("./seo-config");
     const siteSeo = readSeoConfig(fastConfig);
+    // PRD-128: the app block; null leaves every shell as it was and serves no manifest.
+    const siteApp = appManifest.readAppConfig(fastConfig);
+    const appTags = appManifest.appHeadTags(siteApp);
     // PRD-126: `<html lang>` and the viewport meta in every shell.
     const { htmlOpenTag, readDocumentConfig, ssrHtmlOpenTag, viewportTag } =
       await import("./document-config");
@@ -1232,6 +1246,55 @@ export default function Page() {
       return new Response(seoFilesModule.robotsTxt(plan.sitemapUrl), {
         headers: { "Content-Type": "text/plain; charset=utf-8" },
       });
+    }
+
+    // ---- PRD-128: the generated manifest.webmanifest in `fast dev` ----
+    let manifestNoticeShown = false;
+    function devManifestPlan(): boolean {
+      const publicFolder = publicDir.resolvePublicDir(projectPath, fastConfig?.publicDir);
+      const plan = appManifest.planManifest({
+        publicDir: publicFolder,
+        publicName: publicFolder === null ? "public" : relative(projectPath, publicFolder),
+        // Reached only when no route answered the path.
+        routeAt: () => false,
+      });
+      if (plan.overridden !== null && !manifestNoticeShown) {
+        manifestNoticeShown = true;
+        console.log(kleur.dim(`[app] ${plan.overridden} is served in place of the generated one.`));
+      }
+      return plan.generate;
+    }
+    if (isDev && siteApp !== null) devManifestPlan();
+
+    function devManifest(req: Request, pathname: string): Response | null {
+      if (siteApp === null || pathname !== appManifest.MANIFEST_PATH) return null;
+      if (req.method !== "GET" && req.method !== "HEAD") return null;
+      if (!devManifestPlan()) return null;
+      return new Response(appManifest.manifestJson(siteApp), {
+        headers: { "Content-Type": "application/manifest+json; charset=utf-8" },
+      });
+    }
+
+    const GENERATED_PATHS = new Set([
+      seoFilesModule.SITEMAP_PATH,
+      seoFilesModule.ROBOTS_PATH,
+      appManifest.MANIFEST_PATH,
+    ]);
+
+    /**
+     * A generated file in `fast dev`, unless a route has exactly its path, as the build
+     * decides. A pattern route such as `/:slug` does not claim it; a public file wins later.
+     */
+    async function devGeneratedFile(req: Request, pathname: string): Promise<Response | null> {
+      if (!GENERATED_PATHS.has(pathname)) return null;
+      if (routes.some((route) => route.path === pathname)) return null;
+      const table = await routeTableFor().catch((): RouteEntry[] => []);
+      if (table.some((entry) => entry.path === pathname)) return null;
+      if (siteSeo !== null) {
+        const generated = await devSeoFile(req, pathname);
+        if (generated !== null) return generated;
+      }
+      return devManifest(req, pathname);
     }
 
     function placeholderPage(): null {
@@ -2962,7 +3025,7 @@ ${html}
 <head>
     <meta charset="UTF-8">${documentConfig.preferenceHead}${DEV_HEAD_SCRIPT}${devValidationScript()}${devEnvScript()}
     ${viewportMeta}
-    ${titleTag(title)}${seoTags}
+    ${titleTag(title)}${seoTags}${appTags}
     ${ssrStyles}
 ${prodCssLinks}    <style${_INLINE_MARK}>
       a.active { color: #fbbf24 !important; }
@@ -3829,6 +3892,13 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
           );
         }
 
+        // PRD-127 and PRD-128: ahead of the pattern routes, which would otherwise shadow
+        // them, as the built copies are ahead of them in `fast start`.
+        if (isDev) {
+          const generated = await devGeneratedFile(req, url.pathname);
+          if (generated !== null) return generated;
+        }
+
         // --- File-based API routes (GET/POST/... exports) ---
         // Dispatch a matching route handler. For GET, defer to the page when one
         // exists at this path and the client wants HTML (dual-response GET, PRD-25).
@@ -4204,12 +4274,6 @@ export default undefined;
           );
           // After the chain: a middleware may have set a cookie on a cacheable page.
           return privateIfCookie(pageResponse);
-        }
-
-        // PRD-127: what no route or public file claims; `fast start` serves the built copies.
-        if (isDev && siteSeo !== null) {
-          const generated = await devSeoFile(req, url.pathname);
-          if (generated !== null) return generated;
         }
 
         // Paths no route claims still run their chain: a middleware adding
@@ -5419,6 +5483,16 @@ export default undefined;
       }
       console.warn(kleur.yellow(`[config] Failed to load fast.config.ts: ${e}`));
     }
+    // PRD-128: each app icon must be in public/, which the build copies for `fast start`.
+    const appManifest = await import("./app-manifest");
+    const { checkAppIconFiles } = appManifest;
+    const siteApp = appManifest.readAppConfig(fastConfig);
+    try {
+      checkAppIconFiles(fastConfig, projectPath);
+    } catch (e) {
+      console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
+      process.exit(1);
+    }
     // PRD-129: the build inlines the client keys, so they must be valid here. Server keys are
     // checked by fast start: a secret need not exist on the build machine.
     const { envClientModule, envFilePath, envModuleMatcher, loadAppEnv } =
@@ -6083,6 +6157,7 @@ export const flowLinkPage = ${flowLinkEntry};
             bootScript: PROD_BOOT_SCRIPT,
             titleConfig,
             seo: siteSeo?.config,
+            appTags: appManifest.appHeadTags(siteApp),
             document: documentConfig,
             scriptSrc: appScriptSources(readSecurityConfig(fastConfig?.security)),
           });
@@ -6139,6 +6214,22 @@ export const flowLinkPage = ${flowLinkEntry};
             pathResolve(builtPublic, "robots.txt"),
             seoFiles.robotsTxt(plan.sitemapUrl),
           );
+        }
+      }
+
+      // PRD-128: manifest.webmanifest beside the copied public files, as the seo files are.
+      if (siteApp !== null) {
+        const builtPublic = pathResolve(outDir, "public");
+        const plan = appManifest.planManifest({
+          publicDir: builtPublic,
+          publicName: "public",
+          routeAt: (path) => routeTable.routes.some((route) => route.path === path),
+        });
+        if (plan.generate) {
+          mkdirSync(builtPublic, { recursive: true });
+          const file = pathResolve(builtPublic, "manifest.webmanifest");
+          writeFileSync(file, appManifest.manifestJson(siteApp));
+          console.log(kleur.dim(`📱 manifest.webmanifest → ${file}`));
         }
       }
 

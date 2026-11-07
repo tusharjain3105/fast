@@ -62,6 +62,75 @@ export interface FastSeoConfig {
   robots?: boolean;
 }
 
+/**
+ * Icon files in `public/`, as root paths. Fast generates no image: each listed file must
+ * exist, and `fast dev` and `fast build` stop naming the key when one does not.
+ */
+export interface FastAppIconsConfig {
+  /**
+   * The browser tab icon, an SVG, written as `<link rel="icon">` and listed in the manifest.
+   *
+   * Default: none
+   */
+  svg?: string;
+  /**
+   * A 192x192 PNG, listed in the manifest.
+   *
+   * Default: none
+   */
+  png192?: string;
+  /**
+   * A 512x512 PNG, listed in the manifest; install prompts and splash screens use it.
+   *
+   * Default: none
+   */
+  png512?: string;
+  /**
+   * The 180x180 PNG iOS puts on the home screen, written as `<link rel="apple-touch-icon">`.
+   *
+   * Default: none
+   */
+  apple?: string;
+}
+
+/**
+ * The installable app (PRD-128): a generated `/manifest.webmanifest` and its tags in every
+ * page. Without this block Fast writes neither. A `public/manifest.webmanifest` wins.
+ */
+export interface FastAppConfig {
+  /**
+   * The installed app's name.
+   *
+   * Default: `title`
+   */
+  name?: string;
+  /**
+   * The name under a home screen icon, where the full name does not fit.
+   *
+   * Default: `app.name`
+   */
+  shortName?: string;
+  /**
+   * A CSS color for the browser toolbar and the installed app's title bar, written as
+   * `<meta name="theme-color">` and into the manifest.
+   *
+   * Default: none
+   */
+  themeColor?: string;
+  /**
+   * A CSS color behind the installed app while it starts.
+   *
+   * Default: none
+   */
+  backgroundColor?: string;
+  /**
+   * Icon files in `public/`.
+   *
+   * Default: none
+   */
+  icons?: FastAppIconsConfig;
+}
+
 /** How the server renders and answers. */
 export interface FastServerConfig {
   /**
@@ -742,6 +811,15 @@ export interface FastConfig<P extends FastPreferencesConfig = FastPreferencesCon
    * Default: none, no SEO tags or files
    */
   seo?: FastSeoConfig;
+  /**
+   * An installable app: a generated `manifest.webmanifest`, and the manifest, `theme-color`,
+   * SVG icon and Apple touch icon tags in every page. Each listed icon must be in `public/`.
+   *
+   * @example app: { name: "My App", themeColor: "#0f172a", icons: { svg: "/icon.svg" } }
+   *
+   * Default: none, no manifest or icon tags
+   */
+  app?: FastAppConfig;
 }
 
 /**

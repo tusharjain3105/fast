@@ -616,6 +616,78 @@ export const CONFIG_KEYS = [
     defaultText: "true",
     summary: "Generate `robots.txt`, naming the sitemap. `false` turns it off.",
   },
+  {
+    path: "app",
+    type: "object",
+    accepts: ["object"],
+    defaultText: "none, no manifest or icon tags",
+    summary:
+      "A generated `manifest.webmanifest` and the manifest, theme color and icon tags in every page.",
+  },
+  {
+    path: "app.name",
+    type: "string",
+    accepts: ["string"],
+    defaultText: "`title`",
+    summary: "The installed app's name.",
+  },
+  {
+    path: "app.shortName",
+    type: "string",
+    accepts: ["string"],
+    defaultText: "`app.name`",
+    summary: "The name under a home screen icon, where the full name does not fit.",
+  },
+  {
+    path: "app.themeColor",
+    type: "string",
+    accepts: ["string"],
+    defaultText: "none",
+    summary: "A CSS color for the browser toolbar and the installed app's title bar.",
+  },
+  {
+    path: "app.backgroundColor",
+    type: "string",
+    accepts: ["string"],
+    defaultText: "none",
+    summary: "A CSS color behind the installed app while it starts.",
+  },
+  {
+    path: "app.icons",
+    type: "object",
+    accepts: ["object"],
+    defaultText: "none",
+    summary:
+      "Icon files in `public/`, each checked to exist when `fast dev` and `fast build` start.",
+  },
+  {
+    path: "app.icons.svg",
+    type: "string",
+    accepts: ["string"],
+    defaultText: "none",
+    summary: "The browser tab icon, an SVG, such as `/icon.svg`.",
+  },
+  {
+    path: "app.icons.png192",
+    type: "string",
+    accepts: ["string"],
+    defaultText: "none",
+    summary: "A 192x192 PNG for the manifest, such as `/icon-192.png`.",
+  },
+  {
+    path: "app.icons.png512",
+    type: "string",
+    accepts: ["string"],
+    defaultText: "none",
+    summary: "A 512x512 PNG for the manifest and install prompts, such as `/icon-512.png`.",
+  },
+  {
+    path: "app.icons.apple",
+    type: "string",
+    accepts: ["string"],
+    defaultText: "none",
+    summary: "The 180x180 PNG iOS uses on the home screen, such as `/apple-touch-icon.png`.",
+  },
 ] as const satisfies readonly ConfigKeyInfo[];
 
 export type ConfigKeyPath = (typeof CONFIG_KEYS)[number]["path"];
