@@ -11,7 +11,7 @@
   },
   {
     "category": "functional",
-    "description": "fast studio supervisor: 127.0.0.1, token auth, supervises and restarts the dev server, works before the app has routes (FR1)",
+    "description": "fast studio supervisor (127.0.0.1, token auth, supervises and restarts the dev server, works before the app has routes) and the Fast MCP toolset Claude builds with (FR1, FR7)",
     "steps": [
       "Step 1: CLI tests for token refusal, binding, a crashing dev server and an empty app; see them fail",
       "Step 2: Implement the supervisor",
@@ -31,7 +31,7 @@
   },
   {
     "category": "functional",
-    "description": "Answers become config blocks and code through create-fast's generators, as one reviewed diff behind a git checkpoint; settings re-runnable (FR3, FR4)",
+    "description": "AI-native build: Claude plans and builds with the MCP tools on a branch from a checkpoint; check, build and tests; running app with a role switcher; keep merges; files labelled tool or Claude; settings re-runnable (FR3, FR4, FR8)",
     "steps": [
       "Step 1: Generator tests over every verify:scaffold combination through the onboarding path; see them fail",
       "Step 2: Share the generators, write the diff review and checkpoint",

@@ -22,7 +22,7 @@ production app needs, smartly, so one answer shapes the next, and ends with a co
 
 | Question | Decision | Alternatives considered |
 |---|---|---|
-| Source of truth | Code only. Every Studio action is a code edit (through the compiler's parser and MagicString), shown as a diff before it is written. Edits made in an editor or by Claude show up in Studio at once; there is no hidden project model (user, 2026-11-07: 1a) | A Studio project model that generates code; a hybrid with generated regions |
+| Source of truth | Code only. Every Studio action is a code edit (through the compiler's parser and MagicString), reviewable as a diff. Edits made in an editor or by Claude show up in Studio at once; there is no hidden project model (user, 2026-11-07: 1a) | A Studio project model that generates code; a hybrid with generated regions |
 | How Studio runs | Its own process, `fast studio`, which supervises the dev server: it survives app crashes, restarts and installs, and runs before the app exists. Localhost only, opened with a token in the URL like Jupyter (user, 2026-11-07: 2a) | Inside `fast dev` at `/__studio`, as today |
 | Entry point | `bun create fast` asks "Build in Studio or in the terminal?"; `--studio` skips the question. No separate package (user, 2026-11-07: 3a) | A `create-fast-with-studio` package |
 | Editor | A full editor in Studio: CodeMirror 6, file tree, search, TypeScript errors and completions from a language-service worker (user, 2026-11-07: 4a) | Monaco; no editor, jump to the user's editor |
@@ -33,6 +33,11 @@ production app needs, smartly, so one answer shapes the next, and ends with a co
 | What reads the description | The user's own Claude Code, run headless (`claude -p` with a fixed output schema), so Studio stores no keys. Without it, onboarding is manual (PM recommendation, accepted 2026-11-07) | An Anthropic API key in Studio; either |
 | How far pre-fills go | Config, capabilities, starter data models and their routes (list, detail, create, domain actions such as bid), all in the one reviewed diff (PM recommendation, accepted 2026-11-07) | Config and capabilities only |
 | Re-describing later | Project settings accepts an added description ("we now also do rentals") and proposes only the difference as a diff (PM recommendation, accepted 2026-11-07) | Used once at creation |
+| Who builds | Claude is the primary builder: it plans the app, calls Fast's building blocks as MCP tools (`create_entity`, `add_route`, `add_auth`, `add_socket`, `add_flow`, `add_payments`, ...) for the standard plumbing, and writes the application's own code itself (domain rules, components, UI). Fast gives it tools, knowledge of the live app (routes, schema, config, types, traces, last error) and guardrails (types, `check`, tests, security defaults). Forms are shortcuts over the same tools (user, 2026-11-07: A) | Generators build the app and Claude fills in domain parts |
+| AI-native onboarding | No steps or forms: one prompt (text, sketch or spec, a site you like, or voice), then one conversation where Claude states its assumptions and asks only questions that change the design, beside a blueprint (pages by surface, data, flows, built-in capabilities, production readiness) that updates live and can be edited directly. "Prefer forms?" keeps the question graph (user, 2026-11-07, redesign approved) | A stepped questionnaire |
+| Review | Studio builds on its own branch from a checkpoint, runs check, build and tests, lets Claude click through each role, then shows the running app with a role switcher. "Keep this app" merges; "See the diff" is one click; the main branch is untouched until kept (user, 2026-11-07) | A diff approved before anything is written |
+| Lead differentiator | Correct and secure by construction: a proof panel (security headers grade, CSRF and CSP status, measured server speed per page) and a "written by generator or by Claude" label on every file (PM, 2026-11-07, following the user's A on who builds) | Local and your own AI; stays with you after creation |
+| Hosting | *Proposed:* out of scope at launch; local first with Docker and CI (PRD-130). A one-click deploy target can be its own PRD later | A deploy target in this series |
 | Positioning | A framework with an AI-native Studio: Fast stays the product, Studio is its edge. Local, the user's own Claude, tested generators write the standard parts and AI handles the domain; every generated app passes `check`, `build` and `verify:scaffold`. Hosting is out of scope (user, 2026-11-07: A) | An AI app builder powered by Fast, likely hosted; Studio mostly without AI |
 | Settings after creation | Onboarding answers become blocks in `fast.config.ts` (`app`, `seo`, `auth`, `deploy`, ...). "Project settings" is the same question flow, re-runnable: turning a capability on later writes the code it needs (PM, 2026-11-07) | A one-time wizard; a separate answers file |
 | Undo | A git checkpoint before each Studio action; undo one or rewind to any checkpoint (PM, 2026-11-07) | Studio's own history |
@@ -63,9 +68,9 @@ Studio's areas, all editing real files:
 
 | PRD | Outcome | Depends on |
 |---|---|---|
-| PRD-154 (this) | `fast studio` supervisor with token auth; onboarding question graph; answers written as config blocks and code; `bun create fast` Studio entry; Project settings re-runnable | Design canvas approved |
+| PRD-154 (this) | `fast studio` supervisor with token auth; the Fast MCP toolset Claude builds with; AI-native onboarding (prompt, conversation, live blueprint, build on a branch, keep); Project settings re-runnable; `bun create fast` Studio entry | Design canvas approved |
 | PRD-155 | Routes builder, CodeMirror editor with TypeScript, live preview with click to source | PRD-154, PRD-85 dev tags |
-| PRD-156 | Claude: embedded `claude` terminal, Fast MCP server, context buttons | PRD-154 |
+| PRD-156 | Claude in the workbench: embedded `claude` terminal, context buttons, proof panel | PRD-154 |
 | PRD-157 | Visual data, auth and forms tools | PRD-155 |
 | PRD-158 | Deploy, tests and checkpoints with rewind | PRD-154 |
 
@@ -90,6 +95,16 @@ behind a git checkpoint. The app then runs with `fast dev` and passes `bun run c
 **FR4 Re-runnable settings.** Changing an answer later (for example turning auth on) writes only the
 difference, shown as a diff; a capability Studio cannot remove safely (because the app's own code
 uses it) says so instead of deleting code.
+
+**FR7 Fast MCP toolset.** `fast studio` serves an MCP server Claude Code connects to, with read
+tools (routes, schema, config, types, last error, traces) and build tools that call the same
+generators `create-fast` uses (entities, routes, auth, sockets, flows, payments, SEO, deploy). Every
+build tool writes plain Fast code and reports the files it wrote; Claude writes everything else.
+
+**FR8 Build on a branch, then keep.** The first build runs on a new git branch from a checkpoint;
+Studio runs `check`, `build` and tests, has Claude fix failures, then serves the app with a role
+switcher. "Keep this app" merges into the main branch; discarding deletes the branch. Every file is
+labelled as written by a tool or by Claude.
 
 **FR6 Describe first.** An optional description screen runs the user's `claude` CLI headless with a
 fixed JSON schema (surfaces, category, capabilities, entities with fields and relations, routes,
@@ -129,3 +144,6 @@ sends the description anywhere except the local `claude` process.
 | 2026-11-07 | Reality check of 50 popular sites | Onboarding model: surfaces, 14 categories, capabilities (user: A) | `research-50-sites.md`, Decisions |
 | 2026-11-07 | "Suggest configuration based on application detailed description" (collectibles marketplace with bidding) | Describe-first screen, read by the user's Claude Code, pre-fills and a domain questionnaire, re-describable later | Decisions, FR6 |
 | 2026-11-07 | "Looks like I'm transitioning into AI development zone as well eg. v0 or emergent" | Positioning A: framework with an AI-native Studio, local, generators first, no hosting | Decisions |
+| 2026-11-07 | "It's still feeling like old age onboarding flow. Can you design it to be AI native onboarding?" | Prompt, conversation beside a live blueprint, build on a branch, try it, keep it | Decisions, FR8, canvas |
+| 2026-11-07 | "How is it different then existing players?" | Lead with correct and secure by construction: proof panel, generator-or-Claude labels; codemod upgrades as the long-term moat | Decisions |
+| 2026-11-07 | "Is it just for feeding config or actually building the application powered by fast? I wanted AI native development using fast" | Claude is the primary builder; Fast's generators become MCP tools Claude calls; forms are shortcuts over the same tools (user: A) | Decisions, FR7 |
