@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { parseSync } from "../../compiler/src/oxc";
 import {
   deployFiles,
   overlayFiles,
@@ -356,6 +357,31 @@ describe("add_route(): page, api, layout and middleware", () => {
     expect(routes).toContainEqual(expect.objectContaining({ path: "/users/[id]", kind: "page" }));
     expect(routes).toContainEqual(expect.objectContaining({ path: "/api/orders", kind: "api" }));
     expect(provenance(dir)["routes/users/[id]/index.tsx"]?.tool).toBe("add_route");
+  });
+
+  it("a title is only ever a string literal in the generated page, never code or markup", async () => {
+    const titles = [
+      '{Bun.spawnSync(["touch", "pwned"])}',
+      '<img src=x onerror="alert(1)"/>',
+      "back`tick` and ${process.env.HOME}",
+      "</script><script>alert(1)</script>",
+      'quote " and \\ backslash',
+    ];
+    for (const [i, title] of titles.entries()) {
+      const dir = baseApp();
+      const result = await call(context(dir), "add_route", { kind: "page", path: `/t${i}`, title });
+      expect(result.isError).toBe(false);
+      const source = read(dir, `routes/t${i}/index.tsx`);
+      expect(source).toContain(`export const title = ${JSON.stringify(title)};`);
+      expect(source).toContain(`<h1>{${JSON.stringify(title)}}</h1>`);
+      const { program, errors } = parseSync("page.tsx", source, {
+        sourceType: "module",
+        lang: "tsx",
+      });
+      expect(errors).toEqual([]);
+      // The only call in the page is none: no user text became an expression.
+      expect(JSON.stringify(program)).not.toContain('"CallExpression"');
+    }
   });
 
   it("never overwrites without overwrite: true", async () => {

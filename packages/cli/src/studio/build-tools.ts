@@ -174,6 +174,7 @@ function pageSource(
     lines.push(`export const renderMode = ${JSON.stringify(o.renderMode)};`);
   if (o.title !== undefined) lines.push(`export const title = ${JSON.stringify(o.title)};`);
   lines.push("");
+  // User text reaches generated code only as a string literal, never as JSX or code.
   const heading = o.title ?? componentName(route, "");
   const name = componentName(route, "Page");
   if (route.params.length === 0) {
@@ -181,7 +182,7 @@ function pageSource(
       `export default function ${name}() {`,
       "  return (",
       "    <main>",
-      `      <h1>${heading}</h1>`,
+      `      <h1>{${JSON.stringify(heading)}}</h1>`,
       "    </main>",
       "  );",
       "}",
@@ -192,7 +193,7 @@ function pageSource(
       `export default function ${name}({ params }: PageProps) {`,
       "  return (",
       "    <main>",
-      `      <h1>${heading}</h1>`,
+      `      <h1>{${JSON.stringify(heading)}}</h1>`,
       `      <p>${shown}</p>`,
       "    </main>",
       "  );",
