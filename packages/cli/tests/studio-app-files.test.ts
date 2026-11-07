@@ -103,3 +103,33 @@ describe("writeInsideApp(): a link swapped in after the check", () => {
     ).toEqual([]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Generated code must parse
+// ---------------------------------------------------------------------------
+
+describe("applyChanges(): every .ts and .tsx file parses before it is kept", () => {
+  it("rolls back the whole batch when one file does not parse", () => {
+    const root = app();
+    expect(() =>
+      applyChanges(
+        root,
+        [
+          { kind: "create", path: "routes/good.ts", content: "export const a = 1;\n" },
+          { kind: "create", path: "routes/bad.tsx", content: "export default () => <div>{;\n" },
+        ],
+        { tool: "t" },
+      ),
+    ).toThrow(/routes\/bad\.tsx/);
+    expect(existsSync(join(root, "routes", "good.ts"))).toBe(false);
+    expect(existsSync(join(root, "routes", "bad.tsx"))).toBe(false);
+  });
+
+  it("other files are not parsed", () => {
+    const root = app();
+    applyChanges(root, [{ kind: "create", path: "notes.md", content: "{ not code" }], {
+      tool: "t",
+    });
+    expect(readFileSync(join(root, "notes.md"), "utf8")).toBe("{ not code");
+  });
+});

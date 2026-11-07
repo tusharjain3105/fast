@@ -106,6 +106,26 @@ function apply(
   }
 }
 
+// Words that cannot be a binding name, in strict mode or a module, plus the ones TypeScript
+// treats as types. A name Studio emits as an identifier is refused if it is one of these.
+const RESERVED_WORDS = new Set(
+  (
+    "await break case catch class const continue debugger default delete do else enum export " +
+    "extends false finally for function if implements import in instanceof interface let new " +
+    "null package private protected public return static super switch this throw true try " +
+    "typeof var void while with yield arguments eval undefined NaN Infinity any boolean " +
+    "never number object string symbol unknown bigint"
+  ).split(" "),
+);
+
+function refuseReserved(name: string, what: string): void {
+  if (RESERVED_WORDS.has(name)) {
+    throw refuse(
+      `${JSON.stringify(name)} is a reserved word in JavaScript; choose another ${what}.`,
+    );
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Route paths in [id] syntax
 // ---------------------------------------------------------------------------
@@ -145,6 +165,7 @@ function parseRoutePath(path: string): RoutePath {
     bad(`segment ${JSON.stringify(segment)} is not a name, [param], [...rest] or (group)`);
   });
   if (new Set(params).size !== params.length) bad("a parameter is named twice");
+  for (const param of params) refuseReserved(param, "parameter name");
   return { segments, params };
 }
 
@@ -378,6 +399,8 @@ async function addFlow(ctx: ToolContext, input: Record<string, unknown>): Promis
   requireApp(ctx);
   const name = input.name as string;
   const states = (input.states as string[] | undefined) ?? ["start", "done"];
+  refuseReserved(name, "flow name");
+  for (const state of states) refuseReserved(state, "state name");
   if (new Set(states).size !== states.length) throw refuse("states lists a state twice.");
   const reserved = states.find((state) => RESERVED_STATES.has(state));
   if (reserved !== undefined)
@@ -637,6 +660,7 @@ async function createEntity(
     if (Object.is(field.name, "id"))
       throw refuse("id is added for you as the primary key; leave it out.");
     if (seen.has(field.name)) throw refuse(`The field ${field.name} is listed twice.`);
+    refuseReserved(field.name, "field name");
     seen.add(field.name);
   }
 

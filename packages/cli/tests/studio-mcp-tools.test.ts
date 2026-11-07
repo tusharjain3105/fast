@@ -363,6 +363,7 @@ describe("add_route(): page, api, layout and middleware", () => {
     const titles = [
       '{Bun.spawnSync(["touch", "pwned"])}',
       '<img src=x onerror="alert(1)"/>',
+      // oxlint-disable-next-line no-template-curly-in-string -- the literal text is the input
       "back`tick` and ${process.env.HOME}",
       "</script><script>alert(1)</script>",
       'quote " and \\ backslash',
@@ -557,6 +558,36 @@ describe("add_socket() and add_flow()", () => {
     expect(source).toContain('initial: "cart"');
     expect(source).toContain("done: { final: true }");
     expect((await call(context(dir), "add_flow", { name: "Bad Name" })).isError).toBe(true);
+  });
+});
+
+describe("build tools: JavaScript reserved words", () => {
+  it("add_flow refuses a reserved word as its name or a state", async () => {
+    const dir = baseApp();
+    for (const args of [
+      { name: "delete" },
+      { name: "class" },
+      { name: "checkout", states: ["start", "default"] },
+      { name: "checkout", states: ["await", "done"] },
+    ]) {
+      const result = await call(context(dir), "add_flow", args);
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain("reserved");
+    }
+    expect(existsSync(join(dir, "flows"))).toBe(false);
+  });
+
+  it("add_route refuses a reserved word as a param, create_entity as a field", async () => {
+    const dir = baseApp();
+    const route = await call(context(dir), "add_route", { kind: "api", path: "/x/[default]" });
+    expect(route.isError).toBe(true);
+    expect(route.text).toContain("reserved");
+    const entity = await call(context(dir), "create_entity", {
+      name: "item",
+      fields: [{ name: "new", type: "text" }],
+    });
+    expect(entity.isError).toBe(true);
+    expect(entity.text).toContain("reserved");
   });
 });
 

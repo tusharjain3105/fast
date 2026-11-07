@@ -17,6 +17,7 @@ import {
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
+import { parseSync } from "../../../compiler/src/oxc";
 import { refuse } from "./mcp";
 
 export type FileAction = "created" | "edited" | "overwritten" | "removed";
@@ -137,6 +138,17 @@ interface Snapshot {
   before: Buffer | null;
 }
 
+/** A generated .ts or .tsx file that does not parse is never kept. */
+function assertParses(path: string, content: string | Uint8Array): void {
+  const lang = path.endsWith(".tsx") ? "tsx" : path.endsWith(".ts") ? "ts" : null;
+  if (lang === null) return;
+  const text = typeof content === "string" ? content : new TextDecoder().decode(content);
+  const { errors } = parseSync(path, text, { sourceType: "module", lang });
+  if (errors.length > 0) {
+    throw new Error(`${path} does not parse: ${errors.map((e) => e.message).join("; ")}`);
+  }
+}
+
 /**
  * Applies a batch of changes, or none of them. `verify` runs after writing; if it throws, every
  * file is put back as it was and the error is passed on.
@@ -190,6 +202,9 @@ export function applyChanges(
       const action: FileAction =
         change.kind === "edit" ? "edited" : existed ? "overwritten" : "created";
       written.push({ path: change.path, action });
+    }
+    for (const { change } of resolved) {
+      if (change.kind !== "remove") assertParses(change.path, change.content);
     }
     o.verify?.();
   } catch (error) {
