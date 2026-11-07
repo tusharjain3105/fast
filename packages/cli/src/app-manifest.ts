@@ -61,15 +61,19 @@ const NAMED_COLORS = new Set(
 
 const HEX_COLOR = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
 // The arguments hold numbers, units, `none`, a color space name and separators, never a
-// quote, a semicolon or a nested call, so a value cannot carry anything but a color.
-const FUNCTION_COLOR = /^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(\s*[a-z0-9.%+\-\s,/]*\)$/i;
+// quote, a semicolon, a newline or a nested call, so a value cannot carry anything but a
+// color. At least one digit: `rgb()` or `rgb(--x)` names no color.
+const FUNCTION_COLOR = /^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(([a-z0-9.%+\- ,/]*)\)$/i;
+
+function isFunctionColor(value: string): boolean {
+  const args = FUNCTION_COLOR.exec(value)?.[1];
+  return args !== undefined && /\d/.test(args);
+}
 
 /** True for a hex color, a named color or a color function such as `rgb()` or `oklch()`. */
 export function isCssColor(value: unknown): boolean {
   if (typeof value !== "string") return false;
-  return (
-    HEX_COLOR.test(value) || FUNCTION_COLOR.test(value) || NAMED_COLORS.has(value.toLowerCase())
-  );
+  return HEX_COLOR.test(value) || isFunctionColor(value) || NAMED_COLORS.has(value.toLowerCase());
 }
 
 /** Throws unless `value` is a CSS color, naming `key`. */

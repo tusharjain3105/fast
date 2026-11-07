@@ -67,6 +67,9 @@ describe("validateFastConfig(): the app block", () => {
       "rgba(15, 23, 42, 0.5)",
       "hsl(222 47% 11%)",
       "oklch(0.21 0.04 265.75)",
+      "oklch(0.5 0.1 200)",
+      "rgb(1 2 3 / 50%)",
+      "hsla(222, 47%, 11%, 0.5)",
       "color(display-p3 1 0 0)",
     ]) {
       expect(messageOf({ app: { themeColor: color, backgroundColor: color } })).toBe("");
@@ -74,7 +77,23 @@ describe("validateFastConfig(): the app block", () => {
   });
 
   it("refuses a value that is not a CSS color, naming the key", () => {
-    for (const bad of ["#ggg", "#12345", "blurple", "red;", '"><script>', "url(x)", "", 5]) {
+    for (const bad of [
+      "#ggg",
+      "#12345",
+      "blurple",
+      "red;",
+      '"><script>',
+      "url(x)",
+      "",
+      5,
+      "rgb()",
+      "color()",
+      "rgb( )",
+      "rgb(\n)",
+      "rgb(1\n2 3)",
+      "rgb(--x)",
+      "hsl(none none none)",
+    ]) {
       expect(messageOf({ app: { themeColor: bad } })).toBe(
         `fast.config.ts app.themeColor must be a CSS color, such as "#0f172a", not ${JSON.stringify(bad)}.`,
       );
