@@ -168,6 +168,16 @@ export function createClaudeService(options: ClaudeServiceOptions): ClaudeServic
       stderr: string;
     },
   ): Promise<void> {
+    // The files first: the turn reads as finished only once everything about it is known.
+    if (turn.checkpoint !== null) {
+      try {
+        turn.files = labelChanges(root, await changedSince(root, turn.checkpoint.sha), startedAt);
+      } catch (error) {
+        turn.notes.push(`Could not list the changed files: ${messageOf(error)}`);
+      }
+    }
+    // A call still open when the process ended never finished.
+    for (const item of turn.items) if (item.type === "tool" && item.ok === null) item.ok = false;
     if (outcome.stopped) {
       turn.status = "stopped";
       if (outcome.timedOut) {
@@ -185,15 +195,6 @@ export function createClaudeService(options: ClaudeServiceOptions): ClaudeServic
         (turn.result?.text ?? "") ||
         outcome.stderr ||
         `claude exited with code ${outcome.exitCode ?? "unknown"} and no result`;
-    }
-    // A call still open when the process ended never finished.
-    for (const item of turn.items) if (item.type === "tool" && item.ok === null) item.ok = false;
-    if (turn.checkpoint !== null) {
-      try {
-        turn.files = labelChanges(root, await changedSince(root, turn.checkpoint.sha), startedAt);
-      } catch (error) {
-        turn.notes.push(`Could not list the changed files: ${messageOf(error)}`);
-      }
     }
   }
 
@@ -269,6 +270,9 @@ export function createClaudeService(options: ClaudeServiceOptions): ClaudeServic
     current = { threadId: thread.id, thread, turn, run };
     publish(thread, true);
     void run.done.then(async (outcome) => {
+      // No throttled write of a half-finished turn may land after this.
+      if (pending !== null) clearTimeout(pending.timer);
+      pending = null;
       await finish(thread, turn, startedAt, outcome);
       current = null;
       publish(thread, true);
