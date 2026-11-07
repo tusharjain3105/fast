@@ -4,6 +4,8 @@ import { defineEnv, string } from "@fast/core/env";
 // loads. After a change, run `bunx fast env example` to update .env.example.
 export const env = defineEnv({
   server: {
+    // The SQLite file db/index.ts opens. Unset: db/app.db.
+    DATABASE_URL: string().optional(),
     // Signs sessions and sign-in codes. May stay empty in development; in production it must
     // be a random value of 32+ characters (openssl rand -base64 48), or the app refuses to run.
     SESSION_SECRET: string().optional(),
