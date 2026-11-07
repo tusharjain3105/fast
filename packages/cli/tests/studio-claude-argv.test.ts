@@ -103,6 +103,8 @@ describe("claude-argv: buildClaudeArgv", () => {
   it("denies whatever is not allowed instead of prompting, and ignores user-level allow rules", () => {
     const argv = buildClaudeArgv({ ...BASE, resume: false });
     expect(valuesOf(argv, "--permission-mode")).toEqual(["dontAsk"]);
+    // Claude Code forces the mode to default when it scrubs its subprocess env; nothing prompts.
+    expect(valuesOf(argv, "--permission-prompts")).toEqual(["none"]);
     expect(valuesOf(argv, "--allowedTools")).toEqual(studioAllowedTools());
     expect(valuesOf(argv, "--disallowedTools")).toEqual(studioDeniedTools());
     expect(argv).not.toContain("project,local");

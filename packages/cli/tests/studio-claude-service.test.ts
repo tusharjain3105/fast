@@ -218,13 +218,17 @@ describe("claude-service: a turn", () => {
     await settled(svc, answer.threadId);
     const [call] = calls(log);
     const bunBin = dirname(realpathSync(process.execPath));
-    expect(call?.env.PATH?.split(":")[0]).toBe(bunBin);
+    const path = call?.env.PATH?.split(":") ?? [];
+    expect(path[0]).toBe(bunBin);
+    // Scripts with a node shebang (tsc) get the same bun as node.
+    const shim = path[1] ?? "";
+    expect(realpathSync(join(shim, "node"))).toBe(realpathSync(process.execPath));
     const settings = JSON.parse(
       call?.argv[(call?.argv.indexOf("--settings") ?? 0) + 1] ?? "{}",
     ) as {
       sandbox: { filesystem: { allowRead: string[] } };
     };
-    expect(settings.sandbox.filesystem.allowRead).toEqual([dirname(bunBin)]);
+    expect(settings.sandbox.filesystem.allowRead).toEqual([dirname(bunBin), shim]);
   });
 
   it("claude gets a minimal environment: no cloud, git, npm or other secrets", async () => {

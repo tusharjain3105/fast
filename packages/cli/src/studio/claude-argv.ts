@@ -130,6 +130,10 @@ export function buildClaudeArgv(options: ClaudeArgvOptions): string[] {
     "--strict-mcp-config",
     "--permission-mode",
     "dontAsk",
+    // CLAUDE_CODE_SUBPROCESS_ENV_SCRUB makes Claude Code force the mode back to default; with no
+    // one to answer, anything that would prompt is denied either way.
+    "--permission-prompts",
+    "none",
     // An empty list: no user, project or local settings; Studio's own come from --settings.
     "--setting-sources",
     "",

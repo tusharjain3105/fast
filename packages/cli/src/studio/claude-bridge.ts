@@ -1,8 +1,9 @@
 // PRD-154 step 2: the user's own `claude` CLI, found on PATH and run headless once per turn.
 // Studio holds no key and passes none: Claude Code uses whatever login the user has.
 
-import { realpathSync } from "node:fs";
-import { dirname } from "node:path";
+import { mkdirSync, readlinkSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 
 import type { Subprocess } from "bun";
 
@@ -106,9 +107,31 @@ function bunRuntime(): { bin: string; root: string } {
   return { bin, root: dirname(bin) };
 }
 
-/** PATH for a turn: the real bun first, then the system's own folders. */
+/**
+ * A folder holding `node` as a link to the same bun, owned by this user: a script with a node
+ * shebang (tsc) then runs inside the sandbox without a separate node install.
+ */
+function nodeShimDir(): string {
+  const dir = join(tmpdir(), `fast-studio-${process.getuid?.() ?? "user"}`, "bin");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const link = join(dir, "node");
+  const target = realpathSync(process.execPath);
+  let current: string | null = null;
+  try {
+    current = readlinkSync(link);
+  } catch {
+    current = null;
+  }
+  if (!Object.is(current, target)) {
+    rmSync(link, { force: true });
+    symlinkSync(target, link);
+  }
+  return dir;
+}
+
+/** PATH for a turn: the real bun first, `node` as that bun, then the system's own folders. */
 export function turnPath(): string {
-  return [bunRuntime().bin, "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(":");
+  return [bunRuntime().bin, nodeShimDir(), "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(":");
 }
 
 // What a turn's claude process inherits from Studio: enough to find its own login and config,
@@ -154,7 +177,7 @@ export function runClaudeTurn(options: TurnOptions): RunningTurn {
     mcpConfig: options.mcpConfig,
     sessionId: options.sessionId,
     resume: options.resume,
-    readable: [bunRuntime().root],
+    readable: [bunRuntime().root, nodeShimDir()],
   });
   const proc: Subprocess<"pipe", "pipe", "pipe"> = Bun.spawn(argv, {
     cwd: options.root,

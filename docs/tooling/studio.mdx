@@ -86,7 +86,8 @@ The prompt goes on stdin. A thread's first message creates its session, later on
 ```bash
 claude -p --output-format stream-json --verbose \
   --mcp-config <app>/.fast/studio/mcp.json --strict-mcp-config \
-  --permission-mode dontAsk --setting-sources "" --settings '<Studio settings JSON>' \
+  --permission-mode dontAsk --permission-prompts none \
+  --setting-sources "" --settings '<Studio settings JSON>' \
   --session-id <uuid>            # or --resume <uuid> on later messages
   --allowedTools "Read(./**)" "Edit(./**)" Glob Grep mcp__fast__<each Fast tool> \
     "Bash(bun run check)" "Bash(bun run test)" "Bash(bun test)" "Bash(bun run build)" \
@@ -99,8 +100,9 @@ claude -p --output-format stream-json --verbose \
 
 | Part | Behaviour |
 |---|---|
+| Prompts | Nothing ever prompts: `--permission-prompts none` denies anything that would. (Claude Code switches `dontAsk` back to its default mode when `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` is set, and says so on stderr; denials are the same) |
 | Commands | Bash runs only `bun run check`, `bun run test`, `bun test`, `bun run build`, `bunx tsc --noEmit` and `bun run types`, exactly as written. `dontAsk` denies anything else instead of prompting. Commands Claude Code itself treats as read-only (such as `ls` or `cat`) are not prompted for, but they too stay in the sandbox and inside the app |
-| Sandbox | Every Bash command runs in Claude Code's sandbox (Seatbelt on macOS): no network at all, writes only inside the app and the temp folder, and never to the paths above that Claude may not edit (the sandbox also protects git config and hooks itself). There is no unsandboxed retry, and a turn fails rather than run Bash unsandboxed. The real bun is put first on `PATH` and its install folder made readable, so the checks run |
+| Sandbox | Every Bash command runs in Claude Code's sandbox (Seatbelt on macOS): no network at all, writes only inside the app and the temp folder, and never to the paths above that Claude may not edit (the sandbox also protects git config and hooks itself). There is no unsandboxed retry, and a turn fails rather than run Bash unsandboxed. The real bun is put first on `PATH`, then a Studio-owned folder (in the temp folder) with `node` linked to that same bun for scripts with a node shebang such as `tsc`; both are readable in the sandbox, so the checks run |
 | Settings | No user, project or local Claude settings are loaded (`--setting-sources ""`), so neither your global allow rules nor an app's `.claude/settings*.json`, including one Claude writes, can widen a turn or add a hook. Studio passes its own with `--settings`: `disableAllHooks`, `permissions.defaultMode: "dontAsk"`, the deny list above, `blockReadsOutsideWorkingDirectories` and `blockWritesOutsideWorkingDirectories`, and bypass mode disabled. Managed (organisation) settings still apply. Only Fast's MCP server is loaded |
 | Files | Read and edit only inside the app (`Read(./**)`, `Edit(./**)`; an Edit rule also covers Write). Never edited: `.git`, `.claude`, `.fast`, `node_modules`, `package.json`, `bun.lock`, `bunfig.toml`, `.npmrc`, `.gitattributes`, `.env*`. Never read: `.fast/studio` and `.env*` (key names are still visible in `env.ts` and `.env.example`). Claude asks the user to add a dependency rather than editing `package.json` |
 | Checkpoint | Before each message, a commit on the current branch of every change in the app's folder (never `.fast` or `node_modules`), `fast studio: checkpoint before "<thread>"`. Studio's git reads no system or global config (only your name, email and global excludes file, read without running anything), forces off hooks, fsmonitor, signing, the untracked cache and `file://` transport, and runs each command with a timeout. It will not run git at all in a repository whose own config names a program (`core.fsmonitor`, `core.hooksPath`, a filter driver, `sshCommand`, a pager or editor, a credential helper, an include, and the like): the turn then runs without a checkpoint and says why. With nothing changed, the checkpoint is the current HEAD |
