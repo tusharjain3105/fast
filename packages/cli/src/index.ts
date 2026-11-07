@@ -1403,13 +1403,25 @@ export default function Page() {
       studioConfigInput as boolean | { path?: string } | undefined,
       isDev,
     );
+    // PRD-154: under `fast studio`, its origins may frame the app's pages and hear its Alt-clicks.
+    // Loopback origins only, whatever the environment says.
+    const studioFrameOrigins = isDev
+      ? (process.env.FAST_STUDIO_ORIGINS ?? "")
+          .split(/\s+/)
+          .filter((origin) => /^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d{1,5}$/.test(origin))
+      : [];
+    const studioFrameImport =
+      studioFrameOrigins.length === 0
+        ? ""
+        : `import { startStudioFrame } from "/@fast/core/devtools/studio-frame.ts";\n        startStudioFrame(${JSON.stringify(studioFrameOrigins)});\n        `;
 
     // Next-style floating dev launcher — injected into every page in dev when Studio is
     // enabled. Self-contained vanilla JS (no framework deps): a draggable "⚡ Studio"
     // pill that opens Studio in a new tab; ✕ minimizes it to a dot; position + state
     // persist in localStorage. Absent from production builds (Studio is dev-only).
-    const studioLauncherScript = studioCfg.enabled
-      ? `<script${_INLINE_MARK}>
+    const studioLauncherScript =
+      studioCfg.enabled && studioFrameOrigins.length === 0
+        ? `<script${_INLINE_MARK}>
 (function(){
   if (window.__FAST_STUDIO_LAUNCHER__) return;
   window.__FAST_STUDIO_LAUNCHER__ = true;
@@ -1479,7 +1491,7 @@ export default function Page() {
   if (document.body) mount(); else document.addEventListener("DOMContentLoaded", mount);
 })();
 </script>`
-      : "";
+        : "";
     // Request traces for Studio (PRD-81). Only a dev server with Studio on records
     // them: a built server never calls enableTracing, so span() stays a no-op.
     const traceBuffer = studioCfg.enabled ? createTraceBuffer() : null;
@@ -3572,7 +3584,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
         // Persist sets up synchronously in dev, as in a build of an app that uses it (PRD-140).
         import "/@fast/core/reactivity/persist.ts";
         _setHmrEnabled(true);
-        ${studioBridgeImport}import { _loadRouteFor, registerRoutes, hydrateApp, initRouter, Outlet } from "@fast/core/client";
+        ${studioFrameImport}${studioBridgeImport}import { _loadRouteFor, registerRoutes, hydrateApp, initRouter, Outlet } from "@fast/core/client";
         ${layoutImport}
         ${routeImports.join("\n        ")}
 
@@ -3600,7 +3612,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
         // Persist sets up synchronously in dev, as in a build of an app that uses it (PRD-140).
         import "/@fast/core/reactivity/persist.ts";
         _setHmrEnabled(true);
-        ${studioBridgeImport}import { _loadRouteFor, registerRoutes, Outlet } from "@fast/core/client";
+        ${studioFrameImport}${studioBridgeImport}import { _loadRouteFor, registerRoutes, Outlet } from "@fast/core/client";
         ${layoutImport}
         ${routeImports.join("\n        ")}
 
@@ -4809,7 +4821,11 @@ export default undefined;
       if (!isDev) return undefined;
       const url = new URL(req.url);
       const socket = `${Object.is(url.protocol, "https:") ? "wss" : "ws"}://${url.host}`;
-      if (!isStudioPath(url.pathname, studioCfg.mountPath)) return { connectSrc: [socket] };
+      if (!isStudioPath(url.pathname, studioCfg.mountPath)) {
+        return studioFrameOrigins.length === 0
+          ? { connectSrc: [socket] }
+          : { connectSrc: [socket], frameAncestors: studioFrameOrigins };
+      }
       return {
         connectSrc: [socket],
         styleSrc: ["https://fonts.googleapis.com"],

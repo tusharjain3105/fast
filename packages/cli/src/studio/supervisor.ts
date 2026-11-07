@@ -17,10 +17,13 @@ import { join } from "node:path";
 import type { Server, ServerWebSocket } from "bun";
 
 import { readAppStatus } from "./app-state";
+import { type ClaudeService, createClaudeService } from "./claude-service";
 import { createDevChild, type DevChild, type DevChildStatus } from "./dev-child";
 import { allowedHostnames, checkStudioRequest, newStudioToken } from "./guard";
 import { createMcpHandler, handleRaw, type McpHandler } from "./mcp";
 import { createStudioTools, type DevServerView, type ToolContext } from "./mcp-tools";
+import { CORE_PREFIX, createWorkbenchAssets, UI_PREFIX } from "./workbench-assets";
+import { renderWorkbenchPage } from "./workbench-page";
 
 export const SESSION_FILE = ".fast/studio/session.json";
 export const MCP_CONFIG_FILE = ".fast/studio/mcp.json";
@@ -90,17 +93,50 @@ function devView(status: DevChildStatus | null): DevServerView & Record<string, 
   };
 }
 
-function statusPage(): string {
-  return [
-    "<!doctype html>",
-    '<html lang="en"><head><meta charset="utf-8"><title>Fast Studio</title>',
-    '<meta name="viewport" content="width=device-width, initial-scale=1"></head>',
-    '<body style="font-family: system-ui, sans-serif; padding: 2rem; background: #fff; color: #111">',
-    "<h1>Fast Studio</h1>",
-    '<p>The workbench arrives in a later step. Status: <a href="/api/status">/api/status</a>.',
-    " Claude Code connects to <code>/mcp</code>.</p>",
-    "</body></html>",
-  ].join("");
+/** Dev server Studio paths the workbench may read through Studio: traces and their details. */
+const DEV_PROXY_PREFIX = "/dev/__studio";
+const DEV_PROXY_PATH = /^\/(api\/traces(\/[A-Za-z0-9_-]{1,100}(\/details)?)?|trace-events)$/;
+
+async function proxyDevStudio(
+  devUrl: string | null,
+  rest: string,
+  req: Request,
+): Promise<Response> {
+  if (devUrl === null) {
+    return Response.json({ error: "The app's dev server is not running." }, { status: 503 });
+  }
+  try {
+    // Nothing of the browser's request is passed on: no cookie, no token, no body.
+    const answer = await fetch(`${devUrl}/__studio${rest}`, {
+      headers: { accept: req.headers.get("accept") ?? "*/*" },
+      signal: req.signal,
+    });
+    const headers: Record<string, string> = { "cache-control": "no-store" };
+    const type = answer.headers.get("content-type");
+    if (type !== null) headers["content-type"] = type;
+    return new Response(answer.body, { status: answer.status, headers });
+  } catch {
+    return Response.json({ error: "The app's dev server did not answer." }, { status: 502 });
+  }
+}
+
+type JsonBody = Record<string, unknown>;
+
+function parseJsonBody(raw: string): JsonBody | null {
+  if (raw.trim() === "") return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? (parsed as JsonBody)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+function answerOf(answer: { ok: boolean; status?: number; error?: string }): Response {
+  if (answer.ok) return Response.json(answer);
+  return Response.json({ ok: false, error: answer.error }, { status: answer.status ?? 400 });
 }
 
 export async function startSupervisor(options: SupervisorOptions): Promise<Supervisor> {
@@ -123,11 +159,22 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
     };
   }
 
-  function broadcast(): void {
+  function send(message: Record<string, unknown>): void {
     if (sockets.size === 0) return;
-    const message = JSON.stringify({ type: "status", ...status() });
-    for (const socket of sockets) socket.send(message);
+    const text = JSON.stringify(message);
+    for (const socket of sockets) socket.send(text);
   }
+
+  function broadcast(): void {
+    send({ type: "status", ...status() });
+  }
+
+  const claude: ClaudeService = createClaudeService({
+    root,
+    mcpConfig: join(root, MCP_CONFIG_FILE),
+    broadcast: send,
+  });
+  const assets = createWorkbenchAssets();
 
   const ctx: ToolContext = {
     root,
@@ -135,10 +182,9 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
     devServer: () => (child === null ? devView(null) : devView(child.status())),
     lastError: () => child?.lastError() ?? null,
   };
-  const mcp: McpHandler = createMcpHandler({
-    tools: createStudioTools(ctx),
-    version: options.version,
-  });
+  const tools = createStudioTools(ctx);
+  const mcp: McpHandler = createMcpHandler({ tools, version: options.version });
+  const listRoutes = tools.find((tool) => Object.is(tool.name, "list_routes"));
 
   let port = 0;
   let hostnames: string[] = allowedHostnames(options.host);
@@ -169,17 +215,76 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
       if (answer === null) return new Response(null, { status: 202 });
       return Response.json(answer, { headers: extra });
     }
+    const json = (data: unknown, init: ResponseInit = {}): Response =>
+      Response.json(data, {
+        ...init,
+        headers: { "cache-control": "no-store", ...extra, ...(init.headers as object) },
+      });
+    if (req.method === "GET" && pathname.startsWith(DEV_PROXY_PREFIX)) {
+      const rest = pathname.slice(DEV_PROXY_PREFIX.length);
+      if (!DEV_PROXY_PATH.test(rest)) return new Response("Not Found", { status: 404 });
+      return proxyDevStudio(child?.status().url ?? null, rest, req);
+    }
+    if (req.method === "GET" && pathname.startsWith(UI_PREFIX)) {
+      const module = await assets.ui(decodeURIComponent(pathname.slice(UI_PREFIX.length)));
+      return module ?? new Response("Not Found", { status: 404 });
+    }
+    if (req.method === "GET" && pathname.startsWith(CORE_PREFIX)) {
+      const module = await assets.core(decodeURIComponent(pathname.slice(CORE_PREFIX.length)));
+      return module ?? new Response("Not Found", { status: 404 });
+    }
+
+    let body: JsonBody = {};
     if (pathname.startsWith("/api/") && req.method !== "GET" && req.method !== "HEAD") {
-      if ((await readCapped(req, MAX_BODY_BYTES)) === null) {
-        return new Response("Payload Too Large", { status: 413 });
+      const raw = await readCapped(req, MAX_BODY_BYTES);
+      if (raw === null) return new Response("Payload Too Large", { status: 413 });
+      const parsed = parseJsonBody(raw);
+      if (parsed === null)
+        return json({ ok: false, error: "Expected a JSON object" }, { status: 400 });
+      body = parsed;
+    }
+    const route = `${req.method} ${pathname}`;
+    if (Object.is(route, "GET /api/status")) return json(status());
+    if (Object.is(route, "GET /api/routes")) {
+      return json(listRoutes === undefined ? { routes: [] } : await listRoutes.run({}));
+    }
+    if (Object.is(route, "GET /api/claude")) {
+      const refresh = new URL(req.url).searchParams.has("refresh");
+      return json({ availability: await claude.availability(refresh), running: claude.running() });
+    }
+    if (Object.is(route, "GET /api/threads")) {
+      return json({ threads: claude.listThreads(), running: claude.running() });
+    }
+    const threadMatch = /^GET \/api\/threads\/([0-9a-f-]{36})$/.exec(route);
+    if (threadMatch !== null) {
+      const thread = claude.getThread(threadMatch[1] as string);
+      return thread === null ? json({ error: "No such thread" }, { status: 404 }) : json(thread);
+    }
+    if (Object.is(route, "POST /api/claude/turn")) {
+      return answerOf(
+        await claude.send({
+          threadId: typeof body.threadId === "string" ? body.threadId : null,
+          prompt: typeof body.prompt === "string" ? body.prompt : "",
+          context: typeof body.context === "string" ? body.context : null,
+        }),
+      );
+    }
+    if (Object.is(route, "POST /api/claude/stop"))
+      return json({ ok: true, stopped: claude.stop() });
+    if (Object.is(route, "POST /api/claude/undo")) {
+      if (typeof body.threadId !== "string" || !Number.isInteger(body.turn)) {
+        return json({ ok: false, error: "threadId and turn are required" }, { status: 400 });
       }
+      return answerOf(await claude.undo(body.threadId, body.turn as number));
     }
-    if (Object.is(pathname, "/api/status") && req.method === "GET") {
-      return Response.json(status(), { headers: { "cache-control": "no-store", ...extra } });
-    }
+    if (Object.is(route, "GET /api/git")) return json(claude.git());
+    if (Object.is(route, "POST /api/git/init")) return answerOf(claude.initGit());
+    if (Object.is(route, "GET /api/history")) return json({ checkpoints: claude.history() });
     if (Object.is(pathname, "/") && req.method === "GET") {
-      return new Response(statusPage(), {
-        headers: { "content-type": "text/html; charset=utf-8", ...extra },
+      const app = readAppStatus(root);
+      const page = renderWorkbenchPage({ appName: app.name ?? "app", root, port });
+      return new Response(page.html, {
+        headers: { ...page.headers, ...extra },
       });
     }
     return new Response("Not Found", { status: 404, headers: extra });
@@ -263,7 +368,8 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
       root,
       // The app path in argv names whose dev server this is, for stale-session cleanup.
       command: [process.execPath, options.cliEntry, "dev", root, "--port", "0"],
-      env: { FORCE_COLOR: "0" },
+      // The app's pages may be framed by this Studio only, and report Alt-clicks to it.
+      env: { FORCE_COLOR: "0", FAST_STUDIO_ORIGINS: studioOrigins().join(" ") },
       onLine: options.onDevLine,
       onChange: (devStatus) => {
         broadcast();
@@ -272,6 +378,12 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
     });
     child.start();
   }
+  function studioOrigins(): string[] {
+    const hosts = ["127.0.0.1", "localhost"];
+    if (options.host.includes(":")) hosts.push(urlHost(options.host));
+    return hosts.map((host) => `http://${host}:${port}`);
+  }
+
   cleanStaleSession(root, options.cliEntry);
   tick();
   const poll = setInterval(tick, APP_POLL_MS);
@@ -282,6 +394,7 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
     url,
     async stop(): Promise<void> {
       clearInterval(poll);
+      await claude.shutdown();
       for (const socket of sockets) socket.close();
       await child?.stop();
       server?.stop(true);
@@ -289,6 +402,7 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
     },
     stopNow(): void {
       clearInterval(poll);
+      claude.stopNow();
       const pid = child?.status().pid ?? null;
       if (pid !== null) killQuietly(pid, "SIGTERM");
       removeSessionFiles(root);
