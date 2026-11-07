@@ -694,7 +694,64 @@ async function checkDeploy(
     dockerNotice("Docker is not running");
     return;
   }
+  await dockerContextCheck(app, appDir);
   await dockerCheck(app, appDir, combo, home);
+}
+
+// Files .dockerignore must keep out of the build context, nested as a real app would have them.
+const PLANTED = [
+  "sub/.env",
+  "sub/.env.production",
+  ".env.example",
+  "sub/k.pem",
+  "certs/tls.key",
+  "db/app.db",
+  "db/app.db-wal",
+  "data/x.sqlite",
+  "routes/.DS_Store",
+  ".vscode/settings.json",
+  "coverage/lcov.info",
+];
+
+/** What `docker build` is sent: an image that lists its context, built and removed. */
+async function dockerContextCheck(app: string, appDir: string): Promise<void> {
+  const planted = PLANTED.filter((rel) => !existsSync(join(appDir, rel)));
+  for (const rel of planted) {
+    mkdirSync(join(appDir, rel, ".."), { recursive: true });
+    writeFileSync(join(appDir, rel), "planted by verify:scaffold\n");
+  }
+  const tag = `fast-verify-context-${crypto.randomUUID().slice(0, 8)}`;
+  const dir = mkdtempSync(join(tmpdir(), "fast-verify-context-"));
+  const dockerfile = join(dir, "Dockerfile");
+  writeFileSync(
+    dockerfile,
+    `FROM oven/bun:${Bun.version}-slim\nCOPY . /ctx\nRUN find /ctx -type f | sed 's#^/ctx/#CTX #'\n`,
+  );
+  try {
+    const built = await sh(
+      ["docker", "build", "--progress=plain", "--no-cache", "-t", tag, "-f", dockerfile, "."],
+      appDir,
+    );
+    const sent = new Set(
+      built.output
+        .split("\n")
+        .map((line) => / CTX (.+)$/.exec(line)?.[1]?.trim())
+        .filter((rel): rel is string => rel !== undefined),
+    );
+    const leaked = PLANTED.filter((rel) => sent.has(rel));
+    record(
+      app,
+      "docker context leaves out nested secrets and databases",
+      built.code === 0 && sent.has("routes/index.tsx") && leaked.length === 0,
+      built.code === 0
+        ? `${sent.size} files sent; leaked: ${leaked.join(", ") || "none"}`
+        : (built.output.trim().split("\n").at(-1) ?? ""),
+    );
+  } finally {
+    await sh(["docker", "rmi", "-f", tag], appDir);
+    rmSync(dir, { recursive: true, force: true });
+    for (const rel of planted) rmSync(join(appDir, rel), { force: true });
+  }
 }
 
 const ACTIONLINT = process.env.ACTIONLINT ?? "actionlint";

@@ -70,7 +70,7 @@ If you change `server.health`, change the path in the `HEALTHCHECK` too. If you 
 
 ### Secrets and environment variables
 
-`.dockerignore` leaves out `.env` and every `.env.*` file, `.git`, `node_modules`, `.fast` and local SQLite files. Pass variables when the container runs: `-e KEY=value`, `--env-file .env`, or your platform's secret store. `fast start` checks them against `env.ts` before any route loads.
+`.dockerignore` leaves out, at any depth, every `.env` and `.env.*` file (`.env.example` too, the build does not need it), `*.pem` and `*.key` files, SQLite files (`*.db`, `*.db-*`, `*.sqlite*`), `node_modules` and `.git`, plus `.fast`, `dist`, editor folders and test output. Docker matches a pattern from the context root only, so each one starts with `**/`: a plain `*.db` would let `db/app.db` and the users in it into the image. Pass variables when the container runs: `-e KEY=value`, `--env-file .env`, or your platform's secret store. `fast start` checks them against `env.ts` before any route loads.
 
 ### SQLite
 

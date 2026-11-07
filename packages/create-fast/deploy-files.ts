@@ -48,7 +48,8 @@ export function dockerfileSource(options: DockerfileOptions): string {
     `# Run:    ${runCommand}`,
     "#",
     "# Environment variables come from `docker run` (-e or --env-file) and are checked against",
-    "# env.ts at startup. Nothing from .env enters the image: .dockerignore leaves it out.",
+    "# env.ts at startup. .dockerignore keeps every .env file, key and local database out of",
+    "# the build, at any depth.",
     ...(releases === null
       ? []
       : [
@@ -108,21 +109,34 @@ export function dockerfileSource(options: DockerfileOptions): string {
   return lines.join("\n");
 }
 
-/** What `docker build` never sees: secrets, local state and what the build makes itself. */
+/**
+ * What `docker build` never sees, at any depth: Docker matches a pattern from the context root
+ * only, so a nested `db/app.db` or `sub/.env` needs `**\/`.
+ */
 export function dockerignoreSource(): string {
   return [
     "# Secrets: environment variables come from `docker run`, never the image.",
-    ".env",
-    ".env.*",
+    "**/.env",
+    "**/.env.*",
+    "**/*.pem",
+    "**/*.key",
+    "# Local databases, such as db/app.db with its users and sessions.",
+    "**/*.db",
+    "**/*.db-*",
+    "**/*.sqlite*",
+    "data",
     "# Made inside the image.",
-    "node_modules",
+    "**/node_modules",
     ".fast",
     "dist",
-    "# Local state.",
-    ".git",
-    "*.db",
-    "*.db-*",
-    "data",
+    "# Version control, editors and test output.",
+    "**/.git",
+    "**/.DS_Store",
+    ".vscode",
+    ".idea",
+    "coverage",
+    "test-results",
+    "playwright-report",
     "Dockerfile",
     ".dockerignore",
     "",

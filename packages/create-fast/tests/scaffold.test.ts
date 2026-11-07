@@ -1525,7 +1525,7 @@ describe("create-fast: --deploy and --no-deploy", () => {
     expect(dockerfile).not.toMatch(/COPY .*\.env/);
     expect(dockerfile).not.toContain("DATABASE_URL");
     const ignore = readFileSync(join(appDir, ".dockerignore"), "utf8").split("\n");
-    for (const line of [".env", ".env.*", ".git", "node_modules", ".fast", "*.db", "*.db-*"]) {
+    for (const line of ["**/.env", "**/.env.*", "**/.git", "**/node_modules", ".fast", "**/*.db"]) {
       expect(ignore).toContain(line);
     }
     const config = await configOf(appDir);
