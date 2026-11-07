@@ -5,10 +5,10 @@ A page's data, loaded on the server per request and handed to the page as `data`
 ## API
 
 ```ts
-import type { LoaderArgs, PageProps } from "@fast/core";
+import type { LoaderArgs, PageProps } from "./$types";
 
-export async function loader(args: LoaderArgs<"/users/[id]">): Promise<T | Response>;
-//   args.params   typed from the route map
+export async function loader(args: LoaderArgs): Promise<T | Response>;
+//   args.params   typed from the file path
 //   args.url      the request URL (pathname, searchParams)
 //   args.query    Record<string, string>
 //   args.request  the incoming Request (cookies, headers)
@@ -27,7 +27,9 @@ Data that depends on the request (the URL's params, the visitor's session) belon
 
 ```tsx
 // routes/articles/[slug].tsx
-export async function loader({ params, request }: LoaderArgs<"/articles/[slug]">) {
+import type { LoaderArgs, PageProps } from "./$types";
+
+export async function loader({ params, request }: LoaderArgs) {
   return articleForRequest(params.slug, request);
 }
 

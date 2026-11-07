@@ -43,7 +43,26 @@ A method with no matching export returns `405` with an `Allow` header listing wh
 
 A `_`-prefixed file or folder is never a route, so the override is also how a URL starting with `_` is served: `export const path = "/_health"` in `routes/health.ts`. Paths starting with `/__` are reserved for Fast's dev tools. See [routing](introduction.mdx).
 
-`fast dev` and `fast build` write `.fast/routes.d.ts`, a route map keyed by file path (`/users/[id]`) or by the `path` override. `Ctx<"...">` and `LoaderArgs<"...">` accept only keys in that map, and type `params` from it: `[id]` and `:id` are strings, `[...rest]` and `*rest` are `string[]`. Plain `Ctx`, or no annotation at all, keeps working.
+`fast dev` and `fast build` write `.fast/routes.d.ts`, a route map keyed by file path (`/users/[id]`) or by the `path` override, and a `./$types` module for every route, so a route file types itself without writing its path:
+
+```tsx
+// routes/users/[id].tsx
+import type { Ctx, LoaderArgs, PageProps } from "./$types";
+
+export async function GET({ params }: Ctx) {}            // params.id: string
+export async function loader({ params }: LoaderArgs) {}  // same
+export default function User({ data, params }: PageProps<typeof loader>) {}
+```
+
+`./$types` exports `Params`, `Ctx`, `LoaderArgs`, `PageProps<typeof loader>` and `Route`, with `params` from the file path or from `export const path` when there is one: `[id]` is a string, `[...rest]` a `string[]`. The files live in `.fast/types/`, mirrored over the project by one tsconfig entry, which every scaffolded app has:
+
+```json
+{ "compilerOptions": { "rootDirs": [".", ".fast/types"] } }
+```
+
+So `tsc`, `bun run check` and the editor all resolve it, after `fast dev` or `fast build` has written it once (as for `.fast/routes.d.ts`). `./$types` is one module per folder. When the route files of a folder take different params (`index.tsx` beside `[id].tsx`), it names the per-file modules instead, and each file imports its own: `./[id].$types`, `./index.$types`. Every route file has one, whatever its folder holds.
+
+For code outside a route file, such as a shared helper, `Ctx<"/users/[id]">` and `LoaderArgs<"/users/[id]">` from `@fast/core` take the route's key and accept only keys in the map. Plain `Ctx`, or no annotation at all, keeps working.
 
 ### Route exports
 
@@ -90,7 +109,7 @@ export const HEAD: Route<"/users/[id]">["HEAD"] = () => new Response(null, { sta
 
 `Route<P>` types `params` for the handlers, the loader, `title` and `params` from the route map, as `Ctx<P>` and `LoaderArgs<P>` do. Under the default `validation: "required"`, a handler that reads `params`, `query`, `headers` or `body` is written with [`route()`](../server/validation.mdx) instead, and its input is typed from the schema; `Route<P>` and `Ctx<P>` type the handlers that read none, and every handler under `validation: "optional"`.
 
-Do not annotate a loader with `Route<P>["loader"]`. The annotation replaces the loader's own return type with `unknown`, so `PageProps<typeof loader>` types `data` as unknown. Type its argument instead: `loader({ params }: LoaderArgs<"/users/[id]">)`.
+Do not annotate a loader with `Route<P>["loader"]`. The annotation replaces the loader's own return type with `unknown`, so `PageProps<typeof loader>` types `data` as unknown. Type its argument instead: `loader({ params }: LoaderArgs)`, with `LoaderArgs` from `./$types`.
 
 Without any annotation, `.fast/routes.d.ts` still checks each route file against `Route<its path>`, so `tsc` and the editor flag `export const revalidate = "60"` or `export const renderMode = "fast"`. The error is reported in `.fast/routes.check.ts`, on the line for that route, and names the file and the export. The check lives there, in a `.ts` file the declaration file references, because `skipLibCheck` skips a `.d.ts`. A handler may also take the looser `RouteHandlerContext`.
 

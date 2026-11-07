@@ -8,6 +8,7 @@
     "skipLibCheck": true,
     "jsx": "react-jsx",
     "jsxImportSource": "@fast/core",
+    "rootDirs": ["./apps/starters/blog", "./apps/starters/blog/.fast/types"],
     "paths": {
       "@fast/core": ["./packages/core/src/index.ts"],
       "@fast/core/client": ["./packages/core/src/client.ts"],

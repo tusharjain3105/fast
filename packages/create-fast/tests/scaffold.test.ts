@@ -26,7 +26,9 @@ import { join, resolve } from "node:path";
 import { checkAppIconFiles } from "../../cli/src/app-manifest";
 import { validateFastConfig } from "../../cli/src/config";
 import { writeIconTypes } from "../../cli/src/icon-types";
+import { writeRouteMap } from "../../cli/src/route-map";
 import { readSecurityConfig } from "../../cli/src/security-config";
+import { createRouteIndex } from "../../core/src/router/scanner";
 import { writeStarter } from "./starter-fixture";
 
 const REPO_ROOT = resolve(import.meta.dir, "..", "..", "..");
@@ -631,6 +633,10 @@ describe("create-fast: the scaffold type-checks", () => {
         join(appDir, "node_modules", "@iconify-json", "lucide"),
       );
       writeIconTypes(appDir, {});
+      // And ./$types for each route, which the auth pages import (PRD-88).
+      writeRouteMap(appDir, createRouteIndex(join(appDir, "routes")).files());
+      const tsconfig = JSON.parse(readFileSync(join(appDir, "tsconfig.json"), "utf8"));
+      expect(tsconfig.compilerOptions.rootDirs).toEqual([".", ".fast/types"]);
 
       const proc = Bun.spawn(
         ["bun", "x", "tsc", "--noEmit", "--project", join(appDir, "tsconfig.json")],

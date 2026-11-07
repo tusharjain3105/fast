@@ -2,6 +2,7 @@ import { CSRF_FIELD, csrfToken } from "@fast/core/server";
 
 import { Button } from "../_ui/button";
 import { Card, CardBody, CardTitle } from "../_ui/card";
+import type { PageProps } from "./$types";
 
 // A private page: kept out of the generated sitemap.xml when the app has a seo block.
 export const sitemap = false;
@@ -16,7 +17,7 @@ export function loader(): { csrf: string } {
 
 export const title = "Admin";
 
-export default function Admin({ data }: { data: { csrf: string } }) {
+export default function Admin({ data }: PageProps<typeof loader>) {
   return (
     <Card>
       <CardTitle>Admin</CardTitle>
