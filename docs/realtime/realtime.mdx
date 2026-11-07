@@ -68,6 +68,28 @@ socket(path, { params?, query?, reconnect? }) // browser: status and last are st
 
 `ws.send`, `ws.broadcast` (everyone else in the topic) and `ws.broadcastAll` (everyone) take values and send JSON. The upgrade request runs the `_middleware.ts` chain covering its URL.
 
+`receive` and `send` take any Standard Schema, or `typed<T>()` to declare the message type with no schema and no run-time check. Either way `ws.data` stays inferred from `upgrade`, which passing type arguments to `defineSocket<In, Out>()` would lose:
+
+```ts
+import { defineSocket, typed } from "@fast/core";
+
+export const socket = defineSocket({
+  receive: typed<{ text: string }>(),
+  send: typed<{ from: string; text: string }>(),
+  upgrade: () => ({ name: "guest" }),
+  open(ws) { ws.join("chat"); },
+  message(ws, msg) { ws.broadcastAll("chat", { from: ws.data.name, text: msg.text }); },
+});
+```
+
+`publish()` is typed from the sockets. A topic a socket joins or broadcasts to by a string literal, or a module-level `const` holding one, is listed in `.fast/routes.d.ts` with that socket's `send` type, so a typo or a wrong message fails `tsc`. A topic two sockets use takes either one's message. A name built at run time (`` `room:${id}` ``) is not listed and takes any message. At run time `publish()` passes the message through the `send` schema of the sockets that joined the topic, as `ws.broadcast` does, and throws when none accepts it.
+
+```ts
+publish("chat", { from: "system", text: "Deploy finished" }); // checked against chat's send type
+publish("chta", { from: "system", text: "typo" });           // type error: no socket uses chta
+publish(`room:${id}`, anything);                              // dynamic: any message
+```
+
 | Function | Recipients |
 |---|---|
 | `broadcast(topic, message)` | Every subscriber except the sender |

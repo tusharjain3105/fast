@@ -19,6 +19,32 @@ test.describe("socket export", () => {
     await expect(page.getByTestId("chat-last")).toHaveText("guest: hello");
   });
 
+  // PRD-88 FR3: publish() from a POST handler, through the topic's send schema.
+  test("publish from a POST handler reaches every page joined to the topic", async ({
+    browser,
+    request,
+  }) => {
+    const first = await browser.newPage();
+    const second = await browser.newPage();
+    for (const page of [first, second]) {
+      await page.goto("/chat");
+      await expect(page.getByTestId("chat-status")).toHaveText("open");
+    }
+    const sent = await request.post("/announce", {
+      data: { from: "system", text: "Deploy finished" },
+    });
+    expect(await sent.json()).toEqual({ sent: true });
+    for (const page of [first, second]) {
+      await expect(page.getByTestId("chat-last")).toHaveText("system: Deploy finished");
+    }
+
+    const refused = await request.post("/announce", { data: { count: 1 } });
+    expect(refused.status()).toBe(500);
+    await expect(first.getByTestId("chat-last")).toHaveText("system: Deploy finished");
+    await first.close();
+    await second.close();
+  });
+
   test("an upgrade hook that throws error(401) refuses the socket", async ({ request }) => {
     const res = await request.get("/chat", { headers: UPGRADE });
     expect(res.status()).toBe(401);

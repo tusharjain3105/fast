@@ -5314,9 +5314,12 @@ export default undefined;
     }
 
     // publish() from any handler, loader or rpc reaches this server's sockets.
-    _setPublisher((topic, frame) => {
-      server.publish(topic, frame);
-    });
+    _setPublisher(
+      (topic, frame) => {
+        server.publish(topic, frame);
+      },
+      (topic) => server.subscriberCount(topic),
+    );
 
     // Import every .server module and register its rpc() exports. The server
     // learns what is callable by looking at what the built module exported,
