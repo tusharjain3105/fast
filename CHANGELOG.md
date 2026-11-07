@@ -99,8 +99,34 @@ Since v0.2.2, built on the `feat/export-routes` branch: 114 commits plus 21 merg
   are rebuilt after hydration with ids matching.
   - How to upgrade: rebuild so pre-rendered and ISR pages carry the markers, and update any test
     that compares server HTML exactly.
+- **`export const path` uses the file-name syntax (PRD-88).** A path override names params as file
+  and folder names do: `"/u/[id]"`, `"/docs/[...rest]"`. `:id`, `*rest` and a bare `*` stop
+  startup naming the file and the bracket form to write. The route map key is the override as
+  written, so `Ctx<"/u/[id]">` replaces `Ctx<"/u/:id">`.
+  - How to upgrade: rewrite each override in brackets, as the startup error shows.
+- **`ctx.body` follows Content-Type, and only for a handler that reads it (PRD-88).** A plain
+  handler's `body` was parsed only for JSON. It is now also a urlencoded or multipart form as an
+  object (repeated names as arrays, files as `File`, no `_csrf` field) and a `text/*` body as a
+  string; a form with a prototype key or over the JSON limits is a 400. A handler the route scan
+  proves never reads `body` (`POST({ request })`) gets the request unread, so it can stream it;
+  one it cannot read (the context passed on, a `route()` call) is parsed first. `query` is built
+  on first read.
+  - How to upgrade: a plain handler that relied on `body` being `undefined` for a form or text
+    post reads `body` as the parsed value now; one that reads the request itself is unchanged.
 
 ### Added
+
+- **Route types without the path: `./$types` and `fast types` (PRD-88).** `fast dev`, `fast build`
+  and the new `fast types` write `.fast/types/`, laid over the routes by tsconfig
+  `rootDirs: [".", ".fast/types"]`, so a route imports `Ctx`, `LoaderArgs`, `PageProps`, `Params`
+  and `Route` from `./$types`. A folder whose route files take different params names each
+  file's `./<stem>.$types` instead. `fast types` writes the types and exits, for a fresh checkout
+  or CI before `tsc`; create-fast runs it after install and adds `bun run types`.
+- **Typed `publish()` and `typed<T>()` (PRD-88).** Topics a socket joins or broadcasts to by a
+  literal are listed in `.fast/routes.d.ts` with that socket's `send` type: `publish("chat", msg)`
+  checks the topic and the message, a name built at run time takes anything. At run time
+  `publish()` passes the joined sockets' `send` schema, as `ws.broadcast` does. `typed<T>()`
+  declares a socket's message type with no schema, keeping `ws.data` inferred from `upgrade`.
 
 - **Loaders (PRD-74).** `export async function loader(args)` runs on the server for every request,
   is awaited, and its value reaches the page as `data`, serialized for hydration and fetched with
@@ -113,7 +139,7 @@ Since v0.2.2, built on the `feat/export-routes` branch: 114 commits plus 21 merg
   `{ error }` JSON with that status; from a loader, a plain status page on a full load or JSON on a
   client navigation, after which the router loads the URL in full; from a socket's `upgrade`, the
   message as text.
-- **Path override and a typed route map (PRD-74).** `export const path = "/u/:handle"` serves a file
+- **Path override and a typed route map (PRD-74).** `export const path = "/u/[handle]"` serves a file
   at another URL; two files claiming one URL stop startup naming both. `fast dev` and `fast build`
   write `.fast/routes.d.ts`, so `Ctx<"/users/[id]">`, `LoaderArgs<...>` and the browser `socket()`
   accept only mapped paths and type `params` from them.
