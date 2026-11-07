@@ -3,7 +3,15 @@
 // `fast dev` as a supervised child, so Studio stays up when the app crashes and before it has
 // any routes.
 
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 
 import type { Server, ServerWebSocket } from "bun";
@@ -183,14 +191,21 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
   function writeSession(): void {
     if (!existsSync(join(root, "package.json"))) return;
     const dir = join(root, ".fast", "studio");
-    mkdirSync(dir, { recursive: true });
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    // mkdir's mode applies only to a folder it creates; an existing one is tightened here.
+    chmodSync(dir, 0o700);
     const sessionPath = join(root, SESSION_FILE);
     const childPid = child?.status().pid ?? null;
+    // Created 0600 under a new name and renamed into place: never readable by others, not even
+    // for the moment between a write and a chmod.
+    const temp = `${sessionPath}.${process.pid}.tmp`;
+    rmSync(temp, { force: true });
     writeFileSync(
-      sessionPath,
+      temp,
       JSON.stringify({ port, host: options.host, token, pid: process.pid, childPid }),
+      { mode: 0o600, flag: "wx" },
     );
-    chmodSync(sessionPath, 0o600);
+    renameSync(temp, sessionPath);
     const mcpConfig = {
       mcpServers: {
         fast: { command: process.execPath, args: [options.cliEntry, "studio", "mcp", root] },

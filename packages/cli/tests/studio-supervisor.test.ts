@@ -6,6 +6,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { networkInterfaces, tmpdir } from "node:os";
@@ -318,6 +319,20 @@ describe("fast studio: cleanup", () => {
     expect(await gone(up.devServer.pid as number)).toBe(true);
     expect(existsSync(join(dir, ".fast", "studio", "session.json"))).toBe(false);
     expect(existsSync(join(dir, ".fast", "studio", "mcp.json"))).toBe(false);
+  });
+
+  it("session.json is written owner-only, in an owner-only folder", async () => {
+    const dir = app(PAGE);
+    running = await startStudio(dir);
+    await running.waitFor((s) => s.app.state === "ready");
+    expect(statSync(join(dir, ".fast", "studio", "session.json")).mode & 0o777).toBe(0o600);
+    // Rewritten when the dev server's pid changes: still owner-only.
+    const pid = (await running.waitFor((s) => s.devServer.pid !== null)).devServer.pid as number;
+    process.kill(pid, "SIGKILL");
+    await running.waitFor((s) => s.devServer.pid !== null && s.devServer.pid !== pid);
+    await Bun.sleep(1_200);
+    expect(statSync(join(dir, ".fast", "studio", "session.json")).mode & 0o777).toBe(0o600);
+    expect(statSync(join(dir, ".fast", "studio")).mode & 0o777).toBe(0o700);
   });
 
   it("a stale session from a dead Studio: its fast dev for this app is stopped, its files removed", async () => {
