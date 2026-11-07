@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { readFileSync, rmSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { type AppServer, buildApp, serveApp, writeApp } from "./helpers/app-server";
@@ -63,6 +63,19 @@ describe("fast dev: the boot script", () => {
   });
 });
 
+// The chunks a page names: its preload links and its boot script.
+function pageAssets(html: string): { preloads: string[]; entry: string } {
+  const preloads = [...html.matchAll(/<link rel="modulepreload" href="([^"]+)"/g)].map(
+    (match) => match[1] ?? "",
+  );
+  const entry = /<script type="module" src="([^"]+)"/.exec(html)?.[1] ?? "";
+  return { preloads, entry };
+}
+
+function readClient(client: string, url: string): string {
+  return readFileSync(join(client, url), "utf8");
+}
+
 describe("fast build and fast start: route chunks", () => {
   let dir: string;
   let server: AppServer;
@@ -73,6 +86,8 @@ describe("fast build and fast start: route chunks", () => {
     const built = buildApp(dir);
     if (built.exitCode !== 0) throw new Error(built.output);
     client = join(dir, ".fast", "dist", "client");
+    // A file the build did not hash, as an older build or a hand-copied one leaves.
+    writeFileSync(join(client, "plain.js"), "export const plain = 1;\n");
     server = await serveApp(dir, "start");
   });
   afterAll(async () => {
@@ -80,39 +95,89 @@ describe("fast build and fast start: route chunks", () => {
     rmSync(dir, { recursive: true, force: true });
   });
 
-  it("the client entry holds no route's code, and imports each route's chunk", () => {
-    const entry = readFileSync(join(client, ".fast", "dist", "client-entry.js"), "utf8");
-    expect(entry).not.toContain("home-module-marker");
-    expect(entry).not.toContain("about-module-marker");
-    expect(entry).toContain('import("../../routes/index.js")');
-    expect(entry).toContain('import("../../routes/about.js")');
+  it("every chunk a page names is content-hashed", async () => {
+    const { preloads, entry } = pageAssets(await (await fetch(`${server.origin}/about`)).text());
+    expect(entry).toMatch(/^\/\.fast\/dist\/client-entry-[a-z0-9]{8}\.js$/);
+    expect(preloads).toHaveLength(2);
+    expect(preloads[0]).toMatch(/^\/routes\/about-[a-z0-9]{8}\.js$/);
+    expect(preloads[1]).toMatch(/^\/routes\/_layout-[a-z0-9]{8}\.js$/);
   });
 
-  it("each route's code is in its own chunk", () => {
-    expect(readFileSync(join(client, "routes", "index.js"), "utf8")).toContain(
-      "home-module-marker",
-    );
-    expect(readFileSync(join(client, "routes", "index.js"), "utf8")).not.toContain(
-      "about-module-marker",
-    );
-    expect(readFileSync(join(client, "routes", "about.js"), "utf8")).toContain(
-      "about-module-marker",
-    );
+  it("the client entry holds no route's code, and imports each route's chunk", async () => {
+    const { entry, preloads } = pageAssets(await (await fetch(`${server.origin}/about`)).text());
+    const code = readClient(client, entry);
+    expect(code).not.toContain("home-module-marker");
+    expect(code).not.toContain("about-module-marker");
+    expect(code).toMatch(/import\("\.\.\/\.\.\/routes\/index-[a-z0-9]{8}\.js"\)/);
+    // The URLs <a prefetch> preloads are the chunks the imports load.
+    expect(code).toContain(JSON.stringify(preloads[0]));
+    expect(code).not.toContain("__FAST_PRELOAD__");
   });
 
-  it("a page preloads its route's and layout's chunks with the boot script", async () => {
-    const html = await (await fetch(`${server.origin}/about`)).text();
-    expect(html).toContain(
-      '<link rel="modulepreload" href="/routes/about.js"><link rel="modulepreload" href="/routes/_layout.js"><script type="module" src="/.fast/dist/client-entry.js"',
-    );
-    expect(html).not.toContain('href="/routes/index.js"');
+  it("each route's code is in its own chunk", async () => {
+    const about = pageAssets(await (await fetch(`${server.origin}/about`)).text());
+    const home = pageAssets(await (await fetch(`${server.origin}/`)).text());
+    expect(readClient(client, home.preloads[0] ?? "")).toContain("home-module-marker");
+    expect(readClient(client, home.preloads[0] ?? "")).not.toContain("about-module-marker");
+    expect(readClient(client, about.preloads[0] ?? "")).toContain("about-module-marker");
   });
 
-  it("the preloaded URLs are the chunks the server serves", async () => {
-    for (const path of ["/routes/about.js", "/routes/_layout.js", "/routes/index.js"]) {
-      const res = await fetch(`${server.origin}${path}`);
+  it("hashed chunks are cached forever; a file the build did not hash is revalidated", async () => {
+    const { preloads, entry } = pageAssets(await (await fetch(`${server.origin}/about`)).text());
+    for (const url of [entry, ...preloads]) {
+      const res = await fetch(`${server.origin}${url}`);
       expect(res.status).toBe(200);
       expect(res.headers.get("content-type")).toContain("javascript");
+      expect(res.headers.get("cache-control")).toContain("immutable");
+    }
+    const plain = await fetch(`${server.origin}/plain.js`);
+    expect(plain.status).toBe(200);
+    expect(plain.headers.get("cache-control")).toBe("no-cache");
+    const etag = plain.headers.get("etag");
+    expect(etag).not.toBeNull();
+    const again = await fetch(`${server.origin}/plain.js`, {
+      headers: { "If-None-Match": etag ?? "" },
+    });
+    expect(again.status).toBe(304);
+  });
+});
+
+describe("a redeploy: a changed route gets new chunk URLs", () => {
+  let dir: string;
+
+  beforeAll(() => {
+    dir = writeApp("lazy-boot-redeploy", FILES);
+  });
+  afterAll(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("the changed route's chunk and the client entry move; the old URLs are gone", async () => {
+    expect(buildApp(dir).exitCode).toBe(0);
+    let server = await serveApp(dir, "start");
+    const before = pageAssets(await (await fetch(`${server.origin}/about`)).text());
+    await server.stop();
+
+    writeFileSync(
+      join(dir, "routes", "about.tsx"),
+      `export const aboutMarker = "about-module-marker-2";
+export default function About() { return <p>{aboutMarker}</p>; }
+`,
+    );
+    expect(buildApp(dir).exitCode).toBe(0);
+    server = await serveApp(dir, "start");
+    try {
+      const after = pageAssets(await (await fetch(`${server.origin}/about`)).text());
+      expect(after.preloads[0]).not.toBe(before.preloads[0]);
+      expect(after.entry).not.toBe(before.entry);
+      // An unchanged layout keeps its URL, so a returning visitor's cache still serves it.
+      expect(after.preloads[1]).toBe(before.preloads[1]);
+      // A page from the old build asking for its chunk gets a 404, which the router answers
+      // with a full load of the new build (packages/core/tests/router/lazy-routes.test.ts).
+      const stale = await fetch(`${server.origin}${before.preloads[0]}`);
+      expect(stale.status).toBe(404);
+    } finally {
+      await server.stop();
     }
   });
 });

@@ -4,8 +4,8 @@
 // fast dev (playwright.config.ts) and fast build + start (playwright.start.config.ts).
 import { expect, type Page, test } from "@playwright/test";
 
-// Dev serves the source module, a build its chunk at the same path.
-const OTHER_MODULE = /\/routes\/lazy\/other\.(tsx|js)$/;
+// Dev serves the source module, a build its content-hashed chunk at the same path.
+const OTHER_MODULE = /\/routes\/lazy\/other(-[a-z0-9]{8})?\.(tsx|js)$/;
 const OTHER_QUERY = "/lazy/hits?from=other";
 
 interface Seen {
