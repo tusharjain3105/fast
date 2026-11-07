@@ -2116,6 +2116,31 @@ export default function Page() {
       }
     }
 
+    // ---- PRD-130: server.health, answered ahead of everything else ----
+    const healthModule = await import("./health");
+    let health: import("./health").HealthRoute | null = null;
+    {
+      const healthPath = healthModule.readHealthPath(fastConfig?.server);
+      if (healthPath !== null) {
+        const table =
+          routeIndex !== null ? tableFromEntries(routeIndex.entries()).routes : (prodTable ?? []);
+        const conflict = healthModule.healthConflict(
+          healthPath,
+          table.map((entry) => ({
+            path: entry.path,
+            file: entry.file.startsWith(projectPath)
+              ? relative(projectPath, entry.file)
+              : entry.file,
+          })),
+        );
+        if (conflict !== null) {
+          console.error(kleur.red(`✗ ${conflict}`));
+          process.exit(1);
+        }
+        health = healthModule.createHealthRoute(healthPath);
+      }
+    }
+
     async function routeTableFor(): Promise<RouteEntry[]> {
       if (routeIndex !== null) return tableFromEntries(routeIndex.entries()).routes;
       if (prodTableError !== null) throw prodTableError;
@@ -5090,6 +5115,10 @@ export default undefined;
       devMailFile = caught;
     }
 
+    // Run on SIGINT and SIGTERM before the process exits, within SHUTDOWN_LIMIT_MS.
+    const shutdownTasks: (() => Promise<void>)[] = [];
+    const SHUTDOWN_LIMIT_MS = 5000;
+
     // PRD-149: before the server answers, so a route's flow.start() wakes the runner.
     const { isFlowsRefusal, startFlows } = await import("./flows");
     let flowsRuntime: Awaited<ReturnType<typeof startFlows>> = null;
@@ -5173,17 +5202,12 @@ export default undefined;
         ),
       );
       // Leases are released on the way out, so another process takes the rows at once.
-      const exitCodes = { SIGINT: 130, SIGTERM: 143 } as const;
-      for (const signal of ["SIGINT", "SIGTERM"] as const) {
-        process.once(signal, () => {
-          const stopped = flowsRuntime.stop().catch((error: unknown) => {
-            console.error(kleur.red("[flows] stopping the runner failed:"), error);
-          });
-          void Promise.race([stopped, Bun.sleep(5000)]).finally(() =>
-            process.exit(exitCodes[signal]),
-          );
-        });
-      }
+      const runtime = flowsRuntime;
+      shutdownTasks.push(() =>
+        runtime.stop().catch((error: unknown) => {
+          console.error(kleur.red("[flows] stopping the runner failed:"), error);
+        }),
+      );
     }
 
     const appRoutes = isDev ? null : prodRoutes();
@@ -5195,32 +5219,67 @@ export default undefined;
             ...appRoutes,
           }),
         );
+    // PRD-130: outside the tracing wrapper too, so Studio never sees a health poll.
+    function healthFirst(options: typeof serveOptions): typeof serveOptions {
+      if (health === null) return options;
+      const route = health;
+      const fetch = options.fetch as (req: Request, server: AppServer) => AppAnswer;
+      const routes = (options as { routes?: Record<string, unknown> }).routes;
+      return {
+        ...options,
+        fetch: healthModule.withHealth(route, fetch),
+        // Bun's routes run before the fetch, so a pattern route would otherwise claim the path.
+        ...(routes === undefined || routes === null
+          ? {}
+          : { routes: { ...routes, [route.path]: (req: Request) => route.answer(req) } }),
+      } as typeof serveOptions;
+    }
     const server = Bun.serve<WsData>(
-      isDev
-        ? withTracing(securedOptions, untracedPrefixes, {
-            beforeApp: (req) => dryRunGate.wait(req),
-            afterResponse:
-              requestDetails === null
-                ? undefined
-                : (id, req, res) => {
-                    void captureRequestDetails(req, res)
-                      .then((details) => requestDetails.set(id, details))
-                      .catch(() => undefined);
-                  },
-          })
-        : // Studio, its traces and dry runs are dev-only, so production has no wrapper.
-          ({
-            ...securedOptions,
-            // PRD-106: public files first, so an app route at the same key wins
-            // (fast build refuses one).
-            routes: prodRouteTable,
-            // fast start already sets NODE_ENV=production; said here too so Bun's
-            // own dev error pages can never be what a production request sees.
-            development: false,
-          } as typeof serveOptions),
+      healthFirst(
+        isDev
+          ? withTracing(securedOptions, untracedPrefixes, {
+              beforeApp: (req) => dryRunGate.wait(req),
+              afterResponse:
+                requestDetails === null
+                  ? undefined
+                  : (id, req, res) => {
+                      void captureRequestDetails(req, res)
+                        .then((details) => requestDetails.set(id, details))
+                        .catch(() => undefined);
+                    },
+            })
+          : // Studio, its traces and dry runs are dev-only, so production has no wrapper.
+            ({
+              ...securedOptions,
+              // PRD-106: public files first, so an app route at the same key wins
+              // (fast build refuses one).
+              routes: prodRouteTable,
+              // fast start already sets NODE_ENV=production; said here too so Bun's
+              // own dev error pages can never be what a production request sees.
+              development: false,
+            } as typeof serveOptions),
+      ),
     );
     // Startup allocated the plans, modules and file lists once; collect the rest now.
     if (!isDev) Bun.gc(false);
+
+    // The health route's 503 and the drain are fast start's: fast dev stops at once, as before.
+    const reportsShutdown = health !== null && !isDev;
+    if (reportsShutdown || shutdownTasks.length > 0) {
+      const exitCodes = { SIGINT: 130, SIGTERM: 143 } as const;
+      for (const signal of ["SIGINT", "SIGTERM"] as const) {
+        process.once(signal, () => {
+          void healthModule
+            .shutdownSequence({
+              health: reportsShutdown ? health : null,
+              tasks: shutdownTasks,
+              pending: () => server.pendingRequests,
+              limitMs: SHUTDOWN_LIMIT_MS,
+            })
+            .finally(() => process.exit(exitCodes[signal]));
+        });
+      }
+    }
 
     function reportSocketError(error: unknown, phase: string): void {
       console.error(kleur.red(`[ws] handler threw during ${phase}:`), error);
