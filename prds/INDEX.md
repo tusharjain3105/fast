@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**111 of 137 PRDs complete**, 447 of 519 tasks ticked.
+**112 of 137 PRDs complete**, 450 of 519 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (26)
+## Open (25)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -44,14 +44,13 @@ its own commits and solution note saying the old number.
 | 98 | [scaffold-real-auth](./prd-98-scaffold-real-auth/) | create-fast's auth option uses @fast/auth | Not started |
 | 100 | [auth-on-fast-server](./prd-100-auth-on-fast-server/) | @fast/auth works on Fast's own server and in the browser | Not started |
 | 102 | [async-components](./prd-102-async-components/) | Async components and streaming | Not started |
-| 128 | [web-manifest](./prd-128-web-manifest/) | A new app is installable and has a full icon set | Not started |
 | 130 | [deploy-kit](./prd-130-deploy-kit/) | A new app deploys from a Dockerfile, reports its health, and checks itself in CI | Not started |
 | 146 | [rate-limit-and-client-ip](./prd-146-rate-limit-and-client-ip/) | Login and API routes can be rate limited, keyed on the real client IP behind a proxy | Not started |
 | 147 | [server-hygiene](./prd-147-server-hygiene/) | A slow handler cannot hold a connection forever, every request leaves one log line, and only your hostnames are served | Not started |
 | 148 | [sanitize-html](./prd-148-sanitize-html/) | User-written HTML can be rendered safely with one allowlist-based call | Not started |
 | 153 | [server-speed-regression](./prd-153-server-speed-regression/) | Fast's server beats Elysia on every route again, and a check keeps it there | In progress (1/4) |
 
-## Complete (111)
+## Complete (112)
 
 | # | PRD | Title | Tasks | Solution note |
 |---|-----|-------|-------|---------------|
@@ -146,6 +145,7 @@ its own commits and solution note saying the old number.
 | 125 | [page-titles](./prd-125-page-titles/) | A page's title is in the HTML it is served, and layouts can wrap it | 5 | yes |
 | 126 | [typed-config](./prd-126-typed-config/) | A new app starts with a typed fast.config.ts and a production-ready document | 5 | yes |
 | 127 | [seo-defaults](./prd-127-seo-defaults/) | An app that wants search traffic gets meta tags, a sitemap and robots.txt from one config block | 5 | yes |
+| 128 | [web-manifest](./prd-128-web-manifest/) | A new app is installable and has a full icon set | 3 | yes |
 | 129 | [typed-env](./prd-129-typed-env/) | Environment variables are typed, checked at startup and documented in .env.example | 4 | yes |
 | 131 | [icons](./prd-131-icons/) | Icons from any Iconify set, compiled to inline SVG, with IntelliSense | 3 | yes |
 | 132 | [search-params](./prd-132-search-params/) | `searchParam()`: writable, typed query-string state | 3 | yes |
