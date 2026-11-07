@@ -303,6 +303,107 @@ describe("Outlet: lazy routes", () => {
 });
 
 // ---------------------------------------------------------------------------
+// PRD-69 review: a first visit fetches the route's code and its data together
+// ---------------------------------------------------------------------------
+describe("Outlet: a lazy route's data is fetched alongside its modules", () => {
+  const originalFetch = globalThis.fetch;
+  let fetched: string[] = [];
+  let answer = new Map<string, (body: unknown) => void>();
+
+  beforeEach(() => {
+    _setSSR(false);
+    resetRouter();
+    fetched = [];
+    answer = new Map();
+    _setHardNavigate(() => {});
+    globalThis.fetch = ((input: string | URL | Request) => {
+      const path = new URL(String(input), "http://localhost/").pathname;
+      fetched.push(path);
+      return new Promise<Response>((resolve) => {
+        answer.set(path, (body) => resolve(Response.json(body)));
+      });
+    }) as typeof fetch;
+  });
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    _setHardNavigate(null);
+    _setSSR(true);
+  });
+
+  function ItemPage(props: { data?: { name?: string } }): Node {
+    const el = document.createElement("div");
+    el.className = "item";
+    el.textContent = props.data?.name ?? "none";
+    return el;
+  }
+
+  it("a loader route: the data request starts before the modules arrive, and is used", async () => {
+    const item = deferred();
+    registerRoutes([
+      { path: "/", page: page("home") },
+      { path: "/items/:id", lazy: item.load, loader: true },
+    ]);
+    const container = mount(Outlet({}));
+
+    navigate("http://localhost/items/1");
+    await settle();
+    expect(item.calls()).toBe(1);
+    expect(fetched).toEqual(["/__fast/data/items/1"]);
+
+    item.resolve({ page: ItemPage, layouts: [layout("shell")] });
+    await settle();
+    expect(container.querySelector(".item")).toBeNull();
+    answer.get("/__fast/data/items/1")?.({ data: { name: "one" } });
+    await settle();
+    expect(container.querySelector(".shell .item")?.textContent).toBe("one");
+    expect(fetched).toEqual(["/__fast/data/items/1"]);
+    container.remove();
+  });
+
+  it("a server-nav route: the partial request starts before the modules arrive, and is used", async () => {
+    const served = deferred();
+    registerRoutes([
+      { path: "/", page: page("home") },
+      { path: "/served", lazy: served.load, serverNav: true },
+    ]);
+    const container = mount(Outlet({}));
+
+    navigate("http://localhost/served");
+    await settle();
+    expect(served.calls()).toBe(1);
+    expect(fetched).toEqual(["/__fast/nav/served"]);
+
+    answer.get("/__fast/nav/served")?.({ html: '<p class="served">from server</p>', state: {} });
+    await settle();
+    served.resolve({ page: () => document.createElement("p") });
+    await settle();
+    expect(container.querySelector(".served")?.textContent).toBe("from server");
+    expect(fetched).toEqual(["/__fast/nav/served"]);
+    container.remove();
+  });
+
+  it("data fetched for a route the visitor left is not reused on the next visit", async () => {
+    const item = deferred();
+    registerRoutes([
+      { path: "/", page: page("home") },
+      { path: "/items/:id", lazy: item.load, loader: true },
+    ]);
+    const container = mount(Outlet({}));
+
+    navigate("http://localhost/items/1");
+    await settle();
+    navigate("http://localhost/");
+    await settle();
+    item.resolve({ page: ItemPage });
+    await settle();
+    navigate("http://localhost/items/1");
+    await settle();
+    expect(fetched).toEqual(["/__fast/data/items/1", "/__fast/data/items/1"]);
+    container.remove();
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Task 2: <a prefetch> fetches a lazy route's code without running it
 // ---------------------------------------------------------------------------
 describe("triggerPrefetch(): lazy routes", () => {
