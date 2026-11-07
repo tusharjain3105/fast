@@ -38,6 +38,23 @@ export interface SocketDefinition<In = unknown, Out = unknown, Data = undefined>
   readonly "~types"?: { readonly receive: In; readonly send: Out };
 }
 
+/**
+ * A message type with no schema: `receive: typed<{ text: string }>()` types the messages and
+ * leaves `ws.data` inferred from `upgrade`. Nothing is checked at run time.
+ *
+ * @example export const socket = defineSocket({ receive: typed<{ text: string }>(), send: typed<Line>() });
+ */
+export function typed<T>(): StandardSchemaV1<T, T> {
+  return {
+    "~standard": { version: 1, vendor: "fast", validate: (value) => ({ value: value as T }) },
+  };
+}
+
+/** What a socket export sends, for `.fast/routes.d.ts`'s `TopicMap`. */
+export type _SocketSend<S> = S extends { readonly "~types"?: { readonly send: infer Out } }
+  ? Out
+  : unknown;
+
 export function defineSocket<In = unknown, Out = unknown, Data = undefined>(
   definition: SocketDefinition<In, Out, Data>,
 ): SocketDefinition<In, Out, Data> {

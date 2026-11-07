@@ -7,6 +7,7 @@
     "dev": "fast dev",
     "build": "fast build",
     "start": "fast start",
+    "types": "fast types",
     "lint": "oxlint",
     "format": "bun fmt"
   },

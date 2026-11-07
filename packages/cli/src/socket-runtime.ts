@@ -2,6 +2,7 @@ import type { ServerWebSocket } from "bun";
 
 import { isHttpError } from "../../core/src/server/http-error";
 import type { ServerSocket, SocketDefinition, UpgradeContext } from "../../core/src/socket/define";
+import { _joinTopic } from "../../core/src/socket/publish";
 import { validateStandard } from "../../core/src/socket/standard-schema";
 import { parseJsonBody } from "../../core/src/validation/body-guard";
 import { safeInvoke, type WsPhase } from "./ws-augment";
@@ -108,6 +109,7 @@ export function createServerSocket(
     },
     join(topic): void {
       raw.subscribe(topic);
+      _joinTopic(topic, raw.data.file, (message) => encodeOutgoing(definition, message));
     },
     leave(topic): void {
       raw.unsubscribe(topic);

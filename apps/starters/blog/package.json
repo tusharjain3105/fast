@@ -7,6 +7,7 @@
     "dev": "fast dev",
     "build": "fast build",
     "start": "fast start",
+    "types": "fast types",
     "db:migrate": "fast db:migrate",
     "db:seed": "fast db:seed",
     "lint": "oxlint",

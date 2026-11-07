@@ -210,7 +210,7 @@ function show(next: string) {
 A filter the server answers for, on a page with a loader:
 
 ```tsx
-export async function loader({ query }: LoaderArgs<"/orders">) {
+export async function loader({ query }: LoaderArgs) {
   return { orders: await listOrders({ status: query.status ?? "open" }) };
 }
 

@@ -35,9 +35,29 @@ afterEach(() => {
 describe("export const path - override", () => {
   it("serves the file at the override instead of its file path", async () => {
     fixture();
-    write("legacy-profile.tsx", `export const path = "/u/:id";\n${PAGE}`);
+    write("legacy-profile.tsx", `export const path = "/u/[id]";\n${PAGE}`);
     const routes = await scanRoutes(DIR);
-    expect(routes.map((r) => [r.path, r.id])).toEqual([["/u/:id", "/u/:id"]]);
+    expect(routes.map((r) => [r.path, r.id])).toEqual([["/u/:id", "/u/[id]"]]);
+  });
+
+  it("takes a catch-all in the [...name] form of a file name", async () => {
+    fixture();
+    write("docs-page.tsx", `export const path = "/docs/[...rest]";\n${PAGE}`);
+    const routes = await scanRoutes(DIR);
+    expect(routes.map((r) => [r.path, r.id])).toEqual([["/docs/*rest", "/docs/[...rest]"]]);
+  });
+
+  it.each([
+    ["/u/:id", "/u/[id]"],
+    ["/docs/*rest", "/docs/[...rest]"],
+    ["/files/*", "/files/[...slug]"],
+    ["/u/:id/posts/*rest", "/u/[id]/posts/[...rest]"],
+  ])("refuses the old %p syntax, showing the bracket form %p", async (value, hint) => {
+    fixture();
+    write("old.tsx", `export const path = ${JSON.stringify(value)};\n${PAGE}`);
+    const error = await failure();
+    expect(error.message).toContain("old.tsx");
+    expect(error.message).toContain(`export const path = ${JSON.stringify(hint)}`);
   });
 
   it("keys a file-path route by its file-style id", async () => {
@@ -64,10 +84,12 @@ describe("export const path - override", () => {
     ["u/:id", "must start with /"],
     ["/u/", "must not end with /"],
     ["/u//x", "empty segment"],
-    ["/files/*/x", "before the end"],
-    ["/u/:", "invalid parameter name"],
-    ["/u/:id/:id", "twice"],
-    ["/u/[id]", "neither a plain segment"],
+    ["/files/[...rest]/x", "before the end"],
+    ["/u/[]", "invalid parameter name"],
+    ["/u/[1x]", "invalid parameter name"],
+    ["/u/[id]/[id]", "twice"],
+    ["/u/a[id]", "neither a plain segment"],
+    ["/u/[id", "neither a plain segment"],
   ])("rejects %p", async (value, reason) => {
     fixture();
     write("bad.tsx", `export const path = ${JSON.stringify(value)};\n${PAGE}`);
@@ -79,7 +101,7 @@ describe("export const path - override", () => {
   it("fails naming both files when an override collides with a file path", async () => {
     fixture();
     write("users/[id].tsx", PAGE);
-    write("legacy.tsx", `export const path = "/users/:id";\n${PAGE}`);
+    write("legacy.tsx", `export const path = "/users/[id]";\n${PAGE}`);
     const error = await failure();
     expect(error.message).toContain(join("users", "[id].tsx"));
     expect(error.message).toContain("legacy.tsx");
@@ -88,7 +110,7 @@ describe("export const path - override", () => {
   it("fails when two files name one URL's params differently", async () => {
     fixture();
     write("users/[id].tsx", PAGE);
-    write("api.ts", `export const path = "/users/:userId";\nexport const GET = () => 1;`);
+    write("api.ts", `export const path = "/users/[userId]";\nexport const GET = () => 1;`);
     const error = await failure();
     expect(error.message).toContain("name its parameters differently");
   });
@@ -96,7 +118,7 @@ describe("export const path - override", () => {
   it("merges disjoint capabilities across an override and a file path", async () => {
     fixture();
     write("users/[id].tsx", PAGE);
-    write("api.ts", `export const path = "/users/:id";\nexport const GET = () => 1;`);
+    write("api.ts", `export const path = "/users/[id]";\nexport const GET = () => 1;`);
     const routes = await scanRoutes(DIR);
     expect(routes).toHaveLength(1);
     expect(routes[0]?.hasPage).toBe(true);

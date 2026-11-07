@@ -1,17 +1,10 @@
-import {
-  compute,
-  For,
-  type LoaderArgs,
-  type PageProps,
-  Show,
-  state,
-  type TitleContext,
-} from "@fast/core";
+import { compute, For, Show, state, type TitleContext } from "@fast/core";
 
 import { articleForRequest } from "../../../lib/articles.server";
 import { Button } from "../../_ui/button";
 import { Input } from "../../_ui/input";
 import { articlesQuery } from "../../index";
+import type { LoaderArgs, PageProps } from "./$types";
 
 interface ArticleRow {
   id: number;
@@ -35,10 +28,7 @@ interface ArticleData {
 
 // Per request, with the visitor's session, so each URL renders its own article
 // on the server and an author sees their own draft.
-export async function loader({
-  params,
-  request,
-}: LoaderArgs<"/articles/[slug]">): Promise<ArticleData> {
+export async function loader({ params, request }: LoaderArgs): Promise<ArticleData> {
   const found = await articleForRequest(params.slug, request);
   return { article: found.article as ArticleRow | null, comments: found.comments as CommentRow[] };
 }
@@ -53,7 +43,7 @@ export const description = (
 ): string | undefined => data.article?.body.slice(0, 160);
 
 export default function ArticlePage({ params, data }: PageProps<typeof loader>) {
-  const slug = String(params.slug);
+  const slug = params.slug;
   const current = state<ArticleData>(data);
   const article = compute<ArticleRow | null>(() => current.value.article);
   const comments = compute<readonly CommentRow[]>(() => current.value.comments);

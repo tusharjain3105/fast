@@ -1,5 +1,7 @@
 import { CSRF_FIELD, csrfToken } from "@fast/core/server";
 
+import type { PageProps } from "./$types";
+
 // A private page: kept out of the generated sitemap.xml when the app has a seo block.
 export const sitemap = false;
 
@@ -13,7 +15,7 @@ export function loader(): { csrf: string } {
 
 export const title = "Admin";
 
-export default function Admin({ data }: { data: { csrf: string } }) {
+export default function Admin({ data }: PageProps<typeof loader>) {
   return (
     <main style={{ maxWidth: "32rem", margin: "0 auto", padding: "2.5rem 1.5rem" }}>
       <h1 style={{ color: "#38bdf8" }}>Admin</h1>

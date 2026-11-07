@@ -519,11 +519,51 @@ function patternKeys(pattern: AstNode): Set<string> | null {
 }
 
 /**
+ * The keys a named context parameter is read by, when every use is `ctx.key`, `ctx?.key` or
+ * `ctx["key"]` (PRD-88 FR4); null when it is passed on, spread or read by a computed key.
+ */
+function memberReads(fn: AstNode, declaration: AstNode, name: string): Set<string> | null {
+  const keys = new Set<string>();
+  let escaped = false;
+  function visit(node: AstNode, parent: AstNode | null): void {
+    if (escaped) return;
+    const isName = Object.is(node.type, "Identifier") || Object.is(node.type, "JSXIdentifier");
+    if (isName && Object.is(node.name, name) && node !== declaration) {
+      const key =
+        parent !== null &&
+        Object.is(parent.type, "MemberExpression") &&
+        Object.is(parent.object, node)
+          ? memberKey(parent)
+          : undefined;
+      if (key === undefined) escaped = true;
+      else keys.add(key);
+      return;
+    }
+    for (const value of Object.values(node)) {
+      if (isNode(value)) visit(value, node);
+      for (const child of nodesOf(value)) visit(child, node);
+    }
+  }
+  visit(fn, null);
+  return escaped ? null : keys;
+}
+
+function memberKey(member: AstNode): string | undefined {
+  if (!Object.is(member.computed, true)) return identifierName(member.property);
+  const property = unwrap(member.property);
+  return property !== null &&
+    Object.is(property.type, "Literal") &&
+    typeof property.value === "string"
+    ? property.value
+    : undefined;
+}
+
+/**
  * The context keys the `exportName` handler of `module` can read, or null when
  * that is not provable (PRD-68 round 4). A handler is called with the context
  * as its only argument, so only the first parameter can observe it: absent or
  * never referenced, it reads nothing; an object pattern with plain keys and no
- * rest reads those keys. `arguments` or `eval` anywhere, a rest or array
+ * rest reads those keys, and a name read only as `ctx.key` reads those keys. `arguments` or `eval` anywhere, a rest or array
  * pattern, or a handler that is not a never-reassigned function literal is null.
  */
 export function contextReads(module: ModuleSource, exportName: string): ReadonlySet<string> | null {
@@ -549,7 +589,10 @@ export function contextReads(module: ModuleSource, exportName: string): Readonly
 
   if (first === undefined) return new Set();
   // The parameter's own declaration is its one occurrence.
-  if (firstName !== undefined) return Object.is(counts.get(firstName), 1) ? new Set() : null;
+  if (firstName !== undefined) {
+    if (Object.is(counts.get(firstName), 1)) return new Set();
+    return memberReads(fn, first, firstName);
+  }
   // A default applies only when the context is missing, which it never is.
   const pattern =
     Object.is(first.type, "AssignmentPattern") && isNode(first.left) ? first.left : first;

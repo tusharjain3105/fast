@@ -2,6 +2,7 @@ import { describe, expect, it } from "bun:test";
 
 import { error } from "../../core/src/server/http-error";
 import { defineSocket, type SocketDefinition } from "../../core/src/socket/define";
+import { _setPublisher, publish } from "../../core/src/socket/publish";
 import type { StandardSchemaV1 } from "../../core/src/socket/standard-schema";
 import {
   admitsUpgrade,
@@ -165,6 +166,33 @@ describe("createServerSocket() - the handler's socket", () => {
     ws.broadcastAll("room", { c: 3 });
     expect(ws.data).toEqual({ name: "ada" });
     expect(calls).toEqual(["join room", 'send {"a":1}', 'others room {"b":2}', 'all room {"c":3}']);
+  });
+});
+
+describe("createServerSocket(): join registers the socket's send for publish() (PRD-88)", () => {
+  it("makes publish() refuse a message the joined socket's send schema refuses", () => {
+    const frames: string[] = [];
+    _setPublisher((_topic, frame) => frames.push(frame));
+    const raw = {
+      data: { isUserWS: true, path: "/chat", file: "routes/chat.tsx", data: undefined },
+      subscribe: () => undefined,
+    } as unknown as import("bun").ServerWebSocket<UserSocketData>;
+    const textOnly: StandardSchemaV1<{ text: string }> = {
+      "~standard": {
+        version: 1,
+        vendor: "test",
+        validate: (value) =>
+          typeof (value as { text?: unknown }).text === "string"
+            ? { value: value as { text: string } }
+            : { issues: [{ message: "text must be a string" }] },
+      },
+    };
+    const ws = createServerSocket(raw, () => undefined, asAny(defineSocket({ send: textOnly })));
+    ws.join("prd88-room");
+    expect(publish("prd88-room", { text: "hi" })).toBe(true);
+    expect(() => publish("prd88-room", { text: 1 })).toThrow(/text must be a string/);
+    expect(frames).toEqual(['{"text":"hi"}']);
+    _setPublisher(null);
   });
 });
 

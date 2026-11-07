@@ -176,11 +176,11 @@ export interface Route<P extends RoutePath | undefined = undefined> {
 
   /**
    * Serves the file at another URL. A string literal starting with `/`, built from plain
-   * segments, `:name` params and one trailing `*name`.
+   * segments, `[name]` params and one trailing `[...name]`, as file and folder names are.
    *
    * Default: the file path
    *
-   * @example export const path = "/u/:id";
+   * @example export const path = "/u/[id]";
    */
   path?: `/${string}`;
 

@@ -96,7 +96,7 @@ export const authMode = compute(() => (url.pathname.endsWith("/login") ? "login"
 **2. Read loader data.** Anything per user or per request comes from the loader, which runs per request and hands its result to the page as `data`:
 
 ```tsx
-export async function loader({ request }: LoaderArgs<"/cart">) {
+export async function loader({ request }: LoaderArgs) {
   return { items: await cartFor(request) };
 }
 

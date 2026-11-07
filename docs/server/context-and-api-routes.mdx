@@ -22,16 +22,18 @@ interface RouteHandlerContext {
   url: URL;                                  // the request URL: pathname, searchParams
   params: Record<string, string | string[]>; // a catch-all is string[]
   query: Record<string, string>;
-  body?: unknown;                            // a JSON body, parsed; otherwise undefined
+  body?: unknown;                            // parsed by Content-Type, when the handler reads it
   [key: string]: unknown;
 }
 ```
 
 Inside `route()`, `params`, `query` and `body` are the schemas' outputs instead, and `headers` (lowercase names) exists when a headers schema is given. A plain handler's `query` keeps the last value of a repeated key; a query schema receives repeated keys as an array.
 
-In a plain handler, `body` is parsed when the `Content-Type` is `application/json` or a `+json` type (any case, any parameters); any other body leaves it undefined. Inside `route()` with a `body` schema, a form (`application/x-www-form-urlencoded` or `multipart/form-data`) arrives as an object, with repeated names as arrays and files as `File`, and `text/plain` as a string; see [validation](validation.mdx#forms). Either way the body is read from a copy, so a handler can still read the request itself: `await request.formData()`, `await request.text()` (within `security.bodyLimit`). `Fast.server` is set inside a handler as in a page.
+In a plain handler, `body` is parsed by `Content-Type`: `application/json` or a `+json` type (any case, any parameters) as JSON, a form (`application/x-www-form-urlencoded` or `multipart/form-data`) as an object with repeated names as arrays, files as `File` and no `_csrf` field, and `text/*` as a string. Any other type, or a body that does not parse, leaves it undefined; a body the guard refuses (prototype keys, the JSON limits) is a 400. Inside `route()` with a `body` schema the schema receives the same shapes; see [validation](validation.mdx#forms). The body is read from a copy, so a handler can still read the request itself: `await request.formData()`, `await request.text()` (within `security.bodyLimit`).
 
-`Ctx<"/users/[id]">` is the same context with `params` typed from the route map. A `loader` and a socket's `upgrade` receive `url`, `params`, `query` and `request` too.
+The body is parsed only for a handler that reads it. The route scan looks at each handler: one that destructures `body` or reads `ctx.body` gets it parsed; one that provably never does (`POST({ request })`, `POST(ctx)` reading only `ctx.params`) gets the request untouched, so `request.formData()`, `request.text()` and streaming `request.body` work on the original stream and nothing is buffered first. When the scan cannot tell, because the whole context is passed to another function or the handler is a `route()` call, the body is parsed before the handler runs. `query` is built on first read. The body cap and the CSRF check run before any handler either way. `Fast.server` is set inside a handler as in a page.
+
+`Ctx` from the route's own `./$types` is the same context with `params` typed from the file path; `Ctx<"/users/[id]">` from `@fast/core` does the same for code outside the route file. See [export-based routing](../routing/export-based-routing.mdx). A `loader` and a socket's `upgrade` receive `url`, `params`, `query` and `request` too.
 
 Errors with a status, from `@fast/core` or `@fast/core/server`:
 

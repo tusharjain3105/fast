@@ -1,4 +1,10 @@
-import { compute, defineSocket, error, socket as openSocket, type StandardSchemaV1 } from "@fast/core";
+import {
+  compute,
+  defineSocket,
+  error,
+  socket as openSocket,
+  type StandardSchemaV1,
+} from "@fast/core";
 
 // One URL, three audiences: the page, GET as JSON, and a socket.
 
@@ -13,7 +19,23 @@ const incoming: StandardSchemaV1<{ text: string }> = {
     vendor: "fixture",
     validate(value) {
       const text = (value as { text?: unknown } | null)?.text;
-      return typeof text === "string" ? { value: { text } } : { issues: [{ message: "text must be a string" }] };
+      return typeof text === "string"
+        ? { value: { text } }
+        : { issues: [{ message: "text must be a string" }] };
+    },
+  },
+};
+
+// PRD-88: publish("chat", ...) from a handler passes this schema too.
+const outgoing: StandardSchemaV1<ChatLine> = {
+  "~standard": {
+    version: 1,
+    vendor: "fixture",
+    validate(value) {
+      const line = value as Partial<ChatLine> | null;
+      return typeof line?.from === "string" && typeof line.text === "string"
+        ? { value: { from: line.from, text: line.text } }
+        : { issues: [{ message: "a chat line needs from and text" }] };
     },
   },
 };
@@ -24,6 +46,7 @@ export function GET(): { room: string } {
 
 export const socket = defineSocket({
   receive: incoming,
+  send: outgoing,
   upgrade({ url }) {
     if (url.searchParams.get("token") !== "ok") throw error(401, "Sign in to chat");
     return { name: "guest" };

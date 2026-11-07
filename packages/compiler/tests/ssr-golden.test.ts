@@ -37,6 +37,8 @@ const APPS: GoldenApp[] = [
     expectedThrows: {
       "routes/binding/bad-select/index.tsx":
         "binds a multiple <select> to a string signal, which the binding e2e expects to throw",
+      "routes/body-post/index.tsx":
+        "its loader calls csrfToken(), which sets a cookie and so needs a request; the harness has none",
       "routes/csrf/index.tsx":
         "its loader calls csrfToken(), which sets a cookie and so needs a request; the harness has none",
       "routes/flow-page/index.tsx":

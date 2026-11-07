@@ -25,7 +25,6 @@ import { join, resolve } from "node:path";
 
 import { checkAppIconFiles } from "../../cli/src/app-manifest";
 import { validateFastConfig } from "../../cli/src/config";
-import { writeIconTypes } from "../../cli/src/icon-types";
 import { readSecurityConfig } from "../../cli/src/security-config";
 import { writeStarter } from "./starter-fixture";
 
@@ -624,13 +623,17 @@ describe("create-fast: the scaffold type-checks", () => {
       await runScaffold(dir, "app", ["--no-git", "--no-install", "--auth", styling, "--db"]);
       const appDir = join(dir, "app");
       linkWorkspacePackages(appDir);
-      // What the first `fast dev` does: .fast/icons.d.ts types the installed sets (PRD-131).
       mkdirSync(join(appDir, "node_modules", "@iconify-json"), { recursive: true });
       symlinkSync(
         join(REPO_ROOT, "node_modules", "@iconify-json", "lucide"),
         join(appDir, "node_modules", "@iconify-json", "lucide"),
       );
-      writeIconTypes(appDir, {});
+      // `bun run types`, as the README says after install: icons and each route's ./$types.
+      const types = Bun.spawnSync(["bun", CLI, "types"], { cwd: appDir });
+      expect(types.stderr.toString()).toBe("");
+      expect(types.exitCode).toBe(0);
+      const tsconfig = JSON.parse(readFileSync(join(appDir, "tsconfig.json"), "utf8"));
+      expect(tsconfig.compilerOptions.rootDirs).toEqual([".", ".fast/types"]);
 
       const proc = Bun.spawn(
         ["bun", "x", "tsc", "--noEmit", "--project", join(appDir, "tsconfig.json")],
@@ -1040,6 +1043,16 @@ describe("create-fast: the commands it prints are runnable", () => {
     });
   });
 
+  // PRD-88 review: tsc needs the generated route types, which `fast types` writes.
+  it("ships a types script, run once after install and named in the README", async () => {
+    const result = await runScaffold(dir, "app", FULL);
+    const { scripts } = JSON.parse(readFileSync(join(dir, "app", "package.json"), "utf8"));
+    expect(scripts.types).toBe("fast types");
+    const readme = readFileSync(join(dir, "app", "README.md"), "utf8");
+    expect(readme).toContain("bun run types");
+    expect(result.output).toContain("bun run types");
+  });
+
   it("leaves db scripts out without --db", async () => {
     await runScaffold(dir, "app");
     const { scripts } = JSON.parse(readFileSync(join(dir, "app", "package.json"), "utf8"));
@@ -1144,6 +1157,8 @@ describe("create-fast - starters", () => {
     expect(readme.split("\n")[0]).toBe("# app");
     expect(readme).toContain("What this starter shows.");
     expect(readme).toContain("bun run upgrade");
+    expect(readme).toContain("bun run types");
+    expect(pkg.scripts.types).toBe("fast types");
   }, 60_000);
 
   it("--template prints the starter's next steps", async () => {

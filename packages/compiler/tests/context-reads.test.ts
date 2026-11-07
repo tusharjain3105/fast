@@ -39,6 +39,20 @@ describe("contextReads() - known reads", () => {
     expect(reads(`export function GET({ request } = {}) { return request; }`)).toEqual(["request"]);
   });
 
+  // PRD-88 FR4: a named context read only through ctx.key reads those keys.
+  it("a named parameter read only by member access - reads those keys", () => {
+    expect(reads(`export function GET(ctx) { return ctx.url; }`)).toEqual(["url"]);
+    expect(
+      reads(
+        `export async function POST(ctx) { return [ctx.body, ctx?.params, ctx["query"]]; }`,
+        "POST",
+      ),
+    ).toEqual(["body", "params", "query"]);
+    expect(reads(`export const GET = (c: Ctx) => c.request.headers.get("x");`)).toEqual([
+      "request",
+    ]);
+  });
+
   it("an exported local function", () => {
     expect(
       reads(`function handler({ locals }) { return locals; }\nexport { handler as GET };`),
@@ -51,9 +65,12 @@ describe("contextReads() - known reads", () => {
 // ---------------------------------------------------------------------------
 
 describe("contextReads() - unknown reads", () => {
-  it("a referenced parameter", () => {
-    expect(reads(`export function GET(ctx) { return ctx.url; }`)).toBeNull();
+  it("a parameter passed on, spread, or read by a computed key", () => {
     expect(reads(`export function GET(ctx) { return helper(ctx); }`)).toBeNull();
+    expect(reads(`export function GET(ctx) { const { body } = ctx; return body; }`)).toBeNull();
+    expect(reads(`export function GET(ctx) { return { ...ctx }; }`)).toBeNull();
+    expect(reads(`export function GET(ctx) { return ctx[key]; }`)).toBeNull();
+    expect(reads(`export function GET(ctx) { return ctx.body + helper(ctx); }`)).toBeNull();
   });
 
   it("a rest element, a computed key or an array pattern", () => {

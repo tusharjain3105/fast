@@ -7,7 +7,8 @@
     "jsxImportSource": "@fast/core",
     "strict": true,
     "skipLibCheck": true,
-    "allowSyntheticDefaultImports": true
+    "allowSyntheticDefaultImports": true,
+    "rootDirs": [".", ".fast/types"]
   },
   "include": ["**/*.ts", "**/*.tsx", ".fast/routes.d.ts", ".fast/icons.d.ts"]
 }

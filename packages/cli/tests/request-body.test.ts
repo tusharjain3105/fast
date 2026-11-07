@@ -1,6 +1,6 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, spyOn } from "bun:test";
 
-import { readBodyOnce } from "../src/request-body";
+import { parseRequestBody, readBodyOnce } from "../src/request-body";
 
 // PRD-153: ctx.body's one read, after which the request reads its body again as a clone
 // read beside it would have left it.
@@ -83,5 +83,47 @@ describe("readBodyOnce(): the body read once, still readable by the handler", ()
     });
     const res = await fetch(server.url, { method: "POST", body: '{"id":2}' });
     expect(await res.json()).toEqual({ first: '{"id":2}', again: '{"id":2}', used: true });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-88 review 2: a form body is parsed once, from its bytes, never decoded as text
+// ---------------------------------------------------------------------------
+
+describe("parseRequestBody(): forms parsed once", () => {
+  it("a multipart body with a binary file part is never decoded as text", async () => {
+    const binary = new Uint8Array([0xff, 0xfe, 0x00, 0x80, 0xc3]);
+    const form = new FormData();
+    form.append("title", "hi");
+    form.append("file", new File([binary], "blob.bin", { type: "application/octet-stream" }));
+    const request = new Request("http://localhost/upload", { method: "POST", body: form });
+    const decode = spyOn(TextDecoder.prototype, "decode");
+    const clone = spyOn(Request.prototype, "clone");
+    try {
+      const read = await parseRequestBody(request);
+      expect(decode).not.toHaveBeenCalled();
+      expect(clone).not.toHaveBeenCalled();
+      if (!("body" in read)) throw new Error("expected a body");
+      const body = read.body as { title: string; file: File };
+      expect(body.title).toBe("hi");
+      expect(new Uint8Array(await body.file.arrayBuffer())).toEqual(binary);
+    } finally {
+      decode.mockRestore();
+      clone.mockRestore();
+    }
+    // The handler can still read the request itself.
+    expect((await request.formData()).get("title")).toBe("hi");
+  });
+
+  it("a urlencoded body is parsed without a text decode", async () => {
+    const request = post("a=1&a=2&_csrf=x", "application/x-www-form-urlencoded");
+    const decode = spyOn(TextDecoder.prototype, "decode");
+    try {
+      const read = await parseRequestBody(request);
+      expect(decode).not.toHaveBeenCalled();
+      expect("body" in read && read.body).toEqual({ a: ["1", "2"] });
+    } finally {
+      decode.mockRestore();
+    }
   });
 });

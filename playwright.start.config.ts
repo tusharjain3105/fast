@@ -33,6 +33,7 @@ export default defineConfig({
     "persisted-state.spec.ts",
     "validation.spec.ts",
     "form-posts.spec.ts",
+    "body-post.spec.ts",
   ],
   timeout: 30_000,
   retries: 1,

@@ -27,6 +27,7 @@ export function writeFixture(dir: string, files: Record<string, string>): void {
       jsx: "react-jsx",
       jsxImportSource: "@fast/core",
       types: ["bun"],
+      rootDirs: [".", ".fast/types"],
       paths: {
         "@fast/core": [join(CORE_SRC, "index.ts")],
         "@fast/core/*": [join(CORE_SRC, "*")],

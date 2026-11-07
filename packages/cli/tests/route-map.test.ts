@@ -78,8 +78,8 @@ export function GET({ params }: Ctx<"/files/[...rest]">): string[] {
 }
 `,
       "routes/legacy.ts": `import type { LoaderArgs } from "@fast/core";
-export const path = "/u/:handle";
-export async function loader({ params }: LoaderArgs<"/u/:handle">): Promise<string> {
+export const path = "/u/[handle]";
+export async function loader({ params }: LoaderArgs<"/u/[handle]">): Promise<string> {
   return params.handle;
 }
 export default function Legacy(): null {

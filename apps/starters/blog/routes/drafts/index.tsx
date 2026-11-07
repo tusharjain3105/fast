@@ -1,11 +1,12 @@
-import { compute, For, type LoaderArgs, type PageProps, Show, state } from "@fast/core";
+import { compute, For, Show, state } from "@fast/core";
 
 import { draftsForRequest } from "../../lib/articles.server";
 import type { Article } from "../index";
+import type { LoaderArgs, PageProps } from "./$types";
 
 // Drafts are per user: the loader reads the session from this request, so the
 // server renders the right list and the browser fetches nothing on load.
-export async function loader({ request }: LoaderArgs<"/drafts">): Promise<{ articles: Article[] }> {
+export async function loader({ request }: LoaderArgs): Promise<{ articles: Article[] }> {
   return { articles: (await draftsForRequest(request)) as Article[] };
 }
 
