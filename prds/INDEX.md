@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**113 of 138 PRDs complete**, 453 of 524 tasks ticked.
+**114 of 138 PRDs complete**, 457 of 524 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (25)
+## Open (24)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -35,7 +35,6 @@ its own commits and solution note saying the old number.
 | 70 | [server-parity](./prd-70-server-parity/) | Server code style and feature parity with Express and Elysia | Not started |
 | 79 | [benchmarks](./prd-79-benchmarks/) | Fast is measured against the frameworks people would pick instead | In progress (3/5) |
 | 80 | [fresh-data-after-a-change](./prd-80-fresh-data-after-a-change/) | A page shows fresh data after a change made on another page | Not started |
-| 88 | [route-types](./prd-88-route-types/) | Route types without writing the path, typed topics, lazy context | Not started |
 | 89 | [prerender-loaders](./prd-89-prerender-loaders/) | Prerendered loader pages, and loaders that return a query | Not started |
 | 90 | [linear-hydration](./prd-90-linear-hydration/) | Hydration cost grows linearly with page size | Not started |
 | 91 | [effects-do-not-pile-up](./prd-91-effects-do-not-pile-up/) | Effects that re-run do not pile up | Not started |
@@ -50,7 +49,7 @@ its own commits and solution note saying the old number.
 | 153 | [server-speed-regression](./prd-153-server-speed-regression/) | Fast's server beats Elysia on every route again, and a check keeps it there | In progress (1/4) |
 | 154 | [studio-workbench](./prd-154-studio-workbench/) | Fast Studio is where you build the app, not only where you inspect it | Not started |
 
-## Complete (113)
+## Complete (114)
 
 | # | PRD | Title | Tasks | Solution note |
 |---|-----|-------|-------|---------------|
@@ -114,6 +113,7 @@ its own commits and solution note saying the old number.
 | 84 | [ssr-single-evaluation](./prd-84-ssr-single-evaluation/) | Server rendering evaluates each reactive child once | 3 | yes |
 | 86 | [shared-compute-updates](./prd-86-shared-compute-updates/) | A compute shown in two places updates in both | 1 | yes |
 | 87 | [lifecycle-after-hydration](./prd-87-lifecycle-after-hydration/) | Lifecycle hooks fire for server-rendered content and For rows | 2 | yes |
+| 88 | [route-types](./prd-88-route-types/) | Route types without writing the path, typed topics, lazy context | 4 | yes |
 | 93 | [hash-links-scroll](./prd-93-hash-links-scroll/) | Hash links scroll to their target | 1 | yes |
 | 95 | [error-boundary-catches](./prd-95-error-boundary-catches/) | ErrorBoundary catches errors from its subtree | 2 | yes |
 | 96 | [handlers-know-their-element](./prd-96-handlers-know-their-element/) | Event handlers know their element | 2 | yes |
