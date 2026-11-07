@@ -86,7 +86,7 @@ The prompt goes on stdin. A thread's first message creates its session, later on
 ```bash
 claude -p --output-format stream-json --verbose \
   --mcp-config <app>/.fast/studio/mcp.json --strict-mcp-config \
-  --permission-mode dontAsk --setting-sources project,local \
+  --permission-mode dontAsk --setting-sources "" --settings '<Studio settings JSON>' \
   --session-id <uuid>            # or --resume <uuid> on later messages
   --allowedTools "Read(./**)" "Edit(./**)" Glob Grep mcp__fast__<each Fast tool> \
     "Bash(bun run check)" "Bash(bun run test)" "Bash(bun run test:*)" "Bash(bun test)" \
@@ -100,7 +100,7 @@ claude -p --output-format stream-json --verbose \
 | Part | Behaviour |
 |---|---|
 | Permissions | Read, search, Edit and Write, every Fast MCP tool, and Bash only for the check, test, build and types commands above. `dontAsk` denies anything else instead of prompting. Commands Claude Code itself treats as read-only (such as `ls`) are not prompted for and still run |
-| Settings | User-level Claude settings are not loaded (`--setting-sources project,local`), so a broad allow rule there does not widen a Studio turn; the app's own `.claude/settings.json` still applies. Only Fast's MCP server is loaded |
+| Settings | No user, project or local Claude settings are loaded (`--setting-sources ""`), so neither your global allow rules nor an app's `.claude/settings*.json`, including one Claude writes, can widen a turn or add a hook. Studio passes its own with `--settings`: `disableAllHooks`, `permissions.defaultMode: "dontAsk"`, the deny list above, `blockReadsOutsideWorkingDirectories` and `blockWritesOutsideWorkingDirectories`, and bypass mode disabled. Managed (organisation) settings still apply. Only Fast's MCP server is loaded |
 | Files | Read and edit only inside the app (`Read(./**)`, `Edit(./**)`; an Edit rule also covers Write). Never edited: `.git`, `.claude`, `.fast`, `node_modules`, `package.json`, `bun.lock`, `bunfig.toml`, `.npmrc`, `.gitattributes`, `.env*`. Never read: `.fast/studio` and `.env*` (key names are still visible in `env.ts` and `.env.example`). Claude asks the user to add a dependency rather than editing `package.json` |
 | Checkpoint | Before each message, a commit on the current branch of every change in the app's folder (never `.fast` or `node_modules`), `fast studio: checkpoint before "<thread>"`. Studio's git reads no system or global config (only your name, email and global excludes file, read without running anything), forces off hooks, fsmonitor, signing, the untracked cache and `file://` transport, and runs each command with a timeout. It will not run git at all in a repository whose own config names a program (`core.fsmonitor`, `core.hooksPath`, a filter driver, `sshCommand`, a pager or editor, a credential helper, an include, and the like): the turn then runs without a checkpoint and says why. With nothing changed, the checkpoint is the current HEAD |
 | No git | A one-time banner offers to set git up (`git init`, a `.gitignore` when there is none, an initial checkpoint). Until then messages run without a checkpoint and cannot be undone |

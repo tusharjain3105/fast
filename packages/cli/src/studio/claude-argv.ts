@@ -76,6 +76,23 @@ export function studioDeniedTools(): string[] {
   return [...NO_EDIT.map((path) => `Edit(${path})`), ...NO_READ.map((path) => `Read(${path})`)];
 }
 
+/**
+ * The only settings a Studio turn loads (user, project and local settings are not read, so an
+ * app's .claude/settings*.json, or one Claude writes, can never widen this or add a hook).
+ */
+export function studioSettings(): Record<string, unknown> {
+  return {
+    disableAllHooks: true,
+    permissions: {
+      defaultMode: "dontAsk",
+      deny: studioDeniedTools(),
+      blockReadsOutsideWorkingDirectories: true,
+      blockWritesOutsideWorkingDirectories: true,
+      disableBypassPermissionsMode: "disable",
+    },
+  };
+}
+
 export interface ClaudeArgvOptions {
   bin: string;
   /** Absolute path of `.fast/studio/mcp.json`. */
@@ -104,10 +121,11 @@ export function buildClaudeArgv(options: ClaudeArgvOptions): string[] {
     "--strict-mcp-config",
     "--permission-mode",
     "dontAsk",
-    // User-level settings can allow more (a broad `Bash(*)` rule); the app's own project
-    // settings still apply.
+    // An empty list: no user, project or local settings; Studio's own come from --settings.
     "--setting-sources",
-    "project,local",
+    "",
+    "--settings",
+    JSON.stringify(studioSettings()),
     ...(options.resume ? ["--resume", options.sessionId] : ["--session-id", options.sessionId]),
     "--allowedTools",
     ...studioAllowedTools(),

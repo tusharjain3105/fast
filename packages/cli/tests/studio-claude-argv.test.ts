@@ -6,6 +6,7 @@ import {
   STUDIO_SYSTEM_PROMPT,
   studioAllowedTools,
   studioDeniedTools,
+  studioSettings,
 } from "../src/studio/claude-argv";
 import { STUDIO_TOOL_NAMES } from "../src/studio/mcp-tools";
 
@@ -106,9 +107,31 @@ describe("claude-argv: buildClaudeArgv", () => {
     expect(valuesOf(argv, "--permission-mode")).toEqual(["dontAsk"]);
     expect(valuesOf(argv, "--allowedTools")).toEqual(studioAllowedTools());
     expect(valuesOf(argv, "--disallowedTools")).toEqual(studioDeniedTools());
-    expect(valuesOf(argv, "--setting-sources")).toEqual(["project,local"]);
+    expect(argv).not.toContain("project,local");
     expect(argv).not.toContain("--dangerously-skip-permissions");
     expect(argv.join(" ")).not.toContain("bypassPermissions");
+  });
+
+  it("loads no user, project or local settings, only Studio's own", () => {
+    const argv = buildClaudeArgv({ ...BASE, resume: false });
+    expect(argv[argv.indexOf("--setting-sources") + 1]).toBe("");
+    const settings = JSON.parse(valuesOf(argv, "--settings")[0] ?? "{}") as Record<string, unknown>;
+    expect(settings).toEqual(studioSettings());
+  });
+
+  it("Studio's settings run no hooks, keep file tools in the app and deny what the flags deny", () => {
+    const settings = studioSettings() as {
+      disableAllHooks: boolean;
+      permissions: Record<string, unknown>;
+    };
+    expect(settings.disableAllHooks).toBe(true);
+    expect(settings.permissions).toMatchObject({
+      defaultMode: "dontAsk",
+      deny: studioDeniedTools(),
+      blockReadsOutsideWorkingDirectories: true,
+      blockWritesOutsideWorkingDirectories: true,
+      disableBypassPermissionsMode: "disable",
+    });
   });
 
   it("appends Studio's system prompt about building a Fast app", () => {
