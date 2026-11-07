@@ -51,6 +51,14 @@ describe("checkStudioRequest(): token", () => {
     expect(result.setCookie).toContain("Path=/");
   });
 
+  it("the redirect never leaves Studio: a path starting // or holding a backslash goes to /", () => {
+    for (const path of ["//evil.com", "///evil.com/x", "//evil.com/%2F..", "/\\evil.com"]) {
+      const result = checkStudioRequest(request(`${path}?token=${TOKEN}`), options);
+      expect(result.ok).toBe(true);
+      if (result.ok) expect(result.redirect).toBe("/");
+    }
+  });
+
   it("accepts the cookie, a bearer header and the token header without a redirect", () => {
     for (const req of [
       request("/api/status", { cookie: `a=b; ${studioCookieName(PORT)}=${TOKEN}` }),

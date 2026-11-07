@@ -99,5 +99,7 @@ export function checkStudioRequest(req: Request, options: StudioGuardOptions): G
   const isUpgrade = req.headers.get("upgrade")?.toLowerCase() === "websocket";
   if (req.method !== "GET" || isUpgrade) return { ok: true, setCookie };
   url.searchParams.delete("token");
-  return { ok: true, setCookie, redirect: `${url.pathname}${url.search}` };
+  // "//evil.com" in a Location header is another site; such a path goes to Studio's root.
+  const sameSite = !url.pathname.startsWith("//") && !url.pathname.includes("\\");
+  return { ok: true, setCookie, redirect: sameSite ? `${url.pathname}${url.search}` : "/" };
 }
