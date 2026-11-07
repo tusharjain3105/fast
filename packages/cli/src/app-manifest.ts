@@ -1,8 +1,8 @@
 // PRD-128: the `app` block of fast.config.ts, the manifest.webmanifest generated from it, and
 // the manifest, theme color and icon tags every shell carries.
 
-import { existsSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { join, relative, sep } from "node:path";
 
 import { escapeAttr } from "../../core/src/dom/escape";
 import { resolvePublicDir } from "./public-dir";
@@ -178,12 +178,38 @@ export function checkAppIconFiles(
         `fast.config.ts app.icons.${key} names "${path}", but publicDir is false, so there is no public folder to serve it from.`,
       );
     }
-    const file = join(publicFolder, ...path.slice(1).split("/"));
-    if (existsSync(file) && statSync(file).isFile()) continue;
+    const where = iconFileProblem(publicFolder, path);
+    if (where === null) continue;
+    const folder = `${relative(projectPath, publicFolder)}/`;
     throw invalidConfig(
-      `fast.config.ts app.icons.${key} names "${path}", which is not a file in ${relative(projectPath, publicFolder)}/.`,
+      where === "outside"
+        ? `fast.config.ts app.icons.${key} names "${path}", which links outside ${folder}.`
+        : `fast.config.ts app.icons.${key} names "${path}", which is not a file in ${folder}.`,
     );
   }
+}
+
+/**
+ * Null when the public folder serves `path`: each segment spelled exactly so (a macOS disk
+ * would find `/icon.svg` as `Icon.svg`, which serving refuses), a file, and inside the folder
+ * once links are resolved.
+ */
+function iconFileProblem(publicFolder: string, path: string): "missing" | "outside" | null {
+  let dir = publicFolder;
+  for (const segment of path.slice(1).split("/")) {
+    let names: string[];
+    try {
+      names = readdirSync(dir);
+    } catch {
+      return "missing";
+    }
+    if (!names.includes(segment)) return "missing";
+    dir = join(dir, segment);
+  }
+  if (!existsSync(dir) || !statSync(dir).isFile()) return "missing";
+  const root = realpathSync(publicFolder);
+  const real = realpathSync(dir);
+  return real.startsWith(`${root}${sep}`) ? null : "outside";
 }
 
 /** The manifest document, JSON-encoded. */
