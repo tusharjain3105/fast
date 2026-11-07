@@ -7,7 +7,7 @@
       "Step 2: Build the canvas, light first, Studio 2's design language",
       "Step 3: User review; fold comments into this PRD"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
