@@ -280,6 +280,23 @@ describe("Outlet: lazy routes", () => {
     container.remove();
   });
 
+  it("a failed load under a kept layout is answered with one full load, not one per Outlet", async () => {
+    const broken = deferred();
+    const Shell = layout("shell");
+    registerRoutes([
+      { path: "/", page: page("home"), layouts: [Shell] },
+      { path: "/broken", lazy: broken.load },
+    ]);
+    const container = mount(Outlet({}));
+
+    navigate("http://localhost/broken");
+    await settle();
+    broken.reject(new Error("chunk 404"));
+    await settle();
+    expect(hardNavigations).toEqual(["/broken"]);
+    container.remove();
+  });
+
   it("a route visited a second time does not load again", async () => {
     const about = deferred();
     registerRoutes([

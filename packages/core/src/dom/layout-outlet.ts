@@ -92,6 +92,9 @@ function takePageFetch(href: string, kind: "data" | "nav"): Promise<Response> | 
   return early.response;
 }
 
+// Failed route loads already answered with a full load.
+const failedLoadsAnswered = new WeakSet<Promise<void>>();
+
 let hardNavigateOverride: ((href: string) => void) | null = null;
 
 /** Test seam: records full navigations instead of performing them. */
@@ -427,7 +430,8 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
     setPageInFlight(true);
     if (serverNav) startPageFetch(href, "nav");
     else if (route.loader === true) startPageFetch(href, "data");
-    loadRoute(route).then(
+    const load = loadRoute(route);
+    load.then(
       () => {
         if (disposed || token !== renderToken) return;
         setPageInFlight(false);
@@ -436,6 +440,9 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
       () => {
         if (disposed || token !== renderToken) return;
         setPageInFlight(false);
+        // Every Outlet on the route waited on this load; one full load answers them all.
+        if (failedLoadsAnswered.has(load)) return;
+        failedLoadsAnswered.add(load);
         // Most often a deploy replaced the chunk: a full load gets the new build.
         _hardNavigate(href);
       },

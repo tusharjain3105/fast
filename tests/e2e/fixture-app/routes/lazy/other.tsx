@@ -11,5 +11,13 @@ export const otherQuery = query((): Promise<{ from: string }> =>
 export const title = "Lazy other";
 
 export default function LazyOther() {
-  return <p data-testid="lazy-other">{compute(() => otherQuery.data.value?.from ?? "loading")}</p>;
+  return (
+    <section>
+      <h2 data-testid="lazy-other-label">other page</h2>
+      <p data-testid="lazy-other">{compute(() => otherQuery.data.value?.from ?? "loading")}</p>
+      <a href="/lazy" data-testid="lazy-to-index">
+        index
+      </a>
+    </section>
+  );
 }
