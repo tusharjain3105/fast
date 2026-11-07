@@ -114,10 +114,44 @@ async function proxyDevStudio(
     const headers: Record<string, string> = { "cache-control": "no-store" };
     const type = answer.headers.get("content-type");
     if (type !== null) headers["content-type"] = type;
+    if (rest.endsWith("/details") && answer.ok) {
+      return Response.json(redactStudioCookies(await answer.json()), { headers });
+    }
     return new Response(answer.body, { status: answer.status, headers });
   } catch {
     return Response.json({ error: "The app's dev server did not answer." }, { status: 502 });
   }
+}
+
+const STUDIO_COOKIE = /^fast_studio_\d+$/;
+const HIDDEN = "[hidden by Studio]";
+
+/** A request's details with any Studio cookie's value hidden, in the header and the list. */
+export function redactStudioCookies(details: unknown): unknown {
+  if (typeof details !== "object" || details === null) return details;
+  const request = (details as { request?: { headers?: unknown; cookies?: unknown } }).request;
+  if (request === undefined) return details;
+  if (Array.isArray(request.headers)) {
+    request.headers = request.headers.map((entry: unknown) => {
+      if (!Array.isArray(entry) || String(entry[0]).toLowerCase() !== "cookie") return entry;
+      const value = String(entry[1])
+        .split(";")
+        .map((part) => {
+          const at = part.indexOf("=");
+          const name = part.slice(0, at).trim();
+          return at !== -1 && STUDIO_COOKIE.test(name) ? ` ${name}=${HIDDEN}` : part;
+        })
+        .join(";")
+        .trim();
+      return [entry[0], value];
+    });
+  }
+  if (Array.isArray(request.cookies)) {
+    request.cookies = request.cookies.map((entry: unknown) =>
+      Array.isArray(entry) && STUDIO_COOKIE.test(String(entry[0])) ? [entry[0], HIDDEN] : entry,
+    );
+  }
+  return details;
 }
 
 type JsonBody = Record<string, unknown>;

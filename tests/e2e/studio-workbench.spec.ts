@@ -238,12 +238,99 @@ test.describe("Studio workbench without Claude", () => {
     await expect(card.getByRole("heading", { name: "<h1>" })).toBeVisible();
     await expect(card).toContainText("routes/index.tsx");
     await expect(card).toContainText("PRD-85");
+    await expect(card.locator(".wb-context-preview")).toContainText(
+      '<h1> div#root > main > h1#title, text "Vaultline"',
+    );
     await shot(page, "inspector-1440");
     await card.getByRole("button", { name: "Close" }).click();
     await expect(card).toHaveCount(0);
 
     await frame.getByRole("link", { name: "About" }).click();
     await expect(page.getByRole("textbox", { name: "Path" })).toHaveValue("/about");
+  });
+
+  test("the app is framed on the other host, sandboxed, and never gets Studio's cookie", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(studio.url);
+    await appLoaded(page);
+    const iframe = page.locator('iframe[title="Your running app"]');
+    expect(new URL((await iframe.getAttribute("src")) ?? "").hostname).toBe("localhost");
+    expect(await iframe.getAttribute("sandbox")).toBe(
+      "allow-scripts allow-same-origin allow-forms allow-popups",
+    );
+    const cookies = await page
+      .frameLocator('iframe[title="Your running app"]')
+      .locator("body")
+      .evaluate(() => document.cookie);
+    expect(cookies).not.toContain("fast_studio_");
+    await page.getByRole("link", { name: "Inspect", exact: true }).click();
+    await page
+      .getByRole("button", { name: /GET \// })
+      .first()
+      .click();
+    await expect(page.getByText("user-agent").first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator("body")).not.toContainText("fast_studio_");
+  });
+
+  test("hostile messages: only the app frame's, in known shapes, clamped, and shown before sending", async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(studio.url);
+    await appLoaded(page);
+    const card = page.getByRole("complementary", { name: "Selected element" });
+    // From Studio's own window, not the frame: ignored.
+    await page.evaluate(() =>
+      window.postMessage(
+        {
+          source: "fast-app",
+          type: "pick",
+          element: { tag: "h1", text: "forged", selector: "x", classes: [] },
+        },
+        "*",
+      ),
+    );
+    // From the frame, but malformed: ignored.
+    const frame = page.frames().find((f) => f.url().includes("localhost"));
+    expect(frame).toBeDefined();
+    await frame?.evaluate(() =>
+      parent.postMessage(
+        {
+          source: "fast-app",
+          type: "pick",
+          element: { tag: "<img onerror=x>", text: "bad", selector: "x" },
+        },
+        "*",
+      ),
+    );
+    await page.waitForTimeout(300);
+    await expect(card).toHaveCount(0);
+    // From the frame, well formed but huge: shown clamped, with the exact text Claude would get.
+    await frame?.evaluate(() =>
+      parent.postMessage(
+        {
+          source: "fast-app",
+          type: "pick",
+          element: {
+            tag: "p",
+            id: null,
+            classes: [],
+            text: "y".repeat(5000),
+            selector: "main > p",
+          },
+        },
+        "*",
+      ),
+    );
+    await expect(card.getByRole("heading", { name: "<p>" })).toBeVisible();
+    const preview = card.locator(".wb-context-preview");
+    await expect(preview).toContainText("The user selected an element on /");
+    const shown = (await preview.textContent()) ?? "";
+    expect(shown.length).toBeLessThan(500);
+    await card.getByRole("button", { name: "Ask Claude about this" }).click();
+    await expect(page.getByRole("button", { name: /Context: <p>/ })).toBeVisible();
   });
 
   test("phone width: every surface fits without sideways scroll", async ({ page }) => {

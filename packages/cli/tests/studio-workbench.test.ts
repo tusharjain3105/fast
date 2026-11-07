@@ -93,6 +93,34 @@ describe("fast studio: trace proxy", () => {
     expect((await studio.get(`/dev/__studio/api/traces/${home?.id}/details`)).status).toBe(200);
   });
 
+  it("hides any Studio cookie in a request's details", async () => {
+    running = await startStudio(app());
+    const studio = running;
+    const ready = await studio.waitFor((s) => s.devServer.state === "running");
+    await fetch(`${ready.devServer.url}/`, {
+      headers: { cookie: "fast_studio_4700=supersecret; theme=dark" },
+    });
+    let id: string | undefined;
+    const deadline = Date.now() + 10_000;
+    while (id === undefined && Date.now() < deadline) {
+      const traces = (await (await studio.get("/dev/__studio/api/traces")).json()) as {
+        id: string;
+        path: string;
+      }[];
+      id = traces.find((t) => t.path === "/")?.id;
+      if (id === undefined) await Bun.sleep(100);
+    }
+    let text = "";
+    for (let i = 0; i < 20 && !text.includes("theme"); i++) {
+      const res = await studio.get(`/dev/__studio/api/traces/${id}/details`);
+      text = res.ok ? await res.text() : "";
+      if (!text.includes("theme")) await Bun.sleep(100);
+    }
+    expect(text).toContain("theme");
+    expect(text).not.toContain("supersecret");
+    expect(text).toContain("fast_studio_4700");
+  });
+
   it("proxies only trace reads: no database, playground or write", async () => {
     running = await startStudio(app());
     await running.waitFor((s) => s.devServer.state === "running");

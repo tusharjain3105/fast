@@ -6,6 +6,7 @@
 import { compute, matchPath, state } from "@fast/core";
 
 import { view } from "../shared";
+import { contextFor, frameOrigin, parseFrameMessage } from "./frame-message";
 import { CloseIcon, ExternalIcon, ReloadIcon } from "./icons";
 import {
   appPath,
@@ -30,32 +31,32 @@ export function routeFileFor(path: string, list: readonly ListedRoute[]): string
   return pages.find((route) => matchPath(route.pattern, bare) !== null)?.file ?? null;
 }
 
-function navigate(path: string): void {
+/** Where the frame loads the app: the other loopback name, so Studio's cookie stays home. */
+function appOrigin(): string | null {
   const base = devUrl.value;
-  if (base === null || frame === null) return;
+  return base === null ? null : frameOrigin(base, location.hostname);
+}
+
+function navigate(path: string): void {
+  const origin = appOrigin();
+  if (origin === null || frame === null) return;
   const clean = path.startsWith("/") ? path : `/${path}`;
-  shownUrl = base;
-  frame.src = `${base}${clean}`;
+  frame.src = `${origin}${clean}`;
   appPath.value = clean;
 }
 
 function fromFrame(event: MessageEvent): void {
-  const base = devUrl.value;
-  if (base === null || !Object.is(event.origin, new URL(base).origin)) return;
-  const data = event.data as {
-    source?: string;
-    type?: string;
-    path?: string;
-    element?: PickedElement;
-    key?: string;
-  };
-  if (data?.source !== "fast-app") return;
-  if (data.type === "location" && typeof data.path === "string") {
-    appPath.value = data.path;
-    typedPath.value = data.path;
-  } else if (data.type === "pick" && data.element !== undefined) {
-    picked.value = { ...data.element, path: appPath.value };
-  } else if (data.type === "key" && data.key === "mod+j") {
+  // Only the app's own frame, at the origin Studio loaded it from, in the shapes it sends.
+  if (frame === null || event.source !== frame.contentWindow) return;
+  if (!Object.is(event.origin, appOrigin())) return;
+  const message = parseFrameMessage(event.data);
+  if (message === null) return;
+  if (message.type === "location") {
+    appPath.value = message.path;
+    typedPath.value = message.path;
+  } else if (message.type === "pick") {
+    picked.value = { ...message.element, path: appPath.value };
+  } else {
     window.dispatchEvent(new CustomEvent("fast-studio:cycle"));
   }
 }
@@ -63,23 +64,13 @@ window.addEventListener("message", fromFrame);
 
 function clearPick(): void {
   picked.value = null;
-  const base = devUrl.value;
-  if (base !== null)
-    frame?.contentWindow?.postMessage({ type: "clear-pick" }, new URL(base).origin);
+  const origin = appOrigin();
+  if (origin !== null) frame?.contentWindow?.postMessage({ type: "clear-pick" }, origin);
 }
 
-function askAbout(element: PickedElement, file: string | null): void {
+function askAbout(element: PickedElement, text: string): void {
   const label = element.id !== null ? `${element.tag}#${element.id}` : element.tag;
-  pendingContext.value = {
-    label: `<${label}>`,
-    text: [
-      `The user selected an element on ${element.path} in the running app:`,
-      `<${element.tag}> ${element.selector}${element.text === "" ? "" : `, text "${element.text}"`}.`,
-      file === null ? "" : `The page's route file is ${file}.`,
-    ]
-      .filter((line) => line !== "")
-      .join(" "),
-  };
+  pendingContext.value = { label: `<${label.slice(0, 40)}>`, text };
   document.getElementById("ask-bar")?.focus();
 }
 
@@ -89,6 +80,7 @@ function Inspector(): Node {
     ([element, list]) => {
       if (element === null) return null;
       const file = routeFileFor(element.path, list);
+      const context = contextFor({ ...element, classes: [...element.classes] }, element.path, file);
       return (
         <aside className="wb-inspector" aria-label="Selected element">
           <div className="wb-inspector-head">
@@ -110,8 +102,10 @@ function Inspector(): Node {
             The component name and its file and line need dev tags, which are not built yet
             (PRD-85).
           </p>
+          <p className="wb-gap">Ask Claude about this adds exactly this to your next message:</p>
+          <pre className="wb-context-preview">{context}</pre>
           <div className="wb-row">
-            <button type="button" className="wb-btn" onClick={() => askAbout(element, file)}>
+            <button type="button" className="wb-btn" onClick={() => askAbout(element, context)}>
               Ask Claude about this
             </button>
           </div>
@@ -172,9 +166,14 @@ function Frame(): Node {
         return FrameEmpty({ title: "Starting your app", body: "The dev server is starting." });
       }
       if (frame === null || !Object.is(shownUrl, url)) {
-        frame = (<iframe title="Your running app" />) as HTMLIFrameElement;
+        frame = (
+          <iframe
+            title="Your running app"
+            sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+          />
+        ) as HTMLIFrameElement;
         shownUrl = url;
-        frame.src = `${url}${appPath.value}`;
+        frame.src = `${frameOrigin(url, location.hostname)}${appPath.value}`;
       }
       return frame;
     },
@@ -187,8 +186,8 @@ function onRouteSubmit(event: Event): void {
 }
 
 const host = compute(() => {
-  const url = devUrl.value;
-  return url === null ? "app" : new URL(url).host;
+  const origin = appOrigin();
+  return origin === null ? "app" : new URL(origin).host;
 });
 
 export function AppArea(): Node {
@@ -211,7 +210,7 @@ export function AppArea(): Node {
             aria-label="Open the app in a new tab"
             target="_blank"
             rel="noopener noreferrer"
-            href={compute(() => `${devUrl.value ?? ""}${appPath.value}`)}
+            href={compute(() => `${appOrigin() ?? ""}${appPath.value}`)}
           >
             <ExternalIcon />
           </a>

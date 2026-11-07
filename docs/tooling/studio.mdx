@@ -154,9 +154,15 @@ tool:
 - **The app frame.** Under `fast studio`, the dev server lets Studio's own loopback origins frame
   its pages (`frame-ancestors`) and loads a small dev-only helper that reports the page path and
   Alt-clicked elements to those origins with `postMessage`. Without `fast studio` nothing changes.
-- **Inspect shows the Studio cookie.** A traced request from the app frame carries the Studio
-  cookie (see above), and Inspect shows request headers, so the token appears there, behind the
-  token itself.
+  Studio frames the app on the other loopback name (`localhost` when Studio is open on
+  `127.0.0.1`), so the Studio cookie is never sent to the app, and with
+  `sandbox="allow-scripts allow-same-origin allow-forms allow-popups"`, so the app cannot navigate
+  Studio. Studio accepts a message only from that frame, in the helper's exact shapes, clamps every
+  string to 200 characters, and shows the exact text a picked element adds to the next message
+  before it is sent. Because the frame is a different site from Studio, the app's own
+  `SameSite=Lax` or `Strict` cookies may not be sent inside it; sign in with "Open in a new tab".
+- **Inspect hides the Studio cookie.** Any `fast_studio_*` cookie in a request's details is shown
+  as `[hidden by Studio]`.
 - **The dev server's own Studio API is unauthenticated.** `fast dev` serves `/__studio/api/*`
   (requests, traces with their details, the database panel) on its own port with no token, as it
   did before `fast studio` existed. `fast studio` reads traces from it. Anything that can reach

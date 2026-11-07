@@ -151,6 +151,7 @@ body { font-size: 14px; color: var(--wb-ink); }
 .wb-inspector .wb-where { font-family: "Geist Mono", monospace; font-size: 12px; color: var(--wb-muted); overflow-wrap: anywhere; }
 .wb-inspector p { margin: 0; }
 .wb-gap { font-size: 12px; color: var(--wb-muted); }
+.wb-context-preview { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--wb-bg); font-family: "Geist Mono", monospace; font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--wb-ink); max-height: 120px; overflow: auto; }
 .wb-sig { color: var(--wb-sig-ink); }
 .wb-srv { color: var(--wb-srv); }
 
