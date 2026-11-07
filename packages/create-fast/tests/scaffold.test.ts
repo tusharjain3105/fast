@@ -1512,8 +1512,8 @@ describe("create-fast: --deploy and --no-deploy", () => {
     const appDir = join(tmpDir, "shipit");
     const dockerfile = readFileSync(join(appDir, "Dockerfile"), "utf8");
     expect(dockerfile).toContain(`ARG BUN_VERSION=${Bun.version}`);
-    expect(dockerfile).toContain("FROM oven/bun:${BUN_VERSION} AS build");
-    expect(dockerfile).toContain("FROM oven/bun:${BUN_VERSION}-slim AS runtime");
+    expect(dockerfile).toContain("FROM oven/bun:$BUN_VERSION AS build");
+    expect(dockerfile).toContain("FROM oven/bun:$BUN_VERSION-slim AS runtime");
     expect(dockerfile).not.toContain(":latest");
     expect(dockerfile).toContain("RUN bun install --frozen-lockfile\n");
     expect(dockerfile).toContain("COPY --from=build /app ./");
