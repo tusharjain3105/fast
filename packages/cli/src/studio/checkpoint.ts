@@ -35,7 +35,23 @@ export interface CheckpointEntry {
 
 // The app's folder, never Studio's own state or installed packages.
 const APP_PATHS = [".", ":(exclude).fast", ":(exclude)node_modules"];
-const DEFAULT_GITIGNORE = "node_modules\n.fast\ndist\n.env\n.env.*\n!.env.example\n*.db\n";
+const DEFAULT_GITIGNORE = [
+  "node_modules",
+  ".fast",
+  "dist",
+  ".env",
+  ".env.*",
+  "!.env.example",
+  "*.pem",
+  "*.key",
+  "*.p12",
+  "id_*",
+  "*.db",
+  "*.db-*",
+  "*.sqlite*",
+  ".npmrc",
+  "",
+].join("\n");
 // Only when the user has no identity configured; their own name is used otherwise.
 const FALLBACK_IDENTITY = { name: "Fast Studio", email: "studio@fast.invalid" };
 const SHA = /^[0-9a-f]{40}$/;

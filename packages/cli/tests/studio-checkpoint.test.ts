@@ -104,6 +104,28 @@ describe("checkpoint: gitInfo and initRepo", () => {
     );
   });
 
+  it("the .gitignore initRepo writes lists every secret a checkpoint leaves out", async () => {
+    const root = freshDir();
+    write(root, { "package.json": "{}" });
+    await initRepo(root);
+    const ignore = readFileSync(join(root, ".gitignore"), "utf8").split("\n");
+    for (const pattern of [
+      ".env",
+      ".env.*",
+      "!.env.example",
+      "*.pem",
+      "*.key",
+      "*.p12",
+      "id_*",
+      "*.db",
+      "*.db-*",
+      "*.sqlite*",
+      ".npmrc",
+    ]) {
+      expect(ignore).toContain(pattern);
+    }
+  });
+
   it("initRepo keeps an existing .gitignore", async () => {
     const root = freshDir();
     write(root, { "package.json": "{}", ".gitignore": "secret.txt\n", "secret.txt": "s" });
