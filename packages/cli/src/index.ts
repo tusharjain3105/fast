@@ -38,12 +38,7 @@ import {
   _responseSetCookies,
   type ResponseCookies,
 } from "../../core/src/server/cookie";
-import {
-  _csrfRefusal,
-  _hasValidCsrfToken,
-  _needsCsrfCheck,
-  CSRF_FIELD,
-} from "../../core/src/server/csrf";
+import { _csrfRefusal, _hasValidCsrfToken, _needsCsrfCheck } from "../../core/src/server/csrf";
 // Also installs the hooks <Form> renders the CSRF token and a posted form's state through.
 import { _formPostState, answerFormPost, isFormBody } from "../../core/src/server/form-post";
 import {
@@ -908,8 +903,7 @@ export default function Page() {
       readJsonLimits,
       readSecurityConfig,
     } = await import("./security-config");
-    const { checkJson, configureJsonGuard, parseJsonBody } =
-      await import("../../core/src/validation/body-guard");
+    const { configureJsonGuard } = await import("../../core/src/validation/body-guard");
     const { configureValidation } = await import("../../core/src/validation/mode");
     const {
       createDevEndpointCheck,
@@ -918,9 +912,8 @@ export default function Page() {
       validationOverlayScript,
     } = await import("./validation-check");
     type EndpointProblem = import("./validation-check").EndpointProblem;
-    const { validationProblem } = await import("../../core/src/validation/error");
     const { bunMaxRequestBodySize, limitBody } = await import("./body-limit");
-    const { readBodyOnce } = await import("./request-body");
+    const { parseRequestBody } = await import("./request-body");
     // Imported once here, not per request: an import() of a loaded module still
     // resolves the specifier and awaits a promise on every call.
     const { getRequestType } = await import("../../core/src/server/request-type");
@@ -2541,76 +2534,6 @@ export default function Page() {
       return serverStorage.run(lazyRequestContext(req), fn);
     }
 
-    // application/json or a +json type, in any case and with any parameters.
-    function isJsonType(type: string | null): boolean {
-      if (type === null) return false;
-      const essence = type.split(";")[0]?.trim().toLowerCase() ?? "";
-      return Object.is(essence, "application/json") || essence.endsWith("+json");
-    }
-
-    const FORM_BODY_TYPES = new Set(["application/x-www-form-urlencoded", "multipart/form-data"]);
-
-    // A form as route() hands it to a schema: no prototype, a repeated name as an array, a file
-    // as a File, and no CSRF field, which Fast checked before the handler.
-    function formObject(fields: FormData): Record<string, unknown> {
-      const form = Object.create(null) as Record<string, unknown>;
-      for (const [key, value] of fields) {
-        if (Object.is(key, CSRF_FIELD)) continue;
-        const seen = form[key];
-        if (seen === undefined) form[key] = value;
-        else if (Array.isArray(seen)) seen.push(value);
-        else form[key] = [seen, value];
-      }
-      return form;
-    }
-
-    function guardRefusal(issue: { path: readonly (string | number)[]; message: string }): {
-      refused: Response;
-    } {
-      return { refused: validationProblem(400, [{ ...issue, path: ["body", ...issue.path] }]) };
-    }
-
-    /**
-     * `ctx.body` by Content-Type (PRD-88 FR4): JSON and forms as objects, `text/*` as a string,
-     * anything else undefined. Read once and kept, so the handler can still read the request
-     * itself (`formData()`, `text()`). A body the guard refuses (PRD-145 FR4) is answered 400
-     * here, so no handler or schema sees it. A malformed body stays undefined, as before: a
-     * handler may read the raw request itself.
-     */
-    async function parsedBody(req: Request): Promise<{ body: unknown } | { refused: Response }> {
-      if (req.body === null) return { body: undefined };
-      const type = req.headers.get("content-type");
-      const essence = type === null ? "" : (type.split(";")[0]?.trim().toLowerCase() ?? "");
-      const json = isJsonType(type);
-      const form = FORM_BODY_TYPES.has(essence);
-      if (!json && !form && !essence.startsWith("text/")) return { body: undefined };
-      let text: string;
-      try {
-        text = await readBodyOnce(req);
-      } catch {
-        return { body: undefined };
-      }
-      if (form) {
-        let fields: FormData;
-        try {
-          fields = await req.clone().formData();
-        } catch {
-          return { body: undefined };
-        }
-        const value = formObject(fields);
-        const refused = checkJson(value);
-        return refused === undefined ? { body: value } : guardRefusal(refused);
-      }
-      if (!json) {
-        const refused = checkJson(text);
-        return refused === undefined ? { body: text } : guardRefusal(refused);
-      }
-      const read = parseJsonBody(text);
-      if (read.ok) return { body: read.value };
-      if (read.malformed) return { body: undefined };
-      return guardRefusal(read.issue);
-    }
-
     function invokeApi(
       handler: ApiHandler,
       ctx: unknown,
@@ -2664,7 +2587,7 @@ export default function Page() {
     ): Promise<Response> {
       const at = url;
       try {
-        const parsed = await parsedBody(req);
+        const parsed = await parseRequestBody(req);
         if ("refused" in parsed) return parsed.refused;
         const ctx = urlContext(req, url, params, parsed.body);
         return await settleApi(at, invokeApi(handler, ctx, method, handlerFile), handler);
@@ -2711,7 +2634,7 @@ export default function Page() {
       handler: ApiHandler,
       plain: boolean,
     ): Promise<Response> {
-      const parsed = await parsedBody(req);
+      const parsed = await parseRequestBody(req);
       if ("refused" in parsed) return parsed.refused;
       try {
         return settleApi(

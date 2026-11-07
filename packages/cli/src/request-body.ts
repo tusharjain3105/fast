@@ -1,3 +1,7 @@
+import { CSRF_FIELD } from "../../core/src/server/csrf";
+import { checkJson, isJsonType, parseJsonBody } from "../../core/src/validation/body-guard";
+import { validationProblem } from "../../core/src/validation/error";
+
 // PRD-153: `ctx.body` reads the request body once, and the request still reads it again for
 // the handler (`text()`, `formData()`, `body`). A `clone()` tees the stream, which cost the
 // JSON post route most of its time; the bytes are kept instead, and a request is rebuilt
@@ -45,13 +49,80 @@ for (const name of BODY_GETTERS) {
   });
 }
 
+/** The request body's bytes, read once and kept, so `request` can read them again. */
+async function keepBytes(request: Request): Promise<Uint8Array<ArrayBuffer>> {
+  const bytes = await request.bytes();
+  kept.set(request, { bytes, replay: undefined });
+  Object.setPrototypeOf(request, REPLAYING);
+  return bytes;
+}
+
 /**
  * The request body as text, read once. Afterwards `request` reads the same bytes again from
  * the start, as a clone read beside it would have left it. Throws as `text()` throws.
  */
 export async function readBodyOnce(request: Request): Promise<string> {
-  const bytes = await request.bytes();
-  kept.set(request, { bytes, replay: undefined });
-  Object.setPrototypeOf(request, REPLAYING);
-  return DECODER.decode(bytes);
+  return DECODER.decode(await keepBytes(request));
+}
+
+const FORM_TYPES = new Set(["application/x-www-form-urlencoded", "multipart/form-data"]);
+
+// A form as route() hands it to a schema: no prototype, a repeated name as an array, a file
+// as a File, and no CSRF field, which Fast checked before the handler.
+function formObject(fields: FormData): Record<string, unknown> {
+  const form = Object.create(null) as Record<string, unknown>;
+  for (const [key, value] of fields) {
+    if (Object.is(key, CSRF_FIELD)) continue;
+    const seen = form[key];
+    if (seen === undefined) form[key] = value;
+    else if (Array.isArray(seen)) seen.push(value);
+    else form[key] = [seen, value];
+  }
+  return form;
+}
+
+type BodyRead = { body: unknown } | { refused: Response };
+
+function guarded(value: unknown): BodyRead {
+  const issue = checkJson(value);
+  if (issue === undefined) return { body: value };
+  return { refused: validationProblem(400, [{ ...issue, path: ["body", ...issue.path] }]) };
+}
+
+/**
+ * `ctx.body` by Content-Type (PRD-88 FR4): JSON and forms as objects, `text/*` as a string,
+ * anything else undefined. The bytes are read once and kept, so the handler can still read
+ * the request itself; a form is parsed from them once, never decoded as text. A body the
+ * guard refuses (PRD-145 FR4) is a 400; a malformed one stays undefined, as before.
+ */
+export async function parseRequestBody(req: Request): Promise<BodyRead> {
+  if (req.body === null) return { body: undefined };
+  const type = req.headers.get("content-type");
+  const essence = type === null ? "" : (type.split(";")[0]?.trim().toLowerCase() ?? "");
+  const json = isJsonType(type);
+  const form = FORM_TYPES.has(essence);
+  if (!json && !form && !essence.startsWith("text/")) return { body: undefined };
+  let bytes: Uint8Array<ArrayBuffer>;
+  try {
+    bytes = await keepBytes(req);
+  } catch {
+    return { body: undefined };
+  }
+  if (form) {
+    let fields: FormData;
+    try {
+      fields = await new Response(bytes, { headers: { "content-type": type ?? "" } }).formData();
+    } catch {
+      return { body: undefined };
+    }
+    return guarded(formObject(fields));
+  }
+  const text = DECODER.decode(bytes);
+  if (!json) return guarded(text);
+  const read = parseJsonBody(text);
+  if (read.ok) return { body: read.value };
+  if (read.malformed) return { body: undefined };
+  return {
+    refused: validationProblem(400, [{ ...read.issue, path: ["body", ...read.issue.path] }]),
+  };
 }
