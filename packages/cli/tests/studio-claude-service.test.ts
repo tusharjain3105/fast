@@ -94,16 +94,39 @@ async function settled(svc: ClaudeService, threadId: string): Promise<Thread> {
   }
 }
 
-function start(root: string, bin: string | null): { svc: ClaudeService; sent: unknown[] } {
+function start(
+  root: string,
+  bin: string | null,
+  turnTimeoutMs?: number,
+): { svc: ClaudeService; sent: unknown[] } {
   const sent: unknown[] = [];
   const svc = createClaudeService({
     root,
     mcpConfig: join(root, ".fast", "studio", "mcp.json"),
     broadcast: (message) => sent.push(message),
     findBin: () => bin,
+    turnTimeoutMs,
   });
   service = svc;
   return { svc, sent };
+}
+
+async function childPid(file: string): Promise<number> {
+  const deadline = Date.now() + 10_000;
+  while (!existsSync(file) || readFileSync(file, "utf8") === "") {
+    if (Date.now() > deadline) throw new Error("the fake claude started no child");
+    await Bun.sleep(25);
+  }
+  return Number(readFileSync(file, "utf8"));
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 afterEach(async () => {
@@ -282,6 +305,47 @@ describe("claude-service: a turn", () => {
     const thread = await settled(svc, answer.threadId);
     expect(thread.turns[0]?.status).toBe("stopped");
     expect(svc.running()).toBeNull();
+  });
+
+  it("Stop kills the turn's whole process tree, a command it started included", async () => {
+    const pidFile = join(freshDir("fast-child-"), "pid");
+    const { bin } = fakeClaude({ FAKE_CLAUDE_HANG: "1", FAKE_CLAUDE_CHILD: pidFile });
+    const { svc } = start(app(true), bin);
+    const answer = (await svc.send({ threadId: null, prompt: "one", context: null })) as {
+      threadId: string;
+    };
+    const child = await childPid(pidFile);
+    expect(alive(child)).toBe(true);
+    svc.stop();
+    await settled(svc, answer.threadId);
+    await Bun.sleep(200);
+    expect(alive(child)).toBe(false);
+  });
+
+  it("a turn that runs past its timeout is stopped, its tree with it", async () => {
+    const pidFile = join(freshDir("fast-child-"), "pid");
+    const { bin } = fakeClaude({ FAKE_CLAUDE_HANG: "1", FAKE_CLAUDE_CHILD: pidFile });
+    const { svc } = start(app(true), bin, 1_500);
+    const answer = (await svc.send({ threadId: null, prompt: "one", context: null })) as {
+      threadId: string;
+    };
+    const child = await childPid(pidFile);
+    const turn = (await settled(svc, answer.threadId)).turns[0];
+    expect(turn?.status).toBe("stopped");
+    expect(turn?.notes.join(" ")).toContain("timed out");
+    await Bun.sleep(200);
+    expect(alive(child)).toBe(false);
+  });
+
+  it("Studio exiting kills a running turn's tree", async () => {
+    const pidFile = join(freshDir("fast-child-"), "pid");
+    const { bin } = fakeClaude({ FAKE_CLAUDE_HANG: "1", FAKE_CLAUDE_CHILD: pidFile });
+    const { svc } = start(app(true), bin);
+    await svc.send({ threadId: null, prompt: "one", context: null });
+    const child = await childPid(pidFile);
+    svc.stopNow();
+    await Bun.sleep(4_000);
+    expect(alive(child)).toBe(false);
   });
 
   it("an app that is not a git repo runs without a checkpoint and says so", async () => {

@@ -8,6 +8,8 @@
 //   FAKE_CLAUDE_WRITE=<rel path>   writes that file in the working directory, as an Edit would
 //   FAKE_CLAUDE_DELAY_MS=<n>       pause between lines (default 20)
 //   FAKE_CLAUDE_HANG=1             never finishes, for Stop
+//   FAKE_CLAUDE_CHILD=<file>       starts a long-running child (as a Bash call would) and writes
+//                                  its pid there
 
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -44,6 +46,11 @@ const lines = readFileSync(fixture, "utf8")
       .replaceAll("6f1c2c1e-1111-4a4a-9b9b-000000000001", session)
       .replaceAll("/work/app", process.cwd()),
   );
+
+if (process.env.FAKE_CLAUDE_CHILD !== undefined) {
+  const child = Bun.spawn(["sleep", "300"], { stdout: "ignore", stderr: "ignore" });
+  writeFileSync(process.env.FAKE_CLAUDE_CHILD, String(child.pid));
+}
 
 const write = process.env.FAKE_CLAUDE_WRITE;
 for (const [index, line] of lines.entries()) {

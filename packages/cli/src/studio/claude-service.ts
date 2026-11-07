@@ -40,6 +40,8 @@ export interface ClaudeServiceOptions {
   broadcast(message: Record<string, unknown>): void;
   /** Where `claude` is; PATH by default. */
   findBin?: () => string | null;
+  /** A turn is stopped after this long: FAST_STUDIO_TURN_TIMEOUT_MS, or 15 minutes. */
+  turnTimeoutMs?: number;
 }
 
 export interface SendInput {
@@ -72,11 +74,18 @@ const PROMPT_MAX = 50_000;
 const CONTEXT_MAX = 50_000;
 const AVAILABILITY_TTL_MS = 30_000;
 const ITEM_TEXT_MAX = 20_000;
+const DEFAULT_TURN_TIMEOUT_MS = 15 * 60_000;
+
+function timeoutFromEnv(): number {
+  const value = Number(process.env.FAST_STUDIO_TURN_TIMEOUT_MS);
+  return Number.isFinite(value) && value > 0 ? value : DEFAULT_TURN_TIMEOUT_MS;
+}
 
 export function createClaudeService(options: ClaudeServiceOptions): ClaudeService {
   const { root } = options;
   const store = createThreadStore(root);
   const findBin = options.findBin ?? ((): string | null => findClaude());
+  const timeoutMs = options.turnTimeoutMs ?? timeoutFromEnv();
   let cached: { at: number; value: ClaudeAvailability } | null = null;
   let current: { threadId: string; thread: Thread; turn: Turn; run: RunningTurn } | null = null;
 
@@ -124,12 +133,20 @@ export function createClaudeService(options: ClaudeServiceOptions): ClaudeServic
     startedAt: number,
     outcome: {
       stopped: boolean;
+      timedOut: boolean;
       exitCode: number | null;
       stderr: string;
     },
   ): Promise<void> {
     if (outcome.stopped) {
       turn.status = "stopped";
+      if (outcome.timedOut) {
+        const limit =
+          timeoutMs >= 60_000
+            ? `${Math.round(timeoutMs / 60_000)} min`
+            : `${Math.round(timeoutMs / 1000)} s`;
+        turn.notes.push(`The turn timed out after ${limit} and was stopped.`);
+      }
     } else if (turn.result?.ok === true) {
       turn.status = "done";
     } else {
@@ -213,6 +230,7 @@ export function createClaudeService(options: ClaudeServiceOptions): ClaudeServic
       sessionId: thread.sessionId,
       resume: thread.started,
       prompt: input.context === null ? prompt : `${input.context}\n\n${prompt}`,
+      timeoutMs,
       onEvent: (event) => {
         apply(thread, turn, event);
         publish(thread);
@@ -278,7 +296,7 @@ export function createClaudeService(options: ClaudeServiceOptions): ClaudeServic
     },
     history: () => listCheckpoints(root),
     stopNow(): void {
-      current?.run.stop();
+      current?.run.kill();
     },
     async shutdown(): Promise<void> {
       if (current === null) return;

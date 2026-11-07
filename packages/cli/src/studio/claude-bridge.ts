@@ -67,12 +67,16 @@ export interface TurnOptions {
   prompt: string;
   onEvent(event: BridgeEvent): void;
   env?: Record<string, string | undefined>;
+  /** Stops the turn after this long. */
+  timeoutMs?: number;
 }
 
 export interface TurnOutcome {
   /** null when the process was stopped or ended without a result line. */
   exitCode: number | null;
   stopped: boolean;
+  /** Stopped because it ran past its timeout. */
+  timedOut: boolean;
   sawResult: boolean;
   /** The end of what claude printed on stderr, for an error message. */
   stderr: string;
@@ -80,8 +84,20 @@ export interface TurnOutcome {
 
 export interface RunningTurn {
   pid: number;
+  /** Ends the turn: its process group gets SIGTERM, then SIGKILL after a grace period. */
   stop(): void;
+  /** For exit handlers: SIGKILL to the whole group, at once. */
+  kill(): void;
   done: Promise<TurnOutcome>;
+}
+
+/** Signals a whole process group: claude, its MCP server and every command it started. */
+function signalGroup(pid: number, signal: NodeJS.Signals): void {
+  try {
+    process.kill(-pid, signal);
+  } catch {
+    // The group is gone already.
+  }
 }
 
 /** The real bun running Studio: a version manager's shim would run outside the sandbox's reach. */
@@ -142,6 +158,8 @@ export function runClaudeTurn(options: TurnOptions): RunningTurn {
   });
   const proc: Subprocess<"pipe", "pipe", "pipe"> = Bun.spawn(argv, {
     cwd: options.root,
+    // Its own process group, so Stop reaches what it started, not just claude itself.
+    detached: true,
     env: { ...turnEnv(), ...options.env },
     stdin: "pipe",
     stdout: "pipe",
@@ -151,6 +169,7 @@ export function runClaudeTurn(options: TurnOptions): RunningTurn {
   void proc.stdin.end();
 
   let stopped = false;
+  let timedOut = false;
   let sawResult = false;
   const splitter = createLineSplitter((line) => {
     for (const event of parseStreamLine(line, { root: options.root })) {
@@ -171,22 +190,43 @@ export function runClaudeTurn(options: TurnOptions): RunningTurn {
     }
   })();
 
+  function stop(): void {
+    if (stopped || proc.exitCode !== null) return;
+    stopped = true;
+    signalGroup(proc.pid, "SIGTERM");
+    const force = setTimeout(() => signalGroup(proc.pid, "SIGKILL"), STOP_GRACE_MS);
+    void proc.exited.then(() => clearTimeout(force));
+  }
+
+  const timer =
+    options.timeoutMs === undefined
+      ? null
+      : setTimeout(() => {
+          timedOut = true;
+          stop();
+        }, options.timeoutMs);
+
   const done = (async (): Promise<TurnOutcome> => {
     const code = await proc.exited;
+    if (timer !== null) clearTimeout(timer);
+    // Whatever the turn left running (a server a command started) ends with it.
+    signalGroup(proc.pid, "SIGKILL");
     await Promise.allSettled([reading, readingErr]);
-    return { exitCode: stopped ? null : code, stopped, sawResult, stderr: stderr.trim() };
+    return {
+      exitCode: stopped ? null : code,
+      stopped,
+      timedOut,
+      sawResult,
+      stderr: stderr.trim(),
+    };
   })();
 
   return {
     pid: proc.pid,
-    stop(): void {
-      if (stopped || proc.exitCode !== null) return;
+    stop,
+    kill(): void {
       stopped = true;
-      proc.kill("SIGTERM");
-      const force = setTimeout(() => {
-        if (proc.exitCode === null) proc.kill("SIGKILL");
-      }, STOP_GRACE_MS);
-      void proc.exited.then(() => clearTimeout(force));
+      signalGroup(proc.pid, "SIGKILL");
     },
     done,
   };
