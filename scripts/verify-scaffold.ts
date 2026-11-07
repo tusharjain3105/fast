@@ -10,7 +10,8 @@
 //            from the checkout into a temp FAST_HOME. ~/.fast is never touched.
 //
 // Each app with deployment files has its CI workflow linted by actionlint (ACTIONLINT names the
-// binary; skipped with a notice when there is none).
+// binary). Skipped with a notice only when it is not installed; one that is installed but does
+// not run fails the check.
 //
 // --docker (PRD-130): for each release-mode app with deployment files, also build its image with
 // the command its Dockerfile documents, run it, wait for the health check, fetch / and /healthz,
@@ -755,16 +756,32 @@ async function dockerContextCheck(app: string, appDir: string): Promise<void> {
 }
 
 const ACTIONLINT = process.env.ACTIONLINT ?? "actionlint";
-let actionlintMissing: boolean | null = null;
+// null until probed; then why it cannot run (a broken install fails every app), or "".
+let actionlintProblem: string | null = null;
+let actionlintAbsent = false;
 
 async function lintWorkflow(app: string, appDir: string): Promise<void> {
-  if (actionlintMissing === null) {
-    actionlintMissing = await sh([ACTIONLINT, "-version"], appDir)
-      .then((result) => result.code !== 0)
-      .catch(() => true);
-    if (actionlintMissing) console.log("  note: actionlint not found, workflows not linted");
+  if (actionlintProblem === null) {
+    actionlintAbsent = Bun.which(ACTIONLINT) === null && !existsSync(ACTIONLINT);
+    if (actionlintAbsent) {
+      console.log(`  note: ${ACTIONLINT} is not installed, workflows not linted`);
+      actionlintProblem = "";
+    } else {
+      // Present but failing, such as a version manager shim with no version set.
+      const probe = await sh([ACTIONLINT, "-version"], appDir);
+      actionlintProblem = probe.code === 0 ? "" : (probe.output.trim().split("\n")[0] ?? "");
+    }
   }
-  if (actionlintMissing) return;
+  if (actionlintAbsent) return;
+  if (actionlintProblem !== "") {
+    record(
+      app,
+      "actionlint runs",
+      false,
+      `${ACTIONLINT} is installed but fails: ${actionlintProblem}`,
+    );
+    return;
+  }
   const linted = await sh([ACTIONLINT, join(".github", "workflows", "ci.yml")], appDir);
   record(app, "actionlint passes the CI workflow", linted.code === 0, linted.output.trim());
 }
