@@ -33,7 +33,7 @@ import { _pageSettled, _registerOutletAnchor, _setPageLoading } from "../router/
 import { fetchLoaderData, LOADER_STATE_KEY, pageProps, takeBootLoaderData } from "../router/loader";
 import type { RouteParams } from "../router/match-path";
 import { navigationUrl } from "../router/nav-url";
-import { matchRoute, type RouteConfig } from "../router/routes";
+import { loadRoute, type MatchedRoute, matchRoute, routeLoaded } from "../router/routes";
 import { _routeKey, navigate, setActivePattern, url } from "../router/url";
 import { _hydrateInto } from "../ssr/hydrate";
 import { _renderMarkingLinks } from "./active-link";
@@ -262,7 +262,7 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
   // ---------------------------------------------------------------------------
   async function applyServerNav(
     href: string,
-    route: RouteConfig,
+    route: MatchedRoute,
     params: RouteParams,
     token: number,
     viaStep = false,
@@ -400,10 +400,34 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
     if (isPage || !childOutlets.some((child) => child.busy())) reportSettled();
   }
 
+  // A lazy route (PRD-69) renders once its modules load. The page on screen stays until
+  // then, as it does while a loader's data is on its way.
+  function awaitRoute(route: MatchedRoute, href: string): void {
+    const token = ++renderToken;
+    setPageInFlight(true);
+    loadRoute(route).then(
+      () => {
+        if (disposed || token !== renderToken) return;
+        setPageInFlight(false);
+        update();
+      },
+      () => {
+        if (disposed || token !== renderToken) return;
+        setPageInFlight(false);
+        // Most often a deploy replaced the chunk: a full load gets the new build.
+        _hardNavigate(href);
+      },
+    );
+  }
+
   function update(): void {
     const match = matchRoute(url.pathname);
     // A searchParam() write moves the URL but not this key (PRD-132).
     const href = _routeKey();
+    if (match !== null && !routeLoaded(match.route)) {
+      awaitRoute(match.route, href);
+      return;
+    }
     // Server-driven navigation, forced for middleware-covered paths (PRD-48).
     const serverNav =
       match?.route.serverNav === true || (match !== null && isCoveredByMiddleware(url.pathname));

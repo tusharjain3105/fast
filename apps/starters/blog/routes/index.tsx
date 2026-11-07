@@ -1,5 +1,7 @@
 import { compute, For, query, Show } from "@fast/core";
 
+import { articleListChanged } from "../lib/article-list";
+
 export interface Article {
   id: number;
   slug: string;
@@ -25,7 +27,11 @@ export function loadArticles(status: "published" | "draft"): Promise<{ articles:
 
 // Exported so the SSR pipeline awaits its _ssrPromise and serializes the data for
 // hydration - without this the client For double-renders the list.
-export const articlesQuery = query(() => loadArticles("published"));
+export const articlesQuery = query(() => {
+  // Read so a like on an article page refetches this list.
+  void articleListChanged.value;
+  return loadArticles("published");
+});
 
 export const title = "Articles";
 

@@ -73,6 +73,8 @@ Give every query used during SSR a key. A query that only ever runs after a user
 
 The server awaits a `query()` exported at module level from a page file. One made inside a component is started but not awaited: the server HTML shows its loading state and the browser fetches. A module-level query runs once per request, in `fast dev` and `fast start` alike, with that request's `url`, and each request reads its own result; it does not run at startup. Its keyed result goes into that page's hydration state. A loader is still the place for data that needs the request itself (cookies, the session). See [server and shared state](server-and-shared-state.mdx).
 
+In the browser a module-level query runs when its page's module is imported, which is when that page is first loaded or first visited by a client navigation, and never on another page. Two pages that share data import it from a module of its own rather than from each other's page file: importing another page's module runs its queries too.
+
 Use the signal for anything cancellable:
 
 ```tsx

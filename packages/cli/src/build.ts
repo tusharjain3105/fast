@@ -102,6 +102,28 @@ function routeIdentity(filePath: string, projectRoot: string): string {
   return ext ? rel.slice(0, -ext.length) : rel;
 }
 
+/**
+ * The URL a built page or layout module is served at (PRD-69). Each is an entrypoint of the
+ * client build, whose root is the project, so it lands at its source path with `.js`:
+ * the chunk the client entry's import() of it resolves to.
+ */
+export function builtModuleUrl(projectRoot: string, filePath: string): string {
+  return `/${routeIdentity(filePath, projectRoot)}.js`;
+}
+
+/**
+ * `<link rel="modulepreload">` for a built page's route and layout chunks (PRD-69): the
+ * client entry imports them after it loads, and these fetch them alongside it instead.
+ */
+export function modulePreloadLinks(urls: readonly string[]): string {
+  return urls
+    .map(
+      (url) =>
+        `<link rel="modulepreload" href="${url.replace(/&/g, "&amp;").replace(/"/g, "&quot;")}">`,
+    )
+    .join("");
+}
+
 // Bun roots output at the common ancestor of every entrypoint and resolved
 // module. Inside a monorepo that can sit above the project, so "routes/index"
 // emits as "apps/site/routes/index"; match on whole trailing path segments.
@@ -219,6 +241,8 @@ export interface PrerenderOptions {
   document?: DocumentConfig;
   /** `security.csp.scriptSrc`: a `<script src>` in app JSX from one of these origins is trusted. */
   scriptSrc?: readonly string[];
+  /** The URLs of a page's built route and layout modules, preloaded with the boot script. */
+  preloads?: (filePath: string) => readonly string[];
 }
 
 /**
@@ -460,7 +484,12 @@ async function prerenderTrusted(
         skip(urlPath, failure.message);
         continue;
       }
-      const bootScript = route.hydrate === false ? "" : (options.bootScript ?? "");
+      const preloads =
+        route.filePath === undefined ? [] : (options.preloads?.(route.filePath) ?? []);
+      const bootScript =
+        route.hydrate === false || options.bootScript === undefined
+          ? ""
+          : modulePreloadLinks(preloads) + options.bootScript;
       const title = resolveTitle({
         page: { title: route.title },
         layouts: route.layoutTitles ?? [],

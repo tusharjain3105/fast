@@ -56,7 +56,7 @@ export const SHELL_HEAD = `
     <div id="root" data-fast-hydrate><!--outlet-0-start-->`;
 
 export const SHELL_TAIL = `<!--outlet-0-end--><script id="fast-state" type="application/json">{}</script></div>
-    <script type="module" src="/.fast/dist/client-entry.js"></script>
+    <link rel="modulepreload" href="/routes/ssr.js"><script type="module" src="/.fast/dist/client-entry.js"></script>
     
     
     

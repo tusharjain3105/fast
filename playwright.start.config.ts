@@ -27,6 +27,7 @@ export default defineConfig({
     "active-links.spec.ts",
     "csp.spec.ts",
     "csp-sweep.spec.ts",
+    "lazy-routes.spec.ts",
     "csrf.spec.ts",
     "cleanup.spec.ts",
     "preferences.spec.ts",

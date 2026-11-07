@@ -67,9 +67,15 @@ out, on the server, while hydrating and on the client.
 
 Prefetching:
 
+```tsx
+<a href="/articles/hello" prefetch>Hello</a>   // fetches the route's code on hover or focus
+```
+
 ```ts
 import { registerChunkUrl, triggerPrefetch } from "@fast/core";
 ```
+
+The browser loads a route's page and layout modules when it is first visited: a full load imports the page's own route and its layouts, and a client navigation imports the next route before rendering it, keeping the current page on screen meanwhile. `<a prefetch>` fetches that route's modules ahead of the click with `<link rel="modulepreload">`, which downloads and parses them without running them, so a module-level `query()` in the route still waits for the visit. A route whose modules fail to load (a deploy replaced its chunk) is loaded in full instead. `fast build` writes each route as its own chunk, and a built page preloads its route's and layouts' chunks alongside the client entry.
 
 Navigation partials:
 

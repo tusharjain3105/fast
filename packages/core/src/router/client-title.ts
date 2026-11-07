@@ -3,7 +3,7 @@
 
 import { applyRouteSeo } from "./client-seo";
 import type { RouteParams } from "./match-path";
-import { matchRoute, type RouteConfig } from "./routes";
+import { type MatchedRoute, matchRoute } from "./routes";
 import { DEFAULT_TITLE, resolveTitle, type TitleConfig } from "./title";
 
 let titleConfig: TitleConfig = {};
@@ -17,7 +17,7 @@ export function setTitleConfig(config: TitleConfig): void {
  * Sets `document.title` for a page the client just rendered. With nothing set anywhere it
  * is the config title or "Fast App", as a full load shows, never the previous page's.
  */
-export function applyRouteTitle(route: RouteConfig, params: RouteParams, data: unknown): void {
+export function applyRouteTitle(route: MatchedRoute, params: RouteParams, data: unknown): void {
   if (typeof document === "undefined") return;
   let title: string | undefined;
   try {
