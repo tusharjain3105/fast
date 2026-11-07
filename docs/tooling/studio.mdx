@@ -30,9 +30,14 @@ It prints `http://127.0.0.1:<port>/?token=<token>`. Its HTTP surface, every path
 | `GET /ws` | A WebSocket that sends the status above on connect and on every dev server change |
 | `POST /mcp` | MCP over Streamable HTTP (JSON responses; `GET` is 405) |
 
-While it runs, Studio writes `.fast/studio/session.json` (port and token, owner-readable only) and
-`.fast/studio/mcp.json` (a Claude Code config for the stdio server). Both live under `.fast`,
-which create-fast's `.gitignore` already ignores; the session file is removed on exit.
+`/mcp` and `/api` refuse a request body over 1 MB with 413.
+
+While it runs, Studio writes `.fast/studio/session.json` (port, token and pids, created 0600 in
+a 0700 folder) and `.fast/studio/mcp.json` (a Claude Code config for the stdio server). Both live
+under `.fast`, which create-fast's `.gitignore` already ignores. They are removed however Studio
+ends: Ctrl+C, SIGTERM, a closed terminal (SIGHUP), or a crash, which also stops the dev server. A
+Studio that starts beside the files of one that died stops that old dev server, only if its
+command line is still `fast dev` for this app, and removes them.
 
 ### MCP tools
 
@@ -82,10 +87,31 @@ reports what broke.
   `Origin`, when sent, must be `http://127.0.0.1:<port>` or `http://localhost:<port>`.
 
 **Claude builds with Fast's own generators.** The auth, SEO and deploy tools call the functions
-create-fast scaffolds with, so a tool-built app matches a scaffolded one byte for byte. Tools
-never overwrite a file unless asked, refuse paths with `..`, absolute paths and links that leave
-the app, roll back a write that would break the route table, and record each file in
-`.fast/studio/provenance.json`, so Studio can label it as written by a Fast tool.
+create-fast scaffolds with, so a tool-built app matches a scaffolded one byte for byte. A build
+tool:
+
+- never overwrites a file unless called with `overwrite: true`, and writes a batch all or nothing;
+- refuses `..`, absolute paths, and any symlink on the way, dangling or not; it writes to a new
+  file beside the target and renames it into place after checking again, so a link swapped in
+  meanwhile is not followed;
+- puts user text into code only as a string literal (a page title is `{"..."}`, never raw JSX),
+  refuses JavaScript reserved words as names, and parses every `.ts` and `.tsx` file it wrote,
+  rolling back on a parse error or a broken route table;
+- records each file in `.fast/studio/provenance.json`, so Studio can label it as written by a Fast
+  tool.
+
+**Known limitations of the security model:**
+
+- **The cookie is scoped to the host, not the port.** Browsers send cookies for `127.0.0.1` to
+  every port on it, so any other local server you visit (your app, another tool) receives the
+  Studio cookie in its requests. Each Studio's cookie is named for its port, but the value is the
+  token. Treat other servers on 127.0.0.1 as able to read it.
+- **Provenance is advisory.** The ledger records what a Fast tool wrote and a hash of it; anyone
+  who can edit the app can edit the ledger. It labels files, it does not prove who wrote them.
+- **The dev server's own Studio API is unauthenticated.** `fast dev` serves `/__studio/api/*`
+  (requests, traces with their details, the database panel) on its own port with no token, as it
+  did before `fast studio` existed. `fast studio` reads traces from it. Anything that can reach
+  the dev server's port can call it; `studio: false` in `fast.config.ts` turns it off.
 
 ## How to use
 
