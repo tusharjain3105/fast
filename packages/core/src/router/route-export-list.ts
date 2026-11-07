@@ -61,7 +61,7 @@ export const ROUTE_EXPORTS = [
   {
     name: "path",
     kind: "config",
-    type: 'string literal, `"/u/:id"`',
+    type: 'string literal, `"/u/[id]"`',
     defaultValue: "the file path",
     summary: "Serves the file at another URL.",
   },

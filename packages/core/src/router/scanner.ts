@@ -330,7 +330,22 @@ function mergeRouteFiles(dir: string, files: RouteFileInfo[]): ScannedRouteEntry
 const STATIC_SEGMENT = /^[A-Za-z0-9._~-]+$/;
 const PARAM_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-/** Checks an `export const path` value and returns it. Throws naming the file. */
+/** The bracket form of a path written with `:name` and `*name`, for the refusal's hint. */
+function bracketForm(value: string): string {
+  return value
+    .split("/")
+    .map((segment) => {
+      if (segment.startsWith(":")) return `[${segment.slice(1)}]`;
+      if (segment.startsWith("*")) return `[...${segment.slice(1) || "slug"}]`;
+      return segment;
+    })
+    .join("/");
+}
+
+/**
+ * Checks an `export const path` value, written as file names are (`/u/[id]`,
+ * `/docs/[...rest]`), and returns its URL pattern (`/u/:id`). Throws naming the file.
+ */
 export function validatePathOverride(value: string, filePath: string): string {
   function fail(reason: string): never {
     throw new RouteTableError(
@@ -341,24 +356,34 @@ export function validatePathOverride(value: string, filePath: string): string {
   if (value === "/") return value;
   if (value.endsWith("/")) fail("must not end with /");
   const segments = value.slice(1).split("/");
+  // One syntax everywhere (PRD-88): params are named as in file and folder names.
+  if (segments.some((segment) => segment.startsWith(":") || segment.startsWith("*"))) {
+    fail(
+      `uses :name or *name. Name params as file names do: ` +
+        `export const path = ${JSON.stringify(bracketForm(value))}`,
+    );
+  }
   const names = new Set<string>();
+  const converted: string[] = [];
   for (let i = 0; i < segments.length; i++) {
     const segment = segments[i];
     if (segment === "") fail("has an empty segment");
-    if (!segment.startsWith(":") && !segment.startsWith("*")) {
+    if (!segment.startsWith("[") || !segment.endsWith("]")) {
       if (!STATIC_SEGMENT.test(segment)) {
-        fail(`has ${segment}, which is neither a plain segment nor :name or *name`);
+        fail(`has ${segment}, which is neither a plain segment nor [name] or [...name]`);
       }
+      converted.push(segment);
       continue;
     }
-    if (segment.startsWith("*") && i !== segments.length - 1)
-      fail("has a * segment before the end");
-    const name = segment === "*" ? "slug" : segment.slice(1);
+    const catchAll = segment.startsWith("[...");
+    if (catchAll && i !== segments.length - 1) fail("has a [...name] segment before the end");
+    const name = catchAll ? segment.slice(4, -1) : segment.slice(1, -1);
     if (!PARAM_NAME.test(name)) fail(`has an invalid parameter name in ${segment}`);
     if (names.has(name)) fail(`names the parameter ${name} twice`);
     names.add(name);
+    converted.push(convertSegment(segment));
   }
-  return value;
+  return `/${converted.join("/")}`;
 }
 
 function routeIdFor(dir: string, filePath: string): string {
@@ -521,7 +546,7 @@ export function createRouteIndex(dir: string, label: string = basename(dir)): Ro
           filePath,
           new RouteTableError(
             `${filePath} exports path, but not as a string literal. Fast reads it without ` +
-              `running the file, so write it as export const path = "/u/:id".`,
+              `running the file, so write it as export const path = "/u/[id]".`,
           ),
         );
         return;

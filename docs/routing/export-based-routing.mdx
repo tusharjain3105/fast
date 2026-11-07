@@ -18,7 +18,7 @@ export const POST = route({ params: Params, body: z.object({ name: z.string() })
   renameUser(params.id, body.name));
 // PUT, PATCH, DELETE, HEAD, OPTIONS likewise
 
-export const path = "/u/:id";      // optional: serve this file at another URL
+export const path = "/u/[id]";      // optional: serve this file at another URL
 ```
 
 ```ts
@@ -39,7 +39,7 @@ Discrimination order:
 
 A method with no matching export returns `405` with an `Allow` header listing what the file does export. A file with a `GET` export, or a page, also lists `HEAD`, because `GET` answers `HEAD` when the file has no `HEAD` export of its own.
 
-`export const path` must be a string literal starting with `/`, built from plain segments, `:name` params and one trailing `*name` catch-all. Two files that resolve to the same URL may split capabilities (one the page, one the `GET`), but two pages, two handlers for one method, or two spellings of the same params fail at startup naming both files.
+`export const path` must be a string literal starting with `/`, built from plain segments, `[name]` params and one trailing `[...name]` catch-all, the same syntax as file and folder names. The old `:name` and `*name` forms stop startup with the bracket form to use. Two files that resolve to the same URL may split capabilities (one the page, one the `GET`), but two pages, two handlers for one method, or two spellings of the same params fail at startup naming both files.
 
 A `_`-prefixed file or folder is never a route, so the override is also how a URL starting with `_` is served: `export const path = "/_health"` in `routes/health.ts`. Paths starting with `/__` are reserved for Fast's dev tools. See [routing](introduction.mdx).
 
@@ -61,7 +61,7 @@ Every export Fast reads from a route file. `P` is the route's key in the map.
 | `OPTIONS` | `(ctx: Ctx<P>) => unknown` | none, 405 with an Allow header | Answers OPTIONS requests to the URL. Return a Response, or data sent as JSON. |
 | `socket` | `defineSocket({...})` | none, no WebSocket | A WebSocket at the URL, typed for `socket(path)` in the browser. |
 | `loader` | `(args: LoaderArgs<P>) => data or Response` | none, the page gets no data | Loads the page's data on the server, for a full load and each client navigation. Needs a default export in the same file. |
-| `path` | string literal, `"/u/:id"` | the file path | Serves the file at another URL. |
+| `path` | string literal, `"/u/[id]"` | the file path | Serves the file at another URL. |
 | `navigation` | `"server"` string literal | client rendering | `server`: a client navigation fetches a server-rendered partial instead. |
 | `renderMode` | `"ssr"`, `"static"`, `"isr"` or `"ppr"` | `"ssr"` | How and when the page is rendered and cached. |
 | `revalidate` | number, seconds | `60` | ISR: how long a cached page is served before it is rendered again in the background. 0 never caches. |
@@ -189,8 +189,8 @@ export async function GET({ request }: RouteHandlerContext) {
 Give an old URL to a file without moving it:
 
 ```tsx
-// routes/legacy-profile.tsx serves /u/:id
-export const path = "/u/:id";
+// routes/legacy-profile.tsx serves /u/123
+export const path = "/u/[id]";
 
 export const GET = route({ params: z.object({ id: z.string() }) }, ({ params }) =>
   findUser(params.id),
