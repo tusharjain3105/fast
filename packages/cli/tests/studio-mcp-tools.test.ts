@@ -22,7 +22,7 @@ import {
   withTitles,
 } from "../../create-fast/generators";
 import { createMcpHandler } from "../src/studio/mcp";
-import { createStudioTools, redactSecrets, type ToolContext } from "../src/studio/mcp-tools";
+import { createStudioTools, type ToolContext } from "../src/studio/mcp-tools";
 import { CLI, serveApp, writeApp } from "./helpers/app-server";
 
 const dirs: string[] = [];
@@ -229,29 +229,6 @@ describe("read_config(): the resolved fast.config.ts", () => {
     const { data, isError } = await call(context(dir), "read_config");
     expect(isError).toBe(false);
     expect((data.config as { title: string }).title).toBe("bakery");
-  });
-
-  it("redactSecrets(): masks secret-looking keys at any depth and lists where", () => {
-    const { value, redacted } = redactSecrets({
-      title: "x",
-      auth: { secret: "s3", clientSecret: "c", nested: [{ apiKey: "k" }] },
-      session: { password: "p", tokenTtl: 10 },
-    });
-    expect(value).toEqual({
-      title: "x",
-      auth: {
-        secret: "[redacted]",
-        clientSecret: "[redacted]",
-        nested: [{ apiKey: "[redacted]" }],
-      },
-      session: { password: "[redacted]", tokenTtl: 10 },
-    });
-    expect(redacted).toEqual([
-      "auth.secret",
-      "auth.clientSecret",
-      "auth.nested.0.apiKey",
-      "session.password",
-    ]);
   });
 
   it("a config that throws is a tool error with its message", async () => {

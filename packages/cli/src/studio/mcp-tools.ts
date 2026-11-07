@@ -14,6 +14,7 @@ import { createBuildTools } from "./build-tools";
 import type { DevError } from "./last-error";
 import { type McpTool, refuse } from "./mcp";
 import { readSchema } from "./read-schema";
+import { redactSecrets } from "./redact";
 import { paramNamesFromPath } from "./routes";
 
 export interface DevServerView {
@@ -147,32 +148,6 @@ function listRoutes(root: string): Record<string, unknown> {
     );
   }
   return { app: app.state, routes };
-}
-
-const SECRET_KEY =
-  /secret|password|passwd|passphrase|token|api[-_]?key|private[-_]?key|credential|salt/i;
-// A count or a lifetime named after a secret is not one.
-const NOT_SECRET = /(ttl|age|length|count|expires|max|min)$/i;
-
-/** The config with secret-looking values masked, and the dotted path of each one masked. */
-export function redactSecrets(value: unknown): { value: unknown; redacted: string[] } {
-  const redacted: string[] = [];
-  function walk(node: unknown, path: string[]): unknown {
-    if (Array.isArray(node)) return node.map((item, i) => walk(item, [...path, String(i)]));
-    if (node === null || typeof node !== "object") return node;
-    const out: Record<string, unknown> = {};
-    for (const [key, item] of Object.entries(node)) {
-      const secret = SECRET_KEY.test(key) && !NOT_SECRET.test(key);
-      if (secret && item !== null && item !== undefined && typeof item !== "object") {
-        out[key] = "[redacted]";
-        redacted.push([...path, key].join("."));
-        continue;
-      }
-      out[key] = walk(item, [...path, key]);
-    }
-    return out;
-  }
-  return { value: walk(value, []), redacted };
 }
 
 async function runCli(
