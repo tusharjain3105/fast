@@ -82,7 +82,7 @@ export const socket = defineSocket({
 });
 ```
 
-`publish()` is typed from the sockets. A topic a socket joins or broadcasts to by a string literal, or a module-level `const` holding one, is listed in `.fast/routes.d.ts` with that socket's `send` type, so a typo or a wrong message fails `tsc`. A topic two sockets use takes either one's message. A name built at run time (`` `room:${id}` ``) is not listed and takes any message. At run time `publish()` passes the message through the `send` schema of the sockets that joined the topic, as `ws.broadcast` does, and throws when none accepts it.
+`publish()` is typed from the sockets. A topic a socket joins or broadcasts to by a string literal, or a module-level `const` holding one, is listed in `.fast/routes.d.ts` with that socket's `send` type, so a typo or a wrong message fails `tsc`. A topic two sockets use takes either one's message. A name built at run time (`` `room:${id}` ``) is not listed and takes any message. At run time `publish()` passes the message through the `send` schema of the sockets that joined the topic, as `ws.broadcast` does, and throws when none accepts it. Only a topic some socket has joined in this server process is checked: `publish()` to a topic no socket has joined yet, or one every socket has left and the server has since forgotten, sends the message as plain JSON with no schema check. Nobody receives it then, but a wrong message is not caught there either; `tsc` still checks a literal topic.
 
 ```ts
 publish("chat", { from: "system", text: "Deploy finished" }); // checked against chat's send type
