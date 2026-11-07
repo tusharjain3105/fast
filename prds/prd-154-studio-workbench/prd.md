@@ -3,7 +3,7 @@
 **Type:** feature (series owner: PRD-154 to PRD-158)
 **Services:** `@fast/cli` (`fast studio` supervisor, Studio UI), `@fast/compiler` (code edits, dev tags), `@fast/core`, `create-fast`, docs
 **Depends on:** PRD-81 to 83 (Studio 2 shell, traces, request details), PRD-85 (dev tags and the browser bridge, paused), PRD-126 (typed config), PRD-127, 128, 129, 130 (the production defaults onboarding writes)
-**Approved:** 2026-11-07 (decisions below). The design canvas (task 1) is pending the user's approval before any build task.
+**Approved:** 2026-11-07 (decisions below). Design approved 2026-11-07: https://claude.ai/artifact/9kqj28fdUZ2ro4QNScvNfZ (onboarding; Claude as a floating bar, sidebar or full screen; Map, Data, Flows, Inspect, History, Settings).
 
 ## Overview
 
@@ -38,6 +38,7 @@ production app needs, smartly, so one answer shapes the next, and ends with a co
 | Review | Studio builds on its own branch from a checkpoint, runs check, build and tests, lets Claude click through each role, then shows the running app with a role switcher. "Keep this app" merges; "See the diff" is one click; the main branch is untouched until kept (user, 2026-11-07) | A diff approved before anything is written |
 | Lead differentiator | Correct and secure by construction: a proof panel (security headers grade, CSRF and CSP status, measured server speed per page) and a "written by generator or by Claude" label on every file (PM, 2026-11-07, following the user's A on who builds) | Local and your own AI; stays with you after creation |
 | Hosting | *Proposed:* out of scope at launch; local first with Docker and CI (PRD-130). A one-click deploy target can be its own PRD later | A deploy target in this series |
+| Claude surfaces | One conversation thread shown three ways, switched with Cmd J or Bar / Side / Full in the top bar: a floating bar over the running app (default; Alt-click selects an element for Claude), a sidebar beside the app, and full screen with threads and a live preview. One shell for every area: App, Map, Data, Flows, Inspect, History, Settings, with a Proof chip (user, 2026-11-07) | A fixed chat sidebar; four separate workbench layouts |
 | Positioning | A framework with an AI-native Studio: Fast stays the product, Studio is its edge. Local, the user's own Claude, tested generators write the standard parts and AI handles the domain; every generated app passes `check`, `build` and `verify:scaffold`. Hosting is out of scope (user, 2026-11-07: A) | An AI app builder powered by Fast, likely hosted; Studio mostly without AI |
 | Settings after creation | Onboarding answers become blocks in `fast.config.ts` (`app`, `seo`, `auth`, `deploy`, ...). "Project settings" is the same question flow, re-runnable: turning a capability on later writes the code it needs (PM, 2026-11-07) | A one-time wizard; a separate answers file |
 | Undo | A git checkpoint before each Studio action; undo one or rewind to any checkpoint (PM, 2026-11-07) | Studio's own history |
@@ -75,6 +76,14 @@ Studio's areas, all editing real files:
 | PRD-158 | Deploy, tests and checkpoints with rewind | PRD-154 |
 
 PRD-155 to 158 are written after this PRD's design is approved.
+
+## Build order
+
+1. Supervisor and Fast MCP server (FR1, FR7): backend only, testable without a UI.
+2. Studio shell and the Claude bridge: top bar, areas, Bar / Side / Full, a headless `claude` run with Fast's MCP server, streamed into the thread.
+3. AI-native onboarding (FR2, FR6): prompt, conversation, live blueprint.
+4. Build on a branch, try it, keep it (FR3, FR4, FR8), and History.
+5. `bun create fast` entry, docs, PRODUCT.md (FR5).
 
 ## Functional requirements
 
@@ -146,4 +155,6 @@ sends the description anywhere except the local `claude` process.
 | 2026-11-07 | "Looks like I'm transitioning into AI development zone as well eg. v0 or emergent" | Positioning A: framework with an AI-native Studio, local, generators first, no hosting | Decisions |
 | 2026-11-07 | "It's still feeling like old age onboarding flow. Can you design it to be AI native onboarding?" | Prompt, conversation beside a live blueprint, build on a branch, try it, keep it | Decisions, FR8, canvas |
 | 2026-11-07 | "How is it different then existing players?" | Lead with correct and secure by construction: proof panel, generator-or-Claude labels; codemod upgrades as the long-term moat | Decisions |
+| 2026-11-07 | "I liked that AI conversation can be a part of floating bar. I would still want to have it as sidebar or full screen" | One thread, three sizes; full redesign of every area in one shell | Decisions, canvas |
+| 2026-11-07 | "Let's develop it now on a worktree" | Design approved; build order above | Header, Build order |
 | 2026-11-07 | "Is it just for feeding config or actually building the application powered by fast? I wanted AI native development using fast" | Claude is the primary builder; Fast's generators become MCP tools Claude calls; forms are shortcuts over the same tools (user: A) | Decisions, FR7 |

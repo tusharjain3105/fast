@@ -1,0 +1,440 @@
+// PRD-154 FR1: `fast studio`, its own process beside the app. It serves Studio's API, the
+// Fast MCP server and a status socket on loopback behind a per-run token, and runs the app's
+// `fast dev` as a supervised child, so Studio stays up when the app crashes and before it has
+// any routes.
+
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+
+import type { Server, ServerWebSocket } from "bun";
+
+import { readAppStatus } from "./app-state";
+import { createDevChild, type DevChild, type DevChildStatus } from "./dev-child";
+import { allowedHostnames, checkStudioRequest, newStudioToken } from "./guard";
+import { createMcpHandler, handleRaw, type McpHandler } from "./mcp";
+import { createStudioTools, type DevServerView, type ToolContext } from "./mcp-tools";
+
+export const SESSION_FILE = ".fast/studio/session.json";
+export const MCP_CONFIG_FILE = ".fast/studio/mcp.json";
+
+export interface SupervisorOptions {
+  root: string;
+  host: string;
+  /** 0 picks any free port; otherwise the first free one from here up. */
+  port: number;
+  cliEntry: string;
+  version: string;
+  /** Echo the dev server's output. */
+  onDevLine?: (line: string, stream: "stdout" | "stderr") => void;
+}
+
+export interface Supervisor {
+  port: number;
+  token: string;
+  /** The URL to open, token included. */
+  url: string;
+  stop(): Promise<void>;
+  /** Synchronous last resort for exit handlers: signals the dev server and removes the files. */
+  stopNow(): void;
+}
+
+const PORT_ATTEMPTS = 50;
+const MAX_BODY_BYTES = 1024 * 1024;
+
+/** The body as text, or null once it is over `max` bytes, declared or streamed. */
+async function readCapped(req: Request, max: number): Promise<string | null> {
+  const declared = Number(req.headers.get("content-length") ?? "0");
+  if (declared > max) return null;
+  if (req.body === null) return "";
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
+}
+
+/** A URL host for a bind address: IPv6 in brackets. */
+function urlHost(host: string): string {
+  return host.includes(":") ? `[${host}]` : host;
+}
+const APP_POLL_MS = 1_000;
+
+function devView(status: DevChildStatus | null): DevServerView & Record<string, unknown> {
+  if (status === null) {
+    return { state: "not-started", url: null, pid: null, restarts: 0, lastExit: null };
+  }
+  return {
+    state: status.state,
+    url: status.url,
+    pid: status.pid,
+    restarts: status.restarts,
+    lastExit: status.lastExit,
+    backoffMs: status.backoffMs,
+  };
+}
+
+function statusPage(): string {
+  return [
+    "<!doctype html>",
+    '<html lang="en"><head><meta charset="utf-8"><title>Fast Studio</title>',
+    '<meta name="viewport" content="width=device-width, initial-scale=1"></head>',
+    '<body style="font-family: system-ui, sans-serif; padding: 2rem; background: #fff; color: #111">',
+    "<h1>Fast Studio</h1>",
+    '<p>The workbench arrives in a later step. Status: <a href="/api/status">/api/status</a>.',
+    " Claude Code connects to <code>/mcp</code>.</p>",
+    "</body></html>",
+  ].join("");
+}
+
+export async function startSupervisor(options: SupervisorOptions): Promise<Supervisor> {
+  const { root } = options;
+  const token = newStudioToken();
+  let child: DevChild | null = null;
+  const sockets = new Set<ServerWebSocket<undefined>>();
+
+  function status(): Record<string, unknown> {
+    const app = readAppStatus(root);
+    return {
+      app: {
+        state: app.state,
+        name: app.name,
+        root,
+        routesDir: app.routesDir,
+        routeFiles: app.routeFiles,
+      },
+      devServer: devView(child?.status() ?? null),
+    };
+  }
+
+  function broadcast(): void {
+    if (sockets.size === 0) return;
+    const message = JSON.stringify({ type: "status", ...status() });
+    for (const socket of sockets) socket.send(message);
+  }
+
+  const ctx: ToolContext = {
+    root,
+    cliEntry: options.cliEntry,
+    devServer: () => (child === null ? devView(null) : devView(child.status())),
+    lastError: () => child?.lastError() ?? null,
+  };
+  const mcp: McpHandler = createMcpHandler({
+    tools: createStudioTools(ctx),
+    version: options.version,
+  });
+
+  let port = 0;
+  let hostnames: string[] = allowedHostnames(options.host);
+
+  async function fetchHandler(
+    req: Request,
+    server: Server<undefined>,
+  ): Promise<Response | undefined> {
+    const guard = checkStudioRequest(req, { token, port, hostnames });
+    if (!guard.ok) return new Response(guard.reason, { status: guard.status });
+    const extra: Record<string, string> =
+      guard.setCookie === undefined ? {} : { "set-cookie": guard.setCookie };
+    if (guard.redirect !== undefined) {
+      return new Response(null, { status: 303, headers: { location: guard.redirect, ...extra } });
+    }
+    const { pathname } = new URL(req.url);
+    if (Object.is(pathname, "/ws")) {
+      if (server.upgrade(req, { headers: extra, data: undefined })) return undefined;
+      return new Response("WebSocket upgrade expected", { status: 426 });
+    }
+    if (Object.is(pathname, "/mcp")) {
+      if (req.method !== "POST") {
+        return new Response("Method Not Allowed", { status: 405, headers: { allow: "POST" } });
+      }
+      const body = await readCapped(req, MAX_BODY_BYTES);
+      if (body === null) return new Response("Payload Too Large", { status: 413 });
+      const answer = await handleRaw(mcp, body);
+      if (answer === null) return new Response(null, { status: 202 });
+      return Response.json(answer, { headers: extra });
+    }
+    if (pathname.startsWith("/api/") && req.method !== "GET" && req.method !== "HEAD") {
+      if ((await readCapped(req, MAX_BODY_BYTES)) === null) {
+        return new Response("Payload Too Large", { status: 413 });
+      }
+    }
+    if (Object.is(pathname, "/api/status") && req.method === "GET") {
+      return Response.json(status(), { headers: { "cache-control": "no-store", ...extra } });
+    }
+    if (Object.is(pathname, "/") && req.method === "GET") {
+      return new Response(statusPage(), {
+        headers: { "content-type": "text/html; charset=utf-8", ...extra },
+      });
+    }
+    return new Response("Not Found", { status: 404, headers: extra });
+  }
+
+  let server: Server<undefined> | null = null;
+  const first = options.port;
+  const attempts = first === 0 ? 1 : PORT_ATTEMPTS;
+  let lastError: unknown = null;
+  for (let i = 0; i < attempts && server === null; i += 1) {
+    try {
+      server = Bun.serve<undefined>({
+        hostname: options.host,
+        port: first === 0 ? 0 : first + i,
+        fetch: fetchHandler,
+        websocket: {
+          open(ws) {
+            sockets.add(ws);
+            ws.send(JSON.stringify({ type: "status", ...status() }));
+          },
+          message() {},
+          close(ws) {
+            sockets.delete(ws);
+          },
+        },
+      });
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  if (server === null) {
+    throw new Error(
+      `No free port from ${first} to ${first + attempts - 1}: ${lastError instanceof Error ? lastError.message : String(lastError)}`,
+    );
+  }
+  port = server.port as number;
+  hostnames = allowedHostnames(options.host);
+  const url = `http://${urlHost(options.host)}:${port}/?token=${token}`;
+
+  // The token sits on disk only under .fast (gitignored), owner-readable, so `fast studio mcp`
+  // started by Claude Code finds this Studio without the token on its command line.
+  function writeSession(): void {
+    if (!existsSync(join(root, "package.json"))) return;
+    const dir = join(root, ".fast", "studio");
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    // mkdir's mode applies only to a folder it creates; an existing one is tightened here.
+    chmodSync(dir, 0o700);
+    const sessionPath = join(root, SESSION_FILE);
+    const childPid = child?.status().pid ?? null;
+    // Created 0600 under a new name and renamed into place: never readable by others, not even
+    // for the moment between a write and a chmod.
+    const temp = `${sessionPath}.${process.pid}.tmp`;
+    rmSync(temp, { force: true });
+    writeFileSync(
+      temp,
+      JSON.stringify({ port, host: options.host, token, pid: process.pid, childPid }),
+      { mode: 0o600, flag: "wx" },
+    );
+    renameSync(temp, sessionPath);
+    const mcpConfig = {
+      mcpServers: {
+        fast: { command: process.execPath, args: [options.cliEntry, "studio", "mcp", root] },
+      },
+    };
+    writeFileSync(join(root, MCP_CONFIG_FILE), `${JSON.stringify(mcpConfig, null, 2)}\n`);
+  }
+
+  let sessionWritten = false;
+  let recordedChildPid: number | null = null;
+  function tick(): void {
+    const childPid = child?.status().pid ?? null;
+    const stale = sessionWritten && !Object.is(childPid, recordedChildPid);
+    if ((!sessionWritten || stale) && existsSync(join(root, "package.json"))) {
+      writeSession();
+      sessionWritten = true;
+      recordedChildPid = childPid;
+    }
+    if (child !== null) return;
+    if (readAppStatus(root).state !== "ready") return;
+    child = createDevChild({
+      root,
+      // The app path in argv names whose dev server this is, for stale-session cleanup.
+      command: [process.execPath, options.cliEntry, "dev", root, "--port", "0"],
+      env: { FORCE_COLOR: "0" },
+      onLine: options.onDevLine,
+      onChange: (devStatus) => {
+        broadcast();
+        if (!Object.is(devStatus.pid, recordedChildPid) && sessionWritten) tick();
+      },
+    });
+    child.start();
+  }
+  cleanStaleSession(root, options.cliEntry);
+  tick();
+  const poll = setInterval(tick, APP_POLL_MS);
+
+  return {
+    port,
+    token,
+    url,
+    async stop(): Promise<void> {
+      clearInterval(poll);
+      for (const socket of sockets) socket.close();
+      await child?.stop();
+      server?.stop(true);
+      removeSessionFiles(root);
+    },
+    stopNow(): void {
+      clearInterval(poll);
+      const pid = child?.status().pid ?? null;
+      if (pid !== null) killQuietly(pid, "SIGTERM");
+      removeSessionFiles(root);
+    },
+  };
+}
+
+function killQuietly(pid: number, signal: NodeJS.Signals): void {
+  try {
+    process.kill(pid, signal);
+  } catch {
+    // Already gone.
+  }
+}
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function removeSessionFiles(root: string): void {
+  rmSync(join(root, SESSION_FILE), { force: true });
+  rmSync(join(root, MCP_CONFIG_FILE), { force: true });
+}
+
+/**
+ * A session left by a Studio that died without cleaning up: its dev server may still be running.
+ * It is stopped only when its command line is still `fast dev` for this app, so a recycled pid
+ * is never killed, and the old files are removed. A live Studio's session is left alone.
+ */
+export function cleanStaleSession(root: string, cliEntry: string): void {
+  const path = join(root, SESSION_FILE);
+  if (!existsSync(path)) return;
+  let session: { pid?: unknown; childPid?: unknown };
+  try {
+    session = JSON.parse(readFileSync(path, "utf8")) as typeof session;
+  } catch {
+    removeSessionFiles(root);
+    return;
+  }
+  if (typeof session.pid === "number" && isAlive(session.pid)) return;
+  if (typeof session.childPid === "number" && isAlive(session.childPid)) {
+    const ps = Bun.spawnSync(["ps", "-o", "command=", "-p", String(session.childPid)]);
+    const command = ps.stdout.toString();
+    if (command.includes(`${cliEntry} dev ${root}`)) killQuietly(session.childPid, "SIGTERM");
+  }
+  removeSessionFiles(root);
+}
+
+/**
+ * Stops the dev server and removes the session files however Studio ends: a signal (SIGINT,
+ * SIGTERM, SIGHUP when the terminal closes), an uncaught error, or a plain exit.
+ */
+export function attachProcessCleanup(supervisor: Supervisor): void {
+  let stopping = false;
+  const graceful = (): void => {
+    if (stopping) return;
+    stopping = true;
+    void supervisor.stop().then(
+      () => process.exit(0),
+      () => process.exit(1),
+    );
+  };
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, graceful);
+  const crashed = (error: unknown): void => {
+    console.error(error);
+    supervisor.stopNow();
+    process.exit(1);
+  };
+  process.on("uncaughtException", crashed);
+  process.on("unhandledRejection", crashed);
+  process.on("exit", () => supervisor.stopNow());
+}
+
+/**
+ * `fast studio mcp [dir]`: MCP over stdio for Claude Code's --mcp-config. With a Studio running
+ * for the app, each message is passed to its /mcp, so the tools see the supervised dev server;
+ * without one, the tools run here and report that no dev server is supervised.
+ */
+export async function serveMcpStdio(o: {
+  root: string;
+  cliEntry: string;
+  version: string;
+}): Promise<void> {
+  const local = createMcpHandler({
+    tools: createStudioTools({
+      root: o.root,
+      cliEntry: o.cliEntry,
+      devServer: () => null,
+      lastError: () => null,
+    }),
+    version: o.version,
+  });
+  const remote = await findRunningStudio(o.root);
+  const handle = async (raw: string): Promise<unknown> => {
+    if (remote === null) return handleRaw(local, raw);
+    const res = await fetch(`${remote.base}/mcp`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${remote.token}`, "content-type": "application/json" },
+      body: raw,
+    });
+    if (res.status === 202) return null;
+    return (await res.json()) as unknown;
+  };
+
+  const decoder = new TextDecoder();
+  let buffered = "";
+  let queue = Promise.resolve();
+  const answer = (line: string): void => {
+    if (line.trim() === "") return;
+    queue = queue.then(async () => {
+      const reply = await handle(line);
+      if (reply !== null) process.stdout.write(`${JSON.stringify(reply)}\n`);
+    });
+  };
+  for await (const chunk of Bun.stdin.stream()) {
+    buffered += decoder.decode(chunk, { stream: true });
+    let newline = buffered.indexOf("\n");
+    while (newline !== -1) {
+      answer(buffered.slice(0, newline));
+      buffered = buffered.slice(newline + 1);
+      newline = buffered.indexOf("\n");
+    }
+  }
+  answer(buffered);
+  await queue;
+}
+
+async function findRunningStudio(root: string): Promise<{ base: string; token: string } | null> {
+  const file = Bun.file(join(root, SESSION_FILE));
+  if (!(await file.exists())) return null;
+  try {
+    const session = (await file.json()) as { port: number; token: string; host: string };
+    // Dial the address Studio bound, and only a loopback one: the token never leaves the machine.
+    if (!["127.0.0.1", "::1"].includes(session.host)) return null;
+    const base = `http://${urlHost(session.host)}:${session.port}`;
+    const res = await fetch(`${base}/api/status`, {
+      headers: { authorization: `Bearer ${session.token}` },
+      signal: AbortSignal.timeout(1_000),
+    });
+    return res.ok ? { base, token: session.token } : null;
+  } catch {
+    return null;
+  }
+}

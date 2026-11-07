@@ -1,0 +1,182 @@
+# fast studio and the Fast MCP server
+
+`fast studio` runs Fast Studio as its own process beside your app. It supervises the app's
+`fast dev`, survives the app crashing, works before the app has any routes, and serves Fast's
+MCP server so Claude Code can read the live app and build with Fast's generators.
+
+Studio inside the dev server (`/__studio` under `fast dev`) is unchanged. An app that never runs
+`fast studio` gets nothing new.
+
+## API
+
+```bash
+fast studio [dir]                 # serve Studio for the app in dir (default: the current folder)
+fast studio mcp [dir]             # the Fast MCP server over stdio, for Claude Code
+```
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `--port`, `-p` | `4700` | The first port to try; the next free one up to 4749 is used. `0` picks any free port |
+| `--host` | `127.0.0.1` | The interface to bind. Anything but loopback is refused without `--unsafe-host` |
+| `--unsafe-host` | off | Allows `--host` elsewhere, with a warning |
+| `--open` | off | Opens the URL in a browser, only when stdout is a terminal and neither `CI` nor `FAST_NO_OPEN` is set |
+
+It prints `http://127.0.0.1:<port>/?token=<token>`. Its HTTP surface, every path behind the token:
+
+| Path | What |
+|---|---|
+| `GET /` | A placeholder page until the workbench lands |
+| `GET /api/status` | `{ app: { state, name, routesDir, routeFiles }, devServer: { state, url, pid, restarts, lastExit } }`. `app.state` is `no-app` (no package.json), `no-routes` or `ready`; `devServer.state` is `not-started`, `starting`, `running`, `backoff` or `stopped` |
+| `GET /ws` | A WebSocket that sends the status above on connect and on every dev server change |
+| `POST /mcp` | MCP over Streamable HTTP (JSON responses; `GET` is 405) |
+
+`/mcp` and `/api` refuse a request body over 1 MB with 413.
+
+While it runs, Studio writes `.fast/studio/session.json` (port, token and pids, created 0600 in
+a 0700 folder) and `.fast/studio/mcp.json` (a Claude Code config for the stdio server). Both live
+under `.fast`, which create-fast's `.gitignore` already ignores. They are removed however Studio
+ends: Ctrl+C, SIGTERM, a closed terminal (SIGHUP), or a crash, which also stops the dev server. A
+Studio that starts beside the files of one that died stops that old dev server, only if its
+command line is still `fast dev` for this app, and removes them.
+
+### MCP tools
+
+Read tools describe the live app. None of them runs the app's code in Studio's process:
+
+| Tool | Input | Returns |
+|---|---|---|
+| `list_routes` | none | Every page, API handler, socket, layout and middleware: `path` in `[id]` syntax, router `pattern`, `kind`, `renderMode`, `params`, `methods`, `file` |
+| `read_schema` | none | The entities in `db/index.ts`, read from source: table and fields (type, primary key, not null, unique, default), and the migration files |
+| `read_config` | none | The resolved `fast.config.ts` with secret-looking values (`secret`, `password`, `token`, `apiKey`, ...) redacted, and where |
+| `last_error` | none | The dev server's most recent error with `file`, `line` and `column` in the app, and the output around it |
+| `recent_requests` | `limit?` (1 to 200), `errorsOnly?` | Method, path without query string, status, duration, span count. Timings only |
+| `trace` | `id` | One request's spans with start and duration. Timings only: no SQL text, bodies, headers or cookies |
+| `project_status` | `runCheck?` | App state, dev server state, last error, and the last type check (`runCheck: true` runs `fast types` and `tsc --noEmit`) |
+
+Build tools write plain Fast code and return `{ files: [{ path, action }], notes }`, where
+`action` is `created`, `edited`, `overwritten` or `removed`:
+
+| Tool | Input | Writes |
+|---|---|---|
+| `create_entity` | `name`, `fields: [{ name, type: text \| integer \| real \| boolean, required?, unique? }]` | The table in `db/index.ts` (created if missing), `db/migrations/NNNN_create_<table>.sql` and `.down.sql`, `server/<table>.server.ts` with `list`, `get` and `create` rpc functions |
+| `add_route` | `kind: page \| api \| layout \| middleware`, `path`, `renderMode?`, `title?`, `methods?` | `routes/<path>/index.tsx`, `routes/<path>.ts` (inputs declared with `route()`), `_layout.tsx` or `_middleware.ts`, then route types |
+| `add_auth` | none | create-fast's auth option: `/login`, `/logout`, and `/admin` behind middleware |
+| `add_socket` | `path` | A route file exporting `socket = defineSocket(...)` |
+| `add_flow` | `name`, `states?` | `flows/<name>.flow.ts`, states in order with `next` and `back` |
+| `add_seo` | none | create-fast's SEO option: the `seo` block and `server.origin`, `public/og.png`, the stock `robots.txt` removed |
+| `add_deploy` | none | create-fast's deploy option: Dockerfile, `.dockerignore`, CI workflow, `server.health` |
+
+Every build tool also takes `overwrite?: boolean`.
+
+## Why
+
+**Studio has to outlive the app.** Inside `fast dev`, Studio dies with the dev server, which is
+exactly when you want it: after a bad edit, a crash, or before the app has routes. As its own
+process it restarts the dev server (backoff from 0.5 s doubling to 10 s, reset after 10 s up) and
+reports what broke.
+
+**Studio can change your code, so it is locked down like Jupyter.**
+
+- **Loopback only.** It binds `127.0.0.1`. Another interface needs `--host` and `--unsafe-host`.
+- **A token per run.** 256 random bits, compared in constant time. Every HTTP request and
+  WebSocket upgrade needs it as `Authorization: Bearer <token>`, `X-Fast-Studio-Token`, or the
+  cookie. The first visit with `?token=` sets an `HttpOnly`, `SameSite=Strict` cookie named for the
+  port and redirects to the same URL without the token.
+- **Host and Origin checks against DNS rebinding.** A page on `evil.example` that rebinds its name
+  to 127.0.0.1 sends `Host: evil.example:4700`; Studio answers 403 before looking at the token.
+  `Origin`, when sent, must be `http://127.0.0.1:<port>` or `http://localhost:<port>`.
+
+**Claude builds with Fast's own generators.** The auth, SEO and deploy tools call the functions
+create-fast scaffolds with, so a tool-built app matches a scaffolded one byte for byte. A build
+tool:
+
+- never overwrites a file unless called with `overwrite: true`, and writes a batch all or nothing;
+- refuses `..`, absolute paths, and any symlink on the way, dangling or not; it writes to a new
+  file beside the target and renames it into place after checking again, so a link swapped in
+  meanwhile is not followed;
+- puts user text into code only as a string literal (a page title is `{"..."}`, never raw JSX),
+  refuses JavaScript reserved words as names, and parses every `.ts` and `.tsx` file it wrote,
+  rolling back on a parse error or a broken route table;
+- records each file in `.fast/studio/provenance.json`, so Studio can label it as written by a Fast
+  tool.
+
+**Known limitations of the security model:**
+
+- **The cookie is scoped to the host, not the port.** Browsers send cookies for `127.0.0.1` to
+  every port on it, so any other local server you visit (your app, another tool) receives the
+  Studio cookie in its requests. Each Studio's cookie is named for its port, but the value is the
+  token. Treat other servers on 127.0.0.1 as able to read it.
+- **Provenance is advisory.** The ledger records what a Fast tool wrote and a hash of it; anyone
+  who can edit the app can edit the ledger. It labels files, it does not prove who wrote them.
+- **The dev server's own Studio API is unauthenticated.** `fast dev` serves `/__studio/api/*`
+  (requests, traces with their details, the database panel) on its own port with no token, as it
+  did before `fast studio` existed. `fast studio` reads traces from it. Anything that can reach
+  the dev server's port can call it; `studio: false` in `fast.config.ts` turns it off.
+
+## How to use
+
+```bash
+cd my-app
+fast studio
+# 🎨 Fast Studio: http://127.0.0.1:4700/?token=...
+```
+
+Connect Claude Code to the running Studio with the config it wrote (stdio, no token on the
+command line; the stdio server forwards to the running Studio, or runs on its own when none is):
+
+```bash
+claude --mcp-config .fast/studio/mcp.json
+```
+
+Or over HTTP with the printed token:
+
+```json
+{
+  "mcpServers": {
+    "fast": {
+      "type": "http",
+      "url": "http://127.0.0.1:4700/mcp",
+      "headers": { "Authorization": "Bearer <token>" }
+    }
+  }
+}
+```
+
+Caveats:
+
+- `recent_requests`, `trace` and `last_error` need the supervised dev server; `fast studio mcp`
+  without a running Studio says so.
+- `add_auth` installs the demo login (a plain cookie). Move it to `@fast/session` before shipping.
+- `create_entity` writes the migration but does not run it: `bun run db:migrate`.
+- The build tools need create-fast beside `@fast/cli`, as in this repository.
+
+## Compared with
+
+| | Fast | Next.js | Astro | TanStack Start |
+|---|---|---|---|---|
+| Where the dev tools run | `fast studio`, a separate process that supervises the dev server and survives its crashes | An overlay inside the page, served by the dev server | A toolbar inside the page, served by the dev server | Devtools inside the page |
+| Agent access to the running app | Fast's MCP server: routes, schema, config, last error, traces, and build tools over the framework's generators | Not part of the dev server described here; see its docs | Not part of the dev server described here; see its docs | Not part of the dev server described here; see its docs |
+| Access control on the dev tools | Loopback bind, per-run token, Host and Origin checks | Whoever can reach the dev server | Whoever can reach the dev server | Whoever can reach the dev server |
+
+## Examples
+
+Add a data model and its page from Claude, or by hand over HTTP:
+
+```bash
+curl -s http://127.0.0.1:4700/mcp \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"create_entity",
+       "arguments":{"name":"post","fields":[{"name":"title","type":"text","required":true}]}}}'
+```
+
+```json
+{
+  "files": [
+    { "path": "db/index.ts", "action": "edited" },
+    { "path": "db/migrations/0002_create_posts.sql", "action": "created" },
+    { "path": "db/migrations/0002_create_posts.down.sql", "action": "created" },
+    { "path": "server/posts.server.ts", "action": "created" }
+  ],
+  "notes": ["Run bun run db:migrate (fast db:migrate) to create the posts table."]
+}
+```

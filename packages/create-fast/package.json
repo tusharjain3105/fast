@@ -11,6 +11,7 @@
     "manifest.ts",
     "env-files.ts",
     "deploy-files.ts",
+    "generators.ts",
     "templates",
     "starters"
   ],

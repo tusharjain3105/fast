@@ -1,21 +1,24 @@
 #!/usr/bin/env bun
 import { existsSync, readFileSync } from "node:fs";
 import { cp, mkdir, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { parseArgs } from "node:util";
 
 import kleur from "kleur";
 import prompts, { type PromptObject } from "prompts";
 
-import {
-  ciWorkflowSource,
-  dockerfileSource,
-  dockerignoreSource,
-  HEALTH_COMMENT,
-  HEALTH_PATH,
-  releasesDir,
-} from "./deploy-files";
+import { releasesDir } from "./deploy-files";
 import { envExampleSource, envSource } from "./env-files";
+import {
+  deployFiles,
+  type NavLink,
+  navLinks,
+  SEO_REMOVES,
+  withHealth,
+  withNavLinks,
+  withSeoBlock,
+  withTitles,
+} from "./generators";
 import { initRepo } from "./git";
 import { pinFastDeps } from "./manifest";
 import {
@@ -418,73 +421,26 @@ try {
   process.exit(1);
 }
 
-function navLinks(o: { useDb: boolean; useAuth: boolean }): { href: string; label: string }[] {
-  const links: { href: string; label: string }[] = [];
-  if (o.useDb) links.push({ href: "/todos", label: "Todos" });
-  if (o.useAuth) links.push({ href: "/admin", label: "Admin" });
-  return links;
-}
-
-/**
- * Replaces the `{/* fast:nav *\/}` marker line in the layout with a link per
- * chosen feature, styled like the links already there. The marker is removed
- * even when there is nothing to add, so no project ships with it.
- */
+/** Fills the layout's `{/* fast:nav *\/}` marker; a layout without one is left alone. */
 async function writeNavLinks(
   layoutPath: string,
-  links: { href: string; label: string }[],
+  links: NavLink[],
   o: { useTailwind: boolean },
 ): Promise<void> {
-  const layout = await Bun.file(layoutPath).text();
-  const marker = /^( *)\{\/\* fast:nav \*\/\}\n/m;
-  const match = marker.exec(layout);
-  if (match === null) return;
-  const indent = match[1] ?? "";
-  const style = o.useTailwind
-    ? 'className="text-sm text-muted-foreground hover:text-foreground"'
-    : 'style={{ color: "#38bdf8", textDecoration: "none" }}';
-  const markup = links
-    .map((l) => `${indent}<a href="${l.href}" ${style}>\n${indent}  ${l.label}\n${indent}</a>\n`)
-    .join("");
-  await writeFile(layoutPath, layout.replace(marker, markup));
+  const layout = withNavLinks(await Bun.file(layoutPath).text(), links, o);
+  if (layout !== null) await writeFile(layoutPath, layout);
 }
 
-/**
- * PRD-125, PRD-126 and PRD-128: the app's name as the title, in the titleTemplate and as
- * the app block's names in the template's fast.config.ts, which ships "My App".
- */
 async function writeTitles(dir: string, appName: string): Promise<void> {
   const configPath = join(dir, "fast.config.ts");
-  const config = await Bun.file(configPath).text();
-  await writeFile(
-    configPath,
-    config
-      .replaceAll('"My App"', JSON.stringify(appName))
-      .replace('"%s | My App"', JSON.stringify(`%s | ${appName}`)),
-  );
+  await writeFile(configPath, withTitles(await Bun.file(configPath).text(), appName));
 }
 
-/**
- * PRD-127: the seo block and `server.origin` as placeholders, the template's og.png, and no
- * static robots.txt, so the generated one (naming the sitemap) is served.
- */
 async function writeSeo(dir: string, appName: string): Promise<void> {
   const configPath = join(dir, "fast.config.ts");
-  const config = await Bun.file(configPath).text();
-  const block = [
-    `  server: { origin: "https://example.com" }, // TODO: your site's public URL`,
-    "  seo: {",
-    `    description: ${JSON.stringify(`TODO: one sentence about ${appName}`)}, // the default meta description`,
-    `    image: "/og.png", // default social preview, in public/`,
-    "  },",
-  ].join("\n");
-  const anchor = /^ {2}titleTemplate: .*\n/m;
-  const match = anchor.exec(config);
-  if (match === null) throw new Error("fast.config.ts has no titleTemplate line to follow");
-  const at = match.index + match[0].length;
-  await writeFile(configPath, `${config.slice(0, at)}${block}\n${config.slice(at)}`);
+  await writeFile(configPath, withSeoBlock(await Bun.file(configPath).text(), appName));
   await cp(join(templates, "seo"), dir, { recursive: true });
-  await rm(join(dir, "public", "robots.txt"), { force: true });
+  await rm(join(dir, SEO_REMOVES), { force: true });
 }
 
 function summary(o: {
@@ -510,61 +466,14 @@ function summary(o: {
  * which the Dockerfile's HEALTHCHECK polls.
  */
 async function writeDeploy(dir: string, appName: string, o: { useDb: boolean }): Promise<void> {
-  await writeFile(
-    join(dir, "Dockerfile"),
-    dockerfileSource({
-      name: appName,
-      bunVersion: Bun.version,
-      useDb: o.useDb,
-      releasesDir: releasesDir(release),
-    }),
-  );
-  await writeFile(join(dir, ".dockerignore"), dockerignoreSource());
-  await mkdir(join(dir, ".github", "workflows"), { recursive: true });
-  await writeFile(
-    join(dir, ".github", "workflows", "ci.yml"),
-    ciWorkflowSource({ bunVersion: Bun.version, releasesDir: releasesDir(release) }),
-  );
-  await writeHealth(join(dir, "fast.config.ts"));
-}
-
-/** Adds server.health, into the server block the SEO option wrote when there is one. */
-async function writeHealth(configPath: string): Promise<void> {
-  const health = `health: ${JSON.stringify(HEALTH_PATH)},`;
-  if (!existsSync(configPath)) {
-    await writeFile(
-      configPath,
-      [
-        'import { defineConfig } from "@fast/core/config";',
-        "",
-        "export default defineConfig({",
-        `  ${HEALTH_COMMENT}`,
-        `  server: { ${health.slice(0, -1)} },`,
-        "});",
-        "",
-      ].join("\n"),
-    );
-    return;
+  for (const file of deployFiles({ name: appName, useDb: o.useDb, release })) {
+    const target = join(dir, file.path);
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, file.content);
   }
-  const config = await Bun.file(configPath).text();
-  const seoServer = /^ {2}server: \{ (origin: .*) \},( \/\/ .*)?\n/m;
-  const seo = seoServer.exec(config);
-  if (seo !== null) {
-    const block = [
-      "  server: {",
-      `    ${seo[1]},${seo[2] ?? ""}`,
-      `    ${HEALTH_COMMENT}`,
-      `    ${health}`,
-      "  },",
-      "",
-    ].join("\n");
-    await writeFile(configPath, config.replace(seoServer, block));
-    return;
-  }
-  const block = `  ${HEALTH_COMMENT}\n  server: { ${health.slice(0, -1)} },\n`;
-  const anchor = /^ {2}titleTemplate: .*\n/m.exec(config);
-  const at = anchor === null ? config.lastIndexOf("});") : anchor.index + anchor[0].length;
-  await writeFile(configPath, `${config.slice(0, at)}${block}${config.slice(at)}`);
+  const configPath = join(dir, "fast.config.ts");
+  const config = existsSync(configPath) ? await Bun.file(configPath).text() : null;
+  await writeFile(configPath, withHealth(config));
 }
 
 function deploySection(appName: string, useDb: boolean): string {

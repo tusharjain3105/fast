@@ -6788,27 +6788,83 @@ ${embeddedAppSource({
     console.log("  db:rollback  Revert the most recent migration");
     console.log("  db:seed      Run db/seed.ts (--reset to clear first)\n");
     break;
+  // PRD-154 FR1: Studio as its own process, supervising `fast dev`. `fast studio mcp [dir]`
+  // is the Fast MCP server over stdio, for Claude Code's --mcp-config.
   case "studio": {
-    // Studio is served by the dev server at /__studio; this just points there.
-    const studioPort = (globalValues.port as string | undefined) ?? process.env.PORT ?? "3000";
-    const studioUrl = `http://localhost:${studioPort}/__studio`;
-    console.log(kleur.cyan(`🎨 Fast Studio: ${studioUrl}`));
-    console.log(
-      kleur.dim(
-        "   (Studio runs inside the dev server. Start it with `bunx fast dev` if it isn't running.)",
-      ),
-    );
-    try {
+    const { parseArgs: parseStudioArgs } = await import("node:util");
+    const { values: studioValues, positionals: studioPositionals } = parseStudioArgs({
+      args: process.argv.slice(process.argv.indexOf("studio") + 1),
+      allowPositionals: true,
+      strict: true,
+      options: {
+        port: { type: "string", short: "p" },
+        host: { type: "string" },
+        "unsafe-host": { type: "boolean" },
+        open: { type: "boolean" },
+        "no-open": { type: "boolean" },
+      },
+    });
+    const cliEntry = join(pkgCliDir, "src", "index.ts");
+    if (studioPositionals[0] === "mcp") {
+      const { serveMcpStdio } = await import("./studio/supervisor");
+      await serveMcpStdio({
+        root: resolve(process.cwd(), studioPositionals[1] ?? "."),
+        cliEntry,
+        version: cliVersion,
+      });
+      break;
+    }
+    const root = resolve(process.cwd(), studioPositionals[0] ?? ".");
+    const { DEFAULT_STUDIO_PORT, resolveBindHost, shouldOpenBrowser } =
+      await import("./studio/bind");
+    const bind = resolveBindHost({
+      host: studioValues.host,
+      unsafeHost: studioValues["unsafe-host"] === true,
+    });
+    if (!bind.ok) {
+      console.error(kleur.red(bind.error));
+      process.exit(1);
+    }
+    if (bind.warning !== null) console.error(kleur.yellow(`⚠ ${bind.warning}`));
+    const port = Number(studioValues.port ?? DEFAULT_STUDIO_PORT);
+    if (!Number.isInteger(port) || port < 0 || port > 65535) {
+      console.error(kleur.red(`--port must be a port number, not ${studioValues.port}`));
+      process.exit(1);
+    }
+    const { startSupervisor } = await import("./studio/supervisor");
+    const studio = await startSupervisor({
+      root,
+      host: bind.host,
+      port,
+      cliEntry,
+      version: cliVersion,
+      onDevLine: (line, stream) =>
+        (stream === "stderr" ? process.stderr : process.stdout).write(
+          `${kleur.dim("[app]")} ${line}\n`,
+        ),
+    });
+    console.log(kleur.cyan(`\n🎨 Fast Studio: ${studio.url}`));
+    console.log(kleur.dim(`   ${root}`));
+    console.log(kleur.dim("   Claude Code: claude --mcp-config .fast/studio/mcp.json"));
+    const wantsOpen = studioValues.open === true && studioValues["no-open"] !== true;
+    if (
+      shouldOpenBrowser({ open: wantsOpen, isTTY: process.stdout.isTTY === true, env: process.env })
+    ) {
       const opener =
         process.platform === "darwin"
           ? "open"
           : process.platform === "win32"
             ? "start"
             : "xdg-open";
-      Bun.spawn([opener, studioUrl], { stdout: "ignore", stderr: "ignore" });
-    } catch {
-      /* best-effort browser open */
+      try {
+        Bun.spawn([opener, studio.url], { stdout: "ignore", stderr: "ignore" });
+      } catch {
+        // Best effort: the URL is printed above.
+      }
     }
+    const { attachProcessCleanup } = await import("./studio/supervisor");
+    attachProcessCleanup(studio);
+    await new Promise<never>(() => {});
     break;
   }
   default:
