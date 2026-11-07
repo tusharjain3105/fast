@@ -204,6 +204,62 @@ describe("claude-service: a turn", () => {
     expect(settings.sandbox.filesystem.allowRead).toEqual([dirname(bunBin)]);
   });
 
+  it("claude gets a minimal environment: no cloud, git, npm or other secrets", async () => {
+    const planted = {
+      AWS_SECRET_ACCESS_KEY: "aws",
+      GITHUB_TOKEN: "gh",
+      NPM_TOKEN: "npm",
+      GIT_DIR: "/elsewhere",
+      STRIPE_SECRET_KEY: "sk",
+      DATABASE_URL: "postgres://u:p@h/db",
+      ANTHROPIC_API_KEY: "claude-own-key",
+    };
+    const saved = Object.fromEntries(Object.keys(planted).map((key) => [key, process.env[key]]));
+    Object.assign(process.env, planted);
+    try {
+      const { bin, log } = fakeClaude();
+      const { svc } = start(app(true), bin);
+      const answer = (await svc.send({ threadId: null, prompt: "one", context: null })) as {
+        threadId: string;
+      };
+      await settled(svc, answer.threadId);
+      const env = calls(log)[0]?.env ?? {};
+      // Set by the fake's own wrapper script and by the shell, not by Studio.
+      const own = /^(FAKE_CLAUDE_|PWD$|OLDPWD$|SHLVL$|_$|__CF_USER_TEXT_ENCODING$)/;
+      const allowed = new Set([
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "SHELL",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "TERM",
+        "TMPDIR",
+        "CLAUDE_CONFIG_DIR",
+        "ANTHROPIC_API_KEY",
+        "CLAUDE_CODE_OAUTH_TOKEN",
+        "HTTPS_PROXY",
+        "HTTP_PROXY",
+        "NO_PROXY",
+        "NODE_EXTRA_CA_CERTS",
+        "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB",
+      ]);
+      const extra = Object.keys(env).filter((key) => !own.test(key) && !allowed.has(key));
+      expect(extra).toEqual([]);
+      // Claude's own key is Claude's auth; its Bash subprocesses get it scrubbed.
+      expect(env.ANTHROPIC_API_KEY).toBe("claude-own-key");
+      expect(env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB).toBe("1");
+      expect(env.HOME).toBe(process.env.HOME ?? "");
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  });
+
   it("one turn at a time", async () => {
     const { bin } = fakeClaude({ FAKE_CLAUDE_HANG: "1" });
     const { svc } = start(app(true), bin);

@@ -25,7 +25,7 @@ async function runQuietly(
   argv: string[],
   timeoutMs: number,
 ): Promise<{ code: number; out: string }> {
-  const proc = Bun.spawn(argv, { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const proc = Bun.spawn(argv, { env: turnEnv(), stdin: "ignore", stdout: "pipe", stderr: "pipe" });
   const timer = setTimeout(() => proc.kill("SIGKILL"), timeoutMs);
   const out = await new Response(proc.stdout).text();
   const code = await proc.exited;
@@ -95,6 +95,43 @@ export function turnPath(): string {
   return [bunRuntime().bin, "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(":");
 }
 
+// What a turn's claude process inherits from Studio: enough to find its own login and config,
+// and Claude's own auth when the user set it, never the cloud, git, npm or app secrets Studio
+// itself may have been started with.
+const PASSED_ENV = [
+  "HOME",
+  "USER",
+  "LOGNAME",
+  "SHELL",
+  "LANG",
+  "LC_ALL",
+  "LC_CTYPE",
+  "TERM",
+  "TMPDIR",
+  "CLAUDE_CONFIG_DIR",
+  "ANTHROPIC_API_KEY",
+  "CLAUDE_CODE_OAUTH_TOKEN",
+  // To reach the API at all behind a corporate proxy or TLS inspection.
+  "HTTPS_PROXY",
+  "HTTP_PROXY",
+  "NO_PROXY",
+  "NODE_EXTRA_CA_CERTS",
+];
+
+export function turnEnv(
+  source: Record<string, string | undefined> = process.env,
+): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const key of PASSED_ENV) {
+    const value = source[key];
+    if (value !== undefined) env[key] = value;
+  }
+  env.PATH = turnPath();
+  // Claude Code removes its own credentials from the environment of the commands it runs.
+  env.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB = "1";
+  return env;
+}
+
 export function runClaudeTurn(options: TurnOptions): RunningTurn {
   const argv = buildClaudeArgv({
     bin: options.bin,
@@ -105,7 +142,7 @@ export function runClaudeTurn(options: TurnOptions): RunningTurn {
   });
   const proc: Subprocess<"pipe", "pipe", "pipe"> = Bun.spawn(argv, {
     cwd: options.root,
-    env: { ...process.env, PATH: turnPath(), ...options.env },
+    env: { ...turnEnv(), ...options.env },
     stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",

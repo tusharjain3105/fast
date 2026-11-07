@@ -109,6 +109,7 @@ claude -p --output-format stream-json --verbose \
 | After a message | The files changed since the checkpoint, each labelled Fast tool (the provenance ledger has it from this turn and it is unchanged), Fast tool then Claude, or Claude |
 | Undo | Commits the current state as a checkpoint, then restores the folder to the message's checkpoint and commits that, so an undo can be undone |
 | Threads | `.fast/studio/threads/<id>.json` (0600): title, Claude session id, and each message's prompt, text, tool calls, files and checkpoint |
+| Environment | `claude` gets only `PATH` (the real bun first, then the system's folders), `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TERM`, `TMPDIR`, `CLAUDE_CONFIG_DIR`, its own auth (`ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`) when set, and proxy settings (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `NODE_EXTRA_CA_CERTS`). No `AWS_*`, `GITHUB_*`, `GIT_*`, `NPM_*` or app secrets. `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` keeps Claude's own credentials out of the commands it runs. Claude Code on Bedrock or Vertex, which needs cloud credentials, is not supported in Studio yet |
 | One at a time | A second message while one runs is refused; Stop kills the running process |
 
 ## Why
