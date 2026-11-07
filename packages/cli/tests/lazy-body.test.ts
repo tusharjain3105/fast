@@ -10,7 +10,9 @@ const REPO = resolve(import.meta.dir, "..", "..", "..");
 const CLI = join(REPO, "packages", "cli", "src", "index.ts");
 
 const APP: Record<string, string> = {
-  "fast.config.ts": `export default { validation: "optional" };\n`,
+  "fast.config.ts": `export default { validation: "optional", security: { bodyLimit: 1024 } };\n`,
+  // CSRF on: the check and the body cap run before a handler that never reads body.
+  "routes/guarded.ts": `export function POST({ request }) {\n  return { method: request.method };\n}\n`,
   "routes/index.tsx": `export default function Home() { return <p>home</p>; }\n`,
   // A request whose body the server kept has its body readers replaced on its prototype;
   // a request as Bun made it has Request.prototype, or Bun's own route request, above it.
@@ -125,6 +127,46 @@ async function post(
   return (await response.json()) as Record<string, unknown>;
 }
 
+// A chunked POST on a raw socket, its chunks sent until the server answers: the status line.
+function chunkedUntilAnswered(origin: string, path: string): Promise<string> {
+  const port = Number(new URL(origin).port);
+  const piece = "x".repeat(256);
+  return new Promise((answered, fail) => {
+    let out = "";
+    let timer: ReturnType<typeof setInterval> | undefined;
+    const deadline = setTimeout(() => {
+      clearInterval(timer);
+      fail(new Error("no answer while the body was still arriving"));
+    }, 10_000);
+    void Bun.connect({
+      hostname: "localhost",
+      port,
+      socket: {
+        open(socket) {
+          socket.write(
+            `POST ${path} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n` +
+              "Transfer-Encoding: chunked\r\n\r\n",
+          );
+          timer = setInterval(() => socket.write(`100\r\n${piece}\r\n`), 5);
+        },
+        data(socket, data) {
+          out += data.toString();
+          if (!out.includes("\r\n")) return;
+          clearInterval(timer);
+          clearTimeout(deadline);
+          answered(out.slice(0, out.indexOf("\r\n")));
+          socket.end();
+        },
+        error(_socket, error) {
+          clearInterval(timer);
+          clearTimeout(deadline);
+          fail(error);
+        },
+      },
+    });
+  });
+}
+
 for (const command of ["dev", "start"] as const) {
   describe(`fast ${command}: the body is parsed only for a handler that reads it`, () => {
     let server: Server;
@@ -200,6 +242,45 @@ for (const command of ["dev", "start"] as const) {
         await post(server.origin, "/passed", "x=1", "application/x-www-form-urlencoded"),
       ).toEqual({ body: { x: "1" } });
     });
+
+    it("a handler that never reads body: CSRF still refuses a token-less form with 403", async () => {
+      const response = await fetch(`${server.origin}/guarded`, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: "name=ada",
+      });
+      expect(response.status).toBe(403);
+    });
+
+    it("a handler that never reads body: a body over the cap is 413, declared or chunked", async () => {
+      const declared = await fetch(`${server.origin}/guarded`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ pad: "x".repeat(2048) }),
+      });
+      expect(declared.status).toBe(413);
+      // fast dev sends no answer while a chunked body over the cap is still streaming, on any
+      // route, rpc included (pre-existing, reported); the chunked case is checked under start.
+      if (command === "dev") return;
+      expect(await chunkedUntilAnswered(server.origin, "/guarded")).toBe(
+        "HTTP/1.1 413 Payload Too Large",
+      );
+    });
+
+    for (const key of ["__proto__", "constructor"]) {
+      it(`a ${key} field is a 400, urlencoded or multipart`, async () => {
+        const encoded = await fetch(`${server.origin}/parsed`, {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded" },
+          body: `${key}=x&title=hi`,
+        });
+        expect(encoded.status).toBe(400);
+        const form = new FormData();
+        form.append(key, "x");
+        const multipart = await fetch(`${server.origin}/parsed`, { method: "POST", body: form });
+        expect(multipart.status).toBe(400);
+      });
+    }
 
     it("query is read on first use", async () => {
       const response = await fetch(`${server.origin}/query?q=fast`);
