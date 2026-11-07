@@ -201,10 +201,12 @@ export function builtModuleUrl(
  * client entry imports them after it loads, and these fetch them alongside it instead.
  */
 export function modulePreloadLinks(urls: readonly string[]): string {
+  // Marked like Fast's scripts: sealing gives each the nonce, or on a hashed page a
+  // hashed script that adds them.
   return urls
     .map(
       (url) =>
-        `<link rel="modulepreload" href="${url.replace(/&/g, "&amp;").replace(/"/g, "&quot;")}">`,
+        `<link rel="modulepreload" href="${url.replace(/&/g, "&amp;").replace(/"/g, "&quot;")}"${_INLINE_MARK}>`,
     )
     .join("");
 }

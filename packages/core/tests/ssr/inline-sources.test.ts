@@ -526,3 +526,41 @@ describe("_splitAtMarks() and _fillMarks(): what _sealInline makes, without sear
     expect(_newNonce()).toMatch(/^[A-Za-z0-9+/]{22}==$/);
   });
 });
+
+// ---------------------------------------------------------------------------
+// PRD-69 review: a built page's <link rel="modulepreload"> tags are covered too
+// ---------------------------------------------------------------------------
+describe("_sealInline(): marked modulepreload links", () => {
+  const LINKS =
+    `<link rel="modulepreload" href="/routes/a-1.js"${_INLINE_MARK}>` +
+    `<link rel="modulepreload" href="/routes/_layout-2.js"${_INLINE_MARK}>`;
+  const PAGE = `<html><body>${LINKS}<script type="module" src="/e.js"${_INLINE_MARK}></script></body></html>`;
+
+  it("nonce: each link carries the response's nonce", () => {
+    const { html, sources } = _sealInline(PAGE, "nonce");
+    const nonce = nonceOf(sources.scriptSrc[0]);
+    expect(html).toContain(`<link rel="modulepreload" href="/routes/a-1.js" nonce="${nonce}">`);
+    expect(html).toContain(
+      `<link rel="modulepreload" href="/routes/_layout-2.js" nonce="${nonce}">`,
+    );
+    expect(html).not.toContain(_INLINE_SLOT);
+  });
+
+  it("hash: the links are added by a hashed script, which the policy lists", () => {
+    const { html, sources } = _sealInline(PAGE, "hash");
+    expect(html).not.toContain(_INLINE_SLOT);
+    expect(html).not.toContain("<link");
+    const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1] ?? "");
+    const loader = scripts.find((body) => body.includes("modulepreload"));
+    expect(loader).toBeDefined();
+    expect(loader).toContain('"/routes/a-1.js"');
+    expect(loader).toContain('"/routes/_layout-2.js"');
+    expect(sources.scriptSrc).toContain(sha256(loader ?? ""));
+  });
+
+  it("unmarked: the marks go and the links stay", () => {
+    expect(_unmarkInline(LINKS)).toBe(
+      '<link rel="modulepreload" href="/routes/a-1.js"><link rel="modulepreload" href="/routes/_layout-2.js">',
+    );
+  });
+});

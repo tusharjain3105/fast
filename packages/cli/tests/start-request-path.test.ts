@@ -425,7 +425,10 @@ for (const kind of ["bare", "batteries"] as const) {
           ...added,
         });
         const marks = [...res.body.matchAll(/ nonce="([^"]*)"/g)].map((match) => match[1]);
-        expect(marks.length).toBe(2);
+        // The style, the boot script and each modulepreload link (PRD-69).
+        const preloads = res.body.match(/<link rel="modulepreload"/g)?.length ?? 0;
+        expect(preloads).toBeGreaterThan(0);
+        expect(marks.length).toBe(2 + preloads);
         expect(new Set(marks)).toEqual(new Set([nonce]));
         expect(res.body).not.toMatch(SLOT);
         expect(res.body).toContain("<main><h1>Items</h1><button");

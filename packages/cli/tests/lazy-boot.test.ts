@@ -15,6 +15,9 @@ const FILES: Record<string, string> = {
   "routes/index.tsx": `export const homeMarker = "home-module-marker";
 export default function Home() { return <p>{homeMarker}</p>; }
 `,
+  "routes/frozen.tsx": `export const renderMode = "static";
+export default function Frozen() { return <p>frozen</p>; }
+`,
   "routes/about.tsx": `export const aboutMarker = "about-module-marker";
 export default function About() { return <p>{aboutMarker}</p>; }
 `,
@@ -101,6 +104,25 @@ describe("fast build and fast start: route chunks", () => {
     expect(preloads).toHaveLength(2);
     expect(preloads[0]).toMatch(/^\/routes\/about-[a-z0-9]{8}\.js$/);
     expect(preloads[1]).toMatch(/^\/routes\/_layout-[a-z0-9]{8}\.js$/);
+  });
+
+  it("an SSR page's preload links carry the response's nonce", async () => {
+    const res = await fetch(`${server.origin}/about`);
+    const nonce = /'nonce-([^']+)'/.exec(res.headers.get("content-security-policy") ?? "")?.[1];
+    expect(nonce).toBeDefined();
+    const links = [...(await res.text()).matchAll(/<link rel="modulepreload"[^>]*>/g)].map(
+      (match) => match[0],
+    );
+    expect(links).toHaveLength(2);
+    for (const link of links) expect(link).toContain(` nonce="${nonce}"`);
+  });
+
+  it("a pre-rendered page adds its preloads from a script its policy hashes", async () => {
+    const html = await (await fetch(`${server.origin}/frozen`)).text();
+    expect(html).not.toContain('<link rel="modulepreload"');
+    expect(html).toMatch(/l\.rel="modulepreload"/);
+    expect(html).toMatch(/"\/routes\/frozen-[a-z0-9]{8}\.js"/);
+    expect(html).not.toContain("nonce=");
   });
 
   it("the client entry holds no route's code, and imports each route's chunk", async () => {

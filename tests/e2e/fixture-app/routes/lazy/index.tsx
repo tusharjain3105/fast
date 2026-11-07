@@ -8,6 +8,9 @@ export default function LazyIndex() {
       <a href="/lazy/other" prefetch data-testid="lazy-to-other">
         other
       </a>
+      <a href="/server-nav" data-testid="lazy-to-served">
+        served
+      </a>
     </section>
   );
 }
