@@ -116,6 +116,19 @@ Since v0.2.2, built on the `feat/export-routes` branch: 114 commits plus 21 merg
 
 ### Added
 
+- **`fast studio` runs Studio as its own process, with a Fast MCP server (PRD-154).** It binds
+  127.0.0.1 (default port 4700), prints `http://127.0.0.1:<port>/?token=...`, refuses every request
+  without that per-run token or with a foreign Host or Origin, and supervises the app's `fast dev`:
+  restarted with backoff after a crash, started once a `routes/` folder exists. `/mcp` (Streamable
+  HTTP) and `fast studio mcp [dir]` (stdio) give Claude Code read tools (`list_routes`,
+  `read_schema`, `read_config`, `last_error`, `recent_requests`, `trace`, `project_status`) and
+  build tools (`create_entity`, `add_route`, `add_auth`, `add_socket`, `add_flow`, `add_seo`,
+  `add_deploy`) that write plain Fast code, never overwrite without `overwrite: true`, and record
+  what they wrote in `.fast/studio/provenance.json`. Studio at `/__studio` inside `fast dev` is
+  unchanged.
+  - How to upgrade: `fast studio` used to print and open `http://localhost:3000/__studio`. That URL
+    still works under `fast dev`; `fast studio` now starts the supervisor and opens a browser only
+    with `--open`.
 - **Route types without the path: `./$types` and `fast types` (PRD-88).** `fast dev`, `fast build`
   and the new `fast types` write `.fast/types/`, laid over the routes by tsconfig
   `rootDirs: [".", ".fast/types"]`, so a route imports `Ctx`, `LoaderArgs`, `PageProps`, `Params`
