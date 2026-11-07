@@ -126,6 +126,39 @@ describe("server.health: unset", () => {
   });
 });
 
+describe("server.health: a public file at the same path", () => {
+  let dir: string;
+
+  beforeAll(() => {
+    dir = writeApp("health-public", {
+      "fast.config.ts": HEALTH_CONFIG,
+      "routes/index.tsx": `export default function Home() { return <p>home</p>; }\n`,
+      "public/healthz": "static ok\n",
+    });
+  });
+
+  afterAll(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  for (const command of ["dev", "start"] as const) {
+    it(`fast ${command}: refuses to start, naming both`, () => {
+      if (command === "start") {
+        const built = buildApp(dir);
+        if (built.exitCode !== 0) throw new Error(built.output);
+      }
+      const run = Bun.spawnSync(["bun", CLI, command, "--port", "0"], {
+        cwd: dir,
+        timeout: 30_000,
+      });
+      const output = run.stdout.toString() + run.stderr.toString();
+      expect(run.exitCode, output).toBe(1);
+      expect(output).toContain('server.health "/healthz"');
+      expect(output).toContain("public/healthz");
+    }, 60_000);
+  }
+});
+
 describe("server.health: a route file at the same path", () => {
   let dir: string;
 

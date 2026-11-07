@@ -21,6 +21,12 @@ export function readHealthPath(server: unknown): string | null {
   if (typeof value !== "string") {
     throw new Error(`fast.config.ts: server.health must be a string, not ${typeof value}.`);
   }
+  if (value.startsWith("/__")) {
+    throw new Error(
+      `fast.config.ts: server.health ${JSON.stringify(value)} is under /__, which Fast keeps ` +
+        'for its own endpoints (Studio, live reload). Pick a path such as "/healthz".',
+    );
+  }
   if (!HEALTH_PATH.test(value)) {
     throw new Error(
       `fast.config.ts: server.health must be a path such as "/healthz": a slash, then the path, ` +
@@ -47,6 +53,19 @@ export function healthConflict(
   return (
     `server.health "${path}" in fast.config.ts and ${clash.file} both serve ${path}. ` +
     "Move the route, or pick another server.health path."
+  );
+}
+
+/** The error when the public folder serves a file at the health path; null otherwise. */
+export function healthPublicConflict(
+  path: string,
+  publicUrls: readonly string[],
+  publicDirName: string,
+): string | null {
+  if (!publicUrls.includes(path)) return null;
+  return (
+    `server.health "${path}" in fast.config.ts and ${publicDirName}${path} both serve ${path}. ` +
+    "Move the file, or pick another server.health path."
   );
 }
 

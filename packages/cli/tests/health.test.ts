@@ -3,6 +3,7 @@ import { describe, expect, it } from "bun:test";
 import {
   createHealthRoute,
   healthConflict,
+  healthPublicConflict,
   readHealthPath,
   shutdownSequence,
   withHealth,
@@ -28,6 +29,13 @@ describe("readHealthPath(): server.health", () => {
     for (const bad of ["healthz", "", "/", "/a b", "/healthz?x=1", "/healthz#a", "//healthz"]) {
       expect(() => readHealthPath({ health: bad }), bad).toThrow("server.health");
     }
+  });
+
+  it("under /__, where Fast's own endpoints live: refused", () => {
+    for (const bad of ["/__healthz", "/__studio", "/__fast/health"]) {
+      expect(() => readHealthPath({ health: bad }), bad).toThrow("/__");
+    }
+    expect(readHealthPath({ health: "/_health" })).toBe("/_health");
   });
 
   it("a route pattern: refused", () => {
@@ -59,6 +67,18 @@ describe("healthConflict(): a route at the same path", () => {
 
   it("a trailing slash on the route: still a conflict", () => {
     expect(healthConflict("/healthz", [{ path: "/healthz/", file: "x.ts" }])).not.toBeNull();
+  });
+});
+
+describe("healthPublicConflict(): a public file at the same path", () => {
+  it("a file the public folder serves at the path: an error naming both", () => {
+    const message = healthPublicConflict("/healthz", ["/favicon.ico", "/healthz"], "public") ?? "";
+    expect(message).toContain('server.health "/healthz"');
+    expect(message).toContain("public/healthz");
+  });
+
+  it("no such file: none", () => {
+    expect(healthPublicConflict("/healthz", ["/favicon.ico", "/healthz.txt"], "public")).toBeNull();
   });
 });
 

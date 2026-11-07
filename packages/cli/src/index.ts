@@ -2133,8 +2133,22 @@ export default function Page() {
               : entry.file,
           })),
         );
-        if (conflict !== null) {
-          console.error(kleur.red(`✗ ${conflict}`));
+        // Checked once at startup: a route or public file added under a running fast dev is
+        // shadowed by the health route until the next start.
+        const publicFolder = isDev
+          ? publicDir.resolvePublicDir(projectPath, fastConfig?.publicDir)
+          : pathResolve(projectPath, ".fast", "dist", publicDir.BUILT_PUBLIC_DIR);
+        const publicClash =
+          publicFolder === null
+            ? null
+            : healthModule.healthPublicConflict(
+                healthPath,
+                publicDir.listPublicFiles(publicFolder).map((file) => file.url),
+                isDev ? relative(projectPath, publicFolder) : "public",
+              );
+        for (const problem of [conflict, publicClash]) {
+          if (problem === null) continue;
+          console.error(kleur.red(`✗ ${problem}`));
           process.exit(1);
         }
         health = healthModule.createHealthRoute(healthPath);

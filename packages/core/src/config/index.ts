@@ -165,7 +165,8 @@ export interface FastServerConfig {
    * A path such as `"/healthz"` that answers `200 {"status":"ok"}`, and
    * `503 {"status":"stopping"}` once `fast start` gets SIGTERM or SIGINT, for a load balancer
    * or a container health check. It answers ahead of middleware and routes, with
-   * `Cache-Control: no-store`. A route file at the same path stops the server at startup.
+   * `Cache-Control: no-store`. A route or public file at the same path stops the server at
+   * startup, and a path under `/__` is refused.
    *
    * Default: none, no health route
    */
