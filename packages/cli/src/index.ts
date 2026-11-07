@@ -38,7 +38,12 @@ import {
   _responseSetCookies,
   type ResponseCookies,
 } from "../../core/src/server/cookie";
-import { _csrfRefusal, _hasValidCsrfToken, _needsCsrfCheck } from "../../core/src/server/csrf";
+import {
+  _csrfRefusal,
+  _hasValidCsrfToken,
+  _needsCsrfCheck,
+  CSRF_FIELD,
+} from "../../core/src/server/csrf";
 // Also installs the hooks <Form> renders the CSRF token and a posted form's state through.
 import { _formPostState, answerFormPost, isFormBody } from "../../core/src/server/form-post";
 import {
@@ -902,7 +907,7 @@ export default function Page() {
       readJsonLimits,
       readSecurityConfig,
     } = await import("./security-config");
-    const { configureJsonGuard, parseJsonBody } =
+    const { checkJson, configureJsonGuard, parseJsonBody } =
       await import("../../core/src/validation/body-guard");
     const { configureValidation } = await import("../../core/src/validation/mode");
     const {
@@ -2503,6 +2508,32 @@ export default function Page() {
 
     type ApiHandler = (ctx: unknown) => unknown;
 
+    /** A handler's context for a URL already parsed: `query` is built on first read (PRD-88). */
+    function urlContext(
+      req: Request,
+      url: URL,
+      params: RouteParams,
+      body: unknown,
+    ): Record<string, unknown> {
+      // As the URL was before the handler could change it, as when it was built up front.
+      const search = url.search;
+      let query: Record<string, string> | undefined;
+      return {
+        request: req,
+        url,
+        params,
+        get query(): Record<string, string> {
+          query ??= Object.is(search, "") ? {} : Object.fromEntries(new URLSearchParams(search));
+          return query;
+        },
+        set query(value: Record<string, string>) {
+          query = value;
+        },
+        body,
+        locals: {},
+      };
+    }
+
     /** Runs a route handler with `Fast.server`: the middleware's scope, or one of its own. */
     function inRequestScope<T>(req: Request, fn: () => T): T {
       if (serverStorage.getStore() !== undefined) return fn();
@@ -2516,27 +2547,67 @@ export default function Page() {
       return Object.is(essence, "application/json") || essence.endsWith("+json");
     }
 
+    const FORM_BODY_TYPES = new Set(["application/x-www-form-urlencoded", "multipart/form-data"]);
+
+    // A form as route() hands it to a schema: no prototype, a repeated name as an array, a file
+    // as a File, and no CSRF field, which Fast checked before the handler.
+    function formObject(fields: FormData): Record<string, unknown> {
+      const form = Object.create(null) as Record<string, unknown>;
+      for (const [key, value] of fields) {
+        if (Object.is(key, CSRF_FIELD)) continue;
+        const seen = form[key];
+        if (seen === undefined) form[key] = value;
+        else if (Array.isArray(seen)) seen.push(value);
+        else form[key] = [seen, value];
+      }
+      return form;
+    }
+
+    function guardRefusal(issue: { path: readonly (string | number)[]; message: string }): {
+      refused: Response;
+    } {
+      return { refused: validationProblem(400, [{ ...issue, path: ["body", ...issue.path] }]) };
+    }
+
     /**
-     * `ctx.body`: the body parsed as JSON when its Content-Type says JSON, else undefined. Read
-     * once and kept, so the handler can still read the request itself (`formData()`, `text()`). A body the guard refuses
-     * (PRD-145 FR4) is answered 400 here, so no handler or schema sees it. Malformed JSON
-     * stays undefined, as before: a handler may read the raw text itself.
+     * `ctx.body` by Content-Type (PRD-88 FR4): JSON and forms as objects, `text/*` as a string,
+     * anything else undefined. Read once and kept, so the handler can still read the request
+     * itself (`formData()`, `text()`). A body the guard refuses (PRD-145 FR4) is answered 400
+     * here, so no handler or schema sees it. A malformed body stays undefined, as before: a
+     * handler may read the raw request itself.
      */
     async function parsedBody(req: Request): Promise<{ body: unknown } | { refused: Response }> {
-      if (req.body === null || !isJsonType(req.headers.get("content-type"))) {
-        return { body: undefined };
-      }
+      if (req.body === null) return { body: undefined };
+      const type = req.headers.get("content-type");
+      const essence = type === null ? "" : (type.split(";")[0]?.trim().toLowerCase() ?? "");
+      const json = isJsonType(type);
+      const form = FORM_BODY_TYPES.has(essence);
+      if (!json && !form && !essence.startsWith("text/")) return { body: undefined };
       let text: string;
       try {
         text = await readBodyOnce(req);
       } catch {
         return { body: undefined };
       }
+      if (form) {
+        let fields: FormData;
+        try {
+          fields = await req.clone().formData();
+        } catch {
+          return { body: undefined };
+        }
+        const value = formObject(fields);
+        const refused = checkJson(value);
+        return refused === undefined ? { body: value } : guardRefusal(refused);
+      }
+      if (!json) {
+        const refused = checkJson(text);
+        return refused === undefined ? { body: text } : guardRefusal(refused);
+      }
       const read = parseJsonBody(text);
       if (read.ok) return { body: read.value };
       if (read.malformed) return { body: undefined };
-      const issue = { path: ["body", ...read.issue.path], message: read.issue.message };
-      return { refused: validationProblem(400, [issue]) };
+      return guardRefusal(read.issue);
     }
 
     function invokeApi(
@@ -2565,17 +2636,17 @@ export default function Page() {
       method: string,
       handlerFile: string,
       handler: unknown,
+      readsBody: boolean,
     ): Response | Promise<Response> {
       try {
         if (typeof handler !== "function") {
           throw new Error(`${handlerFile} exports ${method}, but not as a function.`);
         }
         const fn = handler as ApiHandler;
-        const query = queryOf(url);
-        if (!Object.is(method, "GET") && !Object.is(method, "HEAD")) {
-          return callApiWithBody(req, url, params, query, method, handlerFile, fn);
+        if (readsBody && !Object.is(method, "GET") && !Object.is(method, "HEAD")) {
+          return callApiWithBody(req, url, params, method, handlerFile, fn);
         }
-        const ctx = { request: req, url, params, query, body: undefined, locals: {} };
+        const ctx = urlContext(req, url, params, undefined);
         return settleApi(url, invokeApi(fn, ctx, method, handlerFile), fn);
       } catch (e) {
         return apiFailure(url, e, handler);
@@ -2584,22 +2655,17 @@ export default function Page() {
 
     async function callApiWithBody(
       req: Request,
-      url: URL | undefined,
+      url: URL,
       params: RouteParams,
-      query: Record<string, string>,
       method: string,
       handlerFile: string,
       handler: ApiHandler,
     ): Promise<Response> {
-      const at = url ?? req;
+      const at = url;
       try {
         const parsed = await parsedBody(req);
         if ("refused" in parsed) return parsed.refused;
-        const body = parsed.body;
-        const ctx =
-          url === undefined
-            ? lazyContext(req, params, body)
-            : { request: req, url, params, query, body, locals: {} };
+        const ctx = urlContext(req, url, params, parsed.body);
         return await settleApi(at, invokeApi(handler, ctx, method, handlerFile), handler);
       } catch (e) {
         return apiFailure(at, e, handler);
@@ -2617,8 +2683,9 @@ export default function Page() {
       method: string,
       handler: ApiHandler,
       plain: boolean,
+      readsBody: boolean,
     ): Response | Promise<Response> {
-      if (!Object.is(method, "GET") && !Object.is(method, "HEAD")) {
+      if (readsBody && !Object.is(method, "GET") && !Object.is(method, "HEAD")) {
         return answerDirectWithBody(req, handler, plain);
       }
       try {
@@ -2656,17 +2723,24 @@ export default function Page() {
       }
     }
 
+    /** Whether `method`'s handler on `entry` may read `body`; unknown is yes (PRD-88 FR4). */
+    function readsBodyOf(entry: RouteEntry | undefined, method: string): boolean {
+      type Method = import("../../core/src/router/routes").HttpMethod;
+      return entry?.ignoresBody?.includes(method as Method) !== true;
+    }
+
     function answerApi(
       req: Request,
       url: URL,
       params: RouteParams,
       method: string,
       handlerFile: string,
+      readsBody: boolean,
     ): Response | Promise<Response> {
       const preloaded = prodModules.get(handlerFile);
       if (preloaded === undefined) {
         return loadExport(loadRouteModule, handlerFile, method).then(
-          (handler) => callApi(req, url, params, method, handlerFile, handler),
+          (handler) => callApi(req, url, params, method, handlerFile, handler, readsBody),
           (e: unknown) => apiFailure(url, e),
         );
       }
@@ -2676,7 +2750,7 @@ export default function Page() {
       } catch (e) {
         return apiFailure(url, e);
       }
-      return callApi(req, url, params, method, handlerFile, handler);
+      return callApi(req, url, params, method, handlerFile, handler, readsBody);
     }
 
     // The route exists but does not answer this method. 405 with an Allow
@@ -2800,7 +2874,10 @@ export default function Page() {
       if (decision.kind === "handler") {
         const params = freshParams(plan.params);
         const exported = decision.exportName ?? method;
-        return withMiddleware(req, () => answerApi(req, url, params, exported, decision.file));
+        const readsBody = readsBodyOf(plan.entry, exported);
+        return withMiddleware(req, () =>
+          answerApi(req, url, params, exported, decision.file, readsBody),
+        );
       }
       if (decision.kind !== "none") {
         return withMiddleware(req, () => refuseMethod(method, url, decision.allow));
@@ -3969,7 +4046,8 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
               answer = () => answerPagePost(req, url, refuse).then(privateIfCookie);
             } else if (decision.kind === "handler") {
               const exported = decision.exportName ?? method;
-              answer = () => answerApi(req, url, plan.params, exported, decision.file);
+              const readsBody = readsBodyOf(plan.entry, exported);
+              answer = () => answerApi(req, url, plan.params, exported, decision.file, readsBody);
             } else if (decision.kind !== "none") {
               answer = () => refuseMethod(method, url, decision.allow);
             }
@@ -4453,8 +4531,8 @@ export default undefined;
       // Methods a static path answers straight from its handler. Unknown when a
       // middleware could cover it, or a page could claim a GET by request type.
       // Per method: the handler, and whether a plain context serves it.
-      function directHandlers(plan: ProdPlan | null): Map<string, [ApiHandler, boolean]> {
-        const direct = new Map<string, [ApiHandler, boolean]>();
+      function directHandlers(plan: ProdPlan | null): Map<string, [ApiHandler, boolean, boolean]> {
+        const direct = new Map<string, [ApiHandler, boolean, boolean]>();
         if (plan === null || plan.entry === undefined) return direct;
         if (middlewareEntries.length > 0 || middlewareLoadError !== null) return direct;
         for (const [method, file] of Object.entries(plan.entry.methods)) {
@@ -4464,7 +4542,7 @@ export default undefined;
           // The bundled server's sources on disk may not be what it runs.
           const plain =
             !manifestPreset && readsPlainContext(pathResolve(projectPath, file), method);
-          direct.set(method, [handler as ApiHandler, plain]);
+          direct.set(method, [handler as ApiHandler, plain, readsBodyOf(plan.entry, method)]);
         }
         // HEAD with no export of its own and no page runs GET, as decideApi says.
         const get = direct.get("GET");
@@ -4481,7 +4559,9 @@ export default undefined;
             return fetchApp(req, server);
           }
           const handler = direct.get(req.method);
-          if (handler !== undefined) return answerDirect(req, req.method, handler[0], handler[1]);
+          if (handler !== undefined) {
+            return answerDirect(req, req.method, handler[0], handler[1], handler[2]);
+          }
           const url = new URL(req.url);
           if (plan !== null) return answerPlanned(req, url, plan);
           if (isFrameworkPath(url.pathname)) return fetchApp(req, server);
@@ -4714,10 +4794,10 @@ export default undefined;
         const direct = directHandlers(plan);
         if (direct.size === 0) return null;
         const answers: MethodRoutes = {};
-        for (const [method, [handler, plain]] of direct) {
+        for (const [method, [handler, plain, readsBody]] of direct) {
           if (!(ROUTED_METHODS as readonly string[]).includes(method)) continue;
           answers[method as (typeof ROUTED_METHODS)[number]] = (req) =>
-            answerDirect(req, method, handler, plain);
+            answerDirect(req, method, handler, plain, readsBody);
         }
         return byMethod(routeFor(plan), answers);
       }
@@ -5868,7 +5948,10 @@ if (root && root.hasAttribute(${JSON.stringify(HYDRATE_ROOT_ATTRIBUTE)})) {
         (route.navigation === undefined
           ? ""
           : `, navigation: ${JSON.stringify(route.navigation)}`) +
-        (route.flowSteps === undefined ? "" : `, flowSteps: ${JSON.stringify(route.flowSteps)}`);
+        (route.flowSteps === undefined ? "" : `, flowSteps: ${JSON.stringify(route.flowSteps)}`) +
+        (route.ignoresBody === undefined
+          ? ""
+          : `, ignoresBody: ${JSON.stringify(route.ignoresBody)}`);
       return (
         `{ path: ${JSON.stringify(route.path)}, file: ${JSON.stringify(route.file)}, ` +
         `hasPage: ${route.hasPage}, hasLoader: ${route.hasLoader}${optional}, ` +
