@@ -4,17 +4,18 @@
 // .fast/studio/provenance.json as written by a Fast tool (PRD-154: "written by a tool or by
 // Claude").
 
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   existsSync,
   lstatSync,
   mkdirSync,
   readFileSync,
-  realpathSync,
+  renameSync,
   rmSync,
+  type Stats,
   writeFileSync,
 } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { refuse } from "./mcp";
 
@@ -44,10 +45,19 @@ interface Provenance {
   files: Record<string, ProvenanceEntry>;
 }
 
+function lstatOrNull(path: string): Stats | null {
+  try {
+    return lstatSync(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
+
 /**
  * The absolute path for an app-relative one, or a refusal. Checked as written (no `..`,
- * nothing absolute, no backslash or NUL) and as resolved (the nearest existing parent's real
- * path is inside the app's real path, so a symlink cannot lead out).
+ * nothing absolute, no backslash or NUL), then each component below the app root is lstat'ed:
+ * a link anywhere, dangling or not, inside the app or out, is refused, so no write follows one.
  */
 export function appPath(root: string, rel: string): string {
   if (rel === "" || rel.includes("\0") || rel.includes("\\")) {
@@ -56,7 +66,8 @@ export function appPath(root: string, rel: string): string {
   if (isAbsolute(rel) || /^[A-Za-z]:/.test(rel)) {
     throw refuse(`Refused path ${JSON.stringify(rel)}: absolute paths are not allowed.`);
   }
-  if (rel.split("/").some((part) => part === ".." || part === "." || part === "")) {
+  const parts = rel.split("/");
+  if (parts.some((part) => part === ".." || part === "." || part === "")) {
     throw refuse(`Refused path ${JSON.stringify(rel)}: it must not contain "..", "." or "//".`);
   }
   const target = resolve(root, rel);
@@ -64,18 +75,42 @@ export function appPath(root: string, rel: string): string {
   if (inside.startsWith("..") || isAbsolute(inside)) {
     throw refuse(`Refused path ${JSON.stringify(rel)}: it leaves the app.`);
   }
-  const realRoot = realpathSync(root);
-  let probe = target;
-  while (!existsSync(probe)) probe = dirname(probe);
-  const realProbe = realpathSync(probe);
-  const fromRoot = relative(realRoot, realProbe);
-  if (fromRoot.startsWith("..") || isAbsolute(fromRoot)) {
-    throw refuse(`Refused path ${JSON.stringify(rel)}: it leads out of the app through a link.`);
-  }
-  if (existsSync(target) && lstatSync(target).isSymbolicLink()) {
-    throw refuse(`Refused path ${JSON.stringify(rel)}: it is a link.`);
+  let current = root;
+  for (const [index, part] of parts.entries()) {
+    current = join(current, part);
+    const stat = lstatOrNull(current);
+    if (stat === null) break;
+    if (stat.isSymbolicLink()) {
+      throw refuse(
+        `Refused path ${JSON.stringify(rel)}: ${toAppRelative(root, current)} is a link.`,
+      );
+    }
+    if (index < parts.length - 1 && !stat.isDirectory()) {
+      throw refuse(
+        `Refused path ${JSON.stringify(rel)}: ${toAppRelative(root, current)} is a file.`,
+      );
+    }
   }
   return target;
+}
+
+/**
+ * Writes a file under the app without following a link: the content goes to a new file in the
+ * same folder (exclusive create, which never follows a link), the path is checked again, and the
+ * new file is renamed over the target, which replaces a directory entry rather than following it.
+ */
+export function writeInsideApp(root: string, abs: string, content: string | Uint8Array): void {
+  const rel = toAppRelative(root, abs);
+  appPath(root, rel);
+  const temp = join(dirname(abs), `.${basename(abs)}.${randomBytes(6).toString("hex")}.fast-tmp`);
+  writeFileSync(temp, content, { flag: "wx" });
+  try {
+    appPath(root, rel);
+    renameSync(temp, abs);
+  } catch (error) {
+    rmSync(temp, { force: true });
+    throw error;
+  }
 }
 
 function sha256(content: string | Uint8Array): string {
@@ -151,7 +186,7 @@ export function applyChanges(
       mkdirSync(dirname(abs), { recursive: true });
       made.push(...missing);
       const existed = existsSync(abs);
-      writeFileSync(abs, change.content);
+      writeInsideApp(root, abs, change.content);
       const action: FileAction =
         change.kind === "edit" ? "edited" : existed ? "overwritten" : "created";
       written.push({ path: change.path, action });
@@ -159,8 +194,12 @@ export function applyChanges(
     o.verify?.();
   } catch (error) {
     for (const snapshot of snapshots.reverse()) {
-      if (snapshot.before !== null) writeFileSync(snapshot.path, snapshot.before);
-      else rmSync(snapshot.path, { force: true });
+      try {
+        if (snapshot.before !== null) writeInsideApp(root, snapshot.path, snapshot.before);
+        else if (lstatOrNull(snapshot.path)?.isFile() === true) rmSync(snapshot.path);
+      } catch {
+        // A path that turned into a link is left alone rather than written through.
+      }
     }
     for (const dir of made.sort((a, b) => b.length - a.length))
       rmSync(dir, { recursive: true, force: true });
