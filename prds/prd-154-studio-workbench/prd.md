@@ -3,7 +3,7 @@
 **Type:** feature (series owner: PRD-154 to PRD-158)
 **Services:** `@fast/cli` (`fast studio` supervisor, Studio UI), `@fast/compiler` (code edits, dev tags), `@fast/core`, `create-fast`, docs
 **Depends on:** PRD-81 to 83 (Studio 2 shell, traces, request details), PRD-85 (dev tags and the browser bridge, paused), PRD-126 (typed config), PRD-127, 128, 129, 130 (the production defaults onboarding writes)
-**Status:** Draft. Direction approved by the user 2026-11-07; the onboarding model (Decision 7) and the design canvas are pending approval.
+**Approved:** 2026-11-07 (decisions below). The design canvas (task 1) is pending the user's approval before any build task.
 
 ## Overview
 
@@ -28,7 +28,12 @@ production app needs, smartly, so one answer shapes the next, and ends with a co
 | Editor | A full editor in Studio: CodeMirror 6, file tree, search, TypeScript errors and completions from a language-service worker (user, 2026-11-07: 4a) | Monaco; no editor, jump to the user's editor |
 | AI | Three parts sharing one MCP server: an embedded terminal running the user's own `claude` CLI (their login, no keys in Studio); Fast's MCP server giving Claude the app's routes, schema, config, last errors and traces, and actions such as creating a route; context buttons ("fix this error", "explain this trace", "change this element") that send a prepared prompt (user, 2026-11-07: 5a) | MCP only; an agent inside Studio on an API key |
 | Design before build | A design canvas for onboarding, the route builder and the workbench layout, approved by the user before any build task starts (user, 2026-11-07: 7a) | Spec only |
-| Onboarding model | *Proposed:* surfaces (multi-select: public site, signed-in app, admin area, public API), then one of 14 categories, then capabilities pre-ticked by the category, then follow-ups only for what is ticked. From a reality check of 50 popular sites (`research-50-sites.md`): 44 of 50 combine surfaces, realtime is a capability not a type, marketplace is the largest group | One of six application types (the first proposal) |
+| Onboarding model | Surfaces (multi-select: public site, signed-in app, admin area, public API), then one of 14 categories, then capabilities pre-ticked by the category, then follow-ups only for what is ticked. From a reality check of 50 popular sites (`research-50-sites.md`): 44 of 50 combine surfaces, realtime is a capability not a type, marketplace is the largest group (user, 2026-11-07: A) | One of six application types (the first proposal) |
+| Describe the app first | An optional first screen: a free-text description. Studio reads it, pre-fills surfaces, category, capabilities and starter entities, and asks a short questionnaire specific to the domain (for an auction marketplace: auction style, anti-sniping, authentication of items, fees, shipping and insurance, identity checks, disputes). Every pre-fill can be overridden; without a description the flow is unchanged (user, 2026-11-07) | Form only |
+| What reads the description | The user's own Claude Code, run headless (`claude -p` with a fixed output schema), so Studio stores no keys. Without it, onboarding is manual (PM recommendation, accepted 2026-11-07) | An Anthropic API key in Studio; either |
+| How far pre-fills go | Config, capabilities, starter data models and their routes (list, detail, create, domain actions such as bid), all in the one reviewed diff (PM recommendation, accepted 2026-11-07) | Config and capabilities only |
+| Re-describing later | Project settings accepts an added description ("we now also do rentals") and proposes only the difference as a diff (PM recommendation, accepted 2026-11-07) | Used once at creation |
+| Positioning | A framework with an AI-native Studio: Fast stays the product, Studio is its edge. Local, the user's own Claude, tested generators write the standard parts and AI handles the domain; every generated app passes `check`, `build` and `verify:scaffold`. Hosting is out of scope (user, 2026-11-07: A) | An AI app builder powered by Fast, likely hosted; Studio mostly without AI |
 | Settings after creation | Onboarding answers become blocks in `fast.config.ts` (`app`, `seo`, `auth`, `deploy`, ...). "Project settings" is the same question flow, re-runnable: turning a capability on later writes the code it needs (PM, 2026-11-07) | A one-time wizard; a separate answers file |
 | Undo | A git checkpoint before each Studio action; undo one or rewind to any checkpoint (PM, 2026-11-07) | Studio's own history |
 | Ordering | PRD-130 first; the Studio PRDs and design run while PRD-88 and PRD-69 build (user, 2026-11-07: 8a) | Studio first |
@@ -86,6 +91,13 @@ behind a git checkpoint. The app then runs with `fast dev` and passes `bun run c
 difference, shown as a diff; a capability Studio cannot remove safely (because the app's own code
 uses it) says so instead of deleting code.
 
+**FR6 Describe first.** An optional description screen runs the user's `claude` CLI headless with a
+fixed JSON schema (surfaces, category, capabilities, entities with fields and relations, routes,
+domain questions with options). The result is validated against the schema; an invalid or missing
+result falls back to the manual flow with a note. The domain questions and the pre-filled answers
+feed the same graph as FR2, and the generated entities and routes appear in FR3's diff. Studio never
+sends the description anywhere except the local `claude` process.
+
 **FR5 Entry.** `bun create fast` asks "Build in Studio or in the terminal?" and `--studio` /
 `--terminal` choose without asking. The terminal path is today's flow, unchanged.
 
@@ -114,4 +126,6 @@ uses it) says so instead of deleting code.
 |---|---|---|---|
 | 2026-11-07 | "Develop a futuristic and feature rich development studio... complete to do the development without existing editors... less code... rich with AI, connect my claude code" | Studio becomes a workbench that edits code; series PRD-154 to 158 | Overview, The series |
 | 2026-11-07 | Brainstorm answers 1a 2a 3a 4a 5a, 6 yes with a reality check of 50 sites, 7a, 8a | Decisions table | Decisions |
-| 2026-11-07 | Reality check of 50 popular sites | Proposed onboarding model: surfaces, 14 categories, capabilities | `research-50-sites.md`, Decision 7 |
+| 2026-11-07 | Reality check of 50 popular sites | Onboarding model: surfaces, 14 categories, capabilities (user: A) | `research-50-sites.md`, Decisions |
+| 2026-11-07 | "Suggest configuration based on application detailed description" (collectibles marketplace with bidding) | Describe-first screen, read by the user's Claude Code, pre-fills and a domain questionnaire, re-describable later | Decisions, FR6 |
+| 2026-11-07 | "Looks like I'm transitioning into AI development zone as well eg. v0 or emergent" | Positioning A: framework with an AI-native Studio, local, generators first, no hosting | Decisions |
