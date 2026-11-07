@@ -283,6 +283,22 @@ describe("claude-service: a turn", () => {
     }
   });
 
+  it("a burst of events is written and broadcast a few times, not once per event", async () => {
+    const { bin } = fakeClaude({ FAKE_CLAUDE_DELAY_MS: "0" });
+    const { svc, sent } = start(app(true), bin);
+    const answer = (await svc.send({ threadId: null, prompt: "one", context: null })) as {
+      threadId: string;
+    };
+    const thread = await settled(svc, answer.threadId);
+    await Bun.sleep(300);
+    const broadcasts = sent.filter((m) => (m as { type: string }).type === "thread");
+    // Twelve events stream in; the first and last state always go out.
+    expect(broadcasts.length).toBeLessThanOrEqual(5);
+    const last = broadcasts.at(-1) as { thread: { turns: { status: string }[] } };
+    expect(last.thread.turns[0]?.status).toBe("done");
+    expect(thread.turns[0]?.items.length).toBe(6);
+  });
+
   it("one turn at a time", async () => {
     const { bin } = fakeClaude({ FAKE_CLAUDE_HANG: "1" });
     const { svc } = start(app(true), bin);

@@ -259,13 +259,18 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
       if (!DEV_PROXY_PATH.test(rest)) return new Response("Not Found", { status: 404 });
       return proxyDevStudio(child?.status().url ?? null, rest, req);
     }
-    if (req.method === "GET" && pathname.startsWith(UI_PREFIX)) {
-      const module = await assets.ui(decodeURIComponent(pathname.slice(UI_PREFIX.length)));
-      return module ?? new Response("Not Found", { status: 404 });
-    }
-    if (req.method === "GET" && pathname.startsWith(CORE_PREFIX)) {
-      const module = await assets.core(decodeURIComponent(pathname.slice(CORE_PREFIX.length)));
-      return module ?? new Response("Not Found", { status: 404 });
+    for (const [prefix, serve] of [
+      [UI_PREFIX, assets.ui],
+      [CORE_PREFIX, assets.core],
+    ] as const) {
+      if (req.method !== "GET" || !pathname.startsWith(prefix)) continue;
+      let path: string;
+      try {
+        path = decodeURIComponent(pathname.slice(prefix.length));
+      } catch {
+        return new Response("Bad Request", { status: 400 });
+      }
+      return (await serve(path)) ?? new Response("Not Found", { status: 404 });
     }
 
     let body: JsonBody = {};

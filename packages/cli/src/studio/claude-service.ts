@@ -75,6 +75,9 @@ const CONTEXT_MAX = 50_000;
 const AVAILABILITY_TTL_MS = 30_000;
 const ITEM_TEXT_MAX = 20_000;
 const DEFAULT_TURN_TIMEOUT_MS = 15 * 60_000;
+const PUBLISH_EVERY_MS = 150;
+const ITEMS_MAX = 500;
+const ITEMS_NOTE = `This turn showed its first ${ITEMS_MAX} steps; later ones are not kept.`;
 
 function timeoutFromEnv(): number {
   const value = Number(process.env.FAST_STUDIO_TURN_TIMEOUT_MS);
@@ -99,17 +102,44 @@ export function createClaudeService(options: ClaudeServiceOptions): ClaudeServic
     return value;
   }
 
-  function publish(thread: Thread): void {
+  // A turn's events arrive in bursts; the thread file and every tab are updated at most this
+  // often, and always at once when a turn starts and ends.
+  let pending: { thread: Thread; timer: ReturnType<typeof setTimeout> } | null = null;
+
+  function flush(thread: Thread): void {
     store.save(thread);
     options.broadcast({ type: "thread", thread, running: current?.threadId ?? null });
+  }
+
+  function publish(thread: Thread, now = false): void {
+    if (now) {
+      if (pending !== null) clearTimeout(pending.timer);
+      pending = null;
+      flush(thread);
+      return;
+    }
+    if (pending !== null) return;
+    pending = {
+      thread,
+      timer: setTimeout(() => {
+        pending = null;
+        flush(thread);
+      }, PUBLISH_EVERY_MS),
+    };
   }
 
   function apply(thread: Thread, turn: Turn, event: BridgeEvent): void {
     if (event.type === "init") {
       thread.started = true;
-    } else if (event.type === "text") {
-      turn.items.push({ type: "text", text: event.text.slice(0, ITEM_TEXT_MAX) });
-    } else if (event.type === "tool") {
+    } else if (event.type === "text" || event.type === "tool") {
+      if (turn.items.length >= ITEMS_MAX) {
+        if (!turn.notes.includes(ITEMS_NOTE)) turn.notes.push(ITEMS_NOTE);
+        return;
+      }
+      if (event.type === "text") {
+        turn.items.push({ type: "text", text: event.text.slice(0, ITEM_TEXT_MAX) });
+        return;
+      }
       const { type: _type, ...call } = event;
       turn.items.push({ type: "tool", ...call, ok: null, summary: "", files: [] });
     } else if (event.type === "tool-result") {
@@ -237,11 +267,11 @@ export function createClaudeService(options: ClaudeServiceOptions): ClaudeServic
       },
     });
     current = { threadId: thread.id, thread, turn, run };
-    publish(thread);
+    publish(thread, true);
     void run.done.then(async (outcome) => {
       await finish(thread, turn, startedAt, outcome);
       current = null;
-      publish(thread);
+      publish(thread, true);
     });
     return { ok: true, threadId: thread.id };
   }
@@ -265,7 +295,7 @@ export function createClaudeService(options: ClaudeServiceOptions): ClaudeServic
           `Undone. What was undone is saved as checkpoint ${result.saved.slice(0, 7)}.`,
         );
       }
-      publish(thread);
+      publish(thread, true);
       return { ok: true, files: result.files.map((file) => file.path) };
     } catch (error) {
       return { ok: false, status: 500, error: messageOf(error) };

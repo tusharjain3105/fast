@@ -58,6 +58,13 @@ describe("fast studio: workbench shell", () => {
     expect(anonymous.status).toBe(401);
   });
 
+  it("a malformed escape in a module path is a 400, not a crash", async () => {
+    running = await startStudio(app());
+    expect((await running.get("/_client/%E0%A4%A")).status).toBe(400);
+    expect((await running.get("/@fast/core/%zz")).status).toBe(400);
+    expect((await running.get("/api/status")).status).toBe(200);
+  });
+
   it("serves nothing outside the UI and core source folders", async () => {
     running = await startStudio(app());
     for (const path of [

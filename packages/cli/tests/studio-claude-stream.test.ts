@@ -2,7 +2,13 @@ import { describe, expect, it } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { type BridgeEvent, createLineSplitter, parseStreamLine } from "../src/studio/claude-stream";
+import {
+  type BridgeEvent,
+  createLineSplitter,
+  DETAIL_MAX,
+  parseStreamLine,
+  TEXT_MAX,
+} from "../src/studio/claude-stream";
 
 const FIXTURES = join(import.meta.dir, "fixtures", "claude-stream");
 const ROOT = "/work/app";
@@ -139,6 +145,46 @@ describe("claude-stream: parseStreamLine", () => {
       },
     });
     expect(parseStreamLine(line, { root: ROOT })[0]).toMatchObject({ file: "/etc/hosts" });
+  });
+});
+
+describe("claude-stream: limits", () => {
+  it("caps what a line can make Studio keep: text, detail and the result", () => {
+    const huge = "x".repeat(100_000);
+    const [text] = parseStreamLine(
+      JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: huge }] } }),
+      { root: ROOT },
+    );
+    expect(text?.type === "text" && text.text.length <= TEXT_MAX + 1).toBe(true);
+    const [tool] = parseStreamLine(
+      JSON.stringify({
+        type: "assistant",
+        message: {
+          content: [{ type: "tool_use", id: "t", name: "Bash", input: { command: huge } }],
+        },
+      }),
+      { root: ROOT },
+    );
+    expect(tool?.type === "tool" && (tool.detail?.length ?? 0) <= DETAIL_MAX + 1).toBe(true);
+    const [result] = parseStreamLine(
+      JSON.stringify({ type: "result", subtype: "success", result: huge }),
+      { root: ROOT },
+    );
+    expect(result?.type === "result" && result.text.length <= TEXT_MAX + 1).toBe(true);
+  });
+
+  it("drops a line longer than the cap and keeps reading the next ones", () => {
+    const lines: string[] = [];
+    let dropped = 0;
+    const split = createLineSplitter((line) => lines.push(line), {
+      maxLine: 10,
+      onDrop: () => (dropped += 1),
+    });
+    split.push("short\n0123456789");
+    split.push("0123456789more\nnext\n");
+    split.end();
+    expect(lines).toEqual(["short", "next"]);
+    expect(dropped).toBe(1);
   });
 });
 

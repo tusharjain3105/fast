@@ -40,6 +40,16 @@ export interface ParseOptions {
 
 const FAST_PREFIX = "mcp__fast__";
 const SUMMARY_MAX = 300;
+/** The most of Claude's text, or a result, one event keeps. */
+export const TEXT_MAX = 20_000;
+/** The most of a tool call's detail (a command, a path) one event keeps. */
+export const DETAIL_MAX = 500;
+/** A stream line past this is dropped: no event Studio shows needs one. */
+export const LINE_MAX = 1024 * 1024;
+
+function cap(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max)}…` : text;
+}
 
 type Json = Record<string, unknown>;
 
@@ -120,7 +130,10 @@ function toolEvent(block: Json, root: string): BridgeEvent | null {
     source: fast ? "fast" : "claude",
     label: fast ? "Fast tool" : "Claude",
     file,
-    detail: detailOf(name, input, file),
+    detail: (() => {
+      const detail = detailOf(name, input, file);
+      return detail === null ? null : cap(detail, DETAIL_MAX);
+    })(),
   };
 }
 
@@ -134,7 +147,7 @@ function assistantEvents(line: Json, root: string): BridgeEvent[] {
     if (!isObject(block)) continue;
     if (block.type === "text") {
       const text = str(block.text) ?? "";
-      if (text.trim() !== "") events.push({ type: "text", text });
+      if (text.trim() !== "") events.push({ type: "text", text: cap(text, TEXT_MAX) });
     } else if (block.type === "tool_use") {
       const event = toolEvent(block, root);
       if (event !== null) events.push(event);
@@ -211,7 +224,7 @@ export function parseStreamLine(raw: string, options: ParseOptions): BridgeEvent
         type: "result",
         ok: line.is_error !== true && line.subtype === "success",
         subtype: str(line.subtype) ?? "unknown",
-        text: str(line.result) ?? "",
+        text: cap(str(line.result) ?? "", TEXT_MAX),
         durationMs: num(line.duration_ms),
         costUsd: num(line.total_cost_usd),
         denied: deniedOf(line.permission_denials),
@@ -227,20 +240,43 @@ export interface LineSplitter {
   end(): void;
 }
 
-export function createLineSplitter(onLine: (line: string) => void): LineSplitter {
+export interface SplitterOptions {
+  maxLine?: number;
+  onDrop?: () => void;
+}
+
+export function createLineSplitter(
+  onLine: (line: string) => void,
+  options: SplitterOptions = {},
+): LineSplitter {
+  const max = options.maxLine ?? LINE_MAX;
   let buffered = "";
+  // Inside a line already over the cap: everything up to its newline is thrown away.
+  let skipping = false;
+  function emit(line: string): void {
+    if (skipping || line.length > max) {
+      skipping = false;
+      options.onDrop?.();
+      return;
+    }
+    onLine(line);
+  }
   return {
     push(chunk: string): void {
       buffered += chunk;
       let newline = buffered.indexOf("\n");
       while (newline !== -1) {
-        onLine(buffered.slice(0, newline));
+        emit(buffered.slice(0, newline));
         buffered = buffered.slice(newline + 1);
         newline = buffered.indexOf("\n");
       }
+      if (buffered.length > max) {
+        skipping = true;
+        buffered = "";
+      }
     },
     end(): void {
-      if (buffered !== "") onLine(buffered);
+      if (buffered !== "" || skipping) emit(buffered);
       buffered = "";
     },
   };
