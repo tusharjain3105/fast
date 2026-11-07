@@ -47,6 +47,33 @@ export interface Supervisor {
 }
 
 const PORT_ATTEMPTS = 50;
+const MAX_BODY_BYTES = 1024 * 1024;
+
+/** The body as text, or null once it is over `max` bytes, declared or streamed. */
+async function readCapped(req: Request, max: number): Promise<string | null> {
+  const declared = Number(req.headers.get("content-length") ?? "0");
+  if (declared > max) return null;
+  if (req.body === null) return "";
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > max) {
+      await reader.cancel();
+      return null;
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
+}
+
+/** A URL host for a bind address: IPv6 in brackets. */
+function urlHost(host: string): string {
+  return host.includes(":") ? `[${host}]` : host;
+}
 const APP_POLL_MS = 1_000;
 
 function devView(status: DevChildStatus | null): DevServerView & Record<string, unknown> {
@@ -136,9 +163,16 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
       if (req.method !== "POST") {
         return new Response("Method Not Allowed", { status: 405, headers: { allow: "POST" } });
       }
-      const answer = await handleRaw(mcp, await req.text());
+      const body = await readCapped(req, MAX_BODY_BYTES);
+      if (body === null) return new Response("Payload Too Large", { status: 413 });
+      const answer = await handleRaw(mcp, body);
       if (answer === null) return new Response(null, { status: 202 });
       return Response.json(answer, { headers: extra });
+    }
+    if (pathname.startsWith("/api/") && req.method !== "GET" && req.method !== "HEAD") {
+      if ((await readCapped(req, MAX_BODY_BYTES)) === null) {
+        return new Response("Payload Too Large", { status: 413 });
+      }
     }
     if (Object.is(pathname, "/api/status") && req.method === "GET") {
       return Response.json(status(), { headers: { "cache-control": "no-store", ...extra } });
@@ -183,8 +217,7 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
   }
   port = server.port as number;
   hostnames = allowedHostnames(options.host);
-  const shownHost = options.host.includes(":") ? `[${options.host}]` : options.host;
-  const url = `http://${shownHost}:${port}/?token=${token}`;
+  const url = `http://${urlHost(options.host)}:${port}/?token=${token}`;
 
   // The token sits on disk only under .fast (gitignored), owner-readable, so `fast studio mcp`
   // started by Claude Code finds this Studio without the token on its command line.
@@ -356,7 +389,7 @@ export async function serveMcpStdio(o: {
   const remote = await findRunningStudio(o.root);
   const handle = async (raw: string): Promise<unknown> => {
     if (remote === null) return handleRaw(local, raw);
-    const res = await fetch(`http://127.0.0.1:${remote.port}/mcp`, {
+    const res = await fetch(`${remote.base}/mcp`, {
       method: "POST",
       headers: { authorization: `Bearer ${remote.token}`, "content-type": "application/json" },
       body: raw,
@@ -388,18 +421,19 @@ export async function serveMcpStdio(o: {
   await queue;
 }
 
-async function findRunningStudio(root: string): Promise<{ port: number; token: string } | null> {
+async function findRunningStudio(root: string): Promise<{ base: string; token: string } | null> {
   const file = Bun.file(join(root, SESSION_FILE));
   if (!(await file.exists())) return null;
   try {
     const session = (await file.json()) as { port: number; token: string; host: string };
-    // A loopback host only: the token is never sent anywhere else.
+    // Dial the address Studio bound, and only a loopback one: the token never leaves the machine.
     if (!["127.0.0.1", "::1"].includes(session.host)) return null;
-    const res = await fetch(`http://127.0.0.1:${session.port}/api/status`, {
+    const base = `http://${urlHost(session.host)}:${session.port}`;
+    const res = await fetch(`${base}/api/status`, {
       headers: { authorization: `Bearer ${session.token}` },
       signal: AbortSignal.timeout(1_000),
     });
-    return res.ok ? { port: session.port, token: session.token } : null;
+    return res.ok ? { base, token: session.token } : null;
   } catch {
     return null;
   }

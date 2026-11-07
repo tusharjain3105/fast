@@ -230,9 +230,18 @@ export function applyChanges(
     }
     ledger.files[change.path] = { tool: o.tool, at, sha256: sha256(change.content) };
   }
-  const ledgerPath = join(root, PROVENANCE_FILE);
-  mkdirSync(dirname(ledgerPath), { recursive: true });
-  writeFileSync(ledgerPath, `${JSON.stringify(ledger, null, 2)}\n`);
+  try {
+    appPath(root, PROVENANCE_FILE);
+    mkdirSync(join(root, dirname(PROVENANCE_FILE)), { recursive: true });
+    writeInsideApp(root, join(root, PROVENANCE_FILE), `${JSON.stringify(ledger, null, 2)}\n`);
+  } catch (error) {
+    // The batch is already on disk: say so rather than claim a rollback.
+    const paths = written.map((file) => file.path).join(", ");
+    const why = error instanceof Error ? error.message : String(error);
+    throw refuse(
+      `${paths} ${written.length === 1 ? "was" : "were"} written, but ${PROVENANCE_FILE} could not be updated: ${why}`,
+    );
+  }
   return written;
 }
 

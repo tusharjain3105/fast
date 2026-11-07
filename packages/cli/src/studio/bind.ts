@@ -9,7 +9,9 @@ export type BindHost =
   { ok: true; host: string; warning: string | null } | { ok: false; error: string };
 
 export function resolveBindHost(o: { host?: string; unsafeHost?: boolean }): BindHost {
-  const host = o.host ?? "127.0.0.1";
+  // Bun binds "::1", not "[::1]"; the brackets belong only in a URL.
+  const given = o.host ?? "127.0.0.1";
+  const host = given.startsWith("[") && given.endsWith("]") ? given.slice(1, -1) : given;
   if (LOOPBACK_HOSTS.has(host)) {
     return { ok: true, host: Object.is(host, "localhost") ? "127.0.0.1" : host, warning: null };
   }

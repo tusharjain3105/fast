@@ -162,6 +162,10 @@ describe("resolveBindHost(): --host and --unsafe-host", () => {
     expect(resolveBindHost({})).toEqual({ ok: true, host: "127.0.0.1", warning: null });
   });
 
+  it("a bracketed IPv6 loopback is bound without its brackets", () => {
+    expect(resolveBindHost({ host: "[::1]" })).toEqual({ ok: true, host: "::1", warning: null });
+  });
+
   it("loopback names need no flag", () => {
     expect(resolveBindHost({ host: "localhost" })).toMatchObject({ ok: true, warning: null });
   });

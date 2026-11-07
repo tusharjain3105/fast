@@ -376,3 +376,75 @@ describe("fast studio: cleanup", () => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// Limits and other loopback addresses
+// ---------------------------------------------------------------------------
+
+describe("fast studio: request limits", () => {
+  it("413 for a body over 1 MB on /mcp, declared or streamed", async () => {
+    running = await startStudio(emptyDir());
+    const big = "x".repeat(1024 * 1024 + 1);
+    const declared = await running.get("/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: big,
+    });
+    expect(declared.status).toBe(413);
+    const chunks = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (let i = 0; i < 17; i += 1) controller.enqueue(new Uint8Array(64 * 1024).fill(32));
+        controller.close();
+      },
+    });
+    const streamed = await running.get("/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: chunks,
+    });
+    expect(streamed.status).toBe(413);
+  });
+});
+
+describe("fast studio: --host ::1", () => {
+  it("prints [::1] once, and fast studio mcp reaches it there", async () => {
+    const dir = app(PAGE);
+    const proc = Bun.spawn(["bun", CLI, "studio", dir, "--port", "0", "--host", "[::1]"], {
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, FORCE_COLOR: "0", FAST_NO_OPEN: "1" },
+    });
+    let out = "";
+    const decoder = new TextDecoder();
+    void (async () => {
+      for await (const chunk of proc.stdout as ReadableStream<Uint8Array>)
+        out += decoder.decode(chunk);
+    })();
+    try {
+      const end = Date.now() + 20_000;
+      while (!/token=/.test(out) && Date.now() < end) await Bun.sleep(25);
+      expect(out).toMatch(/http:\/\/\[::1\]:\d+\/\?token=/);
+      expect(out).not.toContain("[[");
+      const end2 = Date.now() + 10_000;
+      while (!existsSync(join(dir, ".fast", "studio", "session.json")) && Date.now() < end2) {
+        await Bun.sleep(25);
+      }
+      const mcp = Bun.spawn(["bun", CLI, "studio", "mcp", dir], {
+        stdin: "pipe",
+        stdout: "pipe",
+        env: { ...process.env, FAST_NO_OPEN: "1" },
+      });
+      mcp.stdin.write(
+        `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "project_status", arguments: {} } })}\n`,
+      );
+      mcp.stdin.end();
+      const reply = JSON.parse(await new Response(mcp.stdout).text()) as {
+        result: { structuredContent: { devServer: { state: string } } };
+      };
+      expect(reply.result.structuredContent.devServer.state).not.toBe("not-supervised");
+    } finally {
+      proc.kill("SIGTERM");
+      await proc.exited;
+    }
+  });
+});

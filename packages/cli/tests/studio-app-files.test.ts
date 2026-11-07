@@ -133,3 +133,36 @@ describe("applyChanges(): every .ts and .tsx file parses before it is kept", () 
     expect(readFileSync(join(root, "notes.md"), "utf8")).toBe("{ not code");
   });
 });
+
+// ---------------------------------------------------------------------------
+// The provenance ledger
+// ---------------------------------------------------------------------------
+
+describe("applyChanges(): provenance", () => {
+  it("is written without following a link, and a failure says the files were written", () => {
+    const root = app();
+    mkdirSync(join(root, ".fast", "studio"), { recursive: true });
+    const outside = join(tempDir(), "ledger.json");
+    writeFileSync(outside, "untouched");
+    symlinkSync(outside, join(root, ".fast", "studio", "provenance.json"));
+    expect(() =>
+      applyChanges(root, [{ kind: "create", path: "routes/a.ts", content: "export {};\n" }], {
+        tool: "t",
+      }),
+    ).toThrow(/routes\/a\.ts was written/);
+    expect(readFileSync(outside, "utf8")).toBe("untouched");
+    expect(readFileSync(join(root, "routes", "a.ts"), "utf8")).toBe("export {};\n");
+  });
+
+  it("a linked .fast folder gets nothing created through it", () => {
+    const root = app();
+    const outside = tempDir();
+    symlinkSync(outside, join(root, ".fast"));
+    expect(() =>
+      applyChanges(root, [{ kind: "create", path: "routes/b.ts", content: "export {};\n" }], {
+        tool: "t",
+      }),
+    ).toThrow(/was written/);
+    expect(existsSync(join(outside, "studio"))).toBe(false);
+  });
+});
