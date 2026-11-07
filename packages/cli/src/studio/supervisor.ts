@@ -3,7 +3,7 @@
 // `fast dev` as a supervised child, so Studio stays up when the app crashes and before it has
 // any routes.
 
-import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type { Server, ServerWebSocket } from "bun";
@@ -34,6 +34,8 @@ export interface Supervisor {
   /** The URL to open, token included. */
   url: string;
   stop(): Promise<void>;
+  /** Synchronous last resort for exit handlers: signals the dev server and removes the files. */
+  stopNow(): void;
 }
 
 const PORT_ATTEMPTS = 50;
@@ -183,9 +185,10 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
     const dir = join(root, ".fast", "studio");
     mkdirSync(dir, { recursive: true });
     const sessionPath = join(root, SESSION_FILE);
+    const childPid = child?.status().pid ?? null;
     writeFileSync(
       sessionPath,
-      JSON.stringify({ port, host: options.host, token, pid: process.pid }),
+      JSON.stringify({ port, host: options.host, token, pid: process.pid, childPid }),
     );
     chmodSync(sessionPath, 0o600);
     const mcpConfig = {
@@ -197,22 +200,31 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
   }
 
   let sessionWritten = false;
+  let recordedChildPid: number | null = null;
   function tick(): void {
-    if (!sessionWritten && existsSync(join(root, "package.json"))) {
+    const childPid = child?.status().pid ?? null;
+    const stale = sessionWritten && !Object.is(childPid, recordedChildPid);
+    if ((!sessionWritten || stale) && existsSync(join(root, "package.json"))) {
       writeSession();
       sessionWritten = true;
+      recordedChildPid = childPid;
     }
     if (child !== null) return;
     if (readAppStatus(root).state !== "ready") return;
     child = createDevChild({
       root,
-      command: [process.execPath, options.cliEntry, "dev", "--port", "0"],
+      // The app path in argv names whose dev server this is, for stale-session cleanup.
+      command: [process.execPath, options.cliEntry, "dev", root, "--port", "0"],
       env: { FORCE_COLOR: "0" },
       onLine: options.onDevLine,
-      onChange: broadcast,
+      onChange: (devStatus) => {
+        broadcast();
+        if (!Object.is(devStatus.pid, recordedChildPid) && sessionWritten) tick();
+      },
     });
     child.start();
   }
+  cleanStaleSession(root, options.cliEntry);
   tick();
   const poll = setInterval(tick, APP_POLL_MS);
 
@@ -225,9 +237,86 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
       for (const socket of sockets) socket.close();
       await child?.stop();
       server?.stop(true);
-      if (sessionWritten) rmSync(join(root, SESSION_FILE), { force: true });
+      removeSessionFiles(root);
+    },
+    stopNow(): void {
+      clearInterval(poll);
+      const pid = child?.status().pid ?? null;
+      if (pid !== null) killQuietly(pid, "SIGTERM");
+      removeSessionFiles(root);
     },
   };
+}
+
+function killQuietly(pid: number, signal: NodeJS.Signals): void {
+  try {
+    process.kill(pid, signal);
+  } catch {
+    // Already gone.
+  }
+}
+
+function isAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function removeSessionFiles(root: string): void {
+  rmSync(join(root, SESSION_FILE), { force: true });
+  rmSync(join(root, MCP_CONFIG_FILE), { force: true });
+}
+
+/**
+ * A session left by a Studio that died without cleaning up: its dev server may still be running.
+ * It is stopped only when its command line is still `fast dev` for this app, so a recycled pid
+ * is never killed, and the old files are removed. A live Studio's session is left alone.
+ */
+export function cleanStaleSession(root: string, cliEntry: string): void {
+  const path = join(root, SESSION_FILE);
+  if (!existsSync(path)) return;
+  let session: { pid?: unknown; childPid?: unknown };
+  try {
+    session = JSON.parse(readFileSync(path, "utf8")) as typeof session;
+  } catch {
+    removeSessionFiles(root);
+    return;
+  }
+  if (typeof session.pid === "number" && isAlive(session.pid)) return;
+  if (typeof session.childPid === "number" && isAlive(session.childPid)) {
+    const ps = Bun.spawnSync(["ps", "-o", "command=", "-p", String(session.childPid)]);
+    const command = ps.stdout.toString();
+    if (command.includes(`${cliEntry} dev ${root}`)) killQuietly(session.childPid, "SIGTERM");
+  }
+  removeSessionFiles(root);
+}
+
+/**
+ * Stops the dev server and removes the session files however Studio ends: a signal (SIGINT,
+ * SIGTERM, SIGHUP when the terminal closes), an uncaught error, or a plain exit.
+ */
+export function attachProcessCleanup(supervisor: Supervisor): void {
+  let stopping = false;
+  const graceful = (): void => {
+    if (stopping) return;
+    stopping = true;
+    void supervisor.stop().then(
+      () => process.exit(0),
+      () => process.exit(1),
+    );
+  };
+  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"] as const) process.on(signal, graceful);
+  const crashed = (error: unknown): void => {
+    console.error(error);
+    supervisor.stopNow();
+    process.exit(1);
+  };
+  process.on("uncaughtException", crashed);
+  process.on("unhandledRejection", crashed);
+  process.on("exit", () => supervisor.stopNow());
 }
 
 /**

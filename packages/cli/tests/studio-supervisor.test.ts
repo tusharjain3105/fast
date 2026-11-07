@@ -1,5 +1,13 @@
 import { afterAll, afterEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -270,5 +278,86 @@ describe("fast studio: supervising fast dev", () => {
       }
     }
     expect(alive).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Cleanup
+// ---------------------------------------------------------------------------
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function gone(pid: number, timeoutMs = 8_000): Promise<boolean> {
+  const end = Date.now() + timeoutMs;
+  while (alive(pid) && Date.now() < end) await Bun.sleep(50);
+  return !alive(pid);
+}
+
+describe("fast studio: cleanup", () => {
+  it("SIGHUP stops the dev server and removes session.json and mcp.json", async () => {
+    const dir = app(PAGE);
+    running = await startStudio(dir);
+    const up = await running.waitFor((s) => s.devServer.state === "running");
+    expect(existsSync(join(dir, ".fast", "studio", "session.json"))).toBe(true);
+    expect(existsSync(join(dir, ".fast", "studio", "mcp.json"))).toBe(true);
+    const session = JSON.parse(
+      readFileSync(join(dir, ".fast", "studio", "session.json"), "utf8"),
+    ) as {
+      pid: number;
+    };
+    process.kill(session.pid, "SIGHUP");
+    expect(await running.exited).toBe(0);
+    running = null;
+    expect(await gone(up.devServer.pid as number)).toBe(true);
+    expect(existsSync(join(dir, ".fast", "studio", "session.json"))).toBe(false);
+    expect(existsSync(join(dir, ".fast", "studio", "mcp.json"))).toBe(false);
+  });
+
+  it("a stale session from a dead Studio: its fast dev for this app is stopped, its files removed", async () => {
+    const dir = app(PAGE);
+    const studioDir = join(dir, ".fast", "studio");
+    mkdirSync(studioDir, { recursive: true });
+    const dead = Bun.spawn(["bun", "-e", "0"]);
+    await dead.exited;
+    // Stands in for the old Studio's child: its command line names fast dev for this app.
+    const orphan = Bun.spawn(["bun", "-e", "setInterval(() => {}, 1000)", CLI, "dev", dir]);
+    const stranger = Bun.spawn([
+      "bun",
+      "-e",
+      "setInterval(() => {}, 1000)",
+      CLI,
+      "dev",
+      "/elsewhere",
+    ]);
+    writeFileSync(
+      join(studioDir, "session.json"),
+      JSON.stringify({
+        port: 1,
+        host: "127.0.0.1",
+        token: "old",
+        pid: dead.pid,
+        childPid: orphan.pid,
+      }),
+    );
+    writeFileSync(join(studioDir, "mcp.json"), "{}");
+    try {
+      running = await startStudio(dir);
+      expect(await gone(orphan.pid)).toBe(true);
+      expect(alive(stranger.pid)).toBe(true);
+      const session = JSON.parse(readFileSync(join(studioDir, "session.json"), "utf8")) as {
+        token: string;
+      };
+      expect(session.token).toBe(running.token);
+    } finally {
+      orphan.kill("SIGKILL");
+      stranger.kill("SIGKILL");
+    }
   });
 });

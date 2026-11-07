@@ -6862,11 +6862,8 @@ ${embeddedAppSource({
         // Best effort: the URL is printed above.
       }
     }
-    for (const signal of ["SIGINT", "SIGTERM"] as const) {
-      process.on(signal, () => {
-        void studio.stop().then(() => process.exit(0));
-      });
-    }
+    const { attachProcessCleanup } = await import("./studio/supervisor");
+    attachProcessCleanup(studio);
     await new Promise<never>(() => {});
     break;
   }
