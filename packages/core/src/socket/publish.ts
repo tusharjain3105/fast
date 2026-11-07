@@ -11,8 +11,10 @@ let subscribers: ((topic: string) => number) | null = null;
 const encoders = new Map<string, Map<string, Encoder>>();
 
 // Past this many topics, a join first forgets the topics nobody is in, so per-visitor
-// rooms (`room:${id}`) do not pile up for the life of the server.
+// rooms (`room:${id}`) do not pile up for the life of the server. The next prune waits for
+// twice what the last one kept, so the scans cost a constant per join on average.
 const PRUNE_AT = 1024;
+let nextPruneAt = PRUNE_AT;
 
 /** Installed by the server once it listens; `count` is its subscriber count per topic. */
 export function _setPublisher(
@@ -21,20 +23,24 @@ export function _setPublisher(
 ): void {
   publisher = next;
   subscribers = count;
-  if (next === null) encoders.clear();
+  if (next === null) {
+    encoders.clear();
+    nextPruneAt = PRUNE_AT;
+  }
 }
 
 function pruneEmptyTopics(): void {
   const count = subscribers;
   if (count === null) return;
   for (const topic of encoders.keys()) if (Object.is(count(topic), 0)) encoders.delete(topic);
+  nextPruneAt = Math.max(PRUNE_AT, encoders.size * 2);
 }
 
 /** Called as a socket joins `topic`, so `publish(topic)` encodes as that socket's `send` does. */
 export function _joinTopic(topic: string, socketFile: string, encode: Encoder): void {
   let byFile = encoders.get(topic);
   if (byFile === undefined) {
-    if (encoders.size >= PRUNE_AT) pruneEmptyTopics();
+    if (encoders.size >= nextPruneAt) pruneEmptyTopics();
     byFile = new Map();
     encoders.set(topic, byFile);
   }

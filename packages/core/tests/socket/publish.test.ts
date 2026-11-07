@@ -75,3 +75,19 @@ describe("publish(): topic bookkeeping", () => {
     expect(publish("gone", 1)).toBe(true);
   });
 });
+
+describe("publish(): pruning is amortized (PRD-88 review 3)", () => {
+  it("asks for subscriber counts a bounded number of times while every room stays occupied", () => {
+    let asked = 0;
+    _setPublisher(
+      () => undefined,
+      () => {
+        asked += 1;
+        return 1;
+      },
+    );
+    for (let i = 0; i < 4000; i++) _joinTopic(`busy:${i}`, "a.tsx", JSON.stringify);
+    // Each prune doubles the size the next one waits for: about 1024 + 2048 counts, not millions.
+    expect(asked).toBeLessThan(4000);
+  });
+});
