@@ -40,6 +40,9 @@ export interface AppServer {
   /** Everything the server printed so far. */
   output(): string;
   stop(): Promise<void>;
+  /** Sends a signal and leaves the process to exit on its own; `exited` has its code. */
+  signal(name: "SIGTERM" | "SIGINT"): void;
+  exited: Promise<number>;
 }
 
 export async function serveApp(dir: string, command: "dev" | "start"): Promise<AppServer> {
@@ -68,5 +71,11 @@ export async function serveApp(dir: string, command: "dev" | "start"): Promise<A
     await stop();
     throw new Error(`fast ${command} did not come up:\n${out}`);
   }
-  return { origin: found, output: () => out, stop };
+  return {
+    origin: found,
+    output: () => out,
+    stop,
+    signal: (name) => proc.kill(name),
+    exited: proc.exited,
+  };
 }

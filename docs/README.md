@@ -30,7 +30,7 @@ Every reference page follows the same five sections:
 | Server | [API routes, context and cookies](server/context-and-api-routes.mdx), [server functions](server/server-functions.mdx), [validation](server/validation.mdx), [CORS](server/cors.mdx), [security headers and CSP](server/security-headers.mdx), [flows](server/flows.mdx) |
 | Data | [database](data/database.mdx), [auth and session](data/auth-and-session.mdx), [cache](data/cache.mdx) |
 | Design notes | [real HMR](design/hmr.mdx) |
-| Tooling | [CLI, compiler and Studio](tooling/cli-and-compiler.mdx), [fast.config.ts](tooling/config.mdx), [environment variables](tooling/env.mdx), [Studio overview](studio/overview.mdx) |
+| Tooling | [CLI, compiler and Studio](tooling/cli-and-compiler.mdx), [fast.config.ts](tooling/config.mdx), [environment variables](tooling/env.mdx), [deploying](tooling/deploying.mdx), [Studio overview](studio/overview.mdx) |
 
 ## Comparison
 

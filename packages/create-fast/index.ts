@@ -7,6 +7,14 @@ import { parseArgs } from "node:util";
 import kleur from "kleur";
 import prompts, { type PromptObject } from "prompts";
 
+import {
+  ciWorkflowSource,
+  dockerfileSource,
+  dockerignoreSource,
+  HEALTH_COMMENT,
+  HEALTH_PATH,
+  releasesDir,
+} from "./deploy-files";
 import { envExampleSource, envSource } from "./env-files";
 import { initRepo } from "./git";
 import { pinFastDeps } from "./manifest";
@@ -31,6 +39,7 @@ const { values, positionals } = parseArgs({
     db: { type: "boolean" },
     auth: { type: "boolean" },
     seo: { type: "boolean" },
+    deploy: { type: "boolean" },
     git: { type: "boolean" },
     install: { type: "boolean" },
     yes: { type: "boolean", short: "y" },
@@ -252,6 +261,8 @@ const useAuth =
     : false;
 // PRD-127: placeholders for search and link previews, which `fast build` reminds about.
 const useSeo = start === null ? await resolveConfirm("seo", "Set up SEO?", true) : false;
+// PRD-130: a Dockerfile, a CI workflow and the health route they poll. Starters get them too.
+const useDeploy = await resolveConfirm("deploy", "Add deployment files (Dockerfile, CI)?", true);
 const useGit = await resolveConfirm("git", "Initialise a git repository?", true);
 const doInstall = await resolveConfirm("install", "Install dependencies now?", true);
 
@@ -284,6 +295,7 @@ async function scaffoldBlank(): Promise<void> {
   });
   await writeTitles(targetDir, name);
   if (useSeo) await writeSeo(targetDir, name);
+  if (useDeploy) await writeDeploy(targetDir, name, { useDb });
 
   // package.json — name, workspace deps, scripts, and feature devDeps.
   const pkgPath = join(targetDir, "package.json");
@@ -322,7 +334,14 @@ async function scaffoldBlank(): Promise<void> {
   await writeFile(join(targetDir, ".env.example"), envExampleSource({ useDb, useAuth }));
   await writeFile(
     join(targetDir, "README.md"),
-    readme(name, { useTailwind, useDb, useAuth, useSeo, fromRelease: release !== null }),
+    readme(name, {
+      useTailwind,
+      useDb,
+      useAuth,
+      useSeo,
+      useDeploy,
+      fromRelease: release !== null,
+    }),
   );
 }
 
@@ -338,7 +357,11 @@ async function scaffoldStarter(starter: Starter): Promise<void> {
   const readme = existsSync(readmePath) ? await Bun.file(readmePath).text() : "";
   const body = readme.startsWith("# ") ? readme.slice(readme.indexOf("\n") + 1) : `\n${readme}`;
   const upgrade = release === null ? "" : `\n${upgradeSection()}\n`;
-  await writeFile(readmePath, `# ${name}\n${body.trimEnd()}\n${upgrade}`);
+  // A starter with a database names it in DATABASE_URL, as the db option does.
+  const useDb = pkg.scripts?.["db:migrate"] !== undefined;
+  const deploy = useDeploy ? `\n${deploySection(name, useDb)}\n` : "";
+  await writeFile(readmePath, `# ${name}\n${body.trimEnd()}\n${deploy}${upgrade}`);
+  if (useDeploy) await writeDeploy(targetDir, name, { useDb });
 }
 
 console.log(kleur.blue(`\n⚡ Creating a new Fast project in ${kleur.bold(targetDir)}...\n`));
@@ -361,8 +384,8 @@ try {
   console.log(kleur.green("\n✨ Project created!\n"));
   const included =
     start === null
-      ? summary({ useTailwind, useDb, useAuth, useSeo, useGit })
-      : `${start.title} ${start.kind}${useGit ? ", git" : ""}`;
+      ? summary({ useTailwind, useDb, useAuth, useSeo, useDeploy, useGit })
+      : `${start.title} ${start.kind}${useDeploy ? ", Dockerfile and CI" : ""}${useGit ? ", git" : ""}`;
   console.log(kleur.dim("  Included: ") + included);
   console.log();
   console.log(kleur.cyan("Next steps:\n"));
@@ -457,6 +480,7 @@ function summary(o: {
   useDb: boolean;
   useAuth: boolean;
   useSeo: boolean;
+  useDeploy: boolean;
   useGit: boolean;
 }): string {
   const parts = ["Fast core"];
@@ -464,8 +488,93 @@ function summary(o: {
   if (o.useDb) parts.push("SQLite database + todos page");
   if (o.useAuth) parts.push("protected /admin");
   if (o.useSeo) parts.push("SEO tags, sitemap and robots.txt");
+  if (o.useDeploy) parts.push("Dockerfile, CI and /healthz");
   if (o.useGit) parts.push("git");
   return parts.join(", ");
+}
+
+/**
+ * PRD-130: the Dockerfile, .dockerignore and CI workflow, and `server.health` in fast.config.ts,
+ * which the Dockerfile's HEALTHCHECK polls.
+ */
+async function writeDeploy(dir: string, appName: string, o: { useDb: boolean }): Promise<void> {
+  await writeFile(
+    join(dir, "Dockerfile"),
+    dockerfileSource({
+      name: appName,
+      bunVersion: Bun.version,
+      useDb: o.useDb,
+      releasesDir: releasesDir(release),
+    }),
+  );
+  await writeFile(join(dir, ".dockerignore"), dockerignoreSource());
+  await mkdir(join(dir, ".github", "workflows"), { recursive: true });
+  await writeFile(
+    join(dir, ".github", "workflows", "ci.yml"),
+    ciWorkflowSource({ bunVersion: Bun.version, releasesDir: releasesDir(release) }),
+  );
+  await writeHealth(join(dir, "fast.config.ts"));
+}
+
+/** Adds server.health, into the server block the SEO option wrote when there is one. */
+async function writeHealth(configPath: string): Promise<void> {
+  const health = `health: ${JSON.stringify(HEALTH_PATH)},`;
+  if (!existsSync(configPath)) {
+    await writeFile(
+      configPath,
+      [
+        'import { defineConfig } from "@fast/core/config";',
+        "",
+        "export default defineConfig({",
+        `  ${HEALTH_COMMENT}`,
+        `  server: { ${health.slice(0, -1)} },`,
+        "});",
+        "",
+      ].join("\n"),
+    );
+    return;
+  }
+  const config = await Bun.file(configPath).text();
+  const seoServer = /^ {2}server: \{ (origin: .*) \},( \/\/ .*)?\n/m;
+  const seo = seoServer.exec(config);
+  if (seo !== null) {
+    const block = [
+      "  server: {",
+      `    ${seo[1]},${seo[2] ?? ""}`,
+      `    ${HEALTH_COMMENT}`,
+      `    ${health}`,
+      "  },",
+      "",
+    ].join("\n");
+    await writeFile(configPath, config.replace(seoServer, block));
+    return;
+  }
+  const block = `  ${HEALTH_COMMENT}\n  server: { ${health.slice(0, -1)} },\n`;
+  const anchor = /^ {2}titleTemplate: .*\n/m.exec(config);
+  const at = anchor === null ? config.lastIndexOf("});") : anchor.index + anchor[0].length;
+  await writeFile(configPath, `${config.slice(0, at)}${block}${config.slice(at)}`);
+}
+
+function deploySection(appName: string, useDb: boolean): string {
+  const releases = releasesDir(release);
+  const build =
+    releases === null
+      ? `docker build -t ${appName} .`
+      : `docker build --build-context fast-releases=${releases} -t ${appName} .`;
+  const volume = useDb ? ` -v ${appName}-data:/app/data` : "";
+  return [
+    "## Deploy",
+    "`Dockerfile` builds the app on the official Bun image and runs `fast start` as a non-root user. Its health check polls `/healthz` (`server.health` in `fast.config.ts`), which answers 503 once the server is shutting down. Run `bun install` first: the image installs from `bun.lock`.",
+    ["```bash", build, `docker run -p 3000:3000 --env-file .env${volume} ${appName}`, "```"].join(
+      "\n",
+    ),
+    "Environment variables are passed at `docker run`, never built in: `.dockerignore` keeps `.env` out of the image.",
+    ...(useDb
+      ? [
+          `The database lives at \`/app/data/app.db\` in the container, on the \`${appName}-data\` volume. Migrate once before the first start: \`docker run --rm -v ${appName}-data:/app/data ${appName} bun node_modules/.bin/fast db:migrate\`.`,
+        ]
+      : []),
+  ].join("\n\n");
 }
 
 function upgradeSection(): string {
@@ -483,6 +592,7 @@ function readme(
     useDb: boolean;
     useAuth: boolean;
     useSeo: boolean;
+    useDeploy: boolean;
     fromRelease: boolean;
   },
 ): string {
@@ -521,6 +631,9 @@ function readme(
     sections.push(
       "## SEO\n\nEvery page carries a meta description, a canonical link and Open Graph tags, and the app serves `/sitemap.xml` and `/robots.txt`. Before you ship, set `server.origin` and `seo.description` in `fast.config.ts` and replace `public/og.png`; `bun run build` warns until you do. A page sets its own with `export const description` and `export const image`.",
     );
+  }
+  if (o.useDeploy) {
+    sections.push(deploySection(name, o.useDb));
   }
   if (o.fromRelease) {
     sections.push(upgradeSection());

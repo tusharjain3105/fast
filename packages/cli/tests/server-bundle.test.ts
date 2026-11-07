@@ -17,6 +17,7 @@ export const env = defineEnv({ server: { GREETING: string() } });
 const CONFIG = `import { defineConfig } from "@fast/core/config";
 
 export default defineConfig({
+  server: { health: "/healthz" },
   preferences: {
     density: {
       values: ["comfortable", "compact"],
@@ -114,6 +115,18 @@ describe("server bundle: bun .fast/dist/server/index.js", () => {
       const html = await res.text();
       expect(html).toContain("<!DOCTYPE html>");
       expect(html).toContain("hello from the bundle");
+    } finally {
+      await server.stop();
+    }
+  }, 60_000);
+
+  it("answers server.health (PRD-130)", async () => {
+    const server = await startBundle({ GREETING: "hi" });
+    try {
+      const res = await fetch(`${server.origin}/healthz`);
+      expect(res.status, server.output().slice(-2000)).toBe(200);
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(await res.json()).toEqual({ status: "ok" });
     } finally {
       await server.stop();
     }

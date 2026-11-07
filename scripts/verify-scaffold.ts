@@ -1,4 +1,4 @@
-// bun run verify:scaffold [--mode repo|release|all] [--only <combo>] [--keep]
+// bun run verify:scaffold [--mode repo|release|all] [--only <combo>] [--keep] [--docker]
 //
 // End to end check that create-fast produces working apps. For each option
 // combination it scaffolds, installs, type-checks, lints, checks .env.example,
@@ -8,6 +8,15 @@
 //   repo     scaffold inside apps/, on workspace:* deps (the checkout)
 //   release  scaffold in a temp dir outside the repo, installing tarballs packed
 //            from the checkout into a temp FAST_HOME. ~/.fast is never touched.
+//
+// Each app with deployment files has its CI workflow linted by actionlint (ACTIONLINT names the
+// binary). Skipped with a notice only when it is not installed; one that is installed but does
+// not run fails the check.
+//
+// --docker (PRD-130): for each release-mode app with deployment files, also build its image with
+// the command its Dockerfile documents, run it, wait for the health check, fetch / and /healthz,
+// and stop it. Opt-in because it pulls the Bun image and takes minutes; without Docker it is
+// skipped with a notice. Every image, container and volume it makes is removed.
 //
 // Exits 1 if anything fails. Used by the /sync-create-fast skill.
 
@@ -38,15 +47,25 @@ interface Combo {
   auth: boolean;
   /** PRD-127: the "Set up SEO?" answer; a starter carries its own seo block. */
   seo: boolean;
+  /** PRD-130: the "Add deployment files (Dockerfile, CI)?" answer. */
+  deploy: boolean;
   starter?: string;
 }
 
 const COMBOS: Combo[] = [
-  { name: "plain", tailwind: false, db: false, auth: false, seo: false },
-  { name: "plain-full", tailwind: false, db: true, auth: true, seo: true },
-  { name: "tailwind", tailwind: true, db: false, auth: false, seo: true },
-  { name: "tailwind-full", tailwind: true, db: true, auth: true, seo: false },
-  { name: "blog", tailwind: true, db: true, auth: false, seo: true, starter: "blog" },
+  { name: "plain", tailwind: false, db: false, auth: false, seo: false, deploy: true },
+  { name: "plain-full", tailwind: false, db: true, auth: true, seo: true, deploy: true },
+  { name: "tailwind", tailwind: true, db: false, auth: false, seo: true, deploy: false },
+  { name: "tailwind-full", tailwind: true, db: true, auth: true, seo: false, deploy: true },
+  {
+    name: "blog",
+    tailwind: true,
+    db: true,
+    auth: false,
+    seo: true,
+    deploy: true,
+    starter: "blog",
+  },
 ];
 
 const { values } = parseArgs({
@@ -54,6 +73,7 @@ const { values } = parseArgs({
     mode: { type: "string", default: "all" },
     only: { type: "string" },
     keep: { type: "boolean", default: false },
+    docker: { type: "boolean", default: false },
   },
 });
 const modes = values.mode === "all" ? ["repo", "release"] : [values.mode ?? "repo"];
@@ -587,6 +607,7 @@ async function verify(mode: string, combo: Combo, port: number, home: string): P
           "--no-git",
           "--no-install",
         ];
+  flags.push(combo.deploy ? "--deploy" : "--no-deploy");
   try {
     if (!(await expectCommand(app, "scaffold", ["bun", CREATE_FAST, name, ...flags], parent, env)))
       return;
@@ -636,12 +657,274 @@ async function verify(mode: string, combo: Combo, port: number, home: string): P
       };
       await serveAndCheck(app, "start", appDir, ["start"], port + 1, combo, startEnv);
     }
+    await checkDeploy(app, mode, appDir, combo, home);
   } finally {
     if (!values.keep) {
       rmSync(mode === "repo" ? appDir : parent, { recursive: true, force: true });
     } else {
       console.log(`  kept ${appDir}`);
     }
+  }
+}
+
+/** PRD-130: the deployment files are there exactly when asked for, and, with --docker, work. */
+async function checkDeploy(
+  app: string,
+  mode: string,
+  appDir: string,
+  combo: Combo,
+  home: string,
+): Promise<void> {
+  const files = ["Dockerfile", ".dockerignore", ".github/workflows/ci.yml"];
+  const present = files.filter((file) => existsSync(join(appDir, file)));
+  record(
+    app,
+    combo.deploy ? "deployment files written" : "no deployment files",
+    present.length === (combo.deploy ? files.length : 0),
+    present.join(", "),
+  );
+  if (!combo.deploy) return;
+  await lintWorkflow(app, appDir);
+  if (!values.docker) {
+    dockerNotice("pass --docker to build and run the images");
+    return;
+  }
+  // Inside the repo the app's @fast deps are workspace links, which no image can install.
+  if (mode !== "release") return;
+  if ((await sh(["docker", "info"], appDir)).code !== 0) {
+    dockerNotice("Docker is not running");
+    return;
+  }
+  await dockerContextCheck(app, appDir);
+  await dockerCheck(app, appDir, combo, home);
+}
+
+// Files .dockerignore must keep out of the build context, nested as a real app would have them.
+const PLANTED = [
+  "sub/.env",
+  "sub/.env.production",
+  ".env.example",
+  "sub/k.pem",
+  "certs/tls.key",
+  "db/app.db",
+  "db/app.db-wal",
+  "data/x.sqlite",
+  "routes/.DS_Store",
+  ".vscode/settings.json",
+  "coverage/lcov.info",
+];
+
+/** What `docker build` is sent: an image that lists its context, built and removed. */
+async function dockerContextCheck(app: string, appDir: string): Promise<void> {
+  const planted = PLANTED.filter((rel) => !existsSync(join(appDir, rel)));
+  for (const rel of planted) {
+    mkdirSync(join(appDir, rel, ".."), { recursive: true });
+    writeFileSync(join(appDir, rel), "planted by verify:scaffold\n");
+  }
+  const tag = `fast-verify-context-${crypto.randomUUID().slice(0, 8)}`;
+  const dir = mkdtempSync(join(tmpdir(), "fast-verify-context-"));
+  const dockerfile = join(dir, "Dockerfile");
+  writeFileSync(
+    dockerfile,
+    `FROM oven/bun:${Bun.version}-slim\nCOPY . /ctx\nRUN find /ctx -type f | sed 's#^/ctx/#CTX #'\n`,
+  );
+  try {
+    const built = await sh(
+      ["docker", "build", "--progress=plain", "--no-cache", "-t", tag, "-f", dockerfile, "."],
+      appDir,
+    );
+    const sent = new Set(
+      built.output
+        .split("\n")
+        .map((line) => / CTX (.+)$/.exec(line)?.[1]?.trim())
+        .filter((rel): rel is string => rel !== undefined),
+    );
+    const leaked = PLANTED.filter((rel) => sent.has(rel));
+    record(
+      app,
+      "docker context leaves out nested secrets and databases",
+      built.code === 0 && sent.has("routes/index.tsx") && leaked.length === 0,
+      built.code === 0
+        ? `${sent.size} files sent; leaked: ${leaked.join(", ") || "none"}`
+        : (built.output.trim().split("\n").at(-1) ?? ""),
+    );
+  } finally {
+    await sh(["docker", "rmi", "-f", tag], appDir);
+    rmSync(dir, { recursive: true, force: true });
+    for (const rel of planted) rmSync(join(appDir, rel), { force: true });
+  }
+}
+
+const ACTIONLINT = process.env.ACTIONLINT ?? "actionlint";
+// null until probed; then why it cannot run (a broken install fails every app), or "".
+let actionlintProblem: string | null = null;
+let actionlintAbsent = false;
+
+async function lintWorkflow(app: string, appDir: string): Promise<void> {
+  if (actionlintProblem === null) {
+    actionlintAbsent = Bun.which(ACTIONLINT) === null && !existsSync(ACTIONLINT);
+    if (actionlintAbsent) {
+      console.log(`  note: ${ACTIONLINT} is not installed, workflows not linted`);
+      actionlintProblem = "";
+    } else {
+      // Present but failing, such as a version manager shim with no version set.
+      const probe = await sh([ACTIONLINT, "-version"], appDir);
+      actionlintProblem = probe.code === 0 ? "" : (probe.output.trim().split("\n")[0] ?? "");
+    }
+  }
+  if (actionlintAbsent) return;
+  if (actionlintProblem !== "") {
+    record(
+      app,
+      "actionlint runs",
+      false,
+      `${ACTIONLINT} is installed but fails: ${actionlintProblem}`,
+    );
+    return;
+  }
+  const linted = await sh([ACTIONLINT, join(".github", "workflows", "ci.yml")], appDir);
+  record(app, "actionlint passes the CI workflow", linted.code === 0, linted.output.trim());
+}
+
+let dockerNoticeShown = false;
+function dockerNotice(reason: string): void {
+  if (dockerNoticeShown) return;
+  dockerNoticeShown = true;
+  console.log(`  note: Docker check skipped (${reason})`);
+}
+
+async function dockerCheck(app: string, appDir: string, combo: Combo, home: string): Promise<void> {
+  const id = `fast-verify-${combo.name}-${crypto.randomUUID().slice(0, 8)}`;
+  const image = id;
+  const volume = `${id}-data`;
+  const dockerfile = readFileSync(join(appDir, "Dockerfile"), "utf8");
+  // The build command the Dockerfile documents, with this run's own tag.
+  const documented = /^# Build: +(docker build .*)$/m.exec(dockerfile)?.[1] ?? "";
+  const expectedContext = `--build-context fast-releases=${join(home, "releases")}`;
+  record(
+    app,
+    "docker: Dockerfile names the releases context",
+    documented.includes(expectedContext),
+  );
+  const buildArgs = documented
+    .replace(/-t \S+/, `-t ${image}`)
+    .split(" ")
+    .filter((part) => part !== "");
+  const runEnv =
+    combo.starter === "blog"
+      ? ["-e", "SESSION_SECRET=verify-scaffold-docker-secret-0123456789abcdef"]
+      : [];
+  const volumeArgs = combo.db ? ["-v", `${volume}:/app/data`] : [];
+  try {
+    const built = await sh(buildArgs, appDir);
+    if (
+      !record(
+        app,
+        "docker build",
+        built.code === 0,
+        built.code === 0 ? "" : built.output.trim().split("\n").slice(-5).join(" | "),
+      )
+    )
+      return;
+    const size = (
+      await sh(["docker", "image", "inspect", "-f", "{{.Size}}", image], appDir)
+    ).output.trim();
+    record(app, "docker image size", true, `${(Number(size) / 1_000_000).toFixed(0)} MB`);
+    if (combo.db) {
+      const migrated = await sh(
+        [
+          "docker",
+          "run",
+          "--rm",
+          ...volumeArgs,
+          ...runEnv,
+          image,
+          "bun",
+          "node_modules/.bin/fast",
+          "db:migrate",
+        ],
+        appDir,
+      );
+      record(
+        app,
+        "docker db:migrate on the volume",
+        migrated.code === 0,
+        migrated.code === 0 ? "" : (migrated.output.trim().split("\n").at(-1) ?? ""),
+      );
+    }
+    const ran = await sh(
+      [
+        "docker",
+        "run",
+        "-d",
+        "--name",
+        id,
+        "-p",
+        "127.0.0.1::3000",
+        ...volumeArgs,
+        ...runEnv,
+        image,
+      ],
+      appDir,
+    );
+    if (!record(app, "docker run", ran.code === 0, ran.output.trim())) return;
+    const user = (await sh(["docker", "exec", id, "id", "-u"], appDir)).output.trim();
+    record(app, "docker runs as a non-root user", user !== "" && user !== "0", `uid ${user}`);
+    let health = "";
+    for (let i = 0; i < 90 && health !== "healthy" && health !== "unhealthy"; i++) {
+      await Bun.sleep(1000);
+      health = (
+        await sh(["docker", "inspect", "-f", "{{.State.Health.Status}}", id], appDir)
+      ).output.trim();
+    }
+    const logs =
+      health === "healthy" ? "" : (await sh(["docker", "logs", "--tail", "5", id], appDir)).output;
+    record(app, "docker health check reaches healthy", health === "healthy", `${health} ${logs}`);
+    const port =
+      (await sh(["docker", "port", id, "3000/tcp"], appDir)).output
+        .trim()
+        .split("\n")[0]
+        ?.split(":")
+        .at(-1) ?? "";
+    const base = `http://127.0.0.1:${port}`;
+    const page = await fetch(`${base}/`).catch(() => null);
+    record(app, "docker serves /", page?.status === 200, String(page?.status ?? "no response"));
+    if (combo.db && combo.starter === undefined) {
+      const todos = await fetch(`${base}/todos`).catch(() => null);
+      record(
+        app,
+        "docker serves /todos from the volume's database",
+        todos?.status === 200,
+        String(todos?.status ?? "no response"),
+      );
+    }
+    const healthz = await fetch(`${base}/healthz`).catch(() => null);
+    const body = healthz === null ? "" : await healthz.text();
+    record(
+      app,
+      "docker serves /healthz",
+      healthz?.status === 200 &&
+        body === '{"status":"ok"}' &&
+        healthz.headers.get("cache-control") === "no-store",
+      `${healthz?.status ?? "no response"} ${body}`,
+    );
+    // docker stop sends SIGTERM and kills after 10s; 143 is the server exiting on the signal.
+    const stopping = Date.now();
+    await sh(["docker", "stop", id], appDir);
+    const seconds = ((Date.now() - stopping) / 1000).toFixed(1);
+    const exit = (
+      await sh(["docker", "inspect", "-f", "{{.State.ExitCode}}", id], appDir)
+    ).output.trim();
+    record(
+      app,
+      "docker stop exits cleanly on SIGTERM",
+      exit === "143" && Number(seconds) < 9,
+      `exit ${exit} after ${seconds}s`,
+    );
+  } finally {
+    await sh(["docker", "rm", "-f", id], appDir);
+    await sh(["docker", "rmi", "-f", image], appDir);
+    if (combo.db) await sh(["docker", "volume", "rm", "-f", volume], appDir);
   }
 }
 

@@ -57,6 +57,10 @@ beforeAll(() => {
     `export function GET() {\n  return Response.json({ pong: true });\n}\n`,
   );
   writeFileSync(join(app, "public", "hello.txt"), "hello from public\n");
+  writeFileSync(
+    join(app, "fast.config.ts"),
+    `export default { server: { health: "/healthz" } };\n`,
+  );
   const built = Bun.spawnSync(["bun", CLI, "build", "--compile"], { cwd: app });
   build = { exitCode: built.exitCode, output: built.stdout.toString() + built.stderr.toString() };
 }, 240_000);
@@ -129,6 +133,18 @@ describe("fast build --compile (PRD-152)", () => {
       const script = /<script[^>]+src="([^"]+\.js)"/.exec(html)?.[1];
       expect(script).toBeDefined();
       expect((await fetch(new URL(script ?? "", server.origin))).status).toBe(200);
+    } finally {
+      await server.stop();
+    }
+  }, 60_000);
+
+  it("answers server.health (PRD-130)", async () => {
+    const server = await run(binary(), elsewhere);
+    try {
+      const res = await fetch(`${server.origin}/healthz`);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(await res.json()).toEqual({ status: "ok" });
     } finally {
       await server.stop();
     }

@@ -10,6 +10,7 @@
     "starters.ts",
     "manifest.ts",
     "env-files.ts",
+    "deploy-files.ts",
     "templates",
     "starters"
   ],

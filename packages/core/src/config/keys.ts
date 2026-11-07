@@ -240,6 +240,14 @@ export const CONFIG_KEYS = [
       "`fast start` compresses text responses with Brotli or gzip. `false` leaves it to a proxy.",
   },
   {
+    path: "server.health",
+    type: "string",
+    accepts: ["string"],
+    defaultText: "none, no health route",
+    summary:
+      'A path such as "/healthz" answering 200, or 503 once shutting down, ahead of middleware.',
+  },
+  {
     path: "ssr",
     type: "object",
     accepts: ["object"],
