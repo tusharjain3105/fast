@@ -5,6 +5,7 @@ import {
   STUDIO_BASH_COMMANDS,
   STUDIO_SYSTEM_PROMPT,
   studioAllowedTools,
+  studioDeniedTools,
 } from "../src/studio/claude-argv";
 import { STUDIO_TOOL_NAMES } from "../src/studio/mcp-tools";
 
@@ -28,14 +29,34 @@ function valuesOf(argv: string[], flag: string): string[] {
 // ---------------------------------------------------------------------------
 
 describe("claude-argv: studioAllowedTools", () => {
-  it("allows reading and editing files, every Fast MCP tool and nothing else broad", () => {
+  it("scopes reading and editing to the app, allows every Fast MCP tool and nothing else broad", () => {
     const tools = studioAllowedTools();
-    for (const name of ["Read", "Glob", "Grep", "Edit", "Write"]) expect(tools).toContain(name);
+    for (const name of ["Read(./**)", "Edit(./**)", "Glob", "Grep"]) expect(tools).toContain(name);
     for (const name of STUDIO_TOOL_NAMES) expect(tools).toContain(`mcp__fast__${name}`);
-    expect(tools).not.toContain("Bash");
-    expect(tools).not.toContain("WebFetch");
-    expect(tools).not.toContain("mcp__fast");
-    expect(tools.some((tool) => tool.includes("*") && !tool.startsWith("Bash(bun"))).toBe(false);
+    // A bare tool name allows it everywhere, outside the app included.
+    for (const bare of ["Read", "Edit", "Write", "Bash", "WebFetch", "mcp__fast"]) {
+      expect(tools).not.toContain(bare);
+    }
+  });
+
+  it("denies editing git, Claude, Studio and package files, secrets, and reading Studio's state", () => {
+    const denied = studioDeniedTools();
+    for (const path of [
+      ".git/**",
+      ".claude/**",
+      ".fast/**",
+      "node_modules/**",
+      "package.json",
+      "bun.lock",
+      "bunfig.toml",
+      ".npmrc",
+      ".gitattributes",
+      ".env*",
+    ]) {
+      expect(denied).toContain(`Edit(${path})`);
+    }
+    expect(denied).toContain("Read(.fast/studio/**)");
+    expect(denied).toContain("Read(.env*)");
   });
 
   it("allows Bash only for the check, test, build and types commands", () => {
@@ -84,6 +105,7 @@ describe("claude-argv: buildClaudeArgv", () => {
     const argv = buildClaudeArgv({ ...BASE, resume: false });
     expect(valuesOf(argv, "--permission-mode")).toEqual(["dontAsk"]);
     expect(valuesOf(argv, "--allowedTools")).toEqual(studioAllowedTools());
+    expect(valuesOf(argv, "--disallowedTools")).toEqual(studioDeniedTools());
     expect(valuesOf(argv, "--setting-sources")).toEqual(["project,local"]);
     expect(argv).not.toContain("--dangerously-skip-permissions");
     expect(argv.join(" ")).not.toContain("bypassPermissions");

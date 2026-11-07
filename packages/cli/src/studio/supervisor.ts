@@ -277,9 +277,11 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
       }
       return answerOf(await claude.undo(body.threadId, body.turn as number));
     }
-    if (Object.is(route, "GET /api/git")) return json(claude.git());
-    if (Object.is(route, "POST /api/git/init")) return answerOf(claude.initGit());
-    if (Object.is(route, "GET /api/history")) return json({ checkpoints: claude.history() });
+    if (Object.is(route, "GET /api/git")) return json(await claude.git());
+    if (Object.is(route, "POST /api/git/init")) return answerOf(await claude.initGit());
+    if (Object.is(route, "GET /api/history")) {
+      return json({ checkpoints: await claude.history() });
+    }
     if (Object.is(pathname, "/") && req.method === "GET") {
       const app = readAppStatus(root);
       const page = renderWorkbenchPage({ appName: app.name ?? "app", root, port });

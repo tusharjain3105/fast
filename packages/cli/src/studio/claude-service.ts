@@ -60,9 +60,9 @@ export interface ClaudeService {
   stop(): boolean;
   running(): { threadId: string } | null;
   undo(threadId: string, turn: number): Promise<Answer<{ files: string[] }>>;
-  git(): GitInfo;
-  initGit(): Answer<{ sha: string }>;
-  history(): CheckpointEntry[];
+  git(): Promise<GitInfo>;
+  initGit(): Promise<Answer<{ sha: string }>>;
+  history(): Promise<CheckpointEntry[]>;
   shutdown(): Promise<void>;
   /** Synchronous, for exit handlers: signals the running turn's process. */
   stopNow(): void;
@@ -118,7 +118,7 @@ export function createClaudeService(options: ClaudeServiceOptions): ClaudeServic
     }
   }
 
-  function finish(
+  async function finish(
     thread: Thread,
     turn: Turn,
     startedAt: number,
@@ -127,7 +127,7 @@ export function createClaudeService(options: ClaudeServiceOptions): ClaudeServic
       exitCode: number | null;
       stderr: string;
     },
-  ): void {
+  ): Promise<void> {
     if (outcome.stopped) {
       turn.status = "stopped";
     } else if (turn.result?.ok === true) {
@@ -143,7 +143,7 @@ export function createClaudeService(options: ClaudeServiceOptions): ClaudeServic
     for (const item of turn.items) if (item.type === "tool" && item.ok === null) item.ok = false;
     if (turn.checkpoint !== null) {
       try {
-        turn.files = labelChanges(root, changedSince(root, turn.checkpoint.sha), startedAt);
+        turn.files = labelChanges(root, await changedSince(root, turn.checkpoint.sha), startedAt);
       } catch (error) {
         turn.notes.push(`Could not list the changed files: ${messageOf(error)}`);
       }
@@ -195,7 +195,7 @@ export function createClaudeService(options: ClaudeServiceOptions): ClaudeServic
       undone: null,
     };
     try {
-      turn.checkpoint = createCheckpoint(root, thread.title);
+      turn.checkpoint = await createCheckpoint(root, thread.title);
       if (turn.checkpoint === null) {
         turn.notes.push(
           "The app is not a git repository, so this turn has no checkpoint and cannot be undone.",
@@ -220,8 +220,8 @@ export function createClaudeService(options: ClaudeServiceOptions): ClaudeServic
     });
     current = { threadId: thread.id, thread, turn, run };
     publish(thread);
-    void run.done.then((outcome) => {
-      finish(thread, turn, startedAt, outcome);
+    void run.done.then(async (outcome) => {
+      await finish(thread, turn, startedAt, outcome);
       current = null;
       publish(thread);
     });
@@ -240,7 +240,7 @@ export function createClaudeService(options: ClaudeServiceOptions): ClaudeServic
     if (turn.undone !== null)
       return { ok: false, status: 409, error: "This turn is already undone." };
     try {
-      const result = restoreCheckpoint(root, turn.checkpoint.sha);
+      const result = await restoreCheckpoint(root, turn.checkpoint.sha);
       turn.undone = new Date().toISOString();
       if (result.saved !== null) {
         turn.notes.push(
@@ -267,10 +267,10 @@ export function createClaudeService(options: ClaudeServiceOptions): ClaudeServic
     running: () => (current === null ? null : { threadId: current.threadId }),
     undo,
     git: () => gitInfo(root),
-    initGit(): Answer<{ sha: string }> {
+    async initGit(): Promise<Answer<{ sha: string }>> {
       try {
-        const sha = initRepo(root);
-        options.broadcast({ type: "git", git: gitInfo(root) });
+        const sha = await initRepo(root);
+        options.broadcast({ type: "git", git: await gitInfo(root) });
         return { ok: true, sha };
       } catch (error) {
         return { ok: false, status: 409, error: messageOf(error) };

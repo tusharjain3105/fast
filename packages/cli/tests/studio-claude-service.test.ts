@@ -252,9 +252,9 @@ describe("claude-service: undo and git", () => {
     const root = app(false);
     const { bin } = fakeClaude();
     const { svc } = start(root, bin);
-    expect(svc.git()).toMatchObject({ repo: false });
-    expect(svc.initGit()).toMatchObject({ ok: true });
-    expect(svc.git()).toMatchObject({ repo: true, top: root });
-    expect(svc.history().length).toBe(1);
+    expect(await svc.git()).toMatchObject({ repo: false });
+    expect(await svc.initGit()).toMatchObject({ ok: true });
+    expect(await svc.git()).toMatchObject({ repo: true, top: root });
+    expect((await svc.history()).length).toBe(1);
   });
 });

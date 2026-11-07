@@ -1,6 +1,7 @@
 // PRD-154 step 2: the command line Studio runs the user's own `claude` with, one per turn.
 // Headless print mode never asks: what is not allowed here is denied (dontAsk), so a turn can
-// read and edit the app, call Fast's MCP tools and run its checks, and nothing else.
+// read and edit the app (not its git, package or secret files), call Fast's MCP tools and run
+// its checks, and nothing else.
 
 import { STUDIO_TOOL_NAMES } from "./mcp-tools";
 
@@ -28,7 +29,9 @@ export const STUDIO_SYSTEM_PROMPT = [
   "domain rules, UI) yourself with Edit and Write.",
   "After a change, run the checks: `bun run check` when package.json defines it, otherwise",
   "`bun run types` then `bunx tsc --noEmit`, and `bun test` when the app has tests. Fix what fails.",
-  "Only those commands can run here; there is no git and no other shell. Studio makes a git",
+  "Only those commands can run here; there is no git and no other shell. You cannot edit",
+  "package.json, lockfiles, bunfig.toml, .env files, .git, .claude or .fast: when the app needs",
+  "a dependency, say which and ask the user to add it. Studio makes a git",
   "checkpoint before each turn, so the user can undo it.",
   "Keep replies short: say what changed and what to look at in the running app.",
 ].join(" ");
@@ -40,14 +43,37 @@ export function studioAllowedTools(): string[] {
       : [`Bash(${command})`],
   );
   return [
-    "Read",
+    // Relative rules are the working directory, the app. An Edit rule covers Write too.
+    "Read(./**)",
+    "Edit(./**)",
     "Glob",
     "Grep",
-    "Edit",
-    "Write",
     ...STUDIO_TOOL_NAMES.map((name) => `mcp__fast__${name}`),
     ...bash,
   ];
+}
+
+/**
+ * Paths Claude may not edit inside the app, because a change there runs code outside the turn
+ * (git config and hooks, Claude's own settings, packages and their scripts) or holds secrets;
+ * and Studio's own state, which it may not read either. A deny wins over any allow.
+ */
+const NO_EDIT = [
+  ".git/**",
+  ".claude/**",
+  ".fast/**",
+  "node_modules/**",
+  "package.json",
+  "bun.lock",
+  "bunfig.toml",
+  ".npmrc",
+  ".gitattributes",
+  ".env*",
+];
+const NO_READ = [".fast/studio/**", ".env*"];
+
+export function studioDeniedTools(): string[] {
+  return [...NO_EDIT.map((path) => `Edit(${path})`), ...NO_READ.map((path) => `Read(${path})`)];
 }
 
 export interface ClaudeArgvOptions {
@@ -85,6 +111,8 @@ export function buildClaudeArgv(options: ClaudeArgvOptions): string[] {
     ...(options.resume ? ["--resume", options.sessionId] : ["--session-id", options.sessionId]),
     "--allowedTools",
     ...studioAllowedTools(),
+    "--disallowedTools",
+    ...studioDeniedTools(),
     "--append-system-prompt",
     STUDIO_SYSTEM_PROMPT,
   ];
