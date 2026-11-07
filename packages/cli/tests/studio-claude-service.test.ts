@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { type ClaudeService, createClaudeService } from "../src/studio/claude-service";
 import type { Thread } from "../src/studio/threads";
@@ -70,12 +70,18 @@ function app(withGit: boolean): string {
   return root;
 }
 
-function calls(log: string): { argv: string[]; stdin: string }[] {
+interface Call {
+  argv: string[];
+  stdin: string;
+  env: Record<string, string>;
+}
+
+function calls(log: string): Call[] {
   if (!existsSync(log)) return [];
   return readFileSync(log, "utf8")
     .trim()
     .split("\n")
-    .map((line) => JSON.parse(line) as { argv: string[]; stdin: string });
+    .map((line) => JSON.parse(line) as Call);
 }
 
 async function settled(svc: ClaudeService, threadId: string): Promise<Thread> {
@@ -178,6 +184,24 @@ describe("claude-service: a turn", () => {
     expect(second?.argv).toContain("--resume");
     expect(second?.argv).not.toContain("--session-id");
     expect(second?.stdin).toBe("Trace GET /x\n\nwhy so slow?");
+  });
+
+  it("sandboxed checks can run bun: its folder is first on PATH and readable in the sandbox", async () => {
+    const { bin, log } = fakeClaude();
+    const { svc } = start(app(true), bin);
+    const answer = (await svc.send({ threadId: null, prompt: "one", context: null })) as {
+      threadId: string;
+    };
+    await settled(svc, answer.threadId);
+    const [call] = calls(log);
+    const bunBin = dirname(realpathSync(process.execPath));
+    expect(call?.env.PATH?.split(":")[0]).toBe(bunBin);
+    const settings = JSON.parse(
+      call?.argv[(call?.argv.indexOf("--settings") ?? 0) + 1] ?? "{}",
+    ) as {
+      sandbox: { filesystem: { allowRead: string[] } };
+    };
+    expect(settings.sandbox.filesystem.allowRead).toEqual([dirname(bunBin)]);
   });
 
   it("one turn at a time", async () => {

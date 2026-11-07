@@ -3,7 +3,7 @@
 // Never calls a model.
 //
 //   FAKE_CLAUDE_STATE=logged-out   auth status reports logged out
-//   FAKE_CLAUDE_LOG=<file>         appends { argv, stdin } per run
+//   FAKE_CLAUDE_LOG=<file>         appends { argv, stdin, env } per run
 //   FAKE_CLAUDE_FIXTURE=<file>     the recording to replay (default turn.jsonl beside this file)
 //   FAKE_CLAUDE_WRITE=<rel path>   writes that file in the working directory, as an Edit would
 //   FAKE_CLAUDE_DELAY_MS=<n>       pause between lines (default 20)
@@ -26,7 +26,8 @@ if (args[0] === "auth" && args[1] === "status") {
 
 const stdin = await new Response(Bun.stdin.stream()).text();
 if (process.env.FAKE_CLAUDE_LOG !== undefined) {
-  appendFileSync(process.env.FAKE_CLAUDE_LOG, `${JSON.stringify({ argv: args, stdin })}\n`);
+  const env = { ...process.env };
+  appendFileSync(process.env.FAKE_CLAUDE_LOG, `${JSON.stringify({ argv: args, stdin, env })}\n`);
 }
 const at = (flag: string): string | undefined => {
   const index = args.indexOf(flag);

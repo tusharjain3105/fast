@@ -89,8 +89,8 @@ claude -p --output-format stream-json --verbose \
   --permission-mode dontAsk --setting-sources "" --settings '<Studio settings JSON>' \
   --session-id <uuid>            # or --resume <uuid> on later messages
   --allowedTools "Read(./**)" "Edit(./**)" Glob Grep mcp__fast__<each Fast tool> \
-    "Bash(bun run check)" "Bash(bun run test)" "Bash(bun run test:*)" "Bash(bun test)" \
-    "Bash(bun test:*)" "Bash(bun run build)" "Bash(bunx tsc --noEmit)" "Bash(bun run types)" \
+    "Bash(bun run check)" "Bash(bun run test)" "Bash(bun test)" "Bash(bun run build)" \
+    "Bash(bunx tsc --noEmit)" "Bash(bun run types)" \
   --disallowedTools "Edit(.git/**)" "Edit(.claude/**)" "Edit(.fast/**)" "Edit(node_modules/**)" \
     "Edit(package.json)" "Edit(bun.lock)" "Edit(bunfig.toml)" "Edit(.npmrc)" "Edit(.gitattributes)" \
     "Edit(.env*)" "Read(.fast/studio/**)" "Read(.env*)" \
@@ -99,7 +99,8 @@ claude -p --output-format stream-json --verbose \
 
 | Part | Behaviour |
 |---|---|
-| Permissions | Read, search, Edit and Write, every Fast MCP tool, and Bash only for the check, test, build and types commands above. `dontAsk` denies anything else instead of prompting. Commands Claude Code itself treats as read-only (such as `ls`) are not prompted for and still run |
+| Commands | Bash runs only `bun run check`, `bun run test`, `bun test`, `bun run build`, `bunx tsc --noEmit` and `bun run types`, exactly as written. `dontAsk` denies anything else instead of prompting. Commands Claude Code itself treats as read-only (such as `ls` or `cat`) are not prompted for, but they too stay in the sandbox and inside the app |
+| Sandbox | Every Bash command runs in Claude Code's sandbox (Seatbelt on macOS): no network at all, writes only inside the app and the temp folder, and never to the paths above that Claude may not edit (the sandbox also protects git config and hooks itself). There is no unsandboxed retry, and a turn fails rather than run Bash unsandboxed. The real bun is put first on `PATH` and its install folder made readable, so the checks run |
 | Settings | No user, project or local Claude settings are loaded (`--setting-sources ""`), so neither your global allow rules nor an app's `.claude/settings*.json`, including one Claude writes, can widen a turn or add a hook. Studio passes its own with `--settings`: `disableAllHooks`, `permissions.defaultMode: "dontAsk"`, the deny list above, `blockReadsOutsideWorkingDirectories` and `blockWritesOutsideWorkingDirectories`, and bypass mode disabled. Managed (organisation) settings still apply. Only Fast's MCP server is loaded |
 | Files | Read and edit only inside the app (`Read(./**)`, `Edit(./**)`; an Edit rule also covers Write). Never edited: `.git`, `.claude`, `.fast`, `node_modules`, `package.json`, `bun.lock`, `bunfig.toml`, `.npmrc`, `.gitattributes`, `.env*`. Never read: `.fast/studio` and `.env*` (key names are still visible in `env.ts` and `.env.example`). Claude asks the user to add a dependency rather than editing `package.json` |
 | Checkpoint | Before each message, a commit on the current branch of every change in the app's folder (never `.fast` or `node_modules`), `fast studio: checkpoint before "<thread>"`. Studio's git reads no system or global config (only your name, email and global excludes file, read without running anything), forces off hooks, fsmonitor, signing, the untracked cache and `file://` transport, and runs each command with a timeout. It will not run git at all in a repository whose own config names a program (`core.fsmonitor`, `core.hooksPath`, a filter driver, `sshCommand`, a pager or editor, a credential helper, an include, and the like): the turn then runs without a checkpoint and says why. With nothing changed, the checkpoint is the current HEAD |
@@ -200,6 +201,19 @@ Or over HTTP with the printed token:
   }
 }
 ```
+
+What a Studio turn can and cannot do, plainly:
+
+- It can read and edit the app's source, call Fast's MCP tools, and run the app's checks, tests,
+  build and type generation.
+- Tests and checks run code Claude wrote (a test file, a script), so they run sandboxed: no
+  network, and no writes outside the app or to its git, Claude, package or secret files.
+- It cannot read or change files outside the app, change `package.json`, the lockfile,
+  `bunfig.toml`, `.npmrc`, `.env*`, `.git` or `.claude`, install packages, run git, reach the
+  network from a command, or load your own Claude settings, hooks or other MCP servers.
+- Fast's MCP server itself runs outside the sandbox, as Studio's own code; its build tools only
+  write inside the app.
+- Claude Code's own read-only commands still run, inside the sandbox.
 
 Caveats:
 

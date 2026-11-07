@@ -73,9 +73,7 @@ describe("claude-argv: studioAllowedTools", () => {
     expect(bash).toEqual([
       "Bash(bun run check)",
       "Bash(bun run test)",
-      "Bash(bun run test:*)",
       "Bash(bun test)",
-      "Bash(bun test:*)",
       "Bash(bun run build)",
       "Bash(bunx tsc --noEmit)",
       "Bash(bun run types)",
@@ -132,6 +130,25 @@ describe("claude-argv: buildClaudeArgv", () => {
       blockWritesOutsideWorkingDirectories: true,
       disableBypassPermissionsMode: "disable",
     });
+  });
+
+  it("runs Bash in the sandbox: no network, no unsandboxed retry, no auto-allow, or no turn", () => {
+    const settings = studioSettings() as { sandbox: Record<string, unknown> };
+    expect(settings.sandbox).toEqual({
+      enabled: true,
+      autoAllowBashIfSandboxed: false,
+      allowUnsandboxedCommands: false,
+      failIfUnavailable: true,
+      network: { allowedDomains: [] },
+    });
+  });
+
+  it("lets sandboxed commands read the bun install that runs them, and nothing else outside", () => {
+    const argv = buildClaudeArgv({ ...BASE, resume: false, readable: ["/opt/bun"] });
+    const settings = JSON.parse(valuesOf(argv, "--settings")[0] ?? "{}") as {
+      sandbox: { filesystem?: unknown };
+    };
+    expect(settings.sandbox.filesystem).toEqual({ allowRead: ["/opt/bun"] });
   });
 
   it("appends Studio's system prompt about building a Fast app", () => {

@@ -1,6 +1,9 @@
 // PRD-154 step 2: the user's own `claude` CLI, found on PATH and run headless once per turn.
 // Studio holds no key and passes none: Claude Code uses whatever login the user has.
 
+import { realpathSync } from "node:fs";
+import { dirname } from "node:path";
+
 import type { Subprocess } from "bun";
 
 import { buildClaudeArgv } from "./claude-argv";
@@ -81,16 +84,28 @@ export interface RunningTurn {
   done: Promise<TurnOutcome>;
 }
 
+/** The real bun running Studio: a version manager's shim would run outside the sandbox's reach. */
+function bunRuntime(): { bin: string; root: string } {
+  const bin = dirname(realpathSync(process.execPath));
+  return { bin, root: dirname(bin) };
+}
+
+/** PATH for a turn: the real bun first, then the system's own folders. */
+export function turnPath(): string {
+  return [bunRuntime().bin, "/usr/bin", "/bin", "/usr/sbin", "/sbin"].join(":");
+}
+
 export function runClaudeTurn(options: TurnOptions): RunningTurn {
   const argv = buildClaudeArgv({
     bin: options.bin,
     mcpConfig: options.mcpConfig,
     sessionId: options.sessionId,
     resume: options.resume,
+    readable: [bunRuntime().root],
   });
   const proc: Subprocess<"pipe", "pipe", "pipe"> = Bun.spawn(argv, {
     cwd: options.root,
-    env: { ...process.env, ...options.env },
+    env: { ...process.env, PATH: turnPath(), ...options.env },
     stdin: "pipe",
     stdout: "pipe",
     stderr: "pipe",

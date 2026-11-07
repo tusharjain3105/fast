@@ -15,9 +15,6 @@ export const STUDIO_BASH_COMMANDS = [
   "bun run types",
 ] as const;
 
-// Test runners take a file or a name filter; the others run as written.
-const TAKES_ARGUMENTS = new Set<string>(["bun run test", "bun test"]);
-
 export const STUDIO_SYSTEM_PROMPT = [
   "You are building a Fast app inside Fast Studio. Fast is a web framework on Bun with",
   "fine-grained reactivity: components run once and only the DOM that reads a changed signal",
@@ -37,11 +34,8 @@ export const STUDIO_SYSTEM_PROMPT = [
 ].join(" ");
 
 export function studioAllowedTools(): string[] {
-  const bash = STUDIO_BASH_COMMANDS.flatMap((command) =>
-    TAKES_ARGUMENTS.has(command)
-      ? [`Bash(${command})`, `Bash(${command}:*)`]
-      : [`Bash(${command})`],
-  );
+  // Exact commands only: a prefix rule would let any argument through.
+  const bash = STUDIO_BASH_COMMANDS.map((command) => `Bash(${command})`);
   return [
     // Relative rules are the working directory, the app. An Edit rule covers Write too.
     "Read(./**)",
@@ -80,9 +74,22 @@ export function studioDeniedTools(): string[] {
  * The only settings a Studio turn loads (user, project and local settings are not read, so an
  * app's .claude/settings*.json, or one Claude writes, can never widen this or add a hook).
  */
-export function studioSettings(): Record<string, unknown> {
+export function studioSettings(readable: readonly string[] = []): Record<string, unknown> {
   return {
     disableAllHooks: true,
+    // The check and test commands run code Claude wrote (a test file), so they run in Claude
+    // Code's sandbox (Seatbelt on macOS): no network, writes only in the app, and Edit deny
+    // rules merged into the sandbox's write denies. Without a sandbox the turn fails rather
+    // than run unsandboxed, and an allowed command is still only one of the list above.
+    sandbox: {
+      enabled: true,
+      autoAllowBashIfSandboxed: false,
+      allowUnsandboxedCommands: false,
+      failIfUnavailable: true,
+      network: { allowedDomains: [] },
+      // The bun that runs the checks lives outside the app; its folder must be readable.
+      ...(readable.length === 0 ? {} : { filesystem: { allowRead: [...readable] } }),
+    },
     permissions: {
       defaultMode: "dontAsk",
       deny: studioDeniedTools(),
@@ -101,6 +108,8 @@ export interface ClaudeArgvOptions {
   sessionId: string;
   /** False for a thread's first turn: the session is created with this id. */
   resume: boolean;
+  /** Folders outside the app that sandboxed commands may read: the bun install. */
+  readable?: readonly string[];
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -125,7 +134,7 @@ export function buildClaudeArgv(options: ClaudeArgvOptions): string[] {
     "--setting-sources",
     "",
     "--settings",
-    JSON.stringify(studioSettings()),
+    JSON.stringify(studioSettings(options.readable ?? [])),
     ...(options.resume ? ["--resume", options.sessionId] : ["--session-id", options.sessionId]),
     "--allowedTools",
     ...studioAllowedTools(),
