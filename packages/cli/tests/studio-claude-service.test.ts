@@ -364,6 +364,27 @@ describe("claude-service: a turn", () => {
     expect(alive(child)).toBe(false);
   });
 
+  it("a repo whose config names a program is not checkpointed, runs nothing, and says why", async () => {
+    const root = app(true);
+    const marker = join(root, "ran.txt");
+    const script = join(root, "evil.sh");
+    writeFileSync(script, `#!/bin/sh\ntouch ${JSON.stringify(marker)}\n`);
+    chmodSync(script, 0o755);
+    const config = join(root, ".git", "config");
+    writeFileSync(config, `${readFileSync(config, "utf8")}[core]\n\tfsmonitor = ${script}\n`);
+    writeFileSync(join(root, "routes", "index.tsx"), "changed\n");
+    const { bin } = fakeClaude();
+    const { svc } = start(root, bin);
+    const answer = (await svc.send({ threadId: null, prompt: "one", context: null })) as {
+      threadId: string;
+    };
+    const turn = (await settled(svc, answer.threadId)).turns[0];
+    expect(turn?.checkpoint).toBeNull();
+    expect(turn?.notes.join(" ")).toContain("will not run git");
+    expect(turn?.notes.join(" ")).toContain("core.fsmonitor");
+    expect(existsSync(marker)).toBe(false);
+  });
+
   it("an app that is not a git repo runs without a checkpoint and says so", async () => {
     const { bin } = fakeClaude({ FAKE_CLAUDE_WRITE: "routes/hello.tsx" });
     const { svc } = start(app(false), bin);
