@@ -9,6 +9,9 @@
 //   release  scaffold in a temp dir outside the repo, installing tarballs packed
 //            from the checkout into a temp FAST_HOME. ~/.fast is never touched.
 //
+// Each app with deployment files has its CI workflow linted by actionlint (ACTIONLINT names the
+// binary; skipped with a notice when there is none).
+//
 // --docker (PRD-130): for each release-mode app with deployment files, also build its image with
 // the command its Dockerfile documents, run it, wait for the health check, fetch / and /healthz,
 // and stop it. Opt-in because it pulls the Bun image and takes minutes; without Docker it is
@@ -671,7 +674,7 @@ async function checkDeploy(
   combo: Combo,
   home: string,
 ): Promise<void> {
-  const files = ["Dockerfile", ".dockerignore"];
+  const files = ["Dockerfile", ".dockerignore", ".github/workflows/ci.yml"];
   const present = files.filter((file) => existsSync(join(appDir, file)));
   record(
     app,
@@ -680,6 +683,7 @@ async function checkDeploy(
     present.join(", "),
   );
   if (!combo.deploy) return;
+  await lintWorkflow(app, appDir);
   if (!values.docker) {
     dockerNotice("pass --docker to build and run the images");
     return;
@@ -691,6 +695,21 @@ async function checkDeploy(
     return;
   }
   await dockerCheck(app, appDir, combo, home);
+}
+
+const ACTIONLINT = process.env.ACTIONLINT ?? "actionlint";
+let actionlintMissing: boolean | null = null;
+
+async function lintWorkflow(app: string, appDir: string): Promise<void> {
+  if (actionlintMissing === null) {
+    actionlintMissing = await sh([ACTIONLINT, "-version"], appDir)
+      .then((result) => result.code !== 0)
+      .catch(() => true);
+    if (actionlintMissing) console.log("  note: actionlint not found, workflows not linted");
+  }
+  if (actionlintMissing) return;
+  const linted = await sh([ACTIONLINT, join(".github", "workflows", "ci.yml")], appDir);
+  record(app, "actionlint passes the CI workflow", linted.code === 0, linted.output.trim());
 }
 
 let dockerNoticeShown = false;
@@ -784,7 +803,9 @@ async function dockerCheck(app: string, appDir: string, combo: Combo, home: stri
         await sh(["docker", "inspect", "-f", "{{.State.Health.Status}}", id], appDir)
       ).output.trim();
     }
-    record(app, "docker health check reaches healthy", health === "healthy", health);
+    const logs =
+      health === "healthy" ? "" : (await sh(["docker", "logs", "--tail", "5", id], appDir)).output;
+    record(app, "docker health check reaches healthy", health === "healthy", `${health} ${logs}`);
     const port =
       (await sh(["docker", "port", id, "3000/tcp"], appDir)).output
         .trim()

@@ -8,6 +8,7 @@ import kleur from "kleur";
 import prompts, { type PromptObject } from "prompts";
 
 import {
+  ciWorkflowSource,
   dockerfileSource,
   dockerignoreSource,
   HEALTH_COMMENT,
@@ -507,6 +508,11 @@ async function writeDeploy(dir: string, appName: string, o: { useDb: boolean }):
     }),
   );
   await writeFile(join(dir, ".dockerignore"), dockerignoreSource());
+  await mkdir(join(dir, ".github", "workflows"), { recursive: true });
+  await writeFile(
+    join(dir, ".github", "workflows", "ci.yml"),
+    ciWorkflowSource({ bunVersion: Bun.version, releasesDir: releasesDir(release) }),
+  );
   await writeHealth(join(dir, "fast.config.ts"));
 }
 

@@ -1512,11 +1512,11 @@ describe("create-fast: --deploy and --no-deploy", () => {
     const appDir = join(tmpDir, "shipit");
     const dockerfile = readFileSync(join(appDir, "Dockerfile"), "utf8");
     expect(dockerfile).toContain(`ARG BUN_VERSION=${Bun.version}`);
-    expect(dockerfile).toContain("FROM oven/bun:${BUN_VERSION} AS deps");
+    expect(dockerfile).toContain("FROM oven/bun:${BUN_VERSION} AS build");
     expect(dockerfile).toContain("FROM oven/bun:${BUN_VERSION}-slim AS runtime");
     expect(dockerfile).not.toContain(":latest");
     expect(dockerfile).toContain("RUN bun install --frozen-lockfile\n");
-    expect(dockerfile).toContain("RUN bun install --frozen-lockfile --production");
+    expect(dockerfile).toContain("COPY --from=build /app ./");
     expect(dockerfile).toContain("RUN bun node_modules/.bin/fast build");
     expect(dockerfile).toContain("USER bun");
     expect(dockerfile).toMatch(/HEALTHCHECK .*\n {2}CMD \["bun", "-e", ".*\/healthz/);
@@ -1617,6 +1617,55 @@ describe("create-fast: --deploy and --no-deploy", () => {
     expect((await configOf(appDir)).server).toEqual({ health: "/healthz" });
     expect(readFileSync(join(appDir, "README.md"), "utf8")).toContain("## Deploy");
   }, 60_000);
+});
+
+describe("create-fast: --deploy writes a GitHub Actions workflow", () => {
+  let tmpDir: string;
+  let workflow: string;
+  beforeEach(async () => {
+    tmpDir = mkdtempSync(join(tmpdir(), "fast-create-ci-"));
+    await runScaffold(tmpDir, "shipit", [...BASE, "--deploy"]);
+    workflow = readFileSync(join(tmpDir, "shipit", ".github", "workflows", "ci.yml"), "utf8");
+  });
+  afterEach(() => rmSync(tmpDir, { recursive: true, force: true }));
+
+  it("runs on push and pull request with read-only permissions", () => {
+    expect(workflow).toMatch(/^on:\n {2}push:\n {2}pull_request:\n/m);
+    expect(workflow).toMatch(/^permissions:\n {2}contents: read\n/m);
+    expect(workflow).toContain("persist-credentials: false");
+  });
+
+  it("pins every action to a commit and Bun to the version the app was created with", () => {
+    const uses = [...workflow.matchAll(/uses: (\S+)/g)].map((match) => match[1] ?? "");
+    expect(uses.length).toBe(2);
+    for (const action of uses) expect(action).toMatch(/@[0-9a-f]{40}$/);
+    expect(workflow).toContain(`bun-version: ${Bun.version}`);
+  });
+
+  it("installs frozen, lints, builds, type-checks, and tests when there are tests", () => {
+    const steps = [
+      "bun install --frozen-lockfile",
+      "bun run lint",
+      "bun run build",
+      "bunx tsc --noEmit",
+      "bun test",
+    ];
+    const at = steps.map((step) => workflow.indexOf(step));
+    expect(at.every((index) => index > 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    expect(workflow).toContain("git ls-files");
+  });
+
+  it("from a local release: says the runner cannot install the file: deps", () => {
+    expect(workflow).toContain("local release tarballs");
+  });
+
+  it("the scripts it runs exist in package.json", () => {
+    const pkg = JSON.parse(readFileSync(join(tmpDir, "shipit", "package.json"), "utf8"));
+    for (const script of workflow.matchAll(/bun run (\S+)/g)) {
+      expect(pkg.scripts[script[1] ?? ""]).toBeDefined();
+    }
+  });
 });
 
 describe("create-fast: the blog starter opens DATABASE_URL", () => {

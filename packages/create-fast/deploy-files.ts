@@ -80,30 +80,21 @@ export function dockerfileSource(options: DockerfileOptions): string {
     "",
     `ARG BUN_VERSION=${options.bunVersion}`,
     "",
-    "# Every dependency, for the build.",
-    "FROM oven/bun:${BUN_VERSION} AS deps",
+    "FROM oven/bun:${BUN_VERSION} AS build",
     "WORKDIR /app",
     ...copyReleases,
     "COPY package.json bun.lock ./",
     "RUN bun install --frozen-lockfile",
-    "",
-    "# Only what the server runs on.",
-    "FROM oven/bun:${BUN_VERSION} AS prod-deps",
-    "WORKDIR /app",
-    ...copyReleases,
-    "COPY package.json bun.lock ./",
-    "RUN bun install --frozen-lockfile --production",
-    "",
-    "FROM deps AS build",
     "COPY . .",
     "RUN bun node_modules/.bin/fast build",
     "",
     "FROM oven/bun:${BUN_VERSION}-slim AS runtime",
     "WORKDIR /app",
     "ENV NODE_ENV=production PORT=3000",
-    "COPY --from=prod-deps /app/node_modules ./node_modules",
-    "COPY . .",
-    "COPY --from=build --chown=bun:bun /app/.fast ./.fast",
+    "# fast start compiles route modules from source, with the compiler and the build's",
+    "# dependencies (icon sets among them), so the runtime keeps the whole node_modules.",
+    "COPY --from=build /app ./",
+    "RUN chown -R bun:bun .fast",
     ...dbRuntime,
     "USER bun",
     "EXPOSE 3000",
@@ -134,6 +125,67 @@ export function dockerignoreSource(): string {
     "data",
     "Dockerfile",
     ".dockerignore",
+    "",
+  ].join("\n");
+}
+
+// Pinned to a commit, not a movable tag, so a compromised tag cannot change what CI runs.
+const CHECKOUT = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1";
+const SETUP_BUN = "oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0";
+
+/** .github/workflows/ci.yml: the checks every push and pull request runs. */
+export function ciWorkflowSource(options: {
+  bunVersion: string;
+  releasesDir: string | null;
+}): string {
+  const releaseNote =
+    options.releasesDir === null
+      ? []
+      : [
+          "#",
+          "# This app installs Fast from local release tarballs (the file: paths in package.json),",
+          "# which a CI runner does not have: `bun install` fails here until @fast/* resolve from",
+          "# a registry, or the tarballs are committed and package.json points at them.",
+        ];
+  return [
+    "# Every push and pull request: install, lint, build, type-check, and test once tests exist.",
+    ...releaseNote,
+    "name: CI",
+    "",
+    "on:",
+    "  push:",
+    "  pull_request:",
+    "",
+    "permissions:",
+    "  contents: read",
+    "",
+    "concurrency:",
+    "  group: ci-${{ github.ref }}",
+    "  cancel-in-progress: true",
+    "",
+    "jobs:",
+    "  check:",
+    "    runs-on: ubuntu-latest",
+    "    timeout-minutes: 15",
+    "    steps:",
+    `      - uses: ${CHECKOUT}`,
+    "        with:",
+    "          persist-credentials: false",
+    `      - uses: ${SETUP_BUN}`,
+    "        with:",
+    `          bun-version: ${options.bunVersion}`,
+    "      - run: bun install --frozen-lockfile",
+    "      - run: bun run lint",
+    "      # Before the type check: the build writes the route and icon types it reads (.fast/).",
+    "      - run: bun run build",
+    "      - run: bunx tsc --noEmit",
+    "      - name: Test",
+    "        run: |",
+    "          if git ls-files | grep -Eq '(\\.|_)(test|spec)\\.(ts|tsx|js|jsx)$'; then",
+    "            bun test",
+    "          else",
+    '            echo "No test files yet."',
+    "          fi",
     "",
   ].join("\n");
 }
