@@ -350,6 +350,8 @@ async function scaffoldStarter(starter: Starter): Promise<void> {
   const pkgPath = join(targetDir, "package.json");
   const pkg = pinFastDeps(JSON.parse(await Bun.file(pkgPath).text()), release);
   pkg.name = name;
+  // The README's `bun run types`, for a starter made before it had one.
+  pkg.scripts = { types: "fast types", ...pkg.scripts };
   if (release !== null) pkg.scripts = { ...pkg.scripts, upgrade: "fast upgrade" };
   await writeFile(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
 
@@ -360,7 +362,8 @@ async function scaffoldStarter(starter: Starter): Promise<void> {
   // A starter with a database names it in DATABASE_URL, as the db option does.
   const useDb = pkg.scripts?.["db:migrate"] !== undefined;
   const deploy = useDeploy ? `\n${deploySection(name, useDb)}\n` : "";
-  await writeFile(readmePath, `# ${name}\n${body.trimEnd()}\n${deploy}${upgrade}`);
+  const types = `\n${typesSection()}\n`;
+  await writeFile(readmePath, `# ${name}\n${body.trimEnd()}\n${types}${deploy}${upgrade}`);
   if (useDeploy) await writeDeploy(targetDir, name, { useDb });
 }
 
@@ -378,6 +381,12 @@ try {
     console.log(kleur.dim("Installing dependencies...\n"));
     await Bun.spawn(["bun", "install"], { cwd: targetDir, stdout: "inherit", stderr: "inherit" })
       .exited;
+    // So the app type-checks before its first dev or build run.
+    await Bun.spawn(["bun", "run", "types"], {
+      cwd: targetDir,
+      stdout: "inherit",
+      stderr: "inherit",
+    }).exited;
   }
 
   // Summary
@@ -390,7 +399,10 @@ try {
   console.log();
   console.log(kleur.cyan("Next steps:\n"));
   console.log(kleur.cyan(`  cd ${projectName}`));
-  if (!doInstall) console.log(kleur.cyan("  bun install"));
+  if (!doInstall) {
+    console.log(kleur.cyan("  bun install"));
+    console.log(kleur.cyan("  bun run types        # route types for tsc and the editor"));
+  }
   const steps =
     start === null
       ? [
@@ -577,6 +589,15 @@ function deploySection(appName: string, useDb: boolean): string {
   ].join("\n\n");
 }
 
+// PRD-88: route files import ./$types, which tsc resolves only once it is generated.
+function typesSection(): string {
+  return [
+    "## Types",
+    "Each route imports its own types from `./$types` (`Ctx`, `LoaderArgs`, `PageProps`), generated into `.fast/` with `.fast/routes.d.ts`. `bun run dev` and `bun run build` keep them current; in a fresh checkout or a CI job, write them before type-checking:",
+    "```bash\nbun run types        # writes .fast/routes.d.ts and ./$types\nbunx tsc --noEmit\n```",
+  ].join("\n\n");
+}
+
 function upgradeSection(): string {
   return [
     "## Staying up to date",
@@ -604,6 +625,7 @@ function readme(
       "- App: http://localhost:3000\n- Fast Studio: http://localhost:3000/__studio",
       "Any other Fast command runs as `bunx fast <command>`, for example `bunx fast db:rollback`.",
     ].join("\n\n"),
+    typesSection(),
   ];
   sections.push(
     "## Installable app\n\nThe `app` block in `fast.config.ts` serves `/manifest.webmanifest` and puts the theme color and icon tags on every page, so the app can be added to a home screen. The icons in `public/` (`icon.svg`, `icon-192.png`, `icon-512.png`, `apple-touch-icon.png`) are a neutral placeholder: replace them with your own at the same sizes.",
@@ -624,7 +646,7 @@ function readme(
   }
   if (o.useTailwind) {
     sections.push(
-      '## Styling\n\nTailwind v4 with a shadcn-inspired theme. Reusable UI lives in `routes/_ui/`.\n\nIcons come from [Lucide](https://lucide.dev/icons): `import { Zap } from "~icons/lucide"` compiles to an inline SVG that follows `currentColor`. Any other [Iconify set](https://icon-sets.iconify.design) works after `bun add -d @iconify-json/<set>`. `bun run dev` and `bun run build` write their types to `.fast/icons.d.ts`, so run one before type-checking.',
+      '## Styling\n\nTailwind v4 with a shadcn-inspired theme. Reusable UI lives in `routes/_ui/`.\n\nIcons come from [Lucide](https://lucide.dev/icons): `import { Zap } from "~icons/lucide"` compiles to an inline SVG that follows `currentColor`. Any other [Iconify set](https://icon-sets.iconify.design) works after `bun add -d @iconify-json/<set>`. `bun run types` (and `bun run dev` and `bun run build`) write their types to `.fast/icons.d.ts`.',
     );
   }
   if (o.useSeo) {

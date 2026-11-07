@@ -60,7 +60,7 @@ export default function User({ data, params }: PageProps<typeof loader>) {}
 { "compilerOptions": { "rootDirs": [".", ".fast/types"] } }
 ```
 
-So `tsc`, `bun run check` and the editor all resolve it, after `fast dev` or `fast build` has written it once (as for `.fast/routes.d.ts`). `./$types` is one module per folder. When the route files of a folder take different params (`index.tsx` beside `[id].tsx`), it names the per-file modules instead, and each file imports its own: `./[id].$types`, `./index.$types`. Every route file has one, whatever its folder holds.
+So `tsc`, `bun run check` and the editor all resolve it once it has been written: `fast dev` and `fast build` keep it current, and `fast types` writes it (with `.fast/routes.d.ts`) and exits, for a fresh checkout or a CI job before `tsc`. A scaffolded app runs it after install and has it as `bun run types`. `./$types` is one module per folder. When the route files of a folder take different params (`index.tsx` beside `[id].tsx`), it names the per-file modules instead, and each file imports its own: `./[id].$types`, `./index.$types`. Every route file has one, whatever its folder holds.
 
 For code outside a route file, such as a shared helper, `Ctx<"/users/[id]">` and `LoaderArgs<"/users/[id]">` from `@fast/core` take the route's key and accept only keys in the map. Plain `Ctx`, or no annotation at all, keeps working.
 

@@ -209,6 +209,7 @@ if (!command) {
   console.log("  dev      Start development server");
   console.log("  build    Build for production");
   console.log("  config   Print the resolved fast.config.ts (--json for an object)");
+  console.log("  types    Write .fast/routes.d.ts and ./$types for tsc, then exit");
   console.log("  env      Write .env.example from env.ts (env example [--check])");
   console.log("  db       Database management");
   // PRD-151: offered only to an app with flows; `fast flows --db <path>` still works anywhere.
@@ -6679,6 +6680,20 @@ ${embeddedAppSource({
     console.log(
       kleur.green(`Wrote .env.example (${rows.length} variable${rows.length === 1 ? "" : "s"}).`),
     );
+    break;
+  }
+
+  case "types": {
+    const projectPath = positionals[1] ? resolve(process.cwd(), positionals[1]) : process.cwd();
+    const { loadFastConfig } = await import("./routes-dir");
+    const { writeAppTypes } = await import("./types-command");
+    try {
+      const count = writeAppTypes(projectPath, await loadFastConfig(projectPath));
+      console.log(kleur.green(`✓ Types written for ${count} route${count === 1 ? "" : "s"}`));
+    } catch (e) {
+      console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
+      process.exit(1);
+    }
     break;
   }
 

@@ -613,6 +613,16 @@ async function verify(mode: string, combo: Combo, port: number, home: string): P
       return;
     const installDir = mode === "repo" ? REPO : appDir;
     if (!(await expectCommand(app, "install", ["bun", "install"], installDir, env))) return;
+    // PRD-88: what create-fast runs after its own install, so a fresh app type-checks before
+    // any dev or build run has generated .fast/.
+    await expectCommand(app, "types", ["bun", "run", "types"], appDir, env);
+    await expectCommand(
+      app,
+      "type-check before dev or build",
+      ["bun", "x", "tsc", "--noEmit", "-p", "."],
+      appDir,
+      env,
+    );
     await expectCommand(app, "lint", ["bun", "x", "oxlint"], appDir, env);
     await expectCommand(app, "format", ["bun", "run", "format"], appDir, env);
     const fast = join(appDir, "node_modules", ".bin", "fast");
@@ -630,8 +640,7 @@ async function verify(mode: string, combo: Combo, port: number, home: string): P
       await expectCommand(app, "db:seed", ["bun", fast, "db:seed"], appDir, env);
     }
     await serveAndCheck(app, "dev", appDir, ["dev"], port, combo, env);
-    // After the first `fast dev`, as in the README: it writes .fast/icons.d.ts, which types
-    // the UI option's `~icons/lucide` imports (PRD-131).
+    // Again after `fast dev`, which rewrites .fast/ from the routes it served.
     await expectCommand(app, "type-check", ["bun", "x", "tsc", "--noEmit", "-p", "."], appDir, env);
     const built = await sh(["bun", fast, "build"], appDir, env);
     record(
