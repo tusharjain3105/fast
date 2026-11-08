@@ -25,10 +25,19 @@ It prints `http://127.0.0.1:<port>/?token=<token>`. Its HTTP surface, every path
 
 | Path | What |
 |---|---|
-| `GET /` | A placeholder page until the workbench lands |
+| `GET /` | The workbench: App, Map, Data, Flows, Inspect, History and Settings, a Proof chip, and Claude as a bar, a sidebar or full screen |
 | `GET /api/status` | `{ app: { state, name, routesDir, routeFiles }, devServer: { state, url, pid, restarts, lastExit } }`. `app.state` is `no-app` (no package.json), `no-routes` or `ready`; `devServer.state` is `not-started`, `starting`, `running`, `backoff` or `stopped` |
 | `GET /ws` | A WebSocket that sends the status above on connect and on every dev server change |
 | `POST /mcp` | MCP over Streamable HTTP (JSON responses; `GET` is 405) |
+| `GET /api/routes` | `list_routes`, for the workbench |
+| `GET /api/claude` | `{ availability: { state: "missing" \| "logged-out" \| "ready", version }, running }`; `?refresh` checks again |
+| `GET /api/threads`, `GET /api/threads/<id>` | Claude threads, newest first, and one thread with its turns |
+| `POST /api/claude/turn` | `{ threadId?, prompt, context? }` starts a turn; 409 while one runs or when Claude Code is not ready |
+| `POST /api/claude/stop` | Stops the running turn's process |
+| `POST /api/claude/undo` | `{ threadId, turn }` puts the app back to that turn's checkpoint |
+| `GET /api/git`, `POST /api/git/init` | Whether the app is in a git repo; set one up with a `.gitignore` |
+| `GET /api/history` | Studio's checkpoint commits, newest first |
+| `GET /dev/__studio/api/traces[/<id>[/details]]`, `GET /dev/__studio/trace-events` | The dev server's traces, read through Studio. Nothing else of the dev server's Studio API is passed on |
 
 `/mcp` and `/api` refuse a request body over 1 MB with 413.
 
@@ -67,6 +76,43 @@ Build tools write plain Fast code and return `{ files: [{ path, action }], notes
 | `add_deploy` | none | create-fast's deploy option: Dockerfile, `.dockerignore`, CI workflow, `server.health` |
 
 Every build tool also takes `overwrite?: boolean`.
+
+### Claude in the workbench
+
+Studio runs the user's own `claude` CLI (found on `PATH`) once per message, headless, in the
+app's folder. It never passes or stores an API key; Claude Code uses whatever login the user has.
+The prompt goes on stdin. A thread's first message creates its session, later ones resume it:
+
+```bash
+claude -p --output-format stream-json --verbose \
+  --mcp-config <app>/.fast/studio/mcp.json --strict-mcp-config \
+  --permission-mode dontAsk --permission-prompts none \
+  --setting-sources "" --settings '<Studio settings JSON>' \
+  --session-id <uuid>            # or --resume <uuid> on later messages
+  --allowedTools "Read(./**)" "Edit(./**)" Glob Grep mcp__fast__<each Fast tool> \
+    "Bash(bun run check)" "Bash(bun run test)" "Bash(bun test)" "Bash(bun run build)" \
+    "Bash(bunx tsc --noEmit)" "Bash(bun run types)" \
+  --disallowedTools "Edit(.git/**)" "Edit(.claude/**)" "Edit(.fast/**)" "Edit(node_modules/**)" \
+    "Edit(package.json)" "Edit(bun.lock)" "Edit(bunfig.toml)" "Edit(.npmrc)" "Edit(.gitattributes)" \
+    "Edit(.env*)" "Read(.fast/studio/**)" "Read(.env*)" \
+  --append-system-prompt "<you are building a Fast app; prefer Fast's MCP tools; run the checks>"
+```
+
+| Part | Behaviour |
+|---|---|
+| Prompts | Nothing ever prompts: `--permission-prompts none` denies anything that would. (Claude Code switches `dontAsk` back to its default mode when `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` is set, and says so on stderr; denials are the same) |
+| Commands | Bash runs only `bun run check`, `bun run test`, `bun test`, `bun run build`, `bunx tsc --noEmit` and `bun run types`, exactly as written. `dontAsk` denies anything else instead of prompting. Commands Claude Code itself treats as read-only (such as `ls` or `cat`) are not prompted for, but they too stay in the sandbox and inside the app |
+| Sandbox | Every Bash command runs in Claude Code's sandbox (Seatbelt on macOS): no network at all, writes only inside the app and the temp folder, and never to the paths above that Claude may not edit (the sandbox also protects git config and hooks itself). There is no unsandboxed retry, and a turn fails rather than run Bash unsandboxed. The real bun is put first on `PATH`, then a Studio-owned folder (in the temp folder) with `node` linked to that same bun for scripts with a node shebang such as `tsc`; both are readable in the sandbox, so the checks run |
+| Settings | No user, project or local Claude settings are loaded (`--setting-sources ""`), so neither your global allow rules nor an app's `.claude/settings*.json`, including one Claude writes, can widen a turn or add a hook. Studio passes its own with `--settings`: `disableAllHooks`, `permissions.defaultMode: "dontAsk"`, the deny list above, `blockReadsOutsideWorkingDirectories` and `blockWritesOutsideWorkingDirectories`, and bypass mode disabled. Managed (organisation) settings still apply. Only Fast's MCP server is loaded |
+| Files | Read and edit only inside the app (`Read(./**)`, `Edit(./**)`; an Edit rule also covers Write). Never edited: `.git`, `.claude`, `.fast`, `node_modules`, `package.json`, `bun.lock`, `bunfig.toml`, `.npmrc`, `.gitattributes`, `.env*`. Never read: `.fast/studio` and `.env*` (key names are still visible in `env.ts` and `.env.example`). Claude asks the user to add a dependency rather than editing `package.json` |
+| Checkpoint | Before each message, a commit on the current branch of every change in the app's folder (never `.fast` or `node_modules`), `fast studio: checkpoint before "<thread>"`. Studio's git reads no system or global config (only your name, email and global excludes file, read without running anything), forces off hooks, fsmonitor, signing, the untracked cache and `file://` transport, and runs each command with a timeout. It will not run git at all in a repository whose own config names a program (`core.fsmonitor`, `core.hooksPath`, a filter driver, `sshCommand`, a pager or editor, a credential helper, an include, and the like): the turn then runs without a checkpoint and says why. With nothing changed, the checkpoint is the current HEAD |
+| Secrets | A checkpoint never holds `.env*` (but `.env.example`), `*.pem`, `*.key`, `*.p12`, `id_*`, `*.db`, `*.db-*`, `*.sqlite*` or `.npmrc`, whatever `.gitignore` says, even one you already track; changed-file lists and undo leave them alone too |
+| No git | A one-time banner offers to set git up (`git init`, a `.gitignore` listing the secrets above when there is none, an initial checkpoint). Until then messages run without a checkpoint and cannot be undone |
+| After a message | The files changed since the checkpoint, each labelled Fast tool (the provenance ledger has it from this turn and it is unchanged), Fast tool then Claude, or Claude |
+| Undo | Commits the current state as a checkpoint, then restores the folder to the message's checkpoint and commits that, so an undo can be undone |
+| Threads | `.fast/studio/threads/<id>.json` (0600): title, Claude session id, and each message's prompt, text, tool calls, files and checkpoint |
+| Environment | `claude` gets only `PATH` (the real bun first, then the system's folders), `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TERM`, `TMPDIR`, `CLAUDE_CONFIG_DIR`, its own auth (`ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`) when set, and proxy settings (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `NODE_EXTRA_CA_CERTS`). No `AWS_*`, `GITHUB_*`, `GIT_*`, `NPM_*` or app secrets. `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` keeps Claude's own credentials out of the commands it runs. Claude Code on Bedrock or Vertex, which needs cloud credentials, is not supported in Studio yet |
+| One at a time | A second message while one runs is refused. `claude` runs in its own process group: Stop, a turn's timeout (15 minutes; `FAST_STUDIO_TURN_TIMEOUT_MS` to change it) and Studio exiting end the whole group, its MCP server and any command it started included, and whatever a finished turn left running is ended too |
 
 ## Why
 
@@ -108,6 +154,18 @@ tool:
   token. Treat other servers on 127.0.0.1 as able to read it.
 - **Provenance is advisory.** The ledger records what a Fast tool wrote and a hash of it; anyone
   who can edit the app can edit the ledger. It labels files, it does not prove who wrote them.
+- **The app frame.** Under `fast studio`, the dev server lets Studio's own loopback origins frame
+  its pages (`frame-ancestors`) and loads a small dev-only helper that reports the page path and
+  Alt-clicked elements to those origins with `postMessage`. Without `fast studio` nothing changes.
+  Studio frames the app on the other loopback name (`localhost` when Studio is open on
+  `127.0.0.1`), so the Studio cookie is never sent to the app, and with
+  `sandbox="allow-scripts allow-same-origin allow-forms allow-popups"`, so the app cannot navigate
+  Studio. Studio accepts a message only from that frame, in the helper's exact shapes, clamps every
+  string to 200 characters, and shows the exact text a picked element adds to the next message
+  before it is sent. Because the frame is a different site from Studio, the app's own
+  `SameSite=Lax` or `Strict` cookies may not be sent inside it; sign in with "Open in a new tab".
+- **Inspect hides the Studio cookie.** Any `fast_studio_*` cookie in a request's details is shown
+  as `[hidden by Studio]`.
 - **The dev server's own Studio API is unauthenticated.** `fast dev` serves `/__studio/api/*`
   (requests, traces with their details, the database panel) on its own port with no token, as it
   did before `fast studio` existed. `fast studio` reads traces from it. Anything that can reach
@@ -121,7 +179,19 @@ fast studio
 # 🎨 Fast Studio: http://127.0.0.1:4700/?token=...
 ```
 
-Connect Claude Code to the running Studio with the config it wrote (stdio, no token on the
+Open the printed URL. The App area shows the running app with a route bar; hold Alt and click an
+element to select it (the card names its tag and the page's route file: component names and lines
+need PRD-85's dev tags). Ask Claude from the bar at the bottom; Cmd J (Ctrl J) or Bar / Side /
+Full switches between the bar, a sidebar and full screen with every thread, remembered per app.
+Inspect is Studio 2's request list and waterfall, with "Explain this trace". The Proof chip shows
+whether the shown page sent its security headers (CSP, `X-Content-Type-Options`,
+`Referrer-Policy`) and its server time, from its latest trace. Map, Data, Flows and Settings say
+what is coming; History lists Studio's checkpoints.
+
+Without Claude Code installed or signed in, Studio shows the command to run and everything else
+works.
+
+You can also connect Claude Code to the running Studio yourself, with the config it wrote (stdio, no token on the
 command line; the stdio server forwards to the running Studio, or runs on its own when none is):
 
 ```bash
@@ -141,6 +211,19 @@ Or over HTTP with the printed token:
   }
 }
 ```
+
+What a Studio turn can and cannot do, plainly:
+
+- It can read and edit the app's source, call Fast's MCP tools, and run the app's checks, tests,
+  build and type generation.
+- Tests and checks run code Claude wrote (a test file, a script), so they run sandboxed: no
+  network, and no writes outside the app or to its git, Claude, package or secret files.
+- It cannot read or change files outside the app, change `package.json`, the lockfile,
+  `bunfig.toml`, `.npmrc`, `.env*`, `.git` or `.claude`, install packages, run git, reach the
+  network from a command, or load your own Claude settings, hooks or other MCP servers.
+- Fast's MCP server itself runs outside the sandbox, as Studio's own code; its build tools only
+  write inside the app.
+- Claude Code's own read-only commands still run, inside the sandbox.
 
 Caveats:
 
