@@ -596,3 +596,21 @@ describe("onboarding: a reset during a planning turn", () => {
     expect(doc.thread.map((e) => e.role)).toEqual(["user", "claude"]);
   });
 });
+
+describe("onboarding: edits wait for a running turn", () => {
+  it("an edit while Claude updates the plan is refused with 409, and works after", async () => {
+    const h = harness({ env: { FAKE_CLAUDE_DELAY_MS: "300" } });
+    await planned(h);
+    h.onboarding.reply("Add a watchlist");
+    const route = { path: "/watch", kind: "page", surface: "app", purpose: "Watchlist" };
+    const during = h.onboarding.edit({ kind: "route", key: null, value: route });
+    expect(during).toMatchObject({ ok: false, status: 409 });
+    if (!during.ok) expect(during.error).toContain("Claude is updating the plan");
+    expect(h.onboarding.setAnswer("data.entities", ["Lot"])).toMatchObject({
+      ok: false,
+      status: 409,
+    });
+    await h.onboarding.settled();
+    expect(h.onboarding.edit({ kind: "route", key: null, value: route })).toEqual({ ok: true });
+  });
+});

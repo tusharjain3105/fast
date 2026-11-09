@@ -43,6 +43,7 @@ const TEXT_ATTACHMENT_MAX = 200 * 1024;
 const IMAGE_ATTACHMENT_MAX = 5 * 1024 * 1024;
 const ATTACHMENTS_MAX = 5;
 const DEFAULT_PLAN_TIMEOUT_MS = 10 * 60_000;
+const UPDATING = "Claude is updating the plan; change it once that is done.";
 const STATUSES = new Set(["start", "planning", "planned", "manual", "handoff"]);
 
 // ---------------------------------------------------------------------------
@@ -509,6 +510,7 @@ export function createOnboarding(options: OnboardingOptions): Onboarding {
         persist();
         return OK;
       }
+      if (Object.is(id, "data.entities") && doc.working) return fail(409, UPDATING);
       const normalized = normalizeAnswer(id, value);
       if (normalized === null) return fail(400, "That answer does not fit the question.");
       doc.answers[id] = normalized;
@@ -534,6 +536,8 @@ export function createOnboarding(options: OnboardingOptions): Onboarding {
       if (doc.status === "start" || doc.status === "planning") {
         return fail(409, "There is no blueprint to edit yet.");
       }
+      // The turn's plan replaces the blueprint when it lands, so an edit now would be lost.
+      if (doc.working) return fail(409, UPDATING);
       const lists = materialize();
       const surfaces = (resolvedOf(doc).values.surfaces ?? []) as Surface[];
       if (input.kind === "route") {

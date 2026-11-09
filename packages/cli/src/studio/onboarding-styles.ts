@@ -152,6 +152,7 @@ button.ob-card:hover { border-color: var(--wb-line-2); }
 .ob-assumed summary { cursor: pointer; color: var(--wb-muted); }
 .ob-assumed ul { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; }
 .ob-skeleton span:not(.ob-card-title) { height: 12px; border-radius: 6px; background: var(--wb-bg); }
+.ob-updating { margin: 0; padding: 8px 12px; border-radius: 10px; background: var(--wb-srv-soft); color: var(--wb-srv-ink); font-size: 13px; }
 .ob-editor { padding: 14px; border: 1px solid var(--wb-ink-2); border-radius: 14px; background: var(--wb-panel); display: flex; flex-direction: column; gap: 10px; box-shadow: 0 8px 24px rgba(24,24,27,0.08); }
 .ob-editor-head h3 { margin: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .ob-field { display: flex; flex-direction: column; gap: 4px; }

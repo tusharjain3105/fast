@@ -206,6 +206,7 @@ test.describe("Studio onboarding with Claude", () => {
     await page.getByRole("textbox", { name: "Reply to Claude" }).fill("Grader above $500, please.");
     await page.getByRole("button", { name: "Send", exact: true }).click();
     await expect(conversation.getByText("Grader above $500, please.")).toBeVisible();
+    await expect(blueprint.getByText(/Claude is updating the plan/)).toBeVisible();
     await expect(conversation.getByText(/Done: lots above \$500/)).toHaveCount(2, {
       timeout: 20_000,
     });

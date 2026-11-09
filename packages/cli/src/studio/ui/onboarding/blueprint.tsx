@@ -44,6 +44,11 @@ const draftC = state("");
 const draftD = state("");
 const editError = state<string | null>(null);
 
+/** Edits wait while a planning turn runs: its plan replaces the blueprint when it lands. */
+function updating(): boolean {
+  return planNow()?.working === true;
+}
+
 /** The plan revision whose new items already flashed, so a re-render does not flash them again. */
 let flashed = -1;
 
@@ -80,6 +85,7 @@ function relationsText(entity: PlanEntity): string {
 }
 
 function openRoute(route: PlanRoute | null, surface: Surface): void {
+  if (updating()) return;
   editError.value = null;
   draftA.value = route?.path ?? "/";
   draftB.value = route?.purpose ?? "";
@@ -89,6 +95,7 @@ function openRoute(route: PlanRoute | null, surface: Surface): void {
 }
 
 function openEntity(entity: PlanEntity | null): void {
+  if (updating()) return;
   editError.value = null;
   draftA.value = entity?.name ?? "";
   draftB.value = entity === null ? "name: text, required" : fieldsText(entity);
@@ -98,6 +105,7 @@ function openEntity(entity: PlanEntity | null): void {
 }
 
 function openFlow(flow: PlanFlow | null): void {
+  if (updating()) return;
   editError.value = null;
   draftA.value = flow?.name ?? "";
   draftB.value = flow?.purpose ?? "";
@@ -698,6 +706,19 @@ export function BlueprintPane(): Node {
           )}
         </div>
       </div>
+      {view(
+        () => planNow()?.working === true,
+        (busy) => {
+          if (busy) editing.value = null;
+          return busy
+            ? ((
+                <p className="ob-updating" role="status">
+                  Claude is updating the plan. Editing opens again when it is done.
+                </p>
+              ) as Node)
+            : null;
+        },
+      )}
       <Editor />
       {view(
         () => [planNow(), tab.value, issues.value] as const,
