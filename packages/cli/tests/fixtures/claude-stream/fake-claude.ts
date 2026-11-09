@@ -10,6 +10,9 @@
 //   FAKE_CLAUDE_HANG=1             never finishes, for Stop
 //   FAKE_CLAUDE_CHILD=<file>       starts a long-running child (as a Bash call would) and writes
 //                                  its pid there
+//   FAKE_CLAUDE_EXECUTE=1          a build turn: each Write in the recording is written, and each
+//                                  Fast tool call goes to the running Studio's /mcp (with the
+//                                  session file's token), its answer replayed as the tool result
 //
 // With --json-schema it is a planning turn: it prints one --output-format json result.
 //   FAKE_CLAUDE_PLAN=<file>        the result for a first turn (default ../claude-plan/collectibles.json)
@@ -74,8 +77,74 @@ if (process.env.FAKE_CLAUDE_CHILD !== undefined) {
   writeFileSync(process.env.FAKE_CLAUDE_CHILD, String(child.pid));
 }
 
+const execute = process.env.FAKE_CLAUDE_EXECUTE === "1";
+const answers = new Map<string, { text: string; error: boolean }>();
+
+type Block = { type?: string; id?: string; name?: string; input?: Record<string, unknown> };
+
+/** Does what a recorded call did: a Write lands on disk, a Fast tool runs in Studio. */
+async function perform(block: Block): Promise<void> {
+  const input = block.input ?? {};
+  if (block.name === "Write" && typeof input.file_path === "string") {
+    const path = input.file_path;
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, String(input.content ?? ""));
+    return;
+  }
+  if (block.id === undefined || !block.name?.startsWith("mcp__fast__")) return;
+  const session = JSON.parse(
+    readFileSync(join(process.cwd(), ".fast/studio/session.json"), "utf8"),
+  ) as {
+    port: number;
+    token: string;
+  };
+  const res = await fetch(`http://127.0.0.1:${session.port}/mcp`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${session.token}`, "content-type": "application/json" },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: block.name.slice("mcp__fast__".length), arguments: input },
+    }),
+  });
+  const reply = (await res.json()) as {
+    result?: { content?: { text?: string }[]; isError?: boolean };
+  };
+  answers.set(block.id, {
+    text: reply.result?.content?.map((c) => c.text ?? "").join("\n") ?? JSON.stringify(reply),
+    error: reply.result?.isError === true,
+  });
+}
+
+/** A recorded tool result, with the answer the Fast tool gave this run. */
+function replayed(line: string): string {
+  const event = JSON.parse(line) as {
+    type?: string;
+    message?: { content?: ({ tool_use_id?: string } & Record<string, unknown>)[] };
+  };
+  if (event.type !== "user" || !Array.isArray(event.message?.content)) return line;
+  for (const part of event.message.content) {
+    const answer = part.tool_use_id === undefined ? undefined : answers.get(part.tool_use_id);
+    if (answer === undefined) continue;
+    part.content = [{ type: "text", text: answer.text }];
+    part.is_error = answer.error;
+  }
+  return JSON.stringify(event);
+}
+
 const write = process.env.FAKE_CLAUDE_WRITE;
-for (const [index, line] of lines.entries()) {
+for (const [index, raw] of lines.entries()) {
+  let line = raw;
+  if (execute) {
+    const event = JSON.parse(raw) as { type?: string; message?: { content?: Block[] } };
+    if (event.type === "assistant") {
+      for (const block of event.message?.content ?? []) {
+        if (block.type === "tool_use") await perform(block);
+      }
+    }
+    line = replayed(raw);
+  }
   console.log(line);
   // Halfway through, the "Edit" lands on disk, so Studio sees a changed file afterwards.
   if (write !== undefined && index === Math.floor(lines.length / 2)) {

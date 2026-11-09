@@ -51,13 +51,24 @@ export interface SendInput {
   context: string | null;
 }
 
+/** What a build turn adds to an ordinary one (PRD-154 step 4). */
+export interface TurnExtras {
+  systemPrompt?: string;
+  timeoutMs?: number;
+  /** The new thread's title, instead of one made from the prompt. */
+  title?: string;
+  onEvent?(event: BridgeEvent): void;
+  /** Once the turn has finished and its changed files are known. */
+  onDone?(turn: Turn): void;
+}
+
 export type Answer<T> = ({ ok: true } & T) | { ok: false; status: number; error: string };
 
 export interface ClaudeService {
   availability(refresh?: boolean): Promise<ClaudeAvailability>;
   listThreads(): ThreadSummary[];
   getThread(id: string): Thread | null;
-  send(input: SendInput): Promise<Answer<{ threadId: string }>>;
+  send(input: SendInput, extras?: TurnExtras): Promise<Answer<{ threadId: string }>>;
   /** Stops the running turn; false when none runs. */
   stop(): boolean;
   running(): { threadId: string } | null;
@@ -167,6 +178,7 @@ export function createClaudeService(options: ClaudeServiceOptions): ClaudeServic
       exitCode: number | null;
       stderr: string;
     },
+    limitMs: number,
   ): Promise<void> {
     // The files first: the turn reads as finished only once everything about it is known.
     if (turn.checkpoint !== null) {
@@ -182,9 +194,9 @@ export function createClaudeService(options: ClaudeServiceOptions): ClaudeServic
       turn.status = "stopped";
       if (outcome.timedOut) {
         const limit =
-          timeoutMs >= 60_000
-            ? `${Math.round(timeoutMs / 60_000)} min`
-            : `${Math.round(timeoutMs / 1000)} s`;
+          limitMs >= 60_000
+            ? `${Math.round(limitMs / 60_000)} min`
+            : `${Math.round(limitMs / 1000)} s`;
         turn.notes.push(`The turn timed out after ${limit} and was stopped.`);
       }
     } else if (turn.result?.ok === true) {
@@ -198,7 +210,10 @@ export function createClaudeService(options: ClaudeServiceOptions): ClaudeServic
     }
   }
 
-  async function send(input: SendInput): Promise<Answer<{ threadId: string }>> {
+  async function send(
+    input: SendInput,
+    extras: TurnExtras = {},
+  ): Promise<Answer<{ threadId: string }>> {
     const prompt = input.prompt.trim();
     if (prompt === "") return { ok: false, status: 400, error: "Say what to build or change." };
     if (prompt.length > PROMPT_MAX || (input.context?.length ?? 0) > CONTEXT_MAX) {
@@ -221,7 +236,7 @@ export function createClaudeService(options: ClaudeServiceOptions): ClaudeServic
     }
     let thread: Thread;
     if (input.threadId === null) {
-      thread = store.create(titleFrom(prompt));
+      thread = store.create(extras.title ?? titleFrom(prompt));
     } else {
       const found = store.get(input.threadId);
       if (found === null) return { ok: false, status: 404, error: "No such thread." };
@@ -261,10 +276,12 @@ export function createClaudeService(options: ClaudeServiceOptions): ClaudeServic
       sessionId: thread.sessionId,
       resume: thread.started,
       prompt: input.context === null ? prompt : `${input.context}\n\n${prompt}`,
-      timeoutMs,
+      timeoutMs: extras.timeoutMs ?? timeoutMs,
+      systemPrompt: extras.systemPrompt,
       onEvent: (event) => {
         apply(thread, turn, event);
         publish(thread);
+        extras.onEvent?.(event);
       },
     });
     current = { threadId: thread.id, thread, turn, run };
@@ -273,9 +290,10 @@ export function createClaudeService(options: ClaudeServiceOptions): ClaudeServic
       // No throttled write of a half-finished turn may land after this.
       if (pending !== null) clearTimeout(pending.timer);
       pending = null;
-      await finish(thread, turn, startedAt, outcome);
+      await finish(thread, turn, startedAt, outcome, extras.timeoutMs ?? timeoutMs);
       current = null;
       publish(thread, true);
+      extras.onDone?.(turn);
     });
     return { ok: true, threadId: thread.id };
   }

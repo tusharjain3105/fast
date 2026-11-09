@@ -111,6 +111,8 @@ export interface ClaudeArgvOptions {
   resume: boolean;
   /** Folders outside the app that sandboxed commands may read: the bun install. */
   readable?: readonly string[];
+  /** Appended to Claude Code's own; STUDIO_SYSTEM_PROMPT by default. A build adds its rules. */
+  systemPrompt?: string;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -146,7 +148,7 @@ export function buildClaudeArgv(options: ClaudeArgvOptions): string[] {
     "--disallowedTools",
     ...studioDeniedTools(),
     "--append-system-prompt",
-    STUDIO_SYSTEM_PROMPT,
+    options.systemPrompt ?? STUDIO_SYSTEM_PROMPT,
   ];
 }
 

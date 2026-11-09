@@ -70,6 +70,7 @@ export interface TurnOptions {
   env?: Record<string, string | undefined>;
   /** Stops the turn after this long. */
   timeoutMs?: number;
+  systemPrompt?: string;
 }
 
 export interface TurnOutcome {
@@ -178,6 +179,7 @@ export function runClaudeTurn(options: TurnOptions): RunningTurn {
     sessionId: options.sessionId,
     resume: options.resume,
     readable: [bunRuntime().root, nodeShimDir()],
+    systemPrompt: options.systemPrompt,
   });
   const proc: Subprocess<"pipe", "pipe", "pipe"> = Bun.spawn(argv, {
     cwd: options.root,

@@ -69,9 +69,10 @@ describe("fast studio: onboarding API", () => {
     expect(refused.status).toBe(401);
   });
 
-  it("describe, plan with the user's claude, answer, then Build it, writing nothing of the app", async () => {
+  it("describe, plan with the user's claude, answer, then Build it, which writes nothing without a release", async () => {
     const dir = temp("fast-plan-api-");
-    running = await startStudio(dir, [], { PATH: fakePath() });
+    // No local release to install from: the build stops before it writes anything.
+    running = await startStudio(dir, [], { PATH: fakePath(), FAST_HOME: temp("fast-plan-home-") });
     const started = await post("/api/plan/start", {
       description: "A marketplace for trading collectibles, with live bidding.",
       likeSite: null,
@@ -90,7 +91,14 @@ describe("fast studio: onboarding API", () => {
       message: string;
     };
     expect(build.ready).toBe(true);
-    expect(build.message).toContain("Building comes in the next step");
+    expect(build.message).toContain("building your app on its own branch");
+    let state = { phase: "", error: "" as string | null };
+    for (let i = 0; i < 100 && state.phase !== "failed"; i++) {
+      await Bun.sleep(50);
+      state = ((await (await running.get("/api/build")).json()) as { build: typeof state }).build;
+    }
+    expect(state.phase).toBe("failed");
+    expect(state.error).toContain("No local Fast release");
     expect(readdirSync(dir)).toEqual([".fast"]);
   });
 

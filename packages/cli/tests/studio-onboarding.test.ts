@@ -343,14 +343,14 @@ describe("onboarding: a restart resumes", () => {
 // ---------------------------------------------------------------------------
 
 describe("onboarding: forms and edits", () => {
-  it("Prefer forms from the start screen opens the graph with every default", () => {
+  it("Prefer forms from the start screen opens the graph with every default", async () => {
     const h = harness();
     expect(h.onboarding.setMode("forms")).toEqual({ ok: true });
     const doc = h.onboarding.plan();
     expect(doc.status).toBe("manual");
     expect(doc.mode).toBe("forms");
     expect(doc.note).toBeNull();
-    expect(h.onboarding.build()).toMatchObject({ ok: true, ready: true });
+    expect(await h.onboarding.build()).toMatchObject({ ok: true, ready: true });
   });
 
   it("a graph answer is validated, stored as the user's own, and can be reset", () => {
@@ -461,11 +461,11 @@ describe("onboarding: forms and edits", () => {
 });
 
 describe("onboarding: Build it", () => {
-  it("an incomplete plan lists what is missing and stays as it is", () => {
+  it("an incomplete plan lists what is missing and stays as it is", async () => {
     const h = harness();
     h.onboarding.setMode("forms");
     h.onboarding.setAnswer("capabilities", ["search"]);
-    const result = h.onboarding.build();
+    const result = await h.onboarding.build();
     expect(result).toEqual({
       ok: true,
       ready: false,
@@ -475,16 +475,16 @@ describe("onboarding: Build it", () => {
     expect(h.onboarding.plan().status).toBe("manual");
   });
 
-  it("a complete plan is handed to the build step, which comes next, and nothing is written", async () => {
+  it("a complete plan with no build step attached is only saved, and nothing is written", async () => {
     const h = harness();
     await planned(h);
-    const result = h.onboarding.build();
+    const result = await h.onboarding.build();
     expect(result).toMatchObject({ ok: true, ready: true, issues: [] });
     if (!result.ok) return;
-    expect(result.message).toContain("Building comes in the next step");
+    expect(result.message).toContain("No build step is attached");
     const doc = h.onboarding.plan();
     expect(doc.status).toBe("handoff");
-    expect(doc.handoff?.message).toContain("Building comes in the next step");
+    expect(doc.handoff?.message).toContain("No build step is attached");
     expect(readdirSync(h.root)).toEqual([".fast"]);
     expect(h.onboarding.reopen()).toEqual({ ok: true });
     expect(h.onboarding.plan().status).toBe("planned");

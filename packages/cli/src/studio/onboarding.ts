@@ -11,7 +11,7 @@ import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync }
 import { basename, dirname, join } from "node:path";
 
 import { appPath } from "./app-files";
-import { handOffPlan } from "./build-handoff";
+import { type HandOff, savedOnly } from "./build-handoff";
 import type { ClaudeAvailability } from "./claude-bridge";
 import type { Answer } from "./claude-service";
 import { type FirstTurnInput, firstTurnPrompt, laterTurnPrompt } from "./plan-prompt";
@@ -161,6 +161,8 @@ export interface OnboardingOptions {
   availability(): Promise<ClaudeAvailability>;
   /** A planning turn is stopped after this long: FAST_STUDIO_PLAN_TIMEOUT_MS, or 10 minutes. */
   timeoutMs?: number;
+  /** Where Build it sends a complete plan: Studio's build service. */
+  handOff?: HandOff;
 }
 
 export type BuildAnswer =
@@ -184,7 +186,7 @@ export interface Onboarding {
   setAnswer(id: string, value: unknown): Answer<object>;
   edit(input: EditInput): Answer<object>;
   rename(name: string): Answer<object>;
-  build(): BuildAnswer;
+  build(): Promise<BuildAnswer>;
   reopen(): Answer<object>;
   retry(): Answer<object>;
   reset(): Answer<object>;
@@ -647,13 +649,14 @@ export function createOnboarding(options: OnboardingOptions): Onboarding {
       return OK;
     },
 
-    build(): BuildAnswer {
+    async build(): Promise<BuildAnswer> {
       if (doc.status === "start" || doc.status === "planning") {
         return fail(409, "There is no plan to build yet.");
       }
       const issues = planIssues(doc);
       if (issues.length > 0) return { ok: true, ready: false, issues, message: null };
-      const handoff = handOffPlan(doc);
+      const handoff = await (options.handOff ?? savedOnly)(doc);
+      if (!handoff.ok) return handoff;
       doc.status = "handoff";
       doc.handoff = { at: now(), message: handoff.message };
       persist();

@@ -17,9 +17,23 @@ import { join } from "node:path";
 import type { Server, ServerWebSocket } from "bun";
 
 import { readAppStatus } from "./app-state";
+import {
+  addPreviewWorktree,
+  cleanPreviews,
+  commitFiles,
+  listBuildBranches,
+  listHistory,
+  removePreviewWorktree,
+  rewindTo,
+  undoOnly,
+} from "./build-git";
+import { BUILD_STARTED } from "./build-handoff";
+import { type BuildService, createBuildService } from "./build-service";
+import { changedSince, headSha } from "./checkpoint";
 import { findClaude } from "./claude-bridge";
 import { type ClaudeService, createClaudeService } from "./claude-service";
 import { createDevChild, type DevChild, type DevChildStatus } from "./dev-child";
+import { SIGN_IN_KEY_ENV, signInKey } from "./dev-users";
 import { allowedHostnames, checkStudioRequest, newStudioToken } from "./guard";
 import { createMcpHandler, handleRaw, type McpHandler } from "./mcp";
 import { createStudioTools, type DevServerView, type ToolContext } from "./mcp-tools";
@@ -217,11 +231,18 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
     broadcast: send,
   });
   const assets = createWorkbenchAssets();
+  // Set once the tools exist, below; Build it only runs after startup.
+  let build: BuildService | null = null;
   const onboarding: Onboarding = createOnboarding({
     root,
     broadcast: send,
     findBin: () => findClaude(),
     availability: () => claude.availability(),
+    handOff: async (doc) => {
+      if (build === null) return { ok: false, status: 503, error: "Studio is starting." };
+      const started = await build.start(doc);
+      return started.ok ? { ok: true, message: BUILD_STARTED } : started;
+    },
   });
 
   const ctx: ToolContext = {
@@ -233,6 +254,62 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
   const tools = createStudioTools(ctx);
   const mcp: McpHandler = createMcpHandler({ tools, version: options.version });
   const listRoutes = tools.find((tool) => Object.is(tool.name, "list_routes"));
+  // PRD-154 step 4: the dev server signs Studio's frame in as a dev user with tickets this key
+  // signs; it is derived from the token, so the token itself never reaches the app's process.
+  const ticketKey = signInKey(token);
+  // Held off while a build scaffolds and installs the app, so it does not start half-written.
+  let devHold = false;
+  build = createBuildService({
+    root,
+    claude,
+    tools,
+    broadcast: send,
+    holdDev: (hold) => {
+      devHold = hold;
+      if (!hold) tick();
+    },
+    devUrl: () => child?.status().url ?? null,
+    ensureSession: () => {
+      if (!existsSync(join(root, "package.json"))) return;
+      writeSession();
+      sessionWritten = true;
+      recordedChildPid = child?.status().pid ?? null;
+    },
+    signInKey: ticketKey,
+    reopenPlan: () => {
+      onboarding.reopen();
+    },
+  });
+  const builder: BuildService = build;
+
+  // History's "Preview here": one commit at a time in a worktree, on a dev server of its own.
+  let preview: { sha: string; dir: string; child: DevChild } | null = null;
+  function previewView(): Record<string, unknown> | null {
+    if (preview === null) return null;
+    const previewStatus = preview.child.status();
+    return { sha: preview.sha, state: previewStatus.state, url: previewStatus.url };
+  }
+  async function stopPreview(): Promise<void> {
+    if (preview === null) return;
+    const { dir, child: previewChild } = preview;
+    preview = null;
+    await previewChild.stop();
+    await removePreviewWorktree(root, dir).catch(() => undefined);
+    send({ type: "preview", preview: null });
+  }
+  async function startPreview(sha: string): Promise<Record<string, unknown>> {
+    await stopPreview();
+    const dir = await addPreviewWorktree(root, sha);
+    const previewChild = createDevChild({
+      root: dir,
+      command: [process.execPath, options.cliEntry, "dev", dir, "--port", "0"],
+      env: { FORCE_COLOR: "0", FAST_STUDIO_ORIGINS: studioOrigins().join(" ") },
+      onChange: () => send({ type: "preview", preview: previewView() }),
+    });
+    preview = { sha, dir, child: previewChild };
+    previewChild.start();
+    return previewView() ?? {};
+  }
 
   let port = 0;
   let hostnames: string[] = allowedHostnames(options.host);
@@ -348,10 +425,58 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
       const answer = planRoute(onboarding, route, body);
       if (answer !== null) return answer instanceof Promise ? await answer : answer;
     }
+    if (route.startsWith("GET /api/build") || route.startsWith("POST /api/build/")) {
+      const answer = await buildRoute(builder, route, body, new URL(req.url));
+      if (answer !== null) return answer;
+    }
+    if (route.startsWith("POST /api/history/") || Object.is(route, "GET /api/history/files")) {
+      const writing = route.startsWith("POST /api/history/") && !route.endsWith("/stop");
+      if (writing && (builder.busy() || claude.running() !== null)) {
+        return json(
+          { ok: false, error: "Wait for Claude and the build to finish." },
+          { status: 409 },
+        );
+      }
+      const sha =
+        typeof body.sha === "string" ? body.sha : (new URL(req.url).searchParams.get("sha") ?? "");
+      try {
+        if (Object.is(route, "GET /api/history/files")) {
+          return json({ ok: true, files: await commitFiles(root, sha) });
+        }
+        if (Object.is(route, "POST /api/history/undo")) {
+          return json({ ok: true, ...(await undoOnly(root, sha)) });
+        }
+        if (Object.is(route, "POST /api/history/rewind")) {
+          const result = await rewindTo(root, sha);
+          return json({ ok: true, saved: result.saved, files: result.files.length });
+        }
+        if (Object.is(route, "POST /api/history/preview")) {
+          return json({ ok: true, preview: await startPreview(sha) });
+        }
+        if (Object.is(route, "POST /api/history/preview/stop")) {
+          await stopPreview();
+          return json({ ok: true });
+        }
+      } catch (error) {
+        return json(
+          { ok: false, error: error instanceof Error ? error.message : String(error) },
+          { status: 409 },
+        );
+      }
+    }
     if (Object.is(route, "GET /api/git")) return json(await claude.git());
     if (Object.is(route, "POST /api/git/init")) return answerOf(await claude.initGit());
     if (Object.is(route, "GET /api/history")) {
-      return json({ checkpoints: await claude.history() });
+      const head = await headSha(root).catch(() => null);
+      const pending = head === null ? 0 : (await changedSince(root, head).catch(() => [])).length;
+      return json({
+        checkpoints: await claude.history(),
+        entries: await listHistory(root),
+        branches: await listBuildBranches(root),
+        git: await claude.git(),
+        pending,
+        preview: previewView(),
+      });
     }
     if (Object.is(pathname, "/") && req.method === "GET") {
       const app = readAppStatus(root);
@@ -440,14 +565,18 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
       sessionWritten = true;
       recordedChildPid = childPid;
     }
-    if (child !== null) return;
+    if (child !== null || devHold) return;
     if (readAppStatus(root).state !== "ready") return;
     child = createDevChild({
       root,
       // The app path in argv names whose dev server this is, for stale-session cleanup.
       command: [process.execPath, options.cliEntry, "dev", root, "--port", "0"],
       // The app's pages may be framed by this Studio only, and report Alt-clicks to it.
-      env: { FORCE_COLOR: "0", FAST_STUDIO_ORIGINS: studioOrigins().join(" ") },
+      env: {
+        FORCE_COLOR: "0",
+        FAST_STUDIO_ORIGINS: studioOrigins().join(" "),
+        [SIGN_IN_KEY_ENV]: ticketKey,
+      },
       onLine: options.onDevLine,
       onChange: (devStatus) => {
         broadcast();
@@ -463,6 +592,7 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
   }
 
   cleanStaleSession(root, options.cliEntry);
+  await cleanPreviews(root).catch(() => undefined);
   tick();
   const poll = setInterval(tick, APP_POLL_MS);
 
@@ -472,7 +602,7 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
     url,
     async stop(): Promise<void> {
       clearInterval(poll);
-      await Promise.all([claude.shutdown(), onboarding.shutdown()]);
+      await Promise.all([claude.shutdown(), onboarding.shutdown(), stopPreview()]);
       for (const socket of sockets) socket.close();
       await child?.stop();
       server?.stop(true);
@@ -484,9 +614,47 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
       onboarding.stopNow();
       const pid = child?.status().pid ?? null;
       if (pid !== null) killQuietly(pid, "SIGTERM");
+      const previewPid = preview?.child.status().pid ?? null;
+      if (previewPid !== null) killQuietly(previewPid, "SIGTERM");
       removeSessionFiles(root);
     },
   };
+}
+
+/** The build API: its state, and each thing the person does to it. Null for an unknown path. */
+async function buildRoute(
+  build: BuildService,
+  route: string,
+  body: JsonBody,
+  url: URL,
+): Promise<Response | null> {
+  const json = (data: unknown): Response =>
+    Response.json(data, { headers: { "cache-control": "no-store" } });
+  switch (route) {
+    case "GET /api/build":
+      return json({ build: build.state() });
+    case "GET /api/build/diff":
+      return answerOf(await build.diff());
+    case "GET /api/build/patch":
+      return answerOf(await build.patch(url.searchParams.get("path") ?? ""));
+    case "POST /api/build/stop":
+      return json({ ok: true, stopped: build.stop() });
+    case "POST /api/build/keep":
+      return answerOf(await build.keep());
+    case "POST /api/build/discard":
+      return answerOf(await build.discard());
+    case "POST /api/build/changes":
+      return answerOf(build.askForChanges());
+    case "POST /api/build/back":
+      return answerOf(build.back());
+    case "POST /api/build/sign-in":
+      if (body.role !== null && typeof body.role !== "string") {
+        return answerOf({ ok: false, status: 400, error: "role is a role name or null" });
+      }
+      return answerOf(build.signIn(body.role as string | null));
+    default:
+      return null;
+  }
 }
 
 const EDIT_KINDS = new Set(["route", "entity", "flow"]);
@@ -548,7 +716,7 @@ function planRoute(
     case "POST /api/plan/name":
       return answerOf(onboarding.rename(textOf(body.name)));
     case "POST /api/plan/build":
-      return answerOf(onboarding.build());
+      return onboarding.build().then(answerOf);
     case "POST /api/plan/reopen":
       return answerOf(onboarding.reopen());
     case "POST /api/plan/retry":
