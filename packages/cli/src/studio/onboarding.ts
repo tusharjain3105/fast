@@ -202,6 +202,8 @@ export function createOnboarding(options: OnboardingOptions): Onboarding {
   let current: RunningPlanningTurn | null = null;
   let idle: Promise<void> = Promise.resolve();
   let lastTurnFailed = false;
+  // Bumped by a reset: a turn started for an older plan drops its outcome.
+  let generation = 0;
 
   function persist(): void {
     doc.updatedAt = new Date().toISOString();
@@ -294,8 +296,10 @@ export function createOnboarding(options: OnboardingOptions): Onboarding {
     return { ok: true, bin };
   }
 
-  async function firstTurn(): Promise<void> {
+  async function firstTurn(gen: number): Promise<void> {
+    if (gen !== generation) return;
     const found = await ready();
+    if (gen !== generation) return;
     if (!found.ok) {
       fallback(found.note);
       persist();
@@ -308,10 +312,11 @@ export function createOnboarding(options: OnboardingOptions): Onboarding {
       minQuestions: 2,
       timeoutMs,
     });
-    const outcome = await current.done;
-    current = null;
+    const turn = current;
+    const outcome = await turn.done;
+    if (Object.is(current, turn)) current = null;
     // Reset while it ran: the outcome belongs to a plan that is gone.
-    if (doc.status !== "planning") return;
+    if (gen !== generation || doc.status !== "planning") return;
     doc.working = false;
     if (outcome.ok) applyPlan(outcome.plan, true);
     else {
@@ -324,16 +329,18 @@ export function createOnboarding(options: OnboardingOptions): Onboarding {
 
   /** Applies pending answers and replies with later turns until none is left or one fails. */
   async function pump(): Promise<void> {
-    await pumpOnce();
-    if (doc.working && current === null) {
+    const gen = generation;
+    await pumpOnce(gen);
+    if (gen === generation && doc.working && current === null) {
       doc.working = false;
       persist();
     }
   }
 
-  async function pumpOnce(): Promise<void> {
+  async function pumpOnce(gen: number): Promise<void> {
     while (doc.pending.length > 0 && doc.status === "planned" && current === null) {
       const found = await ready();
+      if (gen !== generation) return;
       if (!found.ok) {
         doc.thread.push({ role: "note", text: found.note, at: now() });
         persist();
@@ -349,9 +356,10 @@ export function createOnboarding(options: OnboardingOptions): Onboarding {
         minQuestions: 0,
         timeoutMs,
       });
-      const outcome = await current.done;
-      current = null;
-      if (doc.status !== "planned") return;
+      const turn = current;
+      const outcome = await turn.done;
+      if (Object.is(current, turn)) current = null;
+      if (gen !== generation || doc.status !== "planned") return;
       doc.working = false;
       if (outcome.ok) {
         doc.pending = doc.pending.slice(batch);
@@ -440,7 +448,8 @@ export function createOnboarding(options: OnboardingOptions): Onboarding {
       doc.working = true;
       doc.note = null;
       persist();
-      schedule(firstTurn);
+      const gen = generation;
+      schedule(() => firstTurn(gen));
       return OK;
     },
 
@@ -628,7 +637,9 @@ export function createOnboarding(options: OnboardingOptions): Onboarding {
     },
 
     reset(): Answer<object> {
+      generation += 1;
       current?.stop();
+      current = null;
       doc = emptyPlanDoc();
       lastTurnFailed = false;
       rmSync(join(root, PLAN_FILE), { force: true });

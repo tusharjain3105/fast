@@ -574,3 +574,25 @@ describe("onboarding: attachments are read locally", () => {
     expect(readdirSync(join(h.root, ATTACHMENTS_DIR))).toEqual([]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Review 2 to 5: generations, edits during a turn, revalidated files, Stop
+// ---------------------------------------------------------------------------
+
+describe("onboarding: a reset during a planning turn", () => {
+  it("a start right after a reset gets its own plan, not the stopped turn's fallback", async () => {
+    const h = harness({ env: { FAKE_CLAUDE_DELAY_MS: "400" } });
+    await h.onboarding.start({ description: "First idea", likeSite: null });
+    await Bun.sleep(100);
+    expect(h.onboarding.reset()).toEqual({ ok: true });
+    expect(await h.onboarding.start({ description: COLLECTIBLES, likeSite: null })).toEqual({
+      ok: true,
+    });
+    await h.onboarding.settled();
+    const doc = h.onboarding.plan();
+    expect(doc.status).toBe("planned");
+    expect(doc.note).toBeNull();
+    expect(doc.description).toBe(COLLECTIBLES);
+    expect(doc.thread.map((e) => e.role)).toEqual(["user", "claude"]);
+  });
+});
