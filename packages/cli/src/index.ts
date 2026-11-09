@@ -328,6 +328,22 @@ const monorepoStubPlugin: import("bun").BunPlugin = {
   },
 };
 
+// PRD-154 step 4: Studio's dev-only sign-in endpoint never reaches a production server bundle.
+// The bundle runs `fast start`, which never calls it; the stub keeps its code out entirely.
+const devOnlyStubPlugin: import("bun").BunPlugin = {
+  name: "fast-dev-only",
+  setup(build) {
+    build.onResolve({ filter: /(^|\/)studio\/dev-sign-in$|^\.\/dev-sign-in$/ }, (args) => ({
+      path: args.path,
+      namespace: "fast-dev-only",
+    }));
+    build.onLoad({ filter: /.*/, namespace: "fast-dev-only" }, () => ({
+      contents: "export function withStudioFrame(options) { return options; }\n",
+      loader: "js",
+    }));
+  },
+};
+
 const _nodeStubPlugin: import("bun").BunPlugin = {
   name: "node-stubs",
   setup(build) {
@@ -1410,6 +1426,12 @@ export default function Page() {
           .split(/\s+/)
           .filter((origin) => /^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d{1,5}$/.test(origin))
       : [];
+    // PRD-154 step 4: Studio's "Viewing as" signs the framed app in through a dev-only endpoint
+    // keyed by Studio. The key is taken out of the environment before any app code loads.
+    const studioSignInKey = process.env.FAST_STUDIO_SIGN_IN_KEY ?? "";
+    delete process.env.FAST_STUDIO_SIGN_IN_KEY;
+    const studioFrame =
+      studioFrameOrigins.length === 0 ? null : await import("./studio/dev-sign-in");
     const studioFrameImport =
       studioFrameOrigins.length === 0
         ? ""
@@ -5344,17 +5366,26 @@ export default undefined;
     const server = Bun.serve<WsData>(
       healthFirst(
         isDev
-          ? withTracing(securedOptions, untracedPrefixes, {
-              beforeApp: (req) => dryRunGate.wait(req),
-              afterResponse:
-                requestDetails === null
-                  ? undefined
-                  : (id, req, res) => {
-                      void captureRequestDetails(req, res)
-                        .then((details) => requestDetails.set(id, details))
-                        .catch(() => undefined);
-                    },
-            })
+          ? withTracing(
+              studioFrame === null
+                ? securedOptions
+                : studioFrame.withStudioFrame(securedOptions, {
+                    key: /^[A-Za-z0-9_-]{43}$/.test(studioSignInKey) ? studioSignInKey : null,
+                    origins: studioFrameOrigins,
+                  }),
+              untracedPrefixes,
+              {
+                beforeApp: (req) => dryRunGate.wait(req),
+                afterResponse:
+                  requestDetails === null
+                    ? undefined
+                    : (id, req, res) => {
+                        void captureRequestDetails(req, res)
+                          .then((details) => requestDetails.set(id, details))
+                          .catch(() => undefined);
+                      },
+              },
+            )
           : // Studio, its traces and dry runs are dev-only, so production has no wrapper.
             ({
               ...securedOptions,
@@ -6441,6 +6472,7 @@ import ${JSON.stringify(cliEntryPath)};
             warnSsrFallback(path, ssrFallback);
             return code;
           }),
+          devOnlyStubPlugin,
           monorepoStubPlugin,
           fastCompilerPlugin,
         ],
