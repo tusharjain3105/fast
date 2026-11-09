@@ -6,18 +6,7 @@ import { compute } from "@fast/core";
 
 import { RequestsView } from "../requests";
 import { ms, selectedTraceId, type Trace, traceLabel, traces, view } from "../shared";
-import {
-  availability,
-  draft,
-  git,
-  history,
-  initGit,
-  loadHistory,
-  pendingContext,
-  running,
-  sendPrompt,
-  setSize,
-} from "./state";
+import { availability, draft, pendingContext, running, sendPrompt, setSize } from "./state";
 
 const selectedTrace = compute((): Trace | null => {
   const list = traces.value;
@@ -69,53 +58,6 @@ export function InspectArea(): Node {
       </div>
       <RequestsView />
     </div>
-  ) as Node;
-}
-
-export function HistoryArea(): Node {
-  void loadHistory();
-  return (
-    <main className="wb-soon" aria-label="History">
-      <h1>History</h1>
-      <p>
-        Studio saves a git checkpoint of the app before each Claude message and before each undo.
-        Rewinding to any of them, and the branch review, come in a later step.
-      </p>
-      {view(
-        () => [history.value, git.value] as const,
-        ([list, info]) => {
-          if (info !== null && !info.repo) {
-            return (
-              <div className="wb-row">
-                <p>This app is not a git repository, so there are no checkpoints.</p>
-                <button type="button" className="wb-btn" onClick={() => void initGit()}>
-                  Set up git
-                </button>
-              </div>
-            ) as Node;
-          }
-          if (list === null) return (<p>Loading checkpoints</p>) as Node;
-          if (list.length === 0) return (<p>No checkpoints yet.</p>) as Node;
-          return (
-            <ul className="wb-history" aria-label="Checkpoints">
-              {list.map(
-                (entry) =>
-                  (
-                    <li>
-                      <span>
-                        {entry.subject.replace(/^fast studio: checkpoint\s*/, "") || "checkpoint"}
-                      </span>
-                      <span className="mono" style="color: var(--wb-muted)">
-                        {`${entry.sha.slice(0, 7)} · ${new Date(entry.at).toLocaleString()}`}
-                      </span>
-                    </li>
-                  ) as Node,
-              )}
-            </ul>
-          ) as Node;
-        },
-      )}
-    </main>
   ) as Node;
 }
 

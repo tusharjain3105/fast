@@ -21,7 +21,7 @@ import {
 
 let frame: HTMLIFrameElement | null = null;
 let shownUrl: string | null = null;
-const typedPath = state("/");
+export const typedPath = state("/");
 
 export function routeFileFor(path: string, list: readonly ListedRoute[]): string | null {
   const bare = path.split("?")[0] ?? "/";
@@ -31,13 +31,16 @@ export function routeFileFor(path: string, list: readonly ListedRoute[]): string
   return pages.find((route) => matchPath(route.pattern, bare) !== null)?.file ?? null;
 }
 
+/** The frame's name, which a form targets to sign the app in as a dev user (PRD-154 step 4). */
+export const FRAME_NAME = "studio-app";
+
 /** Where the frame loads the app: the other loopback name, so Studio's cookie stays home. */
-function appOrigin(): string | null {
+export function appOrigin(): string | null {
   const base = devUrl.value;
   return base === null ? null : frameOrigin(base, location.hostname);
 }
 
-function navigate(path: string): void {
+export function navigate(path: string): void {
   const origin = appOrigin();
   if (origin === null || frame === null) return;
   const clean = path.startsWith("/") ? path : `/${path}`;
@@ -133,7 +136,7 @@ function FrameEmpty({
   ) as Node;
 }
 
-function Frame(): Node {
+export function Frame(): Node {
   return view(
     () =>
       [
@@ -169,6 +172,7 @@ function Frame(): Node {
         frame = (
           <iframe
             title="Your running app"
+            name={FRAME_NAME}
             sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
           />
         ) as HTMLIFrameElement;
@@ -180,12 +184,12 @@ function Frame(): Node {
   ) as unknown as Node;
 }
 
-function onRouteSubmit(event: Event): void {
+export function onRouteSubmit(event: Event): void {
   event.preventDefault();
   navigate(typedPath.value.trim() === "" ? "/" : typedPath.value.trim());
 }
 
-const host = compute(() => {
+export const host = compute(() => {
   const origin = appOrigin();
   return origin === null ? "app" : new URL(origin).host;
 });

@@ -11,6 +11,7 @@ import { loadDetails } from "../exchange";
 import type { PlanDoc } from "../onboarding/plan";
 import { receivePlan } from "../onboarding/state";
 import { type Trace, traces } from "../shared";
+import { type BuildState, receiveBuild } from "./build-state";
 
 export type { ClaudeAvailability, CheckpointEntry, GitInfo, Thread, ThreadSummary };
 
@@ -306,7 +307,18 @@ type SocketMessage =
   | { type: "thread"; thread: Thread; running: string | null }
   | { type: "claude"; availability: ClaudeAvailability }
   | { type: "git"; git: GitInfo }
-  | { type: "plan"; plan: PlanDoc; issues: string[] };
+  | { type: "plan"; plan: PlanDoc; issues: string[] }
+  | { type: "build"; build: BuildState | null }
+  | { type: "preview"; preview: PreviewStatus | null };
+
+export interface PreviewStatus {
+  sha: string;
+  state: string;
+  url: string | null;
+}
+
+/** History's "Preview here": the dev server running one commit, as the socket reports it. */
+export const preview = state<PreviewStatus | null>(null);
 
 function upsertSummary(thread: Thread): void {
   const summary: ThreadSummary = {
@@ -335,6 +347,12 @@ function onMessage(message: SocketMessage): void {
     git.value = message.git;
   } else if (message.type === "plan") {
     receivePlan(message.plan, message.issues);
+  } else if (message.type === "build") {
+    receiveBuild(message.build);
+    // A build makes the repository, branches and keeps: what the banner and History read.
+    if (message.build === null || message.build.phase === "review") void loadGit();
+  } else if (message.type === "preview") {
+    preview.value = message.preview;
   }
 }
 

@@ -8,8 +8,11 @@ import { Onboarding } from "../onboarding/onboarding";
 import { loadPlan } from "../onboarding/state";
 import { ms, view } from "../shared";
 import { AppArea } from "./app-area";
-import { ComingArea, HistoryArea, InspectArea } from "./areas";
+import { ComingArea, InspectArea } from "./areas";
+import { BuildScreen } from "./build";
+import { build, loadBuild } from "./build-state";
 import { ClaudeBar, ClaudeFull, ClaudeSide } from "./claude";
+import { HistoryArea } from "./history";
 import { LogoIcon } from "./icons";
 import {
   appName,
@@ -76,7 +79,7 @@ function TopBar(): Node {
     <header className="wb-top">
       <div className="wb-brand">
         <LogoIcon />
-        <span className="wb-brand-name">{appName}</span>
+        <span className="wb-brand-name">{compute(() => status.value?.app.name ?? appName)}</span>
       </div>
       <nav className="wb-nav" aria-label="Studio areas">
         {AREAS.map(
@@ -215,15 +218,23 @@ window.addEventListener("keydown", onKey);
 // The app frame forwards its own Cmd J, since a key pressed in it never reaches this page.
 window.addEventListener("fast-studio:cycle", () => cycleSize());
 
-// A folder with no app yet gets onboarding instead of the workbench, until an app appears.
+// A folder with no app yet gets onboarding instead of the workbench, until an app appears. A build
+// in progress or waiting to be kept gets the build screen; asking it for changes, the plan again.
 const noApp = compute(() => (status.value?.app.state ?? initialAppState) === "no-app");
+const screen = compute((): "build" | "onboarding" | "workbench" => {
+  const current = build.value;
+  if (current !== null && current.phase !== "changes") return "build";
+  if (current !== null || noApp.value) return "onboarding";
+  return "workbench";
+});
 
 function Root(): Node {
   return (
     <div style="display: contents">
       {view(
-        () => noApp.value,
-        (onboarding) => (onboarding ? Onboarding() : Workbench()),
+        () => screen.value,
+        (which) =>
+          which === "build" ? BuildScreen() : which === "onboarding" ? Onboarding() : Workbench(),
       )}
     </div>
   ) as Node;
@@ -239,3 +250,4 @@ void loadThreads();
 void loadGit();
 void loadRoutes();
 void loadPlan();
+void loadBuild();
