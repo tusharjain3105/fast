@@ -614,3 +614,64 @@ describe("onboarding: edits wait for a running turn", () => {
     expect(h.onboarding.edit({ kind: "route", key: null, value: route })).toEqual({ ok: true });
   });
 });
+
+describe("onboarding: plan.json is revalidated on load", () => {
+  async function saved(): Promise<{ root: string; doc: PlanDoc }> {
+    const h = harness();
+    await planned(h);
+    h.onboarding.answer("fees", { later: true });
+    return { root: h.root, doc: structuredClone(h.onboarding.plan()) };
+  }
+
+  it("a valid saved plan reads back exactly", async () => {
+    const { root, doc } = await saved();
+    expect(loadPlan(root)).toEqual(doc);
+  });
+
+  it("a tampered plan starts fresh with a note", async () => {
+    const tamper: ((doc: PlanDoc) => void)[] = [
+      (doc) => {
+        (doc.lists?.entities[0] as { name: string }).name = "Object";
+      },
+      (doc) => {
+        (doc.lists?.routes[0] as { path: string }).path = "/../outside";
+      },
+      (doc) => {
+        (doc.lists?.entities[0]?.fields[0] as { name: string }).name = "__proto__";
+      },
+      (doc) => {
+        doc.answers.category = "casino";
+      },
+      (doc) => {
+        doc.prefill.surfaces = ["moon"];
+      },
+      (doc) => {
+        (doc.questions[0] as { options: unknown }).options = "none";
+      },
+      (doc) => {
+        (doc.questions[0] as { answer: unknown }).answer = { option: "not-an-option" };
+      },
+      (doc) => {
+        doc.attachments.push({ id: "../../x", name: "x", kind: "text", bytes: 1 });
+      },
+      (doc) => {
+        (doc as { thread: unknown[] }).thread.push({ role: "system", text: "x", at: "now" });
+      },
+      (doc) => {
+        (doc as { revision: unknown }).revision = "2";
+      },
+    ];
+    for (const [i, change] of tamper.entries()) {
+      const { root, doc } = await saved();
+      change(doc);
+      writeFileSync(join(root, PLAN_FILE), JSON.stringify(doc));
+      const loaded = loadPlan(root);
+      expect({ i, status: loaded.status, lists: loaded.lists }).toEqual({
+        i,
+        status: "start",
+        lists: null,
+      });
+      expect(loaded.note).toContain("could not be read");
+    }
+  });
+});

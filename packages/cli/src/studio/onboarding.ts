@@ -28,6 +28,7 @@ import {
   resolvedOf,
   validateEntity,
   validateFlow,
+  validatePlanDoc,
   validateRoute,
 } from "./ui/onboarding/plan";
 
@@ -44,34 +45,29 @@ const IMAGE_ATTACHMENT_MAX = 5 * 1024 * 1024;
 const ATTACHMENTS_MAX = 5;
 const DEFAULT_PLAN_TIMEOUT_MS = 10 * 60_000;
 const UPDATING = "Claude is updating the plan; change it once that is done.";
-const STATUSES = new Set(["start", "planning", "planned", "manual", "handoff"]);
 
 // ---------------------------------------------------------------------------
 // The file
 // ---------------------------------------------------------------------------
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function looksLikePlan(value: unknown): value is PlanDoc {
-  if (!isObject(value) || value.version !== 1) return false;
-  if (typeof value.status !== "string" || !STATUSES.has(value.status)) return false;
-  for (const key of ["thread", "questions", "pending", "attachments", "assumptions"]) {
-    if (!Array.isArray(value[key])) return false;
-  }
-  return isObject(value.answers) && isObject(value.prefill) && isObject(value.fresh);
-}
+const UNREADABLE =
+  "The saved plan in .fast/studio/plan.json could not be read, so onboarding starts fresh.";
 
 /** The saved plan, or an empty one. A plan saved mid-turn reads back idle. */
 export function loadPlan(root: string): PlanDoc {
-  let doc: PlanDoc;
+  let text: string;
   try {
-    const parsed = JSON.parse(readFileSync(join(root, PLAN_FILE), "utf8")) as unknown;
-    doc = looksLikePlan(parsed) ? { ...emptyPlanDoc(), ...parsed } : emptyPlanDoc();
+    text = readFileSync(join(root, PLAN_FILE), "utf8");
   } catch {
     return emptyPlanDoc();
   }
+  let doc: PlanDoc | null = null;
+  try {
+    doc = validatePlanDoc(JSON.parse(text) as unknown);
+  } catch {
+    doc = null;
+  }
+  if (doc === null) return { ...emptyPlanDoc(), note: UNREADABLE };
   if (doc.status === "planning") {
     doc.status = "start";
     doc.thread = [];

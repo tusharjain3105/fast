@@ -12,6 +12,7 @@ import {
   type Capability,
   CATEGORIES,
   type Category,
+  normalizeAnswer,
   resolveAnswers,
   type Resolved,
   type Surface,
@@ -614,4 +615,125 @@ export function planIssues(doc: PlanDoc): string[] {
     }
   }
   return issues;
+}
+
+// ---------------------------------------------------------------------------
+// A saved plan, checked as strictly as Claude's: plan.json is a file anything can edit
+// ---------------------------------------------------------------------------
+
+const STATUSES: readonly PlanStatus[] = ["start", "planning", "planned", "manual", "handoff"];
+const ROLES: readonly ThreadEntry["role"][] = ["user", "claude", "note"];
+const ATTACHMENT_ID = /^[0-9a-f]{16}$/;
+
+function isText(value: unknown, max: number): value is string {
+  return typeof value === "string" && value.length <= max;
+}
+
+function isTextList(value: unknown, max: number, each: number): value is string[] {
+  return Array.isArray(value) && value.length <= max && value.every((v) => isText(v, each));
+}
+
+function answersOk(value: unknown): value is Answers {
+  if (!isObject(value)) return false;
+  return Object.entries(value).every(([id, answer]) => normalizeAnswer(id, answer) !== null);
+}
+
+function answerOk(answer: unknown, question: PlanQuestion): boolean {
+  if (answer === null) return true;
+  if (!isObject(answer)) return false;
+  const keys = Object.keys(answer);
+  if (keys.length !== 1) return false;
+  if ("option" in answer) return question.options.some((o) => Object.is(o.id, answer.option));
+  if ("text" in answer) return isText(answer.text, 4_000);
+  return answer.later === true;
+}
+
+/** The saved plan when every part of it is valid, or null. */
+export function validatePlanDoc(value: unknown): PlanDoc | null {
+  if (!isObject(value) || value.version !== 1) return null;
+  const v = value;
+  const keys = Object.keys(emptyPlanDoc());
+  if (Object.keys(v).some((key) => !keys.includes(key))) return null;
+  if (!keys.every((key) => key in v)) return null;
+  if (!Number.isInteger(v.revision) || (v.revision as number) < 0) return null;
+  if (v.mode !== "describe" && v.mode !== "forms") return null;
+  if (!(STATUSES as readonly unknown[]).includes(v.status)) return null;
+  if (!isText(v.description, 20_000) || !isText(v.updatedAt, 40)) return null;
+  if (v.likeSite !== null && !(isText(v.likeSite, 500) && /^https?:\/\//.test(v.likeSite))) {
+    return null;
+  }
+  if (v.appName !== null && !isText(v.appName, LIMITS.appName)) return null;
+  if (typeof v.appNameEdited !== "boolean" || typeof v.working !== "boolean") return null;
+  if (!answersOk(v.answers) || !answersOk(v.prefill)) return null;
+  if (!isTextList(v.assumptions, 12, LIMITS.assumption)) return null;
+  if (!isTextList(v.pending, 100, 4_000)) return null;
+  if (v.note !== null && !isText(v.note, 2_000)) return null;
+  if (
+    !Array.isArray(v.attachments) ||
+    v.attachments.length > 5 ||
+    !v.attachments.every(
+      (a) =>
+        isObject(a) &&
+        Object.keys(a).length === 4 &&
+        typeof a.id === "string" &&
+        ATTACHMENT_ID.test(a.id) &&
+        isText(a.name, 100) &&
+        (a.kind === "text" || a.kind === "image") &&
+        Number.isInteger(a.bytes),
+    )
+  ) {
+    return null;
+  }
+  if (
+    !Array.isArray(v.thread) ||
+    !v.thread.every(
+      (e) =>
+        isObject(e) &&
+        Object.keys(e).length === 3 &&
+        (ROLES as readonly unknown[]).includes(e.role) &&
+        isText(e.text, 20_000) &&
+        isText(e.at, 40),
+    )
+  ) {
+    return null;
+  }
+  if (
+    !isObject(v.fresh) ||
+    !["routes", "entities", "flows"].every((k) => isTextList((v.fresh as Json)[k], 100, 200))
+  ) {
+    return null;
+  }
+  if (v.handoff !== null) {
+    const h = v.handoff;
+    if (!isObject(h) || !isText(h.at, 40) || !isText(h.message, 2_000)) return null;
+  }
+  if (!Array.isArray(v.questions) || v.questions.length > 20) return null;
+  for (const raw of v.questions) {
+    if (!isObject(raw)) return null;
+    const { answer, ...question } = raw;
+    const w: Walker = { errors: [] };
+    const parsed = questionAt(w, question, "question");
+    if (w.errors.length > 0 || !answerOk(answer, parsed)) return null;
+  }
+  if (v.lists !== null) {
+    if (!isObject(v.lists)) return null;
+    const lists = fieldsOf({ errors: [] }, v.lists, "lists", ["entities", "routes", "flows"]);
+    if (lists === null || Object.keys(v.lists).length !== 3) return null;
+    const entities = Array.isArray(lists.entities) ? lists.entities : null;
+    const routes = Array.isArray(lists.routes) ? lists.routes : null;
+    const flows = Array.isArray(lists.flows) ? lists.flows : null;
+    if (entities === null || routes === null || flows === null) return null;
+    const names = entities.map((e) => (isObject(e) ? e.name : null)).filter(isNameString);
+    for (const entity of entities) {
+      const others = names.filter((n) => !(isObject(entity) && Object.is(n, entity.name)));
+      if (!validateEntity(entity, others).ok) return null;
+    }
+    if (!routes.every((route) => validateRoute(route, SURFACE_IDS).ok)) return null;
+    if (!flows.every((flow) => validateFlow(flow).ok)) return null;
+  }
+  return value as unknown as PlanDoc;
+}
+
+function isNameString(value: unknown): value is string {
+  return typeof value === "string";
 }
