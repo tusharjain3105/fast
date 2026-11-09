@@ -10,6 +10,12 @@
 //   FAKE_CLAUDE_HANG=1             never finishes, for Stop
 //   FAKE_CLAUDE_CHILD=<file>       starts a long-running child (as a Bash call would) and writes
 //                                  its pid there
+//
+// With --json-schema it is a planning turn: it prints one --output-format json result.
+//   FAKE_CLAUDE_PLAN=<file>        the result for a first turn (default ../claude-plan/collectibles.json)
+//   FAKE_CLAUDE_PLAN_UPDATE=<file> the result for a later turn (default collectibles-update.json)
+//   FAKE_CLAUDE_PLAN_FAIL=1        prints nothing, says why on stderr, exits 1
+//   FAKE_CLAUDE_HANG=1             never finishes
 
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -31,6 +37,22 @@ if (process.env.FAKE_CLAUDE_LOG !== undefined) {
   const env = { ...process.env };
   appendFileSync(process.env.FAKE_CLAUDE_LOG, `${JSON.stringify({ argv: args, stdin, env })}\n`);
 }
+if (args.includes("--json-schema")) {
+  await Bun.sleep(Number(process.env.FAKE_CLAUDE_DELAY_MS ?? "20"));
+  if (process.env.FAKE_CLAUDE_HANG === "1") await new Promise(() => {});
+  if (process.env.FAKE_CLAUDE_PLAN_FAIL === "1") {
+    console.error("fake claude: no plan today");
+    process.exit(1);
+  }
+  const plans = join(import.meta.dir, "..", "claude-plan");
+  const later = stdin.includes("This is a later planning turn.");
+  const file = later
+    ? (process.env.FAKE_CLAUDE_PLAN_UPDATE ?? join(plans, "collectibles-update.json"))
+    : (process.env.FAKE_CLAUDE_PLAN ?? join(plans, "collectibles.json"));
+  process.stdout.write(readFileSync(file, "utf8"));
+  process.exit(0);
+}
+
 const at = (flag: string): string | undefined => {
   const index = args.indexOf(flag);
   return index === -1 ? undefined : args[index + 1];
