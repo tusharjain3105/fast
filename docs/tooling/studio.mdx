@@ -150,9 +150,77 @@ one at a time, while you keep answering; what a turn added is marked new. Every 
 blueprint can be changed or removed. "Prefer forms?" shows the same question graph as a form:
 surfaces, one of 14 categories, capabilities ticked by the category, and follow-ups only for what
 is ticked, each with a default, so skipping always works. The plan lives in
-`.fast/studio/plan.json` (0600), so a refresh or a restart resumes. Build it checks the plan is
-complete; building it on a branch is the next step of Studio. Nothing of the app is written
+`.fast/studio/plan.json` (0600), so a refresh or a restart resumes. Nothing of the app is written
 during onboarding.
+
+### Build it
+
+Build it checks the plan is complete, then checks it again at the build boundary: the app's name,
+every entity, field and route, and every role pass the same name and path rules the MCP build
+tools use (no reserved words, globals, prototype keys, automatic fields, traversal, dot or
+underscore segments), whoever edited `plan.json`. Then, in order:
+
+1. **The base app**, when the folder has none: create-fast's own scaffold function with the plan's
+   answers (Tailwind or plain CSS, sign-in, SEO, deploy), a `check` script (`fast types && tsc
+   --noEmit`), `bun install`, the users table (`email`, `name`, `role`) through `create_entity`
+   when the app signs people in, `git init`, and one commit, "New Fast app". Outside the Fast repo
+   it installs the local release matching create-fast's version, as `bun create fast` does.
+2. **A branch**: a checkpoint of the current branch, then `studio/build-<id>` from it. Nothing else
+   is switched or touched; an app inside another repository is refused.
+3. **One Claude build turn** on that branch, with the same command line, permissions, sandbox,
+   minimal environment and Stop as any Studio turn, a 45-minute limit
+   (`FAST_STUDIO_BUILD_TIMEOUT_MS`), and a system prompt that adds the build's rules: use Fast's
+   tools for entities, routes, sockets and flows, write the domain code, run `bun run check`,
+   `bun test` and `bun run build` and fix what fails, add no dependency, end with "Left for you".
+   The validated plan reaches Claude as JSON on stdin.
+4. **Studio's own checks**, whatever Claude said it ran: `bun run db:migrate`, one dev user per
+   role in the dev database (`<role>@studio.invalid`), `bun run check`, `bun run build` and the
+   app's tests, each with a minimal environment (no cloud, git or npm credentials, no
+   `DATABASE_URL`) and a timeout that kills its process group; then every page and GET API route
+   on the running dev server, as everyone and as each role, dynamic ones with an id from the dev
+   database. Server errors and 404s are listed.
+
+The build screen streams each step under its section (config and security, data, sign-in and
+payments, domain rules, pages, checks), labelled Fast tool, Claude or Studio with file counts,
+beside the running app. "Viewing as" signs the app frame in as each role; "Try these" opens one
+page per flow of the plan as the role it names; "Left for you" lists what the plan left for later,
+placeholders (payments, the dev sign-in), Claude's own list, and every failing check or route.
+
+- **Keep this app** merges the branch into the one it came from: a fast-forward when that branch
+  has not moved, otherwise a merge commit; a conflict aborts the merge and changes nothing. Then
+  it switches back and deletes the build branch. Nothing is forced or rewritten.
+- **Ask for changes** goes back to the plan with the branch still checked out; Build it then runs
+  another turn on the same branch, in the same Claude session.
+- **Discard** switches back and deletes the branch.
+- **See the diff** lists every file the branch changed, committed or not, with who wrote it
+  (Fast tool, Claude, or a Fast tool then Claude) and its diff. Secrets are never listed.
+
+The state lives in `.fast/studio/build.json`, so a refresh shows the same build; a Studio stopped
+mid-build shows what was built until then.
+
+**How "Viewing as" signs in.** A sign-in through the app's own login would need the app's cookies,
+which a third-party frame does not get. Under `fast studio` only, `fast dev` has
+`POST /__fast/studio/sign-in`: it takes a one-time ticket Studio signs with a key derived from its
+token (the token itself never reaches the app; the key is removed from the environment before any
+app code loads), valid for a minute, used once, and only with `Origin` one of Studio's own. It sets
+`user=<role>@studio.invalid`, the cookie the build's sign-in reads. `fast dev` without Studio has
+no such path, and `fast build` stubs the module out of the server bundle, so `fast start` never has
+it. Under Studio the dev server also marks the app's cookies `SameSite=None; Secure; Partitioned`,
+so they work inside Studio's frame and stay in a jar of Studio's own: the app opened in its own tab
+keeps its own cookies. Safari refuses third-party cookies in the frame; use Chromium or Firefox.
+
+### History
+
+Every commit of the app's branch, Studio's (each carries a `Made-by: Fast Studio` trailer) and
+your own ("you"), with the files each changed and who wrote them, and the build branches.
+
+- **Preview here** checks the commit out in a temporary worktree under `.fast/studio/preview/`,
+  sharing the app's `node_modules`, and runs its own dev server beside the app. Stop removes it.
+- **Undo only this** saves a checkpoint, then reverts that one commit as a new commit. A revert that
+  conflicts with later changes is abandoned and nothing changes; a kept build's merge is rewound,
+  not reverted.
+- **Rewind to here** saves a checkpoint, then puts the app's files back as they were at that commit
+  as a new commit. Every later commit stays reachable.
 
 ## Why
 
@@ -202,8 +270,10 @@ tool:
   `sandbox="allow-scripts allow-same-origin allow-forms allow-popups"`, so the app cannot navigate
   Studio. Studio accepts a message only from that frame, in the helper's exact shapes, clamps every
   string to 200 characters, and shows the exact text a picked element adds to the next message
-  before it is sent. Because the frame is a different site from Studio, the app's own
-  `SameSite=Lax` or `Strict` cookies may not be sent inside it; sign in with "Open in a new tab".
+  before it is sent. The frame is a different site from Studio, so under Studio the dev server
+  marks the app's cookies partitioned (see "How Viewing as signs in"); Safari still refuses them.
+- **Studio's referrer policy is `strict-origin`.** The app frame and the sign-in form send Studio's
+  origin, never a path or query, so the dev server can check where a sign-in came from.
 - **Inspect hides the Studio cookie.** Any `fast_studio_*` cookie in a request's details is shown
   as `[hidden by Studio]`.
 - **The dev server's own Studio API is unauthenticated.** `fast dev` serves `/__studio/api/*`
@@ -226,7 +296,7 @@ Full switches between the bar, a sidebar and full screen with every thread, reme
 Inspect is Studio 2's request list and waterfall, with "Explain this trace". The Proof chip shows
 whether the shown page sent its security headers (CSP, `X-Content-Type-Options`,
 `Referrer-Policy`) and its server time, from its latest trace. Map, Data, Flows and Settings say
-what is coming; History lists Studio's checkpoints.
+what is coming; History lists every commit with undo, rewind and preview.
 
 Without Claude Code installed or signed in, Studio shows the command to run and everything else
 works.
