@@ -3,6 +3,7 @@
 // .fast/studio/plan.json. Shared by the server and the browser, so it imports nothing at runtime
 // but the graph.
 
+import { entityNameProblem, fieldNameProblem, parseRoutePath } from "../code-names";
 import {
   answerIssues,
   type Answers,
@@ -190,7 +191,6 @@ const LIMITS = {
 const PASCAL = /^[A-Z][A-Za-z0-9]*$/;
 const CAMEL = /^[a-z][A-Za-z0-9]*$/;
 const KEBAB = /^[a-z0-9][a-z0-9-]*$/;
-const ROUTE_PATH = /^\/[A-Za-z0-9\-._~/[\]]*$/;
 
 type Json = Record<string, unknown>;
 
@@ -268,13 +268,18 @@ function entityAt(w: Walker, value: unknown, path: string): PlanEntity | null {
   const name = str(w, o.name, `${path}.name`, LIMITS.name);
   if (name !== "" && !PASCAL.test(name)) {
     w.errors.push(`${path}.name: ${JSON.stringify(name)} is not a PascalCase name`);
+  } else if (name !== "") {
+    const problem = entityNameProblem(name);
+    if (problem !== null) w.errors.push(`${path}.name: ${problem}`);
   }
   const fields = arr(w, o.fields, `${path}.fields`, 40).map((item, i): PlanField => {
     const at = `${path}.fields[${i}]`;
     const f = fieldsOf(w, item, at, ["name", "type", "required"]);
     if (f === null) return { name: "", type: "text", required: false };
     const fieldName = str(w, f.name, `${at}.name`, LIMITS.name);
-    if (fieldName !== "" && !CAMEL.test(fieldName)) {
+    const problem = fieldName === "" ? null : fieldNameProblem(fieldName);
+    if (problem !== null) w.errors.push(`${at}.name: ${problem}`);
+    else if (fieldName !== "" && !CAMEL.test(fieldName)) {
       w.errors.push(`${at}.name: ${JSON.stringify(fieldName)} is not a camelCase name`);
     }
     if (typeof f.required !== "boolean") w.errors.push(`${at}.required: expected true or false`);
@@ -323,8 +328,9 @@ function routeAt(w: Walker, value: unknown, path: string, surfaces: readonly Sur
   const o = fieldsOf(w, value, path, ["path", "kind", "surface", "purpose"]);
   if (o === null) return { path: "", kind: "page", surface: "public", purpose: "" };
   const routePath = str(w, o.path, `${path}.path`, 200);
-  if (routePath !== "" && (!ROUTE_PATH.test(routePath) || /\/\/|\.\./.test(routePath))) {
-    w.errors.push(`${path}.path: ${JSON.stringify(routePath)} is not a route path`);
+  const parsed = routePath === "" ? null : parseRoutePath(routePath);
+  if (typeof parsed === "string") {
+    w.errors.push(`${path}.path: ${JSON.stringify(routePath)} is not a route path: ${parsed}`);
   }
   const surface = oneOf(w, o.surface, `${path}.surface`, SURFACE_IDS, "a surface");
   if (SURFACE_IDS.includes(surface) && !surfaces.includes(surface)) {

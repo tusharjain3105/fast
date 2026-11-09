@@ -190,7 +190,9 @@ describe("plan: validatePlan, invalid", () => {
     plan.routes.push({ path: "no-slash", kind: "page", surface: "public", purpose: "x" });
     const errors = errorsOf(plan);
     expect(errors).toContain('routes[3].surface: "admin" is not one of the plan\'s surfaces');
-    expect(errors).toContain('routes[4].path: "no-slash" is not a route path');
+    expect(errors).toContain(
+      'routes[4].path: "no-slash" is not a route path: it must start with "/"',
+    );
   });
 
   it("refuses a question whose recommendation is not one of its options", () => {
@@ -251,5 +253,89 @@ describe("plan: validateRoute and validateEntity, for edits from the blueprint",
     };
     expect(validateEntity(entity, ["Item"]).ok).toBe(true);
     expect(validateEntity(entity, ["Bid"]).ok).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Review 1: names and paths step 4 turns into code, the same rules as the build tools
+// ---------------------------------------------------------------------------
+
+describe("plan: names and paths that are unsafe for code generation", () => {
+  function withEntity(name: string, field = "title"): unknown {
+    const plan = valid();
+    (plan.entities[0] as { name: string }).name = name;
+    (plan.entities[0]?.fields[0] as { name: string }).name = field;
+    plan.entities[1]?.relations.splice(0);
+    return plan;
+  }
+
+  it("refuses entity names that are reserved words or global constructors", () => {
+    for (const name of [
+      "Object",
+      "Array",
+      "Function",
+      "Class",
+      "Promise",
+      "Map",
+      "Date",
+      "Error",
+    ]) {
+      const errors = errorsOf(withEntity(name));
+      expect(errors.some((e) => e.startsWith(`entities[0].name: "${name}"`))).toBe(true);
+      expect(validateEntity({ name, fields: [], relations: [] }, []).ok).toBe(false);
+    }
+  });
+
+  it("refuses field names that are reserved words, prototype keys or automatic fields", () => {
+    for (const field of [
+      "delete",
+      "class",
+      "constructor",
+      "prototype",
+      "__proto__",
+      "id",
+      "createdAt",
+      "updatedAt",
+    ]) {
+      const errors = errorsOf(withEntity("Item", field));
+      expect(errors.some((e) => e.startsWith("entities[0].fields[0].name:"))).toBe(true);
+    }
+  });
+
+  it("refuses route paths the router or the build tools would not accept", () => {
+    for (const path of [
+      "/lots/[id",
+      "/lots/id]",
+      "/lots/[id]x",
+      "/lots/[]",
+      "/lots/[...]",
+      "/lots/[1x]",
+      "/lots/[class]",
+      "/lots/[id]/[id]",
+      "/docs/[...slug]/more",
+      "/.git",
+      "/.env",
+      "/.well-known/x",
+      "/_layout",
+      "/a/_private",
+      "/node_modules/x",
+      "/__proto__",
+      "/a/../b",
+      "/a/./b",
+      "/a//b",
+      "/a/",
+      "/a\\b",
+      "/a/index",
+    ]) {
+      const route = { path, kind: "page", surface: "public", purpose: "x" };
+      expect({ path, ok: validateRoute(route, ["public"]).ok }).toEqual({ path, ok: false });
+    }
+  });
+
+  it("accepts plain, [param] and last [...rest] segments", () => {
+    for (const path of ["/", "/lots", "/lots/[id]", "/docs/[...slug]", "/sell/lots/[lotId]/edit"]) {
+      const route = { path, kind: "page", surface: "public", purpose: "x" };
+      expect({ path, ok: validateRoute(route, ["public"]).ok }).toEqual({ path, ok: true });
+    }
   });
 });
