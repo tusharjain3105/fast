@@ -5,6 +5,7 @@
 
 import { randomBytes } from "node:crypto";
 
+import { ONBOARDING_CSS } from "./onboarding-styles";
 import { STUDIO_CSS } from "./shell-styles";
 import { UI_PREFIX, WORKBENCH_IMPORT_MAP } from "./workbench-assets";
 
@@ -12,6 +13,8 @@ export interface WorkbenchPageOptions {
   appName: string;
   root: string;
   port: number;
+  /** no-app shows onboarding from the first paint. */
+  appState?: "no-app" | "no-routes" | "ready";
 }
 
 /** Studio 2's views read traces from here; Studio proxies it to the dev server's own Studio. */
@@ -55,11 +58,11 @@ export function renderWorkbenchPage(options: WorkbenchPageOptions): {
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" />
-  <style nonce="${nonce}">${STUDIO_CSS}${WORKBENCH_CSS}</style>
+  <style nonce="${nonce}">${STUDIO_CSS}${WORKBENCH_CSS}${ONBOARDING_CSS}</style>
   <script type="importmap" nonce="${nonce}">${JSON.stringify(WORKBENCH_IMPORT_MAP)}</script>
 </head>
 <body>
-  <div id="studio-root" data-mount-path="${WORKBENCH_TRACE_MOUNT}" data-app-name="${escapeAttr(options.appName)}" data-app-root="${escapeAttr(options.root)}" data-routes-dir="routes"></div>
+  <div id="studio-root" data-mount-path="${WORKBENCH_TRACE_MOUNT}" data-app-name="${escapeAttr(options.appName)}" data-app-root="${escapeAttr(options.root)}" data-app-state="${options.appState ?? "ready"}" data-routes-dir="routes"></div>
   <script type="module" nonce="${nonce}" src="${UI_PREFIX}workbench/app.tsx"></script>
 </body>
 </html>`;

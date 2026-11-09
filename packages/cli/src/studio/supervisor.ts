@@ -17,11 +17,14 @@ import { join } from "node:path";
 import type { Server, ServerWebSocket } from "bun";
 
 import { readAppStatus } from "./app-state";
+import { findClaude } from "./claude-bridge";
 import { type ClaudeService, createClaudeService } from "./claude-service";
 import { createDevChild, type DevChild, type DevChildStatus } from "./dev-child";
 import { allowedHostnames, checkStudioRequest, newStudioToken } from "./guard";
 import { createMcpHandler, handleRaw, type McpHandler } from "./mcp";
 import { createStudioTools, type DevServerView, type ToolContext } from "./mcp-tools";
+import { createOnboarding, type EditInput, type Onboarding } from "./onboarding";
+import { planIssues } from "./ui/onboarding/plan";
 import { CORE_PREFIX, createWorkbenchAssets, UI_PREFIX } from "./workbench-assets";
 import { renderWorkbenchPage } from "./workbench-page";
 
@@ -51,12 +54,19 @@ export interface Supervisor {
 
 const PORT_ATTEMPTS = 50;
 const MAX_BODY_BYTES = 1024 * 1024;
+/** An attached sketch is a raw upload: images up to 5 MB, with room for the request. */
+const MAX_ATTACHMENT_BYTES = 6 * 1024 * 1024;
 
 /** The body as text, or null once it is over `max` bytes, declared or streamed. */
 async function readCapped(req: Request, max: number): Promise<string | null> {
+  const bytes = await readCappedBytes(req, max);
+  return bytes === null ? null : new TextDecoder().decode(bytes);
+}
+
+async function readCappedBytes(req: Request, max: number): Promise<Uint8Array | null> {
   const declared = Number(req.headers.get("content-length") ?? "0");
   if (declared > max) return null;
-  if (req.body === null) return "";
+  if (req.body === null) return new Uint8Array();
   const reader = req.body.getReader();
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -70,7 +80,7 @@ async function readCapped(req: Request, max: number): Promise<string | null> {
     }
     chunks.push(value);
   }
-  return new TextDecoder().decode(Buffer.concat(chunks));
+  return new Uint8Array(Buffer.concat(chunks));
 }
 
 /** A URL host for a bind address: IPv6 in brackets. */
@@ -209,6 +219,12 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
     broadcast: send,
   });
   const assets = createWorkbenchAssets();
+  const onboarding: Onboarding = createOnboarding({
+    root,
+    broadcast: send,
+    findBin: () => findClaude(),
+    availability: () => claude.availability(),
+  });
 
   const ctx: ToolContext = {
     root,
@@ -273,6 +289,18 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
       return (await serve(path)) ?? new Response("Not Found", { status: 404 });
     }
 
+    if (req.method === "POST" && Object.is(pathname, "/api/plan/attachments")) {
+      const bytes = await readCappedBytes(req, MAX_ATTACHMENT_BYTES);
+      if (bytes === null) return json({ ok: false, error: "Up to 5 MB." }, { status: 413 });
+      return answerOf(
+        await onboarding.attach({
+          name: new URL(req.url).searchParams.get("name") ?? "attachment",
+          type: req.headers.get("content-type") ?? "",
+          bytes,
+        }),
+      );
+    }
+
     let body: JsonBody = {};
     if (pathname.startsWith("/api/") && req.method !== "GET" && req.method !== "HEAD") {
       const raw = await readCapped(req, MAX_BODY_BYTES);
@@ -316,6 +344,10 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
       }
       return answerOf(await claude.undo(body.threadId, body.turn as number));
     }
+    if (route.startsWith("GET /api/plan") || route.startsWith("POST /api/plan/")) {
+      const answer = planRoute(onboarding, route, body);
+      if (answer !== null) return answer instanceof Promise ? await answer : answer;
+    }
     if (Object.is(route, "GET /api/git")) return json(await claude.git());
     if (Object.is(route, "POST /api/git/init")) return answerOf(await claude.initGit());
     if (Object.is(route, "GET /api/history")) {
@@ -323,7 +355,12 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
     }
     if (Object.is(pathname, "/") && req.method === "GET") {
       const app = readAppStatus(root);
-      const page = renderWorkbenchPage({ appName: app.name ?? "app", root, port });
+      const page = renderWorkbenchPage({
+        appName: app.name ?? "app",
+        root,
+        port,
+        appState: app.state,
+      });
       return new Response(page.html, {
         headers: { ...page.headers, ...extra },
       });
@@ -435,7 +472,7 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
     url,
     async stop(): Promise<void> {
       clearInterval(poll);
-      await claude.shutdown();
+      await Promise.all([claude.shutdown(), onboarding.shutdown()]);
       for (const socket of sockets) socket.close();
       await child?.stop();
       server?.stop(true);
@@ -444,11 +481,87 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
     stopNow(): void {
       clearInterval(poll);
       claude.stopNow();
+      onboarding.stopNow();
       const pid = child?.status().pid ?? null;
       if (pid !== null) killQuietly(pid, "SIGTERM");
       removeSessionFiles(root);
     },
   };
+}
+
+const EDIT_KINDS = new Set(["route", "entity", "flow"]);
+
+function textOf(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+/** The onboarding API: the plan, and each thing the user does to it. Null for an unknown path. */
+function planRoute(
+  onboarding: Onboarding,
+  route: string,
+  body: JsonBody,
+): Response | Promise<Response> | null {
+  const json = (data: unknown): Response =>
+    Response.json(data, { headers: { "cache-control": "no-store" } });
+  switch (route) {
+    case "GET /api/plan": {
+      const plan = onboarding.plan();
+      return json({ plan, issues: planIssues(plan) });
+    }
+    case "POST /api/plan/start":
+      return onboarding
+        .start({
+          description: textOf(body.description),
+          likeSite: typeof body.likeSite === "string" ? body.likeSite : null,
+        })
+        .then(answerOf);
+    case "POST /api/plan/mode":
+      if (body.mode !== "forms" && body.mode !== "describe") {
+        return answerOf({ ok: false, status: 400, error: "mode is forms or describe" });
+      }
+      return answerOf(onboarding.setMode(body.mode));
+    case "POST /api/plan/answer":
+      return answerOf(
+        onboarding.answer(textOf(body.question), {
+          option: typeof body.option === "string" ? body.option : undefined,
+          later: body.later === true,
+        }),
+      );
+    case "POST /api/plan/reply":
+      return answerOf(onboarding.reply(textOf(body.text)));
+    case "POST /api/plan/setting":
+      return answerOf(onboarding.setAnswer(textOf(body.id), body.value ?? null));
+    case "POST /api/plan/edit": {
+      if (typeof body.kind !== "string" || !EDIT_KINDS.has(body.kind)) {
+        return answerOf({ ok: false, status: 400, error: "kind is route, entity or flow" });
+      }
+      const input: EditInput = {
+        kind: body.kind as EditInput["kind"],
+        key: typeof body.key === "string" ? body.key : null,
+        value: body.value ?? null,
+      };
+      if (input.key === null && input.value === null) {
+        return answerOf({ ok: false, status: 400, error: "Nothing to add" });
+      }
+      return answerOf(onboarding.edit(input));
+    }
+    case "POST /api/plan/name":
+      return answerOf(onboarding.rename(textOf(body.name)));
+    case "POST /api/plan/build":
+      return answerOf(onboarding.build());
+    case "POST /api/plan/reopen":
+      return answerOf(onboarding.reopen());
+    case "POST /api/plan/retry":
+      return answerOf(onboarding.retry());
+    case "POST /api/plan/stop":
+      return json({ ok: true, stopped: onboarding.stop() });
+    case "POST /api/plan/reset":
+      return answerOf(onboarding.reset());
+    case "POST /api/plan/attachments/remove":
+      return answerOf(onboarding.detach(textOf(body.id)));
+    default:
+      return null;
+  }
 }
 
 function killQuietly(pid: number, signal: NodeJS.Signals): void {

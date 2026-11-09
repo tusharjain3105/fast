@@ -2,7 +2,10 @@
 // area, a Proof chip, and Claude as a bar, a sidebar or full screen (Bar / Side / Full, Cmd J).
 
 import { compute, Show, state } from "@fast/core";
+import { mountApp } from "@fast/core/client";
 
+import { Onboarding } from "../onboarding/onboarding";
+import { loadPlan } from "../onboarding/state";
 import { ms, view } from "../shared";
 import { AppArea } from "./app-area";
 import { ComingArea, HistoryArea, InspectArea } from "./areas";
@@ -19,6 +22,7 @@ import {
   cycleSize,
   git,
   initGit,
+  initialAppState,
   loadGit,
   loadRoutes,
   loadThreads,
@@ -28,6 +32,7 @@ import {
   setSize,
   size,
   SIZES,
+  status,
 } from "./state";
 
 function when(test: () => boolean, node: () => Node): Node {
@@ -210,9 +215,27 @@ window.addEventListener("keydown", onKey);
 // The app frame forwards its own Cmd J, since a key pressed in it never reaches this page.
 window.addEventListener("fast-studio:cycle", () => cycleSize());
 
-document.getElementById("studio-root")?.replaceChildren(Workbench());
+// A folder with no app yet gets onboarding instead of the workbench, until an app appears.
+const noApp = compute(() => (status.value?.app.state ?? initialAppState) === "no-app");
+
+function Root(): Node {
+  return (
+    <div style="display: contents">
+      {view(
+        () => noApp.value,
+        (onboarding) => (onboarding ? Onboarding() : Workbench()),
+      )}
+    </div>
+  ) as Node;
+}
+
+// Mounted as an app, so each view's rebuild disposes the views and bindings it made before:
+// built outside a cleanup scope, every plan update would leave the old ones subscribed.
+const mountPoint = document.getElementById("studio-root");
+if (mountPoint !== null) mountApp(Root, mountPoint);
 connect();
 void refreshClaude();
 void loadThreads();
 void loadGit();
 void loadRoutes();
+void loadPlan();
