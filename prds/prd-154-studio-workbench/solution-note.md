@@ -41,3 +41,28 @@ PM, not asked (implementer proposals accepted on review, 2026-11-07):
 - Verified against claude 2.1.319 with Studio's real turn runner: writing `.git/config` and `.claude/settings.json`, editing `package.json`, reading a file outside the app, `touch ../pwned.txt`, `curl` and `bun run check; echo` were all refused by Claude Code; no file changed. `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB` resets `dontAsk`, so `--permission-prompts none` is also passed. Node-shebang scripts needed a Studio-owned `node` link inside the sandbox.
 - A test bug let checkpoints inherit the pre-commit hook's `GIT_DIR` and commit onto the build branch; Studio's git now ignores inherited `GIT_*` variables.
 - Suites stalled repeatedly while the Mac slept on battery; on AC (or kept awake) everything passed.
+
+## Step 3: AI-native onboarding (FR2, FR6), merged 2026-11-09
+
+### What shipped
+
+- In a folder with no app, `fast studio` shows onboarding instead of the workbench: "What should we build?", a sketch or spec upload (text 200 KB, PNG/JPEG/GIF/WebP 5 MB, checked by content, stored 0600 under a symlink-safe `.fast/attachments`), "Like this site" passed to Claude as text (Studio never fetches it), four example starters, "Prefer forms?" and the Claude Code status.
+- The question graph is data (`ui/onboarding/graph.ts`): surfaces, 14 categories, 10 capabilities pre-ticked by category, and follow-ups only for what is ticked; every question has a default, so skipping everything works for every category. "Prefer forms?" renders the same graph.
+- Describe first: a read-only planning turn of the user's `claude` (`--tools Read,Glob,Grep`, no MCP, no settings sources, writes, Bash and network denied, `--json-schema` structured output, no session persistence). The output is validated strictly; any failure falls back to the forms with the reason. A timeout is 10 minutes.
+- Conversation beside a live blueprint: Claude's understanding and assumptions, one design-changing question at a time with a recommended option and "Decide later", free-text replies, and a blueprint (Map by surface, Data, Flows, built-in capabilities, production readiness) that updates as answers land, marks new items, and can be edited inline. The plan persists in `.fast/studio/plan.json` (0600, atomic, fully revalidated on load). "Build it" checks the plan is complete and hands off to a stub for step 4.
+- One shared name and path validator (`ui/code-names.ts`) for plans, blueprint edits and the MCP build tools: no reserved words, globals, prototype keys, automatic fields (`id`, `createdAt`, `updatedAt`), unbalanced or reserved params, dot or underscore segments, `node_modules`, traversal or backslashes.
+
+### Decided
+
+PM, not asked (implementer proposals accepted on review, 2026-11-09):
+- Onboarding replaces the whole workbench while there is no app.
+- Planning turns keep no session and load no MCP server; each carries the description, current plan and pending answers.
+- A chosen option shows at once and a background turn applies it; "Decide later" runs no turn. After the first turn Claude returns only open or new questions.
+- Edits are refused (409) while a turn runs. Stop during the first turn returns to the prompt with the description kept; a failure or timeout opens the forms.
+- The mockup's Sketch tab is left out; images reach Claude as files it reads.
+
+### What running it found
+
+- Real `claude` (Opus, collectibles prompt): valid plan on the first try in 65 s for $0.28; "Gavel & Relic", 9 entities, 27 routes, 4 flows, 6 domain questions. The recording is the e2e fixture.
+- The workbench root was built outside a disposal scope, so every rebuild left old views subscribed and the page froze after a few plan updates; it now mounts with `mountApp`.
+- Review: the validators accepted `/.git/config`, `/.env`, `constructor`, `id` and global names that step 4 would turn into files or code; a reset then start could route the new plan to forms; edits during a turn were lost; the saved plan was only shape-checked; Stop dropped into forms; text uploads read up to 6 MB before the 200 KB refusal. All fixed with tests.
