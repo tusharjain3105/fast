@@ -8,6 +8,8 @@ import type { CheckpointEntry, GitInfo } from "../../checkpoint";
 import type { ClaudeAvailability } from "../../claude-bridge";
 import type { Thread, ThreadSummary } from "../../threads";
 import { loadDetails } from "../exchange";
+import type { PlanDoc } from "../onboarding/plan";
+import { receivePlan } from "../onboarding/state";
 import { type Trace, traces } from "../shared";
 
 export type { ClaudeAvailability, CheckpointEntry, GitInfo, Thread, ThreadSummary };
@@ -15,6 +17,8 @@ export type { ClaudeAvailability, CheckpointEntry, GitInfo, Thread, ThreadSummar
 const root = document.getElementById("studio-root");
 export const appName = root?.getAttribute("data-app-name") ?? "app";
 const appRoot = root?.getAttribute("data-app-root") ?? "";
+/** The app's state when the page was served, until the socket says otherwise. */
+export const initialAppState = root?.getAttribute("data-app-state") ?? "ready";
 
 // ---------------------------------------------------------------------------
 // Per-app memory: Claude's size, the open thread, a dismissed banner
@@ -301,7 +305,8 @@ type SocketMessage =
   | ({ type: "status" } & StudioStatus)
   | { type: "thread"; thread: Thread; running: string | null }
   | { type: "claude"; availability: ClaudeAvailability }
-  | { type: "git"; git: GitInfo };
+  | { type: "git"; git: GitInfo }
+  | { type: "plan"; plan: PlanDoc; issues: string[] };
 
 function upsertSummary(thread: Thread): void {
   const summary: ThreadSummary = {
@@ -328,6 +333,8 @@ function onMessage(message: SocketMessage): void {
     availability.value = message.availability;
   } else if (message.type === "git") {
     git.value = message.git;
+  } else if (message.type === "plan") {
+    receivePlan(message.plan, message.issues);
   }
 }
 

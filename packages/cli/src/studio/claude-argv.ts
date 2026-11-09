@@ -4,6 +4,7 @@
 // its checks, and nothing else.
 
 import { STUDIO_TOOL_NAMES } from "./mcp-tools";
+import { PLAN_JSON_SCHEMA } from "./ui/onboarding/plan";
 
 /** The only shell commands a Studio turn may run: the app's checks, tests, build and types. */
 export const STUDIO_BASH_COMMANDS = [
@@ -146,5 +147,94 @@ export function buildClaudeArgv(options: ClaudeArgvOptions): string[] {
     ...studioDeniedTools(),
     "--append-system-prompt",
     STUDIO_SYSTEM_PROMPT,
+  ];
+}
+
+// ---------------------------------------------------------------------------
+// PRD-154 step 3: the describe-first planning turn. It only reads: the folder is empty or holds
+// the user's attachments, and its answer is one JSON plan, so it needs no MCP server, no shell,
+// no writes and no web. Each turn is self-contained (no session kept).
+// ---------------------------------------------------------------------------
+
+/** The only built-in tools a planning turn has, for reading an attached sketch or spec. */
+export const PLANNING_TOOLS = ["Read", "Glob", "Grep"] as const;
+
+export const PLANNING_SYSTEM_PROMPT = [
+  "You are planning a new web app in Fast Studio, before any code exists. Fast is a web",
+  "framework on Bun; Studio builds the app later from your plan with Fast's generators and",
+  "Claude. Your only output is the plan, in the JSON schema you were given. Do not write, edit",
+  "or run anything, and do not fetch URLs: you can only read files the user attached, under",
+  ".fast/attachments. Ask only questions whose answer changes the design of this particular",
+  "app (for an auction marketplace: auction style, late bids, authenticity, fees, disputes).",
+  "Never ask what Studio already has defaults for: sign-in methods, database, theme, deploy.",
+  "Assume sensible answers for everything else and list them in assumptions. Keep entities to",
+  "what the first version needs, with real fields; give every route a surface the plan has.",
+].join(" ");
+
+const PLANNING_DENIED = [
+  "Bash",
+  "Edit",
+  "Write",
+  "NotebookEdit",
+  "WebFetch",
+  "WebSearch",
+  "Task",
+  "Read(.fast/studio/**)",
+  "Read(.env*)",
+];
+
+export function planningDeniedTools(): string[] {
+  return [...PLANNING_DENIED];
+}
+
+export function planningSettings(): Record<string, unknown> {
+  return {
+    disableAllHooks: true,
+    permissions: {
+      defaultMode: "dontAsk",
+      deny: planningDeniedTools(),
+      blockReadsOutsideWorkingDirectories: true,
+      blockWritesOutsideWorkingDirectories: true,
+      disableBypassPermissionsMode: "disable",
+    },
+  };
+}
+
+export interface PlanningArgvOptions {
+  bin: string;
+}
+
+/** The argv of one planning turn. The description goes on stdin, never on the command line. */
+export function buildPlanningArgv(options: PlanningArgvOptions): string[] {
+  return [
+    options.bin,
+    "-p",
+    "--output-format",
+    "json",
+    "--json-schema",
+    JSON.stringify(PLAN_JSON_SCHEMA),
+    // Only these built-in tools exist in the turn at all; the allow and deny lists below are a
+    // second fence around the same set.
+    "--tools",
+    PLANNING_TOOLS.join(","),
+    "--strict-mcp-config",
+    "--permission-mode",
+    "dontAsk",
+    "--permission-prompts",
+    "none",
+    "--setting-sources",
+    "",
+    "--settings",
+    JSON.stringify(planningSettings()),
+    "--no-session-persistence",
+    "--disable-slash-commands",
+    "--allowedTools",
+    "Read(./**)",
+    "Glob",
+    "Grep",
+    "--disallowedTools",
+    ...planningDeniedTools(),
+    "--append-system-prompt",
+    PLANNING_SYSTEM_PROMPT,
   ];
 }

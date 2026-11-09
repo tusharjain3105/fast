@@ -15,6 +15,14 @@ import { readAppStatus } from "./app-state";
 import { type JsonSchema, type McpTool, refuse } from "./mcp";
 import type { ToolContext } from "./mcp-tools";
 import { DB_MODULE, listMigrations, parseSchemaSource } from "./read-schema";
+import {
+  entityNameProblem,
+  fieldNameProblem,
+  parseRoutePath as parseSharedRoutePath,
+  reservedProblem,
+  type RoutePath,
+  STATIC_SEGMENT,
+} from "./ui/code-names";
 
 type GeneratorsModule = typeof Generators;
 
@@ -106,67 +114,20 @@ function apply(
   }
 }
 
-// Words that cannot be a binding name, in strict mode or a module, plus the ones TypeScript
-// treats as types. A name Studio emits as an identifier is refused if it is one of these.
-const RESERVED_WORDS = new Set(
-  (
-    "await break case catch class const continue debugger default delete do else enum export " +
-    "extends false finally for function if implements import in instanceof interface let new " +
-    "null package private protected public return static super switch this throw true try " +
-    "typeof var void while with yield arguments eval undefined NaN Infinity any boolean " +
-    "never number object string symbol unknown bigint"
-  ).split(" "),
-);
-
 function refuseReserved(name: string, what: string): void {
-  if (RESERVED_WORDS.has(name)) {
-    throw refuse(
-      `${JSON.stringify(name)} is a reserved word in JavaScript; choose another ${what}.`,
-    );
-  }
+  const problem = reservedProblem(name, what);
+  if (problem !== null) throw refuse(problem);
 }
 
 // ---------------------------------------------------------------------------
-// Route paths in [id] syntax
+// Route paths in [id] syntax, by the rules onboarding's plan validator shares
 // ---------------------------------------------------------------------------
-
-const STATIC_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
-const PARAM_SEGMENT = /^\[[A-Za-z_][A-Za-z0-9_]*\]$/;
-const CATCH_ALL_SEGMENT = /^\[\.\.\.[A-Za-z_][A-Za-z0-9_]*\]$/;
-const GROUP_SEGMENT = /^\([A-Za-z0-9-]+\)$/;
-
-interface RoutePath {
-  segments: string[];
-  params: string[];
-}
 
 function parseRoutePath(path: string): RoutePath {
-  const bad = (why: string): never => {
-    throw refuse(`Refused route path ${JSON.stringify(path)}: ${why}.`);
-  };
-  if (!path.startsWith("/")) bad('it must start with "/"');
-  if (Object.is(path, "/")) return { segments: [], params: [] };
-  const segments = path.slice(1).split("/");
-  const params: string[] = [];
-  segments.forEach((segment, index) => {
-    if (segment === "") bad('it has an empty segment ("//" or a trailing "/")');
-    if (segment === "." || segment === "..") bad('"." and ".." are not allowed');
-    if (Object.is(segment, "index")) bad('"index" names a file, not a segment');
-    if (CATCH_ALL_SEGMENT.test(segment)) {
-      if (index !== segments.length - 1) bad("a [...name] segment must be last");
-      params.push(segment.slice(4, -1));
-      return;
-    }
-    if (PARAM_SEGMENT.test(segment)) {
-      params.push(segment.slice(1, -1));
-      return;
-    }
-    if (GROUP_SEGMENT.test(segment) || STATIC_SEGMENT.test(segment)) return;
-    bad(`segment ${JSON.stringify(segment)} is not a name, [param], [...rest] or (group)`);
-  });
-  if (new Set(params).size !== params.length) bad("a parameter is named twice");
-  for (const param of params) refuseReserved(param, "parameter name");
-  return { segments, params };
+  const parsed = parseSharedRoutePath(path, { groups: true });
+  if (typeof parsed === "string")
+    throw refuse(`Refused route path ${JSON.stringify(path)}: ${parsed}.`);
+  return parsed;
 }
 
 function pascal(words: string): string {
@@ -655,12 +616,15 @@ async function createEntity(
   const fields = input.fields as FieldInput[];
   const entity = camel(snake(name));
   const table = plural(snake(name));
+  const named = entityNameProblem(pascal(entity)) ?? entityNameProblem(entity);
+  if (named !== null) throw refuse(named);
   const seen = new Set<string>();
   for (const field of fields) {
     if (Object.is(field.name, "id"))
       throw refuse("id is added for you as the primary key; leave it out.");
     if (seen.has(field.name)) throw refuse(`The field ${field.name} is listed twice.`);
-    refuseReserved(field.name, "field name");
+    const problem = fieldNameProblem(field.name);
+    if (problem !== null) throw refuse(problem);
     seen.add(field.name);
   }
 

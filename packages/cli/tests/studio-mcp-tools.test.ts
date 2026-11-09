@@ -591,6 +591,29 @@ describe("build tools: JavaScript reserved words", () => {
   });
 });
 
+describe("build tools: the names onboarding refuses too (one definition)", () => {
+  it("create_entity refuses a global constructor as its name and prototype keys as fields", async () => {
+    const dir = baseApp();
+    for (const args of [
+      { name: "object", fields: [{ name: "title", type: "text" }] },
+      { name: "promise", fields: [{ name: "title", type: "text" }] },
+      { name: "item", fields: [{ name: "constructor", type: "text" }] },
+      { name: "item", fields: [{ name: "created_at", type: "text" }] },
+    ]) {
+      const result = await call(context(dir), "create_entity", args);
+      expect({ args, error: result.isError }).toEqual({ args, error: true });
+    }
+  });
+
+  it("add_route refuses node_modules, dot and underscore segments", async () => {
+    const dir = baseApp();
+    for (const path of ["/node_modules/x", "/.git", "/_layout", "/x/__proto__"]) {
+      const result = await call(context(dir), "add_route", { kind: "page", path });
+      expect({ path, error: result.isError }).toEqual({ path, error: true });
+    }
+  });
+});
+
 describe("add_seo() and add_deploy(): create-fast's own generators", () => {
   it("add_seo: the same config block, og.png, and the static robots.txt removed", async () => {
     const dir = baseApp("bakery");
