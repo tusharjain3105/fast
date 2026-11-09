@@ -37,6 +37,11 @@ It prints `http://127.0.0.1:<port>/?token=<token>`. Its HTTP surface, every path
 | `POST /api/claude/undo` | `{ threadId, turn }` puts the app back to that turn's checkpoint |
 | `GET /api/git`, `POST /api/git/init` | Whether the app is in a git repo; set one up with a `.gitignore` |
 | `GET /api/history` | Studio's checkpoint commits, newest first |
+| `GET /api/plan` | Onboarding's plan (`.fast/studio/plan.json`) and what still keeps it from being built |
+| `POST /api/plan/start` | `{ description, likeSite? }` runs the first planning turn; without Claude Code it opens the forms |
+| `POST /api/plan/attachments?name=` | A raw upload, up to 6 MB: a text spec (200 KB) or a PNG, JPEG, GIF or WebP sketch (5 MB), kept in `.fast/attachments` |
+| `POST /api/plan/answer`, `/reply`, `/setting`, `/edit`, `/name`, `/mode` | Answer a question (`{ question, option }` or `{ later: true }`), reply in words, set a graph answer (`{ id, value }`, `null` resets), add, change or remove a page, entity or flow (`{ kind, key, value }`), rename the app, switch between the conversation and the forms |
+| `POST /api/plan/build`, `/reopen`, `/retry`, `/stop`, `/reset` | Build it (checks the plan; building itself is the next step), back to the plan, retry a failed update, stop a planning turn, start over |
 | `GET /dev/__studio/api/traces[/<id>[/details]]`, `GET /dev/__studio/trace-events` | The dev server's traces, read through Studio. Nothing else of the dev server's Studio API is passed on |
 
 `/mcp` and `/api` refuse a request body over 1 MB with 413.
@@ -113,6 +118,41 @@ claude -p --output-format stream-json --verbose \
 | Threads | `.fast/studio/threads/<id>.json` (0600): title, Claude session id, and each message's prompt, text, tool calls, files and checkpoint |
 | Environment | `claude` gets only `PATH` (the real bun first, then the system's folders), `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TERM`, `TMPDIR`, `CLAUDE_CONFIG_DIR`, its own auth (`ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`) when set, and proxy settings (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `NODE_EXTRA_CA_CERTS`). No `AWS_*`, `GITHUB_*`, `GIT_*`, `NPM_*` or app secrets. `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` keeps Claude's own credentials out of the commands it runs. Claude Code on Bedrock or Vertex, which needs cloud credentials, is not supported in Studio yet |
 | One at a time | A second message while one runs is refused. `claude` runs in its own process group: Stop, a turn's timeout (15 minutes; `FAST_STUDIO_TURN_TIMEOUT_MS` to change it) and Studio exiting end the whole group, its MCP server and any command it started included, and whatever a finished turn left running is ended too |
+
+### Onboarding
+
+In a folder with no `package.json`, Studio shows onboarding instead of the workbench: "What
+should we build?", with a sketch or spec to attach (read in the browser, kept on this machine), a
+site you like (passed to Claude as text; Studio never opens it), examples, and "Prefer forms?".
+
+Start runs one planning turn of your own `claude`, read-only, with a fixed JSON schema:
+
+```bash
+claude -p --output-format json --json-schema '<the plan schema>' \
+  --tools Read,Glob,Grep --strict-mcp-config \
+  --permission-mode dontAsk --permission-prompts none \
+  --setting-sources "" --settings '<hooks off, the deny list, no reads or writes outside>' \
+  --no-session-persistence --disable-slash-commands \
+  --allowedTools "Read(./**)" Glob Grep \
+  --disallowedTools Bash Edit Write NotebookEdit WebFetch WebSearch Task \
+    "Read(.fast/studio/**)" "Read(.env*)" \
+  --append-system-prompt "<plan only; ask only questions that change the design>"
+```
+
+The description goes on stdin to that process and nowhere else. The answer is validated against
+the schema (app name, a message, surfaces, category, capabilities, entities with typed fields and
+relations, routes by surface, flows, 2 to 7 domain questions with a recommended option, and
+assumptions). An invalid or missing answer opens the forms with a note saying what was wrong.
+
+Then one conversation beside a live blueprint (pages by surface, data, flows, what is built in,
+production readiness). Each answer is recorded at once and applied by a later planning turn,
+one at a time, while you keep answering; what a turn added is marked new. Every item in the
+blueprint can be changed or removed. "Prefer forms?" shows the same question graph as a form:
+surfaces, one of 14 categories, capabilities ticked by the category, and follow-ups only for what
+is ticked, each with a default, so skipping always works. The plan lives in
+`.fast/studio/plan.json` (0600), so a refresh or a restart resumes. Build it checks the plan is
+complete; building it on a branch is the next step of Studio. Nothing of the app is written
+during onboarding.
 
 ## Why
 
