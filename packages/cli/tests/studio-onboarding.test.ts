@@ -8,6 +8,7 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -693,4 +694,23 @@ describe("onboarding: Stop during the first planning turn", () => {
       ok: true,
     });
   });
+});
+
+describe("onboarding: the attachments folder is never followed through a link", () => {
+  for (const linked of [".fast/attachments", ".fast"]) {
+    it(`refuses to write when ${linked} is a symlink, and writes nothing outside`, async () => {
+      const root = temp("fast-onboard-");
+      const outside = temp("fast-onboard-outside-");
+      if (linked === ".fast/attachments") mkdirSync(join(root, ".fast"), { recursive: true });
+      symlinkSync(outside, join(root, linked));
+      const h = harness({ root });
+      const added = await h.onboarding.attach({
+        name: "spec.md",
+        type: "text/markdown",
+        bytes: new TextEncoder().encode("# Spec"),
+      });
+      expect(added).toMatchObject({ ok: false, status: 409 });
+      expect(readdirSync(outside)).toEqual([]);
+    });
+  }
 });

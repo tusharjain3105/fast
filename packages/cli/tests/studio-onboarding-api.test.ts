@@ -131,4 +131,31 @@ describe("fast studio: onboarding API", () => {
     });
     expect(too.status).toBe(413);
   });
+
+  it("a text attachment is held to 200 KB as it arrives, declared or streamed", async () => {
+    running = await startStudio(temp("fast-plan-api-"));
+    const declared = await running.get("/api/plan/attachments?name=spec.md", {
+      method: "POST",
+      headers: { "content-type": "text/markdown" },
+      body: new Uint8Array(300 * 1024).fill(97),
+    });
+    expect(declared.status).toBe(413);
+    expect(((await declared.json()) as { error: string }).error).toContain("200 KB");
+    let sent = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (sent >= 8 * 1024 * 1024) return controller.close();
+        sent += 64 * 1024;
+        controller.enqueue(new Uint8Array(64 * 1024).fill(97));
+      },
+    });
+    const streamed = await running.get("/api/plan/attachments?name=spec.md", {
+      method: "POST",
+      headers: { "content-type": "text/plain" },
+      body: stream,
+    });
+    expect(streamed.status).toBe(413);
+    // Refused near 200 KB, not after reading up to the 6 MB an image may have.
+    expect(sent).toBeLessThan(3 * 1024 * 1024);
+  });
 });

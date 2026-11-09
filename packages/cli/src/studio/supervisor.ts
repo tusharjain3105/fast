@@ -23,7 +23,7 @@ import { createDevChild, type DevChild, type DevChildStatus } from "./dev-child"
 import { allowedHostnames, checkStudioRequest, newStudioToken } from "./guard";
 import { createMcpHandler, handleRaw, type McpHandler } from "./mcp";
 import { createStudioTools, type DevServerView, type ToolContext } from "./mcp-tools";
-import { createOnboarding, type EditInput, type Onboarding } from "./onboarding";
+import { attachmentLimit, createOnboarding, type EditInput, type Onboarding } from "./onboarding";
 import { planIssues } from "./ui/onboarding/plan";
 import { CORE_PREFIX, createWorkbenchAssets, UI_PREFIX } from "./workbench-assets";
 import { renderWorkbenchPage } from "./workbench-page";
@@ -54,8 +54,6 @@ export interface Supervisor {
 
 const PORT_ATTEMPTS = 50;
 const MAX_BODY_BYTES = 1024 * 1024;
-/** An attached sketch is a raw upload: images up to 5 MB, with room for the request. */
-const MAX_ATTACHMENT_BYTES = 6 * 1024 * 1024;
 
 /** The body as text, or null once it is over `max` bytes, declared or streamed. */
 async function readCapped(req: Request, max: number): Promise<string | null> {
@@ -290,8 +288,10 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
     }
 
     if (req.method === "POST" && Object.is(pathname, "/api/plan/attachments")) {
-      const bytes = await readCappedBytes(req, MAX_ATTACHMENT_BYTES);
-      if (bytes === null) return json({ ok: false, error: "Up to 5 MB." }, { status: 413 });
+      // The type's own limit, from Content-Length and while it streams: no reading 5 MB of text.
+      const limit = attachmentLimit(req.headers.get("content-type") ?? "");
+      const bytes = await readCappedBytes(req, limit.bytes);
+      if (bytes === null) return json({ ok: false, error: limit.error }, { status: 413 });
       return answerOf(
         await onboarding.attach({
           name: new URL(req.url).searchParams.get("name") ?? "attachment",

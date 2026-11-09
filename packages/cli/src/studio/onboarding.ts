@@ -8,8 +8,9 @@
 
 import { randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 
+import { appPath } from "./app-files";
 import { handOffPlan } from "./build-handoff";
 import type { ClaudeAvailability } from "./claude-bridge";
 import type { Answer } from "./claude-service";
@@ -43,6 +44,13 @@ const NAME_MAX = 60;
 const TEXT_ATTACHMENT_MAX = 200 * 1024;
 const IMAGE_ATTACHMENT_MAX = 5 * 1024 * 1024;
 const ATTACHMENTS_MAX = 5;
+
+/** The most bytes an upload of this content type may have, so a request can be cut off early. */
+export function attachmentLimit(type: string): { bytes: number; error: string } {
+  return type.startsWith("image/")
+    ? { bytes: IMAGE_ATTACHMENT_MAX, error: "Images up to 5 MB." }
+    : { bytes: TEXT_ATTACHMENT_MAX, error: "Text files up to 200 KB." };
+}
 const DEFAULT_PLAN_TIMEOUT_MS = 10 * 60_000;
 const UPDATING = "Claude is updating the plan; change it once that is done.";
 
@@ -118,6 +126,28 @@ function cleanName(name: string): string {
 function attachmentFile(attachment: PlanAttachment): string {
   const ext = attachment.kind === "text" ? "txt" : (attachment.name.split(".").pop() ?? "img");
   return `${attachment.id}.${attachment.kind === "text" ? ext : ext.toLowerCase()}`;
+}
+
+/**
+ * Writes one attachment under .fast/attachments with step 1's checks: no component of the path
+ * may be a link, the folder is created 0700, and the file goes to a new 0600 file renamed into
+ * place after checking again, so a link swapped in meanwhile is never followed.
+ */
+function writeAttachment(root: string, file: string, bytes: Uint8Array): void {
+  const abs = appPath(root, `${ATTACHMENTS_DIR}/${file}`);
+  const dir = dirname(abs);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  appPath(root, ATTACHMENTS_DIR);
+  chmodSync(dir, 0o700);
+  const temp = join(dir, `.${file}.${randomBytes(6).toString("hex")}.tmp`);
+  writeFileSync(temp, bytes, { mode: 0o600, flag: "wx" });
+  try {
+    appPath(root, `${ATTACHMENTS_DIR}/${file}`);
+    renameSync(temp, abs);
+  } catch (error) {
+    rmSync(temp, { force: true });
+    throw error;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -687,19 +717,17 @@ export function createOnboarding(options: OnboardingOptions): Onboarding {
         return fail(415, "Attach a text spec (.md, .txt) or an image of a sketch.");
       }
       const id = randomBytes(8).toString("hex");
-      const dir = join(root, ATTACHMENTS_DIR);
-      mkdirSync(dir, { recursive: true, mode: 0o700 });
-      chmodSync(dir, 0o700);
       const attachment: PlanAttachment = {
         id,
         name: kind === "image" ? name.replace(/\.[^.]*$/, "") + `.${fileExt}` : name,
         kind,
         bytes: input.bytes.length,
       };
-      writeFileSync(join(dir, attachmentFile(attachment)), input.bytes, {
-        mode: 0o600,
-        flag: "wx",
-      });
+      try {
+        writeAttachment(root, attachmentFile(attachment), input.bytes);
+      } catch (error) {
+        return fail(409, messageOf(error));
+      }
       doc.attachments.push(attachment);
       persist();
       return { ok: true, attachment };
@@ -709,7 +737,11 @@ export function createOnboarding(options: OnboardingOptions): Onboarding {
       const attachment = doc.attachments.find((a) => Object.is(a.id, id));
       if (attachment === undefined) return fail(404, "No such attachment.");
       if (doc.status !== "start") return fail(409, "Attachments are fixed once you start.");
-      rmSync(join(root, ATTACHMENTS_DIR, attachmentFile(attachment)), { force: true });
+      try {
+        rmSync(appPath(root, `${ATTACHMENTS_DIR}/${attachmentFile(attachment)}`), { force: true });
+      } catch (error) {
+        return fail(409, messageOf(error));
+      }
       doc.attachments = doc.attachments.filter((a) => a !== attachment);
       persist();
       return OK;
