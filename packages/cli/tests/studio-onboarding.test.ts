@@ -1,0 +1,576 @@
+import { afterAll, describe, expect, it } from "bun:test";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import type { ClaudeAvailability } from "../src/studio/claude-bridge";
+import {
+  ATTACHMENTS_DIR,
+  createOnboarding,
+  loadPlan,
+  type Onboarding,
+  PLAN_FILE,
+  savePlan,
+} from "../src/studio/onboarding";
+import { blueprintOf, emptyPlanDoc, type PlanDoc } from "../src/studio/ui/onboarding/plan";
+
+const FAKE = join(import.meta.dir, "fixtures", "claude-stream", "fake-claude.ts");
+const dirs: string[] = [];
+
+function temp(prefix: string): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  dirs.push(dir);
+  return dir;
+}
+
+afterAll(() => {
+  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+});
+
+function fakeBin(env: Record<string, string> = {}): string {
+  const dir = temp("fast-onboard-bin-");
+  const bin = join(dir, "claude");
+  const exports = Object.entries(env)
+    .map(([key, value]) => `export ${key}='${value}'\n`)
+    .join("");
+  writeFileSync(bin, `#!/bin/sh\n${exports}exec "${process.execPath}" "${FAKE}" "$@"\n`);
+  chmodSync(bin, 0o755);
+  return bin;
+}
+
+const READY: ClaudeAvailability = { state: "ready", version: "9.9.9", authMethod: "claude.ai" };
+const COLLECTIBLES =
+  "A marketplace for trading collectibles and rare vintage items, with live bidding.";
+
+interface Harness {
+  root: string;
+  onboarding: Onboarding;
+  messages: Record<string, unknown>[];
+  log: string;
+}
+
+function harness(
+  options: {
+    root?: string;
+    env?: Record<string, string>;
+    availability?: ClaudeAvailability;
+    bin?: string | null;
+  } = {},
+): Harness {
+  const root = options.root ?? temp("fast-onboard-");
+  const log = `${root}.log`;
+  dirs.push(log);
+  const bin =
+    options.bin === undefined ? fakeBin({ FAKE_CLAUDE_LOG: log, ...options.env }) : options.bin;
+  const messages: Record<string, unknown>[] = [];
+  const onboarding = createOnboarding({
+    root,
+    broadcast: (message) => messages.push(message),
+    findBin: () => bin,
+    availability: async () => options.availability ?? READY,
+  });
+  return { root, onboarding, messages, log };
+}
+
+function calls(log: string): { argv: string[]; stdin: string }[] {
+  if (!existsSync(log)) return [];
+  return readFileSync(log, "utf8")
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as { argv: string[]; stdin: string });
+}
+
+async function planned(h: Harness, description = COLLECTIBLES): Promise<PlanDoc> {
+  const started = await h.onboarding.start({ description, likeSite: null });
+  expect(started).toEqual({ ok: true });
+  await h.onboarding.settled();
+  return h.onboarding.plan();
+}
+
+// ---------------------------------------------------------------------------
+// PRD-154 step 3: the plan persists under .fast/studio/plan.json
+// ---------------------------------------------------------------------------
+
+describe("onboarding: loadPlan and savePlan", () => {
+  it("an empty folder has an empty plan and nothing is written until something happens", () => {
+    const root = temp("fast-onboard-");
+    expect(loadPlan(root)).toEqual({ ...emptyPlanDoc(), updatedAt: expect.any(String) });
+    expect(readdirSync(root)).toEqual([]);
+  });
+
+  it("saves owner-only in an owner-only folder and reads back the same", () => {
+    const root = temp("fast-onboard-");
+    const doc = { ...emptyPlanDoc(), description: "x", status: "manual" as const };
+    savePlan(root, doc);
+    const file = join(root, PLAN_FILE);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(statSync(join(root, ".fast", "studio")).mode & 0o777).toBe(0o700);
+    expect(loadPlan(root)).toEqual(doc);
+  });
+
+  it("a corrupt or foreign file reads as an empty plan", () => {
+    const root = temp("fast-onboard-");
+    mkdirSync(join(root, ".fast", "studio"), { recursive: true });
+    writeFileSync(join(root, PLAN_FILE), "{not json");
+    expect(loadPlan(root).status).toBe("start");
+    writeFileSync(join(root, PLAN_FILE), JSON.stringify({ version: 99 }));
+    expect(loadPlan(root).status).toBe("start");
+  });
+
+  it("a plan saved mid-turn reads back idle: an interrupted first turn returns to the start", () => {
+    const root = temp("fast-onboard-");
+    savePlan(root, { ...emptyPlanDoc(), description: "x", status: "planning", working: true });
+    const doc = loadPlan(root);
+    expect(doc.status).toBe("start");
+    expect(doc.working).toBe(false);
+    expect(doc.description).toBe("x");
+    expect(doc.note).toContain("Studio stopped while Claude was planning");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-154 step 3 (FR6): describe first
+// ---------------------------------------------------------------------------
+
+describe("onboarding: describe first", () => {
+  it("runs one planning turn and fills the blueprint, the pre-fills and the questions", async () => {
+    const h = harness();
+    const doc = await planned(h);
+    expect(doc.status).toBe("planned");
+    expect(doc.mode).toBe("describe");
+    expect(doc.appName).toBe("Gavel & Relic");
+    expect(doc.prefill.category).toBe("marketplace");
+    expect(doc.prefill.surfaces).toEqual(["public", "app", "admin"]);
+    expect(doc.lists?.entities.map((e) => e.name)).toContain("Bid");
+    expect(doc.lists?.routes.some((r) => r.path === "/admin/disputes")).toBe(true);
+    expect(doc.questions.length).toBeGreaterThanOrEqual(2);
+    expect(doc.questions.every((q) => q.answer === null)).toBe(true);
+    expect(doc.thread.map((e) => e.role)).toEqual(["user", "claude"]);
+    expect(doc.thread[0]?.text).toBe(COLLECTIBLES);
+    expect(doc.revision).toBe(1);
+    expect(doc.working).toBe(false);
+    // Nothing of the app is written: only Studio's own folder.
+    expect(readdirSync(h.root)).toEqual([".fast"]);
+    expect(h.messages.some((m) => m.type === "plan")).toBe(true);
+  });
+
+  it("the description reaches claude only on stdin, never on its command line", async () => {
+    const h = harness();
+    await planned(h, "A secret garden club for rare orchids");
+    const [call] = calls(h.log);
+    expect(call?.stdin).toContain("A secret garden club for rare orchids");
+    expect(call?.argv.join(" ")).not.toContain("orchids");
+    const argv = call?.argv ?? [];
+    expect(argv[argv.indexOf("--tools") + 1]).toBe("Read,Glob,Grep");
+    expect(call?.argv).toContain("--json-schema");
+  });
+
+  it("a site the user likes is passed as text with a note that it is not opened", async () => {
+    const h = harness();
+    await h.onboarding.start({ description: "Auctions", likeSite: "https://www.ebay.com/" });
+    await h.onboarding.settled();
+    const stdin = calls(h.log)[0]?.stdin ?? "";
+    expect(stdin).toContain("https://www.ebay.com/");
+    expect(stdin).toContain("You cannot open it");
+  });
+
+  it("refuses an empty description, a non-http site and a second start", async () => {
+    const h = harness();
+    expect(await h.onboarding.start({ description: "  ", likeSite: null })).toMatchObject({
+      ok: false,
+      status: 400,
+    });
+    expect(
+      await h.onboarding.start({ description: "x", likeSite: "javascript:alert(1)" }),
+    ).toMatchObject({ ok: false, status: 400 });
+    await planned(h);
+    expect(await h.onboarding.start({ description: "again", likeSite: null })).toMatchObject({
+      ok: false,
+      status: 409,
+    });
+  });
+
+  it("an invalid plan falls back to the forms with a note naming what was wrong", async () => {
+    const root = temp("fast-onboard-");
+    const bad = `${root}-bad.json`;
+    dirs.push(bad);
+    writeFileSync(bad, JSON.stringify({ type: "result", structured_output: { appName: "X" } }));
+    const h = harness({ root, env: { FAKE_CLAUDE_PLAN: bad } });
+    const doc = await planned(h);
+    expect(doc.status).toBe("manual");
+    expect(doc.mode).toBe("forms");
+    expect(doc.note).toContain("could not be used");
+    expect(doc.note).toContain("message: missing");
+    expect(doc.description).toBe(COLLECTIBLES);
+    expect(doc.lists).toBeNull();
+    // The manual graph still yields a blueprint from its defaults.
+    expect(blueprintOf(doc).routes.length).toBeGreaterThan(0);
+  });
+
+  it("a claude that fails falls back the same way", async () => {
+    const doc = await planned(harness({ env: { FAKE_CLAUDE_PLAN_FAIL: "1" } }));
+    expect(doc.status).toBe("manual");
+    expect(doc.note).toContain("no plan today");
+  });
+
+  it("without Claude Code, start goes straight to the forms and says why", async () => {
+    const h = harness({ bin: null, availability: { state: "missing" } });
+    const doc = await planned(h);
+    expect(doc.status).toBe("manual");
+    expect(doc.note).toContain("Claude Code is not installed");
+    expect(calls(h.log)).toEqual([]);
+  });
+});
+
+describe("onboarding: answers and replies update the plan through later turns", () => {
+  it("a chip answer is recorded at once and applied by a later turn that highlights what it added", async () => {
+    const h = harness();
+    await planned(h);
+    const answered = h.onboarding.answer("authenticity", { option: "expert-authentication" });
+    expect(answered).toEqual({ ok: true });
+    const right = h.onboarding.plan();
+    expect(right.questions.find((q) => q.id === "authenticity")?.answer).toEqual({
+      option: "expert-authentication",
+    });
+    expect(right.thread.at(-1)).toMatchObject({
+      role: "user",
+      text: "Optional paid expert authentication",
+    });
+    await h.onboarding.settled();
+    const doc = h.onboarding.plan();
+    expect(doc.revision).toBe(2);
+    expect(doc.pending).toEqual([]);
+    expect(doc.lists?.entities.map((e) => e.name)).toContain("Authentication");
+    expect(doc.fresh.entities).toEqual(["Authentication"]);
+    expect(doc.fresh.routes).toEqual(["/sell/lots/[id]/authenticate", "/admin/authentication"]);
+    expect(doc.thread.at(-1)?.role).toBe("claude");
+    // The answered question stays answered; the others are still open.
+    expect(doc.questions.find((q) => q.id === "authenticity")?.answer).not.toBeNull();
+    expect(doc.questions.filter((q) => q.answer === null).length).toBe(5);
+    const later = calls(h.log)[1]?.stdin ?? "";
+    expect(later).toContain("This is a later planning turn.");
+    expect(later).toContain("authenticity");
+    expect(later).toContain("Optional paid expert authentication");
+  });
+
+  it("decide later keeps the recommendation and runs no turn", async () => {
+    const h = harness();
+    await planned(h);
+    expect(h.onboarding.answer("fees", { later: true })).toEqual({ ok: true });
+    await h.onboarding.settled();
+    expect(calls(h.log)).toHaveLength(1);
+    expect(h.onboarding.plan().questions.find((q) => q.id === "fees")?.answer).toEqual({
+      later: true,
+    });
+  });
+
+  it("a free-text reply runs a later turn carrying it", async () => {
+    const h = harness();
+    await planned(h);
+    expect(h.onboarding.reply("Grader above $500. Late bids extend the auction.")).toEqual({
+      ok: true,
+    });
+    await h.onboarding.settled();
+    expect(calls(h.log)[1]?.stdin).toContain("Grader above $500. Late bids extend the auction.");
+    expect(h.onboarding.plan().revision).toBe(2);
+  });
+
+  it("refuses answers to unknown questions or options", async () => {
+    const h = harness();
+    await planned(h);
+    expect(h.onboarding.answer("nope", { option: "x" })).toMatchObject({ ok: false, status: 404 });
+    expect(h.onboarding.answer("fees", { option: "free-money" })).toMatchObject({
+      ok: false,
+      status: 400,
+    });
+  });
+
+  it("a later turn that fails keeps the answers and the blueprint, and says so", async () => {
+    const root = temp("fast-onboard-");
+    const bad = `${root}-bad.json`;
+    dirs.push(bad);
+    writeFileSync(bad, "{}");
+    const h = harness({ root, env: { FAKE_CLAUDE_PLAN_UPDATE: bad } });
+    const before = await planned(h);
+    h.onboarding.reply("Add a watchlist");
+    await h.onboarding.settled();
+    const doc = h.onboarding.plan();
+    expect(doc.lists).toEqual(before.lists);
+    expect(doc.pending).toEqual(["Add a watchlist"]);
+    expect(doc.thread.at(-1)?.role).toBe("note");
+    expect(doc.thread.at(-1)?.text).toContain("could not update the plan");
+  });
+});
+
+describe("onboarding: a restart resumes", () => {
+  it("a new service over the same folder picks the plan up where it was", async () => {
+    const first = harness();
+    await planned(first);
+    first.onboarding.answer("fees", { later: true });
+    const again = harness({ root: first.root });
+    const doc = again.onboarding.plan();
+    expect(doc.status).toBe("planned");
+    expect(doc.appName).toBe("Gavel & Relic");
+    expect(doc.questions.find((q) => q.id === "fees")?.answer).toEqual({ later: true });
+  });
+
+  it("answers no turn applied before the restart are applied after it", async () => {
+    const first = harness();
+    const doc = await planned(first);
+    savePlan(first.root, { ...doc, pending: ["Add a watchlist"], working: true });
+    const again = harness({ root: first.root });
+    await again.onboarding.settled();
+    const resumed = again.onboarding.plan();
+    expect(resumed.pending).toEqual([]);
+    expect(resumed.revision).toBe(2);
+    expect(calls(again.log).at(-1)?.stdin).toContain("Add a watchlist");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-154 step 3 (FR2): Prefer forms, edits, Build it
+// ---------------------------------------------------------------------------
+
+describe("onboarding: forms and edits", () => {
+  it("Prefer forms from the start screen opens the graph with every default", () => {
+    const h = harness();
+    expect(h.onboarding.setMode("forms")).toEqual({ ok: true });
+    const doc = h.onboarding.plan();
+    expect(doc.status).toBe("manual");
+    expect(doc.mode).toBe("forms");
+    expect(doc.note).toBeNull();
+    expect(h.onboarding.build()).toMatchObject({ ok: true, ready: true });
+  });
+
+  it("a graph answer is validated, stored as the user's own, and can be reset", () => {
+    const h = harness();
+    h.onboarding.setMode("forms");
+    expect(h.onboarding.setAnswer("category", "casino")).toMatchObject({ ok: false, status: 400 });
+    expect(h.onboarding.setAnswer("nope", "x")).toMatchObject({ ok: false, status: 404 });
+    expect(h.onboarding.setAnswer("category", "education")).toEqual({ ok: true });
+    expect(h.onboarding.plan().answers.category).toBe("education");
+    expect(blueprintOf(h.onboarding.plan()).entities.map((e) => e.name)).toEqual([
+      "Course",
+      "Lesson",
+      "Progress",
+    ]);
+    expect(h.onboarding.setAnswer("category", null)).toEqual({ ok: true });
+    expect(h.onboarding.plan().answers.category).toBeUndefined();
+  });
+
+  it("routes, entities and flows can be added, changed and removed, and are validated", async () => {
+    const h = harness();
+    await planned(h);
+    const route = { path: "/watch", kind: "page", surface: "app", purpose: "Watchlist" };
+    expect(h.onboarding.edit({ kind: "route", key: null, value: route })).toEqual({ ok: true });
+    expect(h.onboarding.edit({ kind: "route", key: null, value: route })).toMatchObject({
+      ok: false,
+      status: 409,
+    });
+    expect(
+      h.onboarding.edit({ kind: "route", key: "/watch", value: { ...route, path: "no" } }),
+    ).toMatchObject({ ok: false, status: 400 });
+    expect(
+      h.onboarding.edit({ kind: "route", key: "/watch", value: { ...route, purpose: "Mine" } }),
+    ).toEqual({ ok: true });
+    expect(h.onboarding.plan().lists?.routes.find((r) => r.path === "/watch")?.purpose).toBe(
+      "Mine",
+    );
+    expect(h.onboarding.edit({ kind: "route", key: "/watch", value: null })).toEqual({ ok: true });
+    expect(h.onboarding.plan().lists?.routes.some((r) => r.path === "/watch")).toBe(false);
+
+    // Renaming an entity follows its relations; removing one drops relations to it.
+    expect(
+      h.onboarding.edit({
+        kind: "entity",
+        key: "Lot",
+        value: {
+          ...h.onboarding.plan().lists?.entities.find((e) => e.name === "Lot"),
+          name: "Item",
+        },
+      }),
+    ).toEqual({ ok: true });
+    const entities = h.onboarding.plan().lists?.entities ?? [];
+    expect(entities.some((e) => e.relations.some((r) => r.entity === "Lot"))).toBe(false);
+    expect(entities.find((e) => e.name === "Bid")?.relations).toContainEqual({
+      kind: "belongs-to",
+      entity: "Item",
+    });
+    expect(h.onboarding.edit({ kind: "entity", key: "Item", value: null })).toEqual({ ok: true });
+    const after = h.onboarding.plan().lists?.entities ?? [];
+    expect(after.some((e) => e.relations.some((r) => r.entity === "Item"))).toBe(false);
+
+    expect(
+      h.onboarding.edit({
+        kind: "flow",
+        key: null,
+        value: { name: "Ship", purpose: "x", steps: ["a"] },
+      }),
+    ).toEqual({ ok: true });
+    expect(h.onboarding.edit({ kind: "flow", key: "Ship", value: null })).toEqual({ ok: true });
+  });
+
+  it("editing the manual blueprint keeps it from then on", () => {
+    const h = harness();
+    h.onboarding.setMode("forms");
+    expect(h.onboarding.plan().lists).toBeNull();
+    h.onboarding.edit({
+      kind: "route",
+      key: null,
+      value: { path: "/pricing", kind: "page", surface: "public", purpose: "Prices" },
+    });
+    const doc = h.onboarding.plan();
+    expect(doc.lists?.routes.map((r) => r.path)).toContain("/pricing");
+    expect(doc.lists?.routes.map((r) => r.path)).toContain("/");
+  });
+
+  it("the starter data answer adds and removes entities in a kept blueprint", async () => {
+    const h = harness();
+    await planned(h);
+    const names = (h.onboarding.plan().lists?.entities ?? []).map((e) => e.name);
+    expect(
+      h.onboarding.setAnswer("data.entities", [...names.filter((n) => n !== "Watch"), "Coupon"]),
+    ).toEqual({
+      ok: true,
+    });
+    const now = (h.onboarding.plan().lists?.entities ?? []).map((e) => e.name);
+    expect(now).toContain("Coupon");
+    expect(now).not.toContain("Watch");
+  });
+
+  it("the app can be renamed, and a later plan keeps the name", async () => {
+    const h = harness();
+    await planned(h);
+    expect(h.onboarding.rename("Vaultline")).toEqual({ ok: true });
+    h.onboarding.reply("Add a watchlist");
+    await h.onboarding.settled();
+    expect(h.onboarding.plan().appName).toBe("Vaultline");
+    expect(h.onboarding.rename("")).toMatchObject({ ok: false, status: 400 });
+  });
+});
+
+describe("onboarding: Build it", () => {
+  it("an incomplete plan lists what is missing and stays as it is", () => {
+    const h = harness();
+    h.onboarding.setMode("forms");
+    h.onboarding.setAnswer("capabilities", ["search"]);
+    const result = h.onboarding.build();
+    expect(result).toEqual({
+      ok: true,
+      ready: false,
+      issues: ["A signed-in app or an admin area needs auth."],
+      message: null,
+    });
+    expect(h.onboarding.plan().status).toBe("manual");
+  });
+
+  it("a complete plan is handed to the build step, which comes next, and nothing is written", async () => {
+    const h = harness();
+    await planned(h);
+    const result = h.onboarding.build();
+    expect(result).toMatchObject({ ok: true, ready: true, issues: [] });
+    if (!result.ok) return;
+    expect(result.message).toContain("Building comes in the next step");
+    const doc = h.onboarding.plan();
+    expect(doc.status).toBe("handoff");
+    expect(doc.handoff?.message).toContain("Building comes in the next step");
+    expect(readdirSync(h.root)).toEqual([".fast"]);
+    expect(h.onboarding.reopen()).toEqual({ ok: true });
+    expect(h.onboarding.plan().status).toBe("planned");
+  });
+
+  it("reset forgets the plan and its attachments", async () => {
+    const h = harness();
+    await h.onboarding.attach({
+      name: "spec.md",
+      type: "text/markdown",
+      bytes: new TextEncoder().encode("# Spec"),
+    });
+    await planned(h);
+    expect(h.onboarding.reset()).toEqual({ ok: true });
+    expect(h.onboarding.plan().status).toBe("start");
+    expect(existsSync(join(h.root, PLAN_FILE))).toBe(false);
+    expect(existsSync(join(h.root, ATTACHMENTS_DIR))).toBe(false);
+  });
+});
+
+describe("onboarding: attachments are read locally", () => {
+  const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
+
+  it("a text spec goes into the prompt; an image is saved for Claude to read", async () => {
+    const h = harness();
+    const spec = await h.onboarding.attach({
+      name: "../../spec.md",
+      type: "text/markdown",
+      bytes: new TextEncoder().encode("# Lots\nEvery lot has a grade."),
+    });
+    expect(spec).toMatchObject({ ok: true, attachment: { name: "spec.md", kind: "text" } });
+    const sketch = await h.onboarding.attach({ name: "sketch.png", type: "image/png", bytes: PNG });
+    if (!sketch.ok) throw new Error(sketch.error);
+    const file = join(h.root, ATTACHMENTS_DIR, `${sketch.attachment.id}.png`);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    await planned(h);
+    const stdin = calls(h.log)[0]?.stdin ?? "";
+    expect(stdin).toContain("Every lot has a grade.");
+    expect(stdin).toContain(`${ATTACHMENTS_DIR}/${sketch.attachment.id}.png`);
+    expect(h.onboarding.plan().thread[0]?.text).toContain("spec.md");
+  });
+
+  it("refuses an image that is not one, binary text, oversize files and too many", async () => {
+    const h = harness();
+    expect(
+      await h.onboarding.attach({
+        name: "x.png",
+        type: "image/png",
+        bytes: new Uint8Array([1, 2, 3]),
+      }),
+    ).toMatchObject({ ok: false, status: 415 });
+    expect(
+      await h.onboarding.attach({
+        name: "x.txt",
+        type: "text/plain",
+        bytes: new Uint8Array([104, 0, 105]),
+      }),
+    ).toMatchObject({ ok: false, status: 415 });
+    expect(
+      await h.onboarding.attach({
+        name: "big.txt",
+        type: "text/plain",
+        bytes: new Uint8Array(300_000).fill(97),
+      }),
+    ).toMatchObject({ ok: false, status: 413 });
+    for (let i = 0; i < 5; i++) {
+      await h.onboarding.attach({
+        name: `${i}.txt`,
+        type: "text/plain",
+        bytes: new Uint8Array([97]),
+      });
+    }
+    expect(
+      await h.onboarding.attach({ name: "6.txt", type: "text/plain", bytes: new Uint8Array([97]) }),
+    ).toMatchObject({ ok: false, status: 409 });
+  });
+
+  it("an attachment can be removed before starting", async () => {
+    const h = harness();
+    const added = await h.onboarding.attach({
+      name: "a.txt",
+      type: "text/plain",
+      bytes: new Uint8Array([97]),
+    });
+    if (!added.ok) throw new Error(added.error);
+    expect(h.onboarding.detach(added.attachment.id)).toEqual({ ok: true });
+    expect(h.onboarding.plan().attachments).toEqual([]);
+    expect(readdirSync(join(h.root, ATTACHMENTS_DIR))).toEqual([]);
+  });
+});
