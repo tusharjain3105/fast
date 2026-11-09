@@ -12,6 +12,7 @@
     "env-files.ts",
     "deploy-files.ts",
     "generators.ts",
+    "scaffold.ts",
     "templates",
     "starters"
   ],

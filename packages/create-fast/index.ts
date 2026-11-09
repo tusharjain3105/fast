@@ -1,24 +1,12 @@
 #!/usr/bin/env bun
 import { existsSync, readFileSync } from "node:fs";
-import { cp, mkdir, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
 import { parseArgs } from "node:util";
 
 import kleur from "kleur";
 import prompts, { type PromptObject } from "prompts";
 
-import { releasesDir } from "./deploy-files";
-import { envExampleSource, envSource } from "./env-files";
-import {
-  deployFiles,
-  type NavLink,
-  navLinks,
-  SEO_REMOVES,
-  withHealth,
-  withNavLinks,
-  withSeoBlock,
-  withTitles,
-} from "./generators";
 import { initRepo } from "./git";
 import { pinFastDeps } from "./manifest";
 import {
@@ -32,6 +20,13 @@ import {
   staleNotice,
   templatesLagNotice,
 } from "./releases";
+import {
+  deploySection,
+  scaffoldBlank,
+  typesSection,
+  upgradeSection,
+  writeDeploy,
+} from "./scaffold";
 import { copyStarter, listStarters, type Starter, startersRoot } from "./starters";
 
 const argv = Bun.argv.slice(2);
@@ -272,81 +267,6 @@ const doInstall = await resolveConfirm("install", "Install dependencies now?", t
 // ---------------------------------------------------------------------------
 // Scaffold
 // ---------------------------------------------------------------------------
-const templates = templatesDir;
-
-async function scaffoldBlank(): Promise<void> {
-  await cp(join(templates, "base"), targetDir, { recursive: true });
-  // Written here, not shipped as a template file: package packers drop a .gitignore.
-  // .fast holds build output, flows.db and the dev mail catcher's messages.
-  await writeFile(
-    join(targetDir, ".gitignore"),
-    ["node_modules", "dist", ".fast", ".env", "*.db", "*.db-*", ""].join("\n"),
-  );
-
-  // Overlays — copied over the base (overwrite where files collide).
-  // Each feature has a plain variant and, where it renders UI, a tailwind one
-  // copied over it.
-  const overlays: string[] = [];
-  if (useTailwind) overlays.push("tailwind");
-  if (useDb) overlays.push("db", ...(useTailwind ? ["db-tailwind"] : []));
-  if (useAuth) overlays.push("auth", ...(useTailwind ? ["auth-tailwind"] : []));
-  for (const overlay of overlays) {
-    await cp(join(templates, overlay), targetDir, { recursive: true });
-  }
-  await writeNavLinks(join(targetDir, "routes", "_layout.tsx"), navLinks({ useDb, useAuth }), {
-    useTailwind,
-  });
-  await writeTitles(targetDir, name);
-  if (useSeo) await writeSeo(targetDir, name);
-  if (useDeploy) await writeDeploy(targetDir, name, { useDb });
-
-  // package.json — name, workspace deps, scripts, and feature devDeps.
-  const pkgPath = join(targetDir, "package.json");
-  const pkg = JSON.parse(await Bun.file(pkgPath).text());
-  pkg.name = name;
-  const pinned = pinFastDeps(pkg, release);
-  pkg.dependencies = pinned.dependencies;
-  pkg.devDependencies = pinned.devDependencies;
-  if (pinned.overrides !== undefined) pkg.overrides = pinned.overrides;
-  // Scripts, because `fast` is not on PATH inside a project: every command the
-  // next steps and README mention has to run as `bun run <name>`.
-  pkg.scripts = {
-    ...pkg.scripts,
-    dev: "fast dev",
-    build: "fast build",
-    start: "fast start",
-    ...(useDb ? { "db:migrate": "fast db:migrate", "db:seed": "fast db:seed" } : {}),
-    ...(release !== null ? { upgrade: "fast upgrade" } : {}),
-  };
-
-  if (useTailwind) {
-    pkg.devDependencies = {
-      ...pkg.devDependencies,
-      "@tailwindcss/postcss": "^4.2.1",
-      // PRD-131: icons for the UI kit, compiled to inline SVG (`~icons/lucide`).
-      "@iconify-json/lucide": "^1.2.146",
-      postcss: "^8.5.8",
-      tailwindcss: "^4.2.1",
-    };
-  }
-  await writeFile(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
-
-  // Extras
-  // PRD-129: typed environment variables, and their .env.example.
-  await writeFile(join(targetDir, "env.ts"), envSource({ useDb, useAuth }));
-  await writeFile(join(targetDir, ".env.example"), envExampleSource({ useDb, useAuth }));
-  await writeFile(
-    join(targetDir, "README.md"),
-    readme(name, {
-      useTailwind,
-      useDb,
-      useAuth,
-      useSeo,
-      useDeploy,
-      fromRelease: release !== null,
-    }),
-  );
-}
 
 async function scaffoldStarter(starter: Starter): Promise<void> {
   await copyStarter(starter.dir, targetDir);
@@ -364,18 +284,28 @@ async function scaffoldStarter(starter: Starter): Promise<void> {
   const upgrade = release === null ? "" : `\n${upgradeSection()}\n`;
   // A starter with a database names it in DATABASE_URL, as the db option does.
   const useDb = pkg.scripts?.["db:migrate"] !== undefined;
-  const deploy = useDeploy ? `\n${deploySection(name, useDb)}\n` : "";
+  const deploy = useDeploy ? `\n${deploySection(name, useDb, release)}\n` : "";
   const types = `\n${typesSection()}\n`;
   await writeFile(readmePath, `# ${name}\n${body.trimEnd()}\n${types}${deploy}${upgrade}`);
-  if (useDeploy) await writeDeploy(targetDir, name, { useDb });
+  if (useDeploy) await writeDeploy(targetDir, name, { useDb, release });
 }
 
 console.log(kleur.blue(`\n⚡ Creating a new Fast project in ${kleur.bold(targetDir)}...\n`));
 
 try {
   await mkdir(targetDir, { recursive: true });
-  if (start === null) await scaffoldBlank();
-  else await scaffoldStarter(start);
+  if (start === null) {
+    await scaffoldBlank({
+      targetDir,
+      name,
+      useTailwind,
+      useDb,
+      useAuth,
+      useSeo,
+      useDeploy,
+      release,
+    });
+  } else await scaffoldStarter(start);
 
   if (useGit) {
     await initRepo(targetDir);
@@ -421,28 +351,6 @@ try {
   process.exit(1);
 }
 
-/** Fills the layout's `{/* fast:nav *\/}` marker; a layout without one is left alone. */
-async function writeNavLinks(
-  layoutPath: string,
-  links: NavLink[],
-  o: { useTailwind: boolean },
-): Promise<void> {
-  const layout = withNavLinks(await Bun.file(layoutPath).text(), links, o);
-  if (layout !== null) await writeFile(layoutPath, layout);
-}
-
-async function writeTitles(dir: string, appName: string): Promise<void> {
-  const configPath = join(dir, "fast.config.ts");
-  await writeFile(configPath, withTitles(await Bun.file(configPath).text(), appName));
-}
-
-async function writeSeo(dir: string, appName: string): Promise<void> {
-  const configPath = join(dir, "fast.config.ts");
-  await writeFile(configPath, withSeoBlock(await Bun.file(configPath).text(), appName));
-  await cp(join(templates, "seo"), dir, { recursive: true });
-  await rm(join(dir, SEO_REMOVES), { force: true });
-}
-
 function summary(o: {
   useTailwind: boolean;
   useDb: boolean;
@@ -459,115 +367,4 @@ function summary(o: {
   if (o.useDeploy) parts.push("Dockerfile, CI and /healthz");
   if (o.useGit) parts.push("git");
   return parts.join(", ");
-}
-
-/**
- * PRD-130: the Dockerfile, .dockerignore and CI workflow, and `server.health` in fast.config.ts,
- * which the Dockerfile's HEALTHCHECK polls.
- */
-async function writeDeploy(dir: string, appName: string, o: { useDb: boolean }): Promise<void> {
-  for (const file of deployFiles({ name: appName, useDb: o.useDb, release })) {
-    const target = join(dir, file.path);
-    await mkdir(dirname(target), { recursive: true });
-    await writeFile(target, file.content);
-  }
-  const configPath = join(dir, "fast.config.ts");
-  const config = existsSync(configPath) ? await Bun.file(configPath).text() : null;
-  await writeFile(configPath, withHealth(config));
-}
-
-function deploySection(appName: string, useDb: boolean): string {
-  const releases = releasesDir(release);
-  const build =
-    releases === null
-      ? `docker build -t ${appName} .`
-      : `docker build --build-context fast-releases=${releases} -t ${appName} .`;
-  const volume = useDb ? ` -v ${appName}-data:/app/data` : "";
-  return [
-    "## Deploy",
-    "`Dockerfile` builds the app on the official Bun image and runs `fast start` as a non-root user. Its health check polls `/healthz` (`server.health` in `fast.config.ts`), which answers 503 once the server is shutting down. Run `bun install` first: the image installs from `bun.lock`.",
-    ["```bash", build, `docker run -p 3000:3000 --env-file .env${volume} ${appName}`, "```"].join(
-      "\n",
-    ),
-    "Environment variables are passed at `docker run`, never built in: `.dockerignore` keeps `.env` out of the image.",
-    ...(useDb
-      ? [
-          `The database lives at \`/app/data/app.db\` in the container, on the \`${appName}-data\` volume. Migrate once before the first start: \`docker run --rm -v ${appName}-data:/app/data ${appName} bun node_modules/.bin/fast db:migrate\`.`,
-        ]
-      : []),
-  ].join("\n\n");
-}
-
-// PRD-88: route files import ./$types, which tsc resolves only once it is generated.
-function typesSection(): string {
-  return [
-    "## Types",
-    "Each route imports its own types from `./$types` (`Ctx`, `LoaderArgs`, `PageProps`), generated into `.fast/` with `.fast/routes.d.ts`. `bun run dev` and `bun run build` keep them current; in a fresh checkout or a CI job, write them before type-checking:",
-    "```bash\nbun run types        # writes .fast/routes.d.ts and ./$types\nbunx tsc --noEmit\n```",
-  ].join("\n\n");
-}
-
-function upgradeSection(): string {
-  return [
-    "## Staying up to date",
-    "`bun run dev`, `bun run build` and `bun run start` say when a newer local Fast release exists.",
-    "```bash\nbun run upgrade      # move @fast/* to the newest release and reinstall\n```",
-  ].join("\n\n");
-}
-
-function readme(
-  name: string,
-  o: {
-    useTailwind: boolean;
-    useDb: boolean;
-    useAuth: boolean;
-    useSeo: boolean;
-    useDeploy: boolean;
-    fromRelease: boolean;
-  },
-): string {
-  const sections = [
-    `# ${name}\n\nA [Fast](https://github.com/tusharjain3105/fast) app.`,
-    [
-      "## Develop",
-      "```bash\nbun run dev\n```",
-      "- App: http://localhost:3000\n- Fast Studio: http://localhost:3000/__studio",
-      "Any other Fast command runs as `bunx fast <command>`, for example `bunx fast db:rollback`.",
-    ].join("\n\n"),
-    typesSection(),
-  ];
-  sections.push(
-    "## Installable app\n\nThe `app` block in `fast.config.ts` serves `/manifest.webmanifest` and puts the theme color and icon tags on every page, so the app can be added to a home screen. The icons in `public/` (`icon.svg`, `icon-192.png`, `icon-512.png`, `apple-touch-icon.png`) are a neutral placeholder: replace them with your own at the same sizes.",
-  );
-  if (o.useDb) {
-    sections.push(
-      [
-        "## Database",
-        "```bash\nbun run db:migrate   # apply migrations\nbun run db:seed      # seed data\n```",
-        "`/todos` reads and writes the database through server functions in `server/todos.server.ts`. Explore the schema and run queries in Studio's Database panel.",
-      ].join("\n\n"),
-    );
-  }
-  if (o.useAuth) {
-    sections.push(
-      "## Protected area\n\n`routes/admin/_middleware.ts` guards everything under `/admin` on the server. `/login` sets a demo cookie; swap it for `@fast/session` before shipping.",
-    );
-  }
-  if (o.useTailwind) {
-    sections.push(
-      '## Styling\n\nTailwind v4 with a shadcn-inspired theme. Reusable UI lives in `routes/_ui/`.\n\nIcons come from [Lucide](https://lucide.dev/icons): `import { Zap } from "~icons/lucide"` compiles to an inline SVG that follows `currentColor`. Any other [Iconify set](https://icon-sets.iconify.design) works after `bun add -d @iconify-json/<set>`. `bun run types` (and `bun run dev` and `bun run build`) write their types to `.fast/icons.d.ts`.',
-    );
-  }
-  if (o.useSeo) {
-    sections.push(
-      "## SEO\n\nEvery page carries a meta description, a canonical link and Open Graph tags, and the app serves `/sitemap.xml` and `/robots.txt`. Before you ship, set `server.origin` and `seo.description` in `fast.config.ts` and replace `public/og.png`; `bun run build` warns until you do. A page sets its own with `export const description` and `export const image`.",
-    );
-  }
-  if (o.useDeploy) {
-    sections.push(deploySection(name, o.useDb));
-  }
-  if (o.fromRelease) {
-    sections.push(upgradeSection());
-  }
-  return `${sections.join("\n\n")}\n`;
 }
