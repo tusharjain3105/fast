@@ -675,3 +675,22 @@ describe("onboarding: plan.json is revalidated on load", () => {
     }
   });
 });
+
+describe("onboarding: Stop during the first planning turn", () => {
+  it("returns to the prompt with the description kept, not to the forms", async () => {
+    const h = harness({ env: { FAKE_CLAUDE_DELAY_MS: "2000" } });
+    await h.onboarding.start({ description: COLLECTIBLES, likeSite: null });
+    await Bun.sleep(300);
+    expect(h.onboarding.stop()).toBe(true);
+    await h.onboarding.settled();
+    const doc = h.onboarding.plan();
+    expect(doc.status).toBe("start");
+    expect(doc.mode).toBe("describe");
+    expect(doc.description).toBe(COLLECTIBLES);
+    expect(doc.thread).toEqual([]);
+    expect(doc.note).toContain("stopped");
+    expect(await h.onboarding.start({ description: COLLECTIBLES, likeSite: null })).toEqual({
+      ok: true,
+    });
+  });
+});

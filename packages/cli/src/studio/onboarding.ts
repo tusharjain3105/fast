@@ -199,6 +199,8 @@ export function createOnboarding(options: OnboardingOptions): Onboarding {
   let current: RunningPlanningTurn | null = null;
   let idle: Promise<void> = Promise.resolve();
   let lastTurnFailed = false;
+  // Stop pressed during the running turn, as opposed to a timeout or a failure.
+  let stopRequested = false;
   // Bumped by a reset: a turn started for an older plan drops its outcome.
   let generation = 0;
 
@@ -302,6 +304,7 @@ export function createOnboarding(options: OnboardingOptions): Onboarding {
       persist();
       return;
     }
+    stopRequested = false;
     current = runPlanningTurn({
       bin: found.bin,
       root,
@@ -315,7 +318,12 @@ export function createOnboarding(options: OnboardingOptions): Onboarding {
     // Reset while it ran: the outcome belongs to a plan that is gone.
     if (gen !== generation || doc.status !== "planning") return;
     doc.working = false;
-    if (outcome.ok) applyPlan(outcome.plan, true);
+    if (stopRequested && !outcome.ok) {
+      // Stopped on purpose: back to the prompt to change the description, not to the forms.
+      doc.status = "start";
+      doc.thread = [];
+      doc.note = "Planning stopped. Your description is kept; change it or start again.";
+    } else if (outcome.ok) applyPlan(outcome.plan, true);
     else {
       fallback(
         `Claude's plan could not be used (${outcome.error}), so here are the questions as a form. Every one has a default; your description is kept.`,
@@ -344,6 +352,7 @@ export function createOnboarding(options: OnboardingOptions): Onboarding {
         return;
       }
       const batch = doc.pending.length;
+      stopRequested = false;
       doc.working = true;
       persist();
       current = runPlanningTurn({
@@ -708,6 +717,7 @@ export function createOnboarding(options: OnboardingOptions): Onboarding {
 
     stop(): boolean {
       if (current === null) return false;
+      stopRequested = true;
       current.stop();
       return true;
     },
