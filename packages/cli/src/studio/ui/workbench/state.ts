@@ -103,6 +103,8 @@ export function cycleSize(): void {
 // ---------------------------------------------------------------------------
 export interface StudioStatus {
   app: { state: "no-app" | "no-routes" | "ready"; name: string | null; routeFiles: number };
+  /** PRD-159: advisories affecting the app's @fast/* and patch drift, one line each. */
+  security?: { warnings: string[] };
   devServer: {
     state: string;
     url: string | null;

@@ -20,6 +20,8 @@ fast env example [--check] # write .env.example from env.ts (--check: fail if st
 fast studio [dir]        # Studio on 127.0.0.1:4700 with a token, supervising fast dev
 fast studio mcp [dir]    # the Fast MCP server over stdio, for Claude Code
 fast upgrade             # move the app to the newest local release
+fast patch [--dry-run] [--force]   # security advisories for the installed @fast/*; update to the fix
+fast patch --status [--port <n>]   # a running server's patch level and shields
 fast --version           # print the CLI version
 
 fast db:push             # apply schema directly, development only
@@ -149,6 +151,28 @@ fast studio    # Studio as its own process with the Fast MCP server; see tooling
 ```
 
 Its database panel browses tables, edits rows and runs queries against the development database. It is a development tool and expects to talk to a database you are willing to break. In an app with flows, its Flows and Mail panels show runs and caught mail; see [Studio](../studio/overview.mdx).
+
+### fast patch
+
+Reads Fast's signed advisory feed (or the `FAST_ADVISORY_FEED` mirror; `off` turns it off) and lists each advisory that affects the `@fast/*` versions installed in `node_modules`: its id, severity, the installed and fixed versions, whether it carries a shield and whether its fix needs a rebuild. Then it moves every `@fast/*` the app lists to the lowest patch release that fixes them (they are released together, and `@fast/cli` depends on its exact `@fast/core`), never to another minor or major, rewriting each range in `package.json` (`^`, `~` and exact keep their form; a tag such as `latest` becomes `^<fix>`) and running `bun install`. It says what changed and to restart the server.
+
+| Option | Does |
+|---|---|
+| `--dry-run` | Lists and says what would change; changes nothing |
+| `--force` | Updates even with uncommitted changes to `package.json` or `bun.lock` (refused otherwise, in a git repository) |
+| `--status [--port <n>]` | Asks the server on `127.0.0.1:<port>` (default `PORT`, else 3000) for its local `/__fast/health` details: the versions it runs, what it was patched from, the feed and each shield's hit count. With no supervised server there, the feed's view of the app |
+
+A `workspace:`, `file:`, `link:` or git range is not rewritten: move it yourself. A failed install puts `package.json` back.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Nothing to do, or updated |
+| 1 | Refused (uncommitted lockfile, a range it does not rewrite) or the install failed |
+| 2 | An unknown option |
+| 3 | No verified feed: `off`, no key pinned in this Fast version, or none fetched or cached |
+| 10 | Advisories pending: listed, a dry run, a fix in another minor, or a server running a patch the lockfile lacks |
+
+`fast dev` prints one line for each advisory affecting the installed version, and one when `.fast/patches` holds a patch release newer than the lockfile installs (production ran it, the repository does not have it); Studio shows the same lines. See [security patches](../security/patches.mdx).
 
 ### fast flows
 

@@ -177,7 +177,14 @@ beforeAll(async () => {
     join(app, "routes", "secret", "index.tsx"),
     'export function loader(): { secret: string } {\n  return { secret: "the secret" };\n}\nexport default function Secret({ data }: { data: { secret: string } }) {\n  return <p>{data.secret}</p>;\n}\n',
   );
-  writeFileSync(join(app, "package.json"), JSON.stringify({ name: "shields", type: "module" }));
+  writeFileSync(
+    join(app, "package.json"),
+    JSON.stringify({
+      name: "shields",
+      type: "module",
+      dependencies: { "@fast/core": "workspace:*" },
+    }),
+  );
   writeFileSync(
     join(app, "tsconfig.json"),
     JSON.stringify({ compilerOptions: { jsx: "react-jsx", jsxImportSource: "@fast/core" } }),
@@ -342,6 +349,29 @@ describe("shields: fast start with the default config (critical, no code: true)"
       expect(await res.text()).toBe("reached");
     } finally {
       await server.stop();
+    }
+  }, 120_000);
+});
+
+describe("fast dev: advisory and drift lines (PRD-159 FR5)", () => {
+  it("one line for an advisory on the installed version, one for a patch the lockfile lacks", async () => {
+    const feed = await writeFeed([advisory()]);
+    const patched = join(app, ".fast", "patches", nextPatch(INSTALLED), "core");
+    mkdirSync(patched, { recursive: true });
+    const server = await start("dev", { FAST_ADVISORY_FEED: feed });
+    try {
+      await Bun.sleep(500);
+      const text = server.output();
+      expect(text).toContain(
+        `@fast/core ${INSTALLED} has a critical advisory (FAST-SHIELD-1); run fast patch`,
+      );
+      expect(text).toContain(
+        `production ran a patched @fast/core ${nextPatch(INSTALLED)} that the lockfile lacks`,
+      );
+      expect(text.split("has a critical advisory").length - 1).toBe(1);
+    } finally {
+      await server.stop();
+      rmSync(join(app, ".fast", "patches"), { recursive: true, force: true });
     }
   }, 120_000);
 });

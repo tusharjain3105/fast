@@ -1,6 +1,6 @@
 # Security patches
 
-A running `fast start` server can take a security fix to Fast itself without a rebuild or a redeploy. It reads a signed advisory feed, downloads the fixed patch release of its own `@fast/*` package, starts a second process on it, checks it, and hands the port over with no request dropped. Before a patch exists, or where code swaps are off, shields from the same feed refuse exploit-shaped requests at the server's front door. This page covers the configuration, the feed, shields and the swap. `fast patch` comes in a later release.
+A running `fast start` server can take a security fix to Fast itself without a rebuild or a redeploy. It reads a signed advisory feed, downloads the fixed patch release of its own `@fast/*` package, starts a second process on it, checks it, and hands the port over with no request dropped. Before a patch exists, or where code swaps are off, shields from the same feed refuse exploit-shaped requests at the server's front door. This page covers the configuration, the feed, shields, the swap and `fast patch`.
 
 ## API
 
@@ -111,9 +111,9 @@ docker run -p 3000:3000 --env-file .env -v my-app-patches:/app/.fast/patches my-
 - In a `fast build --compile` binary: it holds its own copy of everything. Rebuild it.
 - For third-party packages: Fast cannot vouch for code it does not sign.
 
-### Drift
+### Drift and `fast patch`
 
-A patched server runs versions the lockfile does not name. `/__fast/health` reports `patchedFrom`; deploy a build with the fixed version to make it permanent.
+A patched server runs versions the lockfile does not name. `/__fast/health` reports `patchedFrom`, `fast dev` and Studio say so when `.fast/patches` holds a newer patch than the lockfile installs, and `fast dev` names each advisory that affects the installed version. Run `fast patch` in the repository: it lists the advisories, moves every `@fast/*` to the lowest fixed patch release in the same minor and runs `bun install`, so the next deploy carries the fix. `fast patch --status` shows a running server's patch level and shield counts. See [fast patch](../tooling/cli-and-compiler.mdx) for the options and exit codes.
 
 ## Compared with
 

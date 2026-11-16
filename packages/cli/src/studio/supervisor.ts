@@ -244,9 +244,28 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
   const studioCli = { entry: options.cliEntry, version: options.version };
   const sockets = new Set<ServerWebSocket<undefined>>();
 
+  // PRD-159 FR5: the app's advisories and patch drift, from the feed its dev server caches.
+  let securityWarnings: string[] = [];
+  async function refreshSecurity(): Promise<void> {
+    const drift = await import("../patch-advisories");
+    const { advisoryKeySet } = await import("../../../core/src/advisories/keys");
+    const feed = await drift.readCachedFeed(root, advisoryKeySet());
+    const next = drift.driftWarnings(
+      feed,
+      drift.readInstalledFast(root),
+      drift.patchesFolder(root, process.env),
+    );
+    if (JSON.stringify(next) === JSON.stringify(securityWarnings)) return;
+    securityWarnings = next;
+    broadcast();
+  }
+  void refreshSecurity().catch(() => undefined);
+  setInterval(() => void refreshSecurity().catch(() => undefined), 30_000).unref();
+
   function status(): Record<string, unknown> {
     const app = readAppStatus(root);
     return {
+      security: { warnings: securityWarnings },
       app: {
         state: app.state,
         name: app.name,
