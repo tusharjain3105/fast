@@ -52,8 +52,10 @@ export function tarOf(entries: TarEntry[]): Uint8Array {
       const records = Object.entries(entry.pax)
         .map(([key, value]) => {
           const text = ` ${key}=${value}\n`;
-          let length = text.length;
-          while (`${length}${text}`.length !== length) length = `${length}${text}`.length;
+          // A pax record's length counts bytes.
+          const bytes = (value: string): number => encoder.encode(value).length;
+          let length = bytes(text);
+          while (bytes(`${length}${text}`) !== length) length = bytes(`${length}${text}`);
           return `${length}${text}`;
         })
         .join("");

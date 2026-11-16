@@ -60,6 +60,17 @@ describe("unpackPackageTarball(): what an npm tarball holds", () => {
     expect(paths).toContain("src/index.ts");
   });
 
+  it("reads a pax path by its byte length, multi-byte characters included", () => {
+    const name = `package/src/${"é".repeat(60)}.ts`;
+    const dest = unpack(
+      tarOf([
+        { name: "PaxHeader", type: "x", pax: { path: name } },
+        { name: "package/src/short.ts", content: "accented\n" },
+      ]),
+    );
+    expect(readFileSync(join(dest, "src", `${"é".repeat(60)}.ts`), "utf8")).toBe("accented\n");
+  });
+
   it("refuses to write into a folder that exists", () => {
     const bytes = packageTarball({ "package.json": "{}" });
     unpack(bytes);
@@ -98,6 +109,12 @@ describe("unpackPackageTarball(): traversal and links refused", () => {
       expect(existsSync(join(root, "evil.ts"))).toBe(false);
     });
   }
+
+  it("refuses an archive that inflates past 64 MiB, without inflating it all", () => {
+    const bomb = Bun.gzipSync(new Uint8Array(80 * 1024 * 1024));
+    expect(bomb.length).toBeLessThan(1024 * 1024);
+    expect(() => readPackageTarball(bomb)).toThrow("64 MiB");
+  });
 
   it("refuses an archive that is not gzip or not tar", () => {
     expect(() => unpack(new TextEncoder().encode("not a tarball"))).toThrow();

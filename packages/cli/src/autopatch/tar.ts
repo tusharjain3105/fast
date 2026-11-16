@@ -2,8 +2,11 @@
 // lifecycle scripts. Only regular files and folders under `package/` are written; a `..`, an
 // absolute path, a link or a device fails the whole archive, which leaves nothing behind.
 
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { gunzipSync } from "node:zlib";
+
+import { patchRefused } from "./errors";
 
 const BLOCK = 512;
 /** The largest unpacked patch accepted: a framework package, not a download of anything. */
@@ -18,7 +21,7 @@ function text(block: Uint8Array, start: number, length: number): string {
 
 function octal(block: Uint8Array, start: number, length: number): number {
   const value = text(block, start, length).trim();
-  if (!/^[0-7]*$/.test(value)) throw new Error("tarball: a header field is not octal");
+  if (!/^[0-7]*$/.test(value)) throw patchRefused("tarball: a header field is not octal");
   return value === "" ? 0 : Number.parseInt(value, 8);
 }
 
@@ -28,16 +31,19 @@ function checksumOk(block: Uint8Array): boolean {
   return sum === octal(block, 148, 8);
 }
 
+// Pax record lengths count bytes, so the records are walked as bytes, not characters.
 function paxPath(body: Uint8Array): string | undefined {
-  const records = new TextDecoder().decode(body);
+  const decoder = new TextDecoder();
   let at = 0;
   let path: string | undefined;
-  while (at < records.length) {
-    const space = records.indexOf(" ", at);
+  while (at < body.length) {
+    const space = body.indexOf(32, at);
     if (space === -1) break;
-    const length = Number.parseInt(records.slice(at, space), 10);
-    if (!Number.isInteger(length) || length <= 0) throw new Error("tarball: a bad pax record");
-    const record = records.slice(space + 1, at + length - 1);
+    const length = Number.parseInt(decoder.decode(body.subarray(at, space)), 10);
+    if (!Number.isInteger(length) || length <= 0 || at + length > body.length) {
+      throw patchRefused("tarball: a bad pax record");
+    }
+    const record = decoder.decode(body.subarray(space + 1, at + length - 1));
     const equals = record.indexOf("=");
     if (Object.is(record.slice(0, equals), "path")) path = record.slice(equals + 1);
     at += length;
@@ -47,14 +53,14 @@ function paxPath(body: Uint8Array): string | undefined {
 
 /** The path inside the package, or throws: under `package/`, no `..`, nothing odd. */
 function safeRelative(name: string): string {
-  if (name.includes("\0") || name.includes("\\")) throw new Error(`tarball: refused ${name}`);
-  if (!name.startsWith("package/")) throw new Error(`tarball: ${name} is outside package/`);
+  if (name.includes("\0") || name.includes("\\")) throw patchRefused(`tarball: refused ${name}`);
+  if (!name.startsWith("package/")) throw patchRefused(`tarball: ${name} is outside package/`);
   const parts = name
     .slice("package/".length)
     .split("/")
     .filter((part) => part !== "");
   if (parts.some((part) => part === ".." || part === ".")) {
-    throw new Error(`tarball: refused ${name}`);
+    throw patchRefused(`tarball: refused ${name}`);
   }
   return parts.join("/");
 }
@@ -71,7 +77,15 @@ export interface TarFile {
  * size caps. Throws on the first entry that is not; writes nothing.
  */
 export function readPackageTarball(gzipped: Uint8Array): TarFile[] {
-  const tar = Bun.gunzipSync(new Uint8Array(gzipped));
+  let tar: Uint8Array;
+  try {
+    // Capped while inflating: a small archive must not unpack into gigabytes in memory.
+    tar = new Uint8Array(
+      gunzipSync(gzipped, { maxOutputLength: MAX_UNPACKED_BYTES + 1024 * 1024 }),
+    );
+  } catch (error) {
+    throw patchRefused("tarball: not gzip, or inflates past 64 MiB", error);
+  }
   const files: TarFile[] = [];
   const seen = new Set<string>();
   let offset = 0;
@@ -85,8 +99,8 @@ export function readPackageTarball(gzipped: Uint8Array): TarFile[] {
       sawEnd = true;
       break;
     }
-    if (!checksumOk(block)) throw new Error("tarball: a header checksum is wrong");
-    if (++entries > MAX_ENTRIES) throw new Error("tarball: too many entries");
+    if (!checksumOk(block)) throw patchRefused("tarball: a header checksum is wrong");
+    if (++entries > MAX_ENTRIES) throw patchRefused("tarball: too many entries");
     const size = octal(block, 124, 12);
     const type = text(block, 156, 1);
     const prefix = text(block, 345, 155);
@@ -94,7 +108,7 @@ export function readPackageTarball(gzipped: Uint8Array): TarFile[] {
       pendingPath ?? (prefix === "" ? text(block, 0, 100) : `${prefix}/${text(block, 0, 100)}`);
     const bodyStart = offset + BLOCK;
     const bodyEnd = bodyStart + size;
-    if (bodyEnd > tar.length) throw new Error("tarball: an entry runs past the end");
+    if (bodyEnd > tar.length) throw patchRefused("tarball: an entry runs past the end");
     const body = tar.subarray(bodyStart, bodyEnd);
     offset = bodyStart + Math.ceil(size / BLOCK) * BLOCK;
 
@@ -107,16 +121,16 @@ export function readPackageTarball(gzipped: Uint8Array): TarFile[] {
     const relative = safeRelative(name);
     if (type === "5") continue;
     if (type !== "0" && type !== "" && type !== "7") {
-      throw new Error(`tarball: ${name} is not a regular file (type ${type})`);
+      throw patchRefused(`tarball: ${name} is not a regular file (type ${type})`);
     }
-    if (relative === "") throw new Error("tarball: a file named package/");
-    if (seen.has(relative)) throw new Error(`tarball: ${name} appears twice`);
+    if (relative === "") throw patchRefused("tarball: a file named package/");
+    if (seen.has(relative)) throw patchRefused(`tarball: ${name} appears twice`);
     seen.add(relative);
     written += size;
-    if (written > MAX_UNPACKED_BYTES) throw new Error("tarball: unpacks past 64 MiB");
+    if (written > MAX_UNPACKED_BYTES) throw patchRefused("tarball: unpacks past 64 MiB");
     files.push({ path: relative, body });
   }
-  if (!sawEnd || entries === 0) throw new Error("tarball: not a complete tar archive");
+  if (!sawEnd || entries === 0) throw patchRefused("tarball: not a complete tar archive");
   return files;
 }
 
@@ -140,4 +154,30 @@ export function unpackPackageTarball(gzipped: Uint8Array, dest: string): TarFile
     throw error;
   }
   return files;
+}
+
+/** Makes an unpacked tree read-only: files 0444, folders 0555. */
+export function makeReadOnly(dir: string): void {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) makeReadOnly(full);
+    else chmodSync(full, 0o444);
+  }
+  chmodSync(dir, 0o555);
+}
+
+/** Removes a tree, read-only folders included. */
+export function removeTree(dir: string): void {
+  const writable = (folder: string): void => {
+    try {
+      chmodSync(folder, 0o700);
+      for (const entry of readdirSync(folder, { withFileTypes: true })) {
+        if (entry.isDirectory()) writable(join(folder, entry.name));
+      }
+    } catch {
+      // Gone already, or not ours: rmSync reports what matters.
+    }
+  };
+  writable(dir);
+  rmSync(dir, { recursive: true, force: true });
 }

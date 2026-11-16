@@ -1,9 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { AdvisoryPatch } from "../../../core/src/advisories/feed";
+import { isPatchRefused, isPatchTransient } from "../../src/autopatch/errors";
 import { createPatchStore, type InstalledPackage, sri512 } from "../../src/autopatch/patch-store";
 import { type Registry, startRegistry } from "./registry-fixture";
 import { packageTarball, tarOf } from "./tar-fixture";
@@ -40,6 +50,7 @@ beforeEach(() => {
 
 afterEach(() => {
   registry.stop();
+  Bun.spawnSync(["chmod", "-R", "u+w", root]);
   rmSync(root, { recursive: true, force: true });
 });
 
@@ -68,6 +79,73 @@ describe("patch store: download", () => {
     expect(existsSync(join(root, "patches", "0.2.4", "core.tgz"))).toBe(true);
     expect(statSync(join(root, "patches")).mode & 0o777).toBe(0o700);
     expect(registry.requests).toEqual(["/@fast/core", "/tarballs/core-0.2.4.tgz"]);
+    // Read-only on disk, and the verified file hashes travel with it.
+    expect(statSync(join(prepared.dir, "src", "index.ts")).mode & 0o777).toBe(0o444);
+    expect(statSync(join(prepared.dir, "src")).mode & 0o777).toBe(0o555);
+    expect(Object.keys(prepared.files).sort()).toEqual(["package.json", "src/index.ts"]);
+  });
+
+  it("refuses a change to imports, main, bin or type", async () => {
+    for (const change of [
+      { imports: { "#x": "./src/x.ts" } },
+      { main: "./src/other.ts" },
+      { bin: { evil: "./src/index.ts" } },
+      { type: "commonjs" },
+    ]) {
+      const field = Object.keys(change)[0] ?? "";
+      const error = await store()
+        .download(publish(coreTarball(change)), INSTALLED)
+        .catch((e: unknown) => e);
+      expect(isPatchRefused(error), field).toBe(true);
+      expect(String(error)).toContain(`changes ${field}`);
+    }
+  });
+
+  it("refuses a tarball with no package.json, as refused and not retried", async () => {
+    const bare = tarOf([{ name: "package/src/index.ts", content: "export {};\n" }]);
+    const error = await store()
+      .download(publish(bare), INSTALLED)
+      .catch((e: unknown) => e);
+    expect(isPatchRefused(error)).toBe(true);
+  });
+
+  it("failures are typed: content refused, network transient", async () => {
+    const refused = await store()
+      .download(publish(coreTarball(), { integrity: `sha512-${"B".repeat(86)}==` }), INSTALLED)
+      .catch((e: unknown) => e);
+    expect(isPatchRefused(refused)).toBe(true);
+    expect(isPatchTransient(refused)).toBe(false);
+    const patch = publish(coreTarball());
+    registry.stop();
+    const down = await store()
+      .download(patch, INSTALLED)
+      .catch((e: unknown) => e);
+    expect(isPatchTransient(down)).toBe(true);
+    const missing = await createPatchStore({
+      root: join(root, "p2"),
+      registry: startRegistry().url,
+    })
+      .download(patch, INSTALLED)
+      .catch((e: unknown) => e);
+    expect(isPatchTransient(missing)).toBe(true);
+  });
+
+  it("removes staging folders a dead download left", () => {
+    const leftover = join(root, "patches", ".staging-dead", "package");
+    mkdirSync(leftover, { recursive: true });
+    chmodSync(leftover, 0o555);
+    store();
+    expect(existsSync(join(root, "patches", ".staging-dead"))).toBe(false);
+  });
+
+  it("two downloads of one version at once both succeed", async () => {
+    const patch = publish(coreTarball());
+    const [a, b] = await Promise.all([
+      store().download(patch, INSTALLED),
+      store().download(patch, INSTALLED),
+    ]);
+    expect(a.dir).toBe(b.dir);
+    expect(store().verifyStored(patch, INSTALLED)).not.toBeNull();
   });
 
   it("tampered tarball refused: the feed's sha512 is the trust anchor", async () => {
@@ -145,11 +223,15 @@ describe("patch store: a stored patch is checked again", () => {
   it("tampered cache refused: a changed or added file in the tree", async () => {
     const patch = publish(coreTarball());
     const prepared = await store().download(patch, INSTALLED);
+    // Read-only on disk; someone with the app's user can still change it.
+    chmodSync(join(prepared.dir, "src"), 0o755);
+    chmodSync(join(prepared.dir, "src", "index.ts"), 0o644);
     writeFileSync(join(prepared.dir, "src", "index.ts"), "export const patched = 'evil';\n");
     expect(store().verifyStored(patch, INSTALLED)).toBeNull();
     expect(existsSync(prepared.dir)).toBe(false);
 
     const again = await store().download(patch, INSTALLED);
+    chmodSync(join(again.dir, "src"), 0o755);
     writeFileSync(join(again.dir, "src", "extra.ts"), "export {};\n");
     expect(store().verifyStored(patch, INSTALLED)).toBeNull();
   });

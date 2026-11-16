@@ -3,7 +3,7 @@
 // `code: true`, the feed is not off, and keys are pinned. Otherwise `fast start` is one process,
 // as it always was.
 
-import { readFileSync, realpathSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 
@@ -12,7 +12,7 @@ import { advisoryKeySet } from "../../../core/src/advisories/keys";
 import { ADVISORY_FEED_ENV, feedSourceFrom } from "../../../core/src/advisories/loader";
 import { embeddedApp } from "../embedded-app";
 import { readAutoPatch } from "../security-config";
-import { writable } from "./patch-store";
+import { securePatchDir } from "./patch-store";
 import type { InstalledFast } from "./supervisor";
 
 export const PATCH_DIR_ENV = "FAST_PATCH_DIR";
@@ -29,7 +29,11 @@ export function codeSeverities(security: unknown): Set<AdvisorySeverity> {
   );
 }
 
-/** `.fast/patches`, FAST_PATCH_DIR, or a temp folder when neither can be written. */
+/**
+ * `.fast/patches`, or FAST_PATCH_DIR, when it is a safe folder (securePatchDir); otherwise a
+ * folder of this user's under the temp dir, the same one each start when it checks out, a fresh
+ * mkdtemp one when it does not (someone else made it, or it is a link).
+ */
 export function patchRoot(projectPath: string, env: Record<string, string | undefined>): string {
   const configured = env[PATCH_DIR_ENV];
   const preferred =
@@ -38,8 +42,11 @@ export function patchRoot(projectPath: string, env: Record<string, string | unde
       : isAbsolute(configured)
         ? configured
         : resolve(projectPath, configured);
-  if (writable(preferred)) return preferred;
-  return join(tmpdir(), `fast-patches-${Bun.hash(projectPath).toString(16)}`);
+  if (securePatchDir(preferred)) return preferred;
+  const uid = process.getuid?.() ?? "user";
+  const stable = join(tmpdir(), `fast-patches-${uid}-${Bun.hash(projectPath).toString(16)}`);
+  if (securePatchDir(stable)) return stable;
+  return mkdtempSync(join(tmpdir(), `fast-patches-${uid}-`));
 }
 
 function installedPackage(name: string, dir: string): InstalledFast | null {

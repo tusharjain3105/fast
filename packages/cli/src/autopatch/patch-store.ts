@@ -9,19 +9,21 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import {
+  chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   readdirSync,
   readFileSync,
   renameSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import { join, relative } from "node:path";
 
 import type { AdvisoryPatch } from "../../../core/src/advisories/feed";
-import { readPackageTarball, unpackPackageTarball } from "./tar";
+import { isPatchRefused, patchRefused, patchTransient } from "./errors";
+import { makeReadOnly, readPackageTarball, removeTree, unpackPackageTarball } from "./tar";
 
 export const DEFAULT_REGISTRY = "https://registry.npmjs.org";
 const MAX_METADATA_BYTES = 16 * 1024 * 1024;
@@ -32,6 +34,11 @@ export interface PreparedPatch {
   version: string;
   /** The unpacked package, the folder `@fast/<name>` loads from in a patched worker. */
   dir: string;
+  /**
+   * Each file's sha512 (base64), from the verified tarball. A patched worker reads the tree
+   * into memory once, checks it against these, and serves only that copy.
+   */
+  files: Record<string, string>;
 }
 
 export interface PatchStoreOptions {
@@ -89,7 +96,7 @@ function fileHash(bytes: Uint8Array): string {
 
 async function readCapped(response: Response, limit: number, what: string): Promise<Uint8Array> {
   const declared = Number(response.headers.get("content-length") ?? "0");
-  if (declared > limit) throw new Error(`${what} is larger than ${limit} bytes`);
+  if (declared > limit) throw patchRefused(`${what} is larger than ${limit} bytes`);
   if (response.body === null) return new Uint8Array();
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
@@ -100,7 +107,7 @@ async function readCapped(response: Response, limit: number, what: string): Prom
     total += value.byteLength;
     if (total > limit) {
       await reader.cancel();
-      throw new Error(`${what} is larger than ${limit} bytes`);
+      throw patchRefused(`${what} is larger than ${limit} bytes`);
     }
     chunks.push(value);
   }
@@ -115,10 +122,10 @@ function isLoopback(url: URL): boolean {
 function checkedUrl(raw: string, registry: URL): URL {
   const url = new URL(raw);
   if (!Object.is(url.origin, registry.origin)) {
-    throw new Error(`the tarball URL ${url.origin} is not the registry's ${registry.origin}`);
+    throw patchRefused(`the tarball URL ${url.origin} is not the registry's ${registry.origin}`);
   }
   if (url.protocol !== "https:" && !(url.protocol === "http:" && isLoopback(url))) {
-    throw new Error(`the registry must be https, not ${url.protocol}`);
+    throw patchRefused(`the registry must be https, not ${url.protocol}`);
   }
   return url;
 }
@@ -137,7 +144,17 @@ function sortedKeys(value: unknown): unknown {
   );
 }
 
-const SAME_FIELDS = ["dependencies", "peerDependencies", "optionalDependencies", "exports"];
+// What decides which code loads, and what is installed with it: a patch release changes none.
+const SAME_FIELDS = [
+  "dependencies",
+  "peerDependencies",
+  "optionalDependencies",
+  "exports",
+  "imports",
+  "main",
+  "bin",
+  "type",
+];
 
 /** Throws naming why the unpacked package is not an acceptable patch of the installed one. */
 export function checkPatchManifest(
@@ -146,13 +163,15 @@ export function checkPatchManifest(
   installed: InstalledPackage,
 ): void {
   if (!Object.is(manifest.name, patch.name) || !Object.is(manifest.version, patch.version)) {
-    throw new Error(
+    throw patchRefused(
       `the tarball is ${String(manifest.name)}@${String(manifest.version)}, not ${patch.name}@${patch.version}`,
     );
   }
   for (const field of SAME_FIELDS) {
     if (!sameJson(manifest[field] ?? null, installed.manifest[field] ?? null)) {
-      throw new Error(`${patch.name}@${patch.version} changes ${field}; a patch release may not`);
+      throw patchRefused(
+        `${patch.name}@${patch.version} changes ${field}; a patch release may not`,
+      );
     }
   }
 }
@@ -176,6 +195,14 @@ function hashesOf(files: { path: string; body: Uint8Array }[]): Record<string, s
   return Object.fromEntries(files.map((file) => [file.path, fileHash(file.body)]));
 }
 
+function readManifest(dir: string): Record<string, unknown> {
+  try {
+    return JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as Record<string, unknown>;
+  } catch (error) {
+    throw patchRefused("the tarball has no readable package/package.json", error);
+  }
+}
+
 export interface PatchStore {
   /** Downloads, checks and stores a patch; resolves to it, or rejects naming why not. */
   download(patch: AdvisoryPatch, installed: InstalledPackage): Promise<PreparedPatch>;
@@ -191,14 +218,41 @@ export function createPatchStore(options: PatchStoreOptions): PatchStore {
   const fetchUrl = options.fetch ?? ((url: string, init: RequestInit) => fetch(url, init));
   const timeoutMs = options.timeoutMs ?? 30_000;
 
+  // A staging folder left by a process that died mid-download is never used: remove it.
+  try {
+    for (const entry of readdirSync(options.root)) {
+      if (entry.startsWith(".staging-")) removeTree(join(options.root, entry));
+    }
+  } catch {
+    // No root yet.
+  }
+
   async function get(url: URL, limit: number, what: string): Promise<Uint8Array> {
-    const response = await fetchUrl(url.href, {
-      method: "GET",
-      redirect: "error",
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (!response.ok) throw new Error(`${what}: HTTP ${response.status}`);
-    return await readCapped(response, limit, what);
+    let response: Response;
+    try {
+      response = await fetchUrl(url.href, {
+        method: "GET",
+        redirect: "error",
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (error) {
+      throw patchTransient(`${what}: ${error instanceof Error ? error.message : error}`, error);
+    }
+    // The registry answering something else (a 404 while a release propagates, a 5xx) is
+    // asked again later.
+    if (!response.ok) throw patchTransient(`${what}: HTTP ${response.status}`);
+    try {
+      return await readCapped(response, limit, what);
+    } catch (error) {
+      if (isPatchRefused(error)) throw error;
+      throw patchTransient(`${what}: ${error instanceof Error ? error.message : error}`, error);
+    }
+  }
+
+  function remove(paths: ReturnType<typeof patchPaths>): void {
+    removeTree(paths.dir);
+    rmSync(paths.tarball, { force: true });
+    rmSync(paths.manifest, { force: true });
   }
 
   function verifyStored(patch: AdvisoryPatch, installed: InstalledPackage): PreparedPatch | null {
@@ -209,13 +263,10 @@ export function createPatchStore(options: PatchStoreOptions): PatchStore {
       if (!Object.is(sri512(tarball), patch.sha512)) throw new Error("tarball sha512");
       const expected = hashesOf(readPackageTarball(tarball));
       if (!sameJson(treeHashes(paths.dir), expected)) throw new Error("unpacked tree");
-      const manifest = JSON.parse(readFileSync(join(paths.dir, "package.json"), "utf8"));
-      checkPatchManifest(manifest as Record<string, unknown>, patch, installed);
-      return { name: patch.name, version: patch.version, dir: paths.dir };
+      checkPatchManifest(readManifest(paths.dir), patch, installed);
+      return { name: patch.name, version: patch.version, dir: paths.dir, files: expected };
     } catch {
-      rmSync(paths.dir, { recursive: true, force: true });
-      rmSync(paths.tarball, { force: true });
-      rmSync(paths.manifest, { force: true });
+      remove(paths);
       return null;
     }
   }
@@ -231,63 +282,94 @@ export function createPatchStore(options: PatchStoreOptions): PatchStore {
       `${registry.href.replace(/\/$/, "")}/${patch.name.replace("/", "%2f")}`,
       registry,
     );
-    const metadata = JSON.parse(
-      new TextDecoder().decode(await get(metadataUrl, MAX_METADATA_BYTES, "registry metadata")),
-    ) as { versions?: Record<string, { dist?: { tarball?: string; integrity?: string } }> };
+    let metadata: {
+      versions?: Record<string, { dist?: { tarball?: string; integrity?: string } }>;
+    };
+    try {
+      metadata = JSON.parse(
+        new TextDecoder().decode(await get(metadataUrl, MAX_METADATA_BYTES, "registry metadata")),
+      );
+    } catch (error) {
+      if (error instanceof SyntaxError) throw patchTransient("registry metadata is not JSON");
+      throw error;
+    }
     const dist = metadata.versions?.[patch.version]?.dist;
     if (typeof dist?.tarball !== "string" || typeof dist.integrity !== "string") {
-      throw new Error(`the registry has no ${patch.name}@${patch.version}`);
+      throw patchTransient(`the registry has no ${patch.name}@${patch.version} yet`);
     }
     const tarball = await get(checkedUrl(dist.tarball, registry), MAX_TARBALL_BYTES, "tarball");
     const actual = sri512(tarball);
     if (!Object.is(actual, patch.sha512)) {
-      throw new Error(`${patch.name}@${patch.version}: the tarball's sha512 is not the feed's`);
+      throw patchRefused(`${patch.name}@${patch.version}: the tarball's sha512 is not the feed's`);
     }
     const npm = dist.integrity.split(/\s+/).find((entry) => entry.startsWith("sha512-"));
     if (!Object.is(npm, actual)) {
-      throw new Error(`${patch.name}@${patch.version}: npm's integrity does not match the tarball`);
+      throw patchRefused(
+        `${patch.name}@${patch.version}: npm's integrity does not match the tarball`,
+      );
     }
 
     const paths = patchPaths(options.root, patch);
     mkdirSync(options.root, { recursive: true, mode: 0o700 });
     // A sibling of the final folder, so the last step is one rename on one filesystem.
     const staging = join(options.root, `.staging-${randomUUID()}`);
+    let files: Record<string, string>;
     try {
-      const files = unpackPackageTarball(tarball, join(staging, "package"));
-      const manifest = JSON.parse(readFileSync(join(staging, "package", "package.json"), "utf8"));
-      checkPatchManifest(manifest as Record<string, unknown>, patch, installed);
+      const unpacked = unpackPackageTarball(tarball, join(staging, "package"));
+      checkPatchManifest(readManifest(join(staging, "package")), patch, installed);
+      files = hashesOf(unpacked);
       const stored: StoredManifest = {
         name: patch.name,
         version: patch.version,
         sha512: patch.sha512,
-        files: hashesOf(files),
+        files,
       };
       writeFileSync(join(staging, "manifest.json"), JSON.stringify(stored), { mode: 0o600 });
       writeFileSync(join(staging, "package.tgz"), tarball, { mode: 0o600 });
       mkdirSync(paths.folder, { recursive: true, mode: 0o700 });
-      for (const leftover of [paths.dir, paths.tarball, paths.manifest]) {
-        rmSync(leftover, { recursive: true, force: true });
-      }
+      remove(paths);
       renameSync(join(staging, "package.tgz"), paths.tarball);
       renameSync(join(staging, "manifest.json"), paths.manifest);
-      renameSync(join(staging, "package"), paths.dir);
+      try {
+        renameSync(join(staging, "package"), paths.dir);
+        // After the rename: moving a folder needs write access to it.
+        makeReadOnly(paths.dir);
+      } catch (error) {
+        // Another download of the same version finished first: its tree is as good as ours.
+        const winner = verifyStored(patch, installed);
+        if (winner !== null) return winner;
+        throw error;
+      }
     } finally {
-      rmSync(staging, { recursive: true, force: true });
+      removeTree(staging);
     }
-    return { name: patch.name, version: patch.version, dir: paths.dir };
+    return { name: patch.name, version: patch.version, dir: paths.dir, files };
   }
 
   return { download, verifyStored };
 }
 
-/** Whether `dir` can be written: false on a read-only filesystem. */
-export function writable(dir: string): boolean {
+/**
+ * Whether `dir` is a safe place for patches: created if missing, a real folder (not a link),
+ * owned by this process's user, with no group or other access (tightened when ours), and
+ * writable. False on a read-only filesystem, or a folder someone else could have prepared.
+ */
+export function securePatchDir(dir: string): boolean {
   try {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
+    let info = lstatSync(dir);
+    if (!info.isDirectory() || info.isSymbolicLink()) return false;
+    const uid = process.getuid?.();
+    if (uid !== undefined && info.uid !== uid) return false;
+    if ((info.mode & 0o077) !== 0) {
+      chmodSync(dir, 0o700);
+      info = lstatSync(dir);
+      if ((info.mode & 0o077) !== 0) return false;
+    }
     const probe = join(dir, `.probe-${randomUUID()}`);
     writeFileSync(probe, "", { flag: "wx" });
     rmSync(probe);
-    return statSync(dir).isDirectory();
+    return true;
   } catch {
     return false;
   }
