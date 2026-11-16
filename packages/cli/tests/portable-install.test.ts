@@ -76,7 +76,15 @@ describe("portable install: tarballs outside the monorepo", () => {
     for (const name of Object.keys(manifest.devDependencies)) {
       if (name.startsWith("@fast/")) delete manifest.devDependencies[name];
     }
-    writeFileSync(join(appDir, "package.json"), JSON.stringify(manifest, null, 2));
+    // @fast/cli depends on its exact @fast/core version (PRD-159); as create-fast does for a
+    // local release, overrides keep that dependency on the tarball, not the registry.
+    const withOverrides = {
+      ...manifest,
+      overrides: Object.fromEntries(
+        PACKAGES.map((pkg) => [`@fast/${pkg}`, `file:${join(releaseDir, tarballName(pkg))}`]),
+      ),
+    };
+    writeFileSync(join(appDir, "package.json"), JSON.stringify(withOverrides, null, 2));
 
     const installed = await run(["bun", "install"], appDir);
     expect(installed.code).toBe(0);
@@ -112,6 +120,10 @@ describe("portable install: tarballs outside the monorepo", () => {
     expect(installed.code, installed.output).toBe(0);
     expect(existsSync(join(appDir, "node_modules", "typescript"))).toBe(false);
     expect(existsSync(join(appDir, "node_modules", "@fast", "cli"))).toBe(true);
+    // One @fast/core: the CLI's exact-version dependency is the app's own, not a nested copy.
+    expect(existsSync(join(appDir, "node_modules", "@fast", "cli", "node_modules", "@fast"))).toBe(
+      false,
+    );
 
     const proc = Bun.spawn(["bun", join(appDir, ".fast", "dist", "server", "index.js")], {
       cwd: appDir,

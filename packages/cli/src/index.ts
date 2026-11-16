@@ -328,8 +328,9 @@ const monorepoStubPlugin: import("bun").BunPlugin = {
   },
 };
 
-// PRD-154 step 4: Studio's dev-only sign-in endpoint never reaches a production server bundle.
-// The bundle runs `fast start`, which never calls it; the stub keeps its code out entirely.
+// PRD-154 step 4: Studio's dev-only sign-in endpoint stays out of a `--compile` binary, which
+// bundles the CLI. The server bundle no longer holds the CLI at all (PRD-159): it loads
+// @fast/cli from node_modules, where `fast start` never imports the endpoint (dev only).
 const devOnlyStubPlugin: import("bun").BunPlugin = {
   name: "fast-dev-only",
   setup(build) {
@@ -951,6 +952,17 @@ export default function Page() {
 
     // Accept optional project path argument (e.g. `fast dev examples/my-app`)
     const projectPath = positionals[1] ? pathResolve(process.cwd(), positionals[1]) : process.cwd();
+    // PRD-159: a production server never runs on two copies of @fast/core. A binary holds
+    // its one copy inside, whatever sits on disk beside it.
+    if (!isDev) {
+      const { embeddedApp } = await import("./embedded-app");
+      const { duplicateCoreProblem } = await import("./core-identity");
+      const problem = embeddedApp() === null ? duplicateCoreProblem(projectPath, pkgCoreDir) : null;
+      if (problem !== null) {
+        console.error(kleur.red(`✗ ${problem}`));
+        process.exit(1);
+      }
+    }
     const { loadFastConfig, pagesIgnoredHint, resolveRoutesDir } = await import("./routes-dir");
     const { isInvalidConfig } = await import("./config");
     let fastConfig: Record<string, unknown> | undefined;
@@ -6487,7 +6499,8 @@ import ${JSON.stringify(serverSetupPath)};
 try {
   await import("@fast/cli");
 } catch (error) {
-  if (!String(error).includes("@fast/cli")) throw error;
+  const missing = error as { code?: unknown; specifier?: unknown };
+  if (missing?.code !== "ERR_MODULE_NOT_FOUND" || missing.specifier !== "@fast/cli") throw error;
   console.error("Fast is not installed beside this build: the server bundle loads @fast/cli and @fast/core from node_modules; list both in the app's dependencies and install them.");
   process.exit(1);
 }
@@ -6507,7 +6520,6 @@ try {
             warnSsrFallback(path, ssrFallback);
             return code;
           }),
-          devOnlyStubPlugin,
           monorepoStubPlugin,
           fastCompilerPlugin,
         ],
@@ -6625,7 +6637,7 @@ ${embeddedAppSource({
           packages: "bundle",
           minify: true,
           define: serverDefine(),
-          plugins: [monorepoStubPlugin, binaryAppPlugin(projectPath)],
+          plugins: [devOnlyStubPlugin, monorepoStubPlugin, binaryAppPlugin(projectPath)],
         });
 
         if (bundledResult.success) {

@@ -10,6 +10,7 @@ import {
   cpSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   renameSync,
@@ -38,8 +39,14 @@ function installCopy(pkg: string, into: string): void {
   mkdirSync(dest, { recursive: true });
   cpSync(join(REPO, "packages", pkg, "src"), join(dest, "src"), { recursive: true });
   cpSync(join(REPO, "packages", pkg, "package.json"), join(dest, "package.json"));
-  // Their own dependencies (kleur, oxc-parser) stay where the repo's install put them.
-  symlinkSync(join(REPO, "packages", pkg, "node_modules"), join(dest, "node_modules"));
+  // Their own third-party dependencies (kleur, oxc-parser) stay where the repo's install put
+  // them. Not the workspace's @fast links: an install hoists those beside the package.
+  const modules = join(REPO, "packages", pkg, "node_modules");
+  mkdirSync(join(dest, "node_modules"));
+  for (const entry of readdirSync(modules)) {
+    if (entry === "@fast") continue;
+    symlinkSync(join(modules, entry), join(dest, "node_modules", entry));
+  }
 }
 
 // What a patch release of @fast/core changes: request handling every response passes through.
@@ -86,10 +93,10 @@ interface Started {
   stop: () => Promise<number>;
 }
 
-async function startServer(cmd: string[]): Promise<Started> {
+async function startServer(cmd: string[], extraEnv: Record<string, string> = {}): Promise<Started> {
   const proc = Bun.spawn(cmd, {
     cwd: app,
-    env: { ...process.env, PORT: "0", NODE_ENV: "production" },
+    env: { ...process.env, PORT: "0", NODE_ENV: "production", ...extraEnv },
     stdout: "pipe",
     stderr: "pipe",
   });
@@ -147,6 +154,57 @@ describe("fast build: @fast/* stays external (PRD-159 FR1)", () => {
   it("serves unpatched before the swap", async () => {
     expect(await patchHeaderOf(bundle())).toBeNull();
     expect(await patchHeaderOf(start())).toBeNull();
+  }, 60_000);
+
+  it("never serves Studio's dev sign-in, with or without Studio's variables", async () => {
+    const studioEnv = {
+      FAST_STUDIO_ORIGINS: "http://127.0.0.1:4700",
+      FAST_STUDIO_SIGN_IN_KEY: "a".repeat(43),
+    };
+    for (const cmd of [bundle(), start()]) {
+      for (const env of [{}, studioEnv]) {
+        const server = await startServer(cmd, env);
+        try {
+          expect(server.origin, server.output().slice(-2000)).toBeDefined();
+          const get = await fetch(`${server.origin}/__fast/studio/sign-in?ticket=x`);
+          expect([404, 405]).toContain(get.status);
+          // JSON, so the CSRF check (a 403 of its own) does not answer first.
+          const post = await fetch(`${server.origin}/__fast/studio/sign-in`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ ticket: "x" }),
+          });
+          expect([404, 405]).toContain(post.status);
+          expect(await post.text()).not.toContain("ticket");
+        } finally {
+          await server.stop();
+        }
+      }
+    }
+  }, 120_000);
+
+  it("a bundle with no @fast/cli beside it says so and exits 1", async () => {
+    const cliDir = join(app, "node_modules", "@fast", "cli");
+    const aside = join(app, "node_modules", ".cli-aside");
+    renameSync(cliDir, aside);
+    try {
+      const proc = Bun.spawnSync(bundle(), { cwd: app, env: { ...process.env, PORT: "0" } });
+      expect(proc.exitCode).toBe(1);
+      expect(proc.stderr.toString()).toContain("Fast is not installed beside this build");
+    } finally {
+      renameSync(aside, cliDir);
+    }
+  }, 60_000);
+
+  it("refuses to start on two copies of @fast/core", async () => {
+    // The repo's CLI runs the repo's core; the app has its own copy installed.
+    const proc = Bun.spawnSync(["bun", join(REPO, "packages", "cli", "src", "index.ts"), "start"], {
+      cwd: app,
+      env: { ...process.env, PORT: "0", NODE_ENV: "production" },
+      timeout: 30_000,
+    });
+    expect(proc.exitCode).toBe(1);
+    expect(proc.stderr.toString()).toContain("Two copies of @fast/core");
   }, 60_000);
 
   it("a patched @fast/core reaches the built app on restart, with no rebuild", async () => {
