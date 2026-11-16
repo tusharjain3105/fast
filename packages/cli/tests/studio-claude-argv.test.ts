@@ -182,11 +182,33 @@ describe("claude-argv: buildClaudeArgv", () => {
     expect(settings.disableAllHooks).toBe(true);
     expect(settings.permissions).toMatchObject({
       defaultMode: "dontAsk",
-      deny: studioDeniedTools(),
+      deny: studioDeniedTools().filter(
+        (rule) => !rule.startsWith("Read(") || !rule.includes(".env"),
+      ),
       blockReadsOutsideWorkingDirectories: true,
       blockWritesOutsideWorkingDirectories: true,
       disableBypassPermissionsMode: "disable",
     });
+  });
+
+  it(".env files: sandboxed commands read them, nothing writes them, Claude's file tools never see them", () => {
+    const argv = buildClaudeArgv({ ...BASE, resume: false });
+    const flags = valuesOf(argv, "--disallowedTools");
+    const settings = JSON.parse(valuesOf(argv, "--settings")[0] ?? "{}") as {
+      permissions: { deny: string[] };
+      sandbox: Record<string, unknown>;
+    };
+    // Claude Code merges the settings' Read denies into the sandbox's read denies, and its Edit
+    // denies into the sandbox's write denies; --disallowedTools holds Claude's own tools only.
+    for (const pattern of [".env*", "**/.env*"]) {
+      expect(flags).toContain(`Read(${pattern})`);
+      expect(flags).toContain(`Edit(${pattern})`);
+      expect(settings.permissions.deny).toContain(`Edit(${pattern})`);
+      expect(settings.permissions.deny).not.toContain(`Read(${pattern})`);
+    }
+    // Only the .env read moved: Studio's own state stays unreadable to sandboxed commands too.
+    expect(settings.permissions.deny).toContain("Read(.fast/studio/**)");
+    expect(JSON.stringify(settings.sandbox)).not.toContain(".env");
   });
 
   it("runs Bash in the sandbox: no network, no unsandboxed retry, no auto-allow, or no turn", () => {

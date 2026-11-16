@@ -56,6 +56,9 @@ export function studioAllowedTools(): string[] {
   ];
 }
 
+// At the app's root and in any folder below it.
+const ENV_FILES = [".env*", "**/.env*"];
+
 /**
  * Paths Claude may not edit inside the app, because a change there runs code outside the turn
  * (git config and hooks, Claude's own settings, packages and their scripts) or holds secrets;
@@ -73,12 +76,24 @@ const NO_EDIT = [
   "bunfig.toml",
   ".npmrc",
   ".gitattributes",
-  ".env*",
+  ...ENV_FILES,
 ];
-const NO_READ = [".fast/studio/**", ".env*"];
+const NO_READ = [".fast/studio/**", ...ENV_FILES];
 
+/** Rules for Claude's own tools: --disallowedTools. */
 export function studioDeniedTools(): string[] {
   return [...NO_EDIT.map((path) => `Edit(${path})`), ...NO_READ.map((path) => `Read(${path})`)];
+}
+
+/**
+ * The settings' deny list. Claude Code also turns these Read and Edit rules into the sandbox's
+ * read and write denies, so the .env reads stay out of it: Bun loads .env into every command it
+ * runs, and the build reads it for client keys. Claude's Read, Grep and Bash path checks still
+ * refuse .env through --disallowedTools, and nothing, sandboxed or not, may write it.
+ */
+export function studioSettingsDenies(): string[] {
+  const envReads = new Set(ENV_FILES.map((path) => `Read(${path})`));
+  return studioDeniedTools().filter((rule) => !envReads.has(rule));
 }
 
 /**
@@ -103,7 +118,7 @@ export function studioSettings(readable: readonly string[] = []): Record<string,
     },
     permissions: {
       defaultMode: "dontAsk",
-      deny: studioDeniedTools(),
+      deny: studioSettingsDenies(),
       blockReadsOutsideWorkingDirectories: true,
       blockWritesOutsideWorkingDirectories: true,
       disableBypassPermissionsMode: "disable",
