@@ -93,6 +93,21 @@ describe("claude-argv: studioAllowedTools", () => {
     for (const path of [".git/config", ".claude/settings.json", "node_modules/x/index.js"]) {
       expect(denies("Edit", path)).toBe(true);
     }
+    // Instructions to a later Claude, what git ignores, and state the dev server trusts.
+    for (const path of [
+      "CLAUDE.md",
+      "server/CLAUDE.md",
+      ".gitignore",
+      "routes/.gitignore",
+      ".fast/flows-versions/abc.js",
+      ".fast/flows.db",
+      ".fast/flows.db-wal",
+      ".fast/dev-mail.json",
+      ".fast/dev-mail/1.eml",
+    ]) {
+      expect(denies("Edit", path)).toBe(true);
+    }
+    expect(denies("Edit", ".fast/dist/index.html")).toBe(false);
   });
 
   it("allows Bash only for the check, test, build, migrate and types commands", () => {

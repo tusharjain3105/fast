@@ -35,8 +35,9 @@ export const STUDIO_SYSTEM_PROMPT = [
   "the dev database, and `bun run build` makes the production build, which also checks that no",
   "server-only module reaches the browser bundle.",
   "Only those commands can run here, exactly as written; there is no git and no other shell.",
-  "You cannot edit package.json, lockfiles, bunfig.toml, .env files, .git, .claude or",
-  ".fast/studio: when the app needs a dependency, say which and ask the user to add it.",
+  "You cannot edit package.json, lockfiles, bunfig.toml, .env files, .gitignore, CLAUDE.md,",
+  ".git, .claude or Studio's and the dev server's state under .fast: when the app needs a",
+  "dependency, say which and ask the user to add it.",
   "Studio makes a git",
   "checkpoint before each turn, so the user can undo it.",
   "Keep replies short: say what changed and what to look at in the running app.",
@@ -77,6 +78,16 @@ const NO_EDIT = [
   ".npmrc",
   ".gitattributes",
   ...ENV_FILES,
+  // What a later Claude session reads as instructions, and what decides what git ignores.
+  "CLAUDE.md",
+  "**/CLAUDE.md",
+  ".gitignore",
+  "**/.gitignore",
+  // State the dev server loads and trusts: pinned flow versions, flow runs, caught mail.
+  ".fast/flows-versions/**",
+  ".fast/flows.db*",
+  ".fast/dev-mail*",
+  ".fast/dev-mail*/**",
 ];
 const NO_READ = [".fast/studio/**", ...ENV_FILES];
 
