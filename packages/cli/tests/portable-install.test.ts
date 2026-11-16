@@ -103,4 +103,43 @@ describe("portable install: tarballs outside the monorepo", () => {
     expect(built.code).toBe(0);
     expect(existsSync(join(appDir, ".fast", "dist", "manifest.json"))).toBe(true);
   }, 120_000);
+
+  // PRD-159: the server bundle loads Fast from node_modules, so a production install (no
+  // devDependencies) must still carry @fast/cli beside @fast/core.
+  it("the built server bundle starts after a production install", async () => {
+    rmSync(join(appDir, "node_modules"), { recursive: true, force: true });
+    const installed = await run(["bun", "install", "--production"], appDir);
+    expect(installed.code, installed.output).toBe(0);
+    expect(existsSync(join(appDir, "node_modules", "typescript"))).toBe(false);
+    expect(existsSync(join(appDir, "node_modules", "@fast", "cli"))).toBe(true);
+
+    const proc = Bun.spawn(["bun", join(appDir, ".fast", "dist", "server", "index.js")], {
+      cwd: appDir,
+      env: { ...process.env, PORT: "0", NODE_ENV: "production" },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    let out = "";
+    const decoder = new TextDecoder();
+    const reading = Promise.all(
+      [proc.stdout, proc.stderr].map(async (stream) => {
+        for await (const chunk of stream) out += decoder.decode(chunk);
+      }),
+    );
+    try {
+      const deadline = Date.now() + 30_000;
+      let origin: string | undefined;
+      while (origin === undefined && Date.now() < deadline && proc.exitCode === null) {
+        origin = /Server active at (http:\/\/localhost:\d+)/.exec(out)?.[1];
+        if (origin === undefined) await Bun.sleep(50);
+      }
+      expect(origin, out.slice(-2000)).toBeDefined();
+      const res = await fetch(`${origin}/about`);
+      expect(res.status, out.slice(-2000)).toBe(200);
+    } finally {
+      proc.kill();
+      await proc.exited;
+      await reading;
+    }
+  }, 180_000);
 });

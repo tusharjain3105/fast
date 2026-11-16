@@ -6488,7 +6488,7 @@ try {
   await import("@fast/cli");
 } catch (error) {
   if (!String(error).includes("@fast/cli")) throw error;
-  console.error("Fast is not installed beside this build: the server bundle loads @fast/cli and @fast/core from node_modules (install them, devDependencies included).");
+  console.error("Fast is not installed beside this build: the server bundle loads @fast/cli and @fast/core from node_modules; list both in the app's dependencies and install them.");
   process.exit(1);
 }
 `;

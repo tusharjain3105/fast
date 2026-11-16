@@ -569,10 +569,9 @@ describe("create-fast: the generated manifest is installable", () => {
   });
 
   it("does not leave a @fast package in devDependencies", async () => {
-    // index.ts moves @fast/cli into dependencies as workspace:*, but the base
-    // template also lists it in devDependencies as "latest". Left there, the
-    // install hits the registry, 404s on an unpublished package, and fails
-    // before a single file is fetched.
+    // A @fast package in devDependencies as "latest" would send the install to the
+    // registry, 404 on an unpublished package, and fail before a file is fetched; and a
+    // production install would drop it, which the server bundle needs (PRD-159).
     await runScaffold(dir, "app");
     const pkg = JSON.parse(readFileSync(join(dir, "app", "package.json"), "utf8"));
     const strays = Object.keys(pkg.devDependencies ?? {}).filter((n) => n.startsWith("@fast/"));
@@ -1536,6 +1535,15 @@ describe("create-fast: --deploy and --no-deploy", () => {
     expect(dockerfile).toContain("USER bun");
     expect(dockerfile).toMatch(/HEALTHCHECK .*\n {2}CMD \["bun", "-e", ".*\/healthz/);
     expect(dockerfile).toContain('CMD ["bun", "node_modules/.bin/fast", "start"]');
+    // The runtime runs Fast from node_modules (PRD-159), so the CLI is a dependency: a
+    // production install keeps it.
+    const pkg = JSON.parse(readFileSync(join(appDir, "package.json"), "utf8"));
+    expect(Object.keys(pkg.dependencies)).toEqual(
+      expect.arrayContaining(["@fast/cli", "@fast/core", "@fast/compiler"]),
+    );
+    expect(Object.keys(pkg.devDependencies ?? {}).filter((n) => n.startsWith("@fast/"))).toEqual(
+      [],
+    );
     // Env is a run-time input: no .env is copied and no secret is set.
     expect(dockerfile).not.toMatch(/COPY .*\.env/);
     expect(dockerfile).not.toContain("DATABASE_URL");
