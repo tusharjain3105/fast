@@ -209,6 +209,18 @@ function checkShieldMatch(value: unknown, at: string): void {
   if (value.path !== undefined && (typeof value.path !== "string" || !PATH_GLOB.test(value.path))) {
     throw new Error(`${at}.path must be a glob starting with /`);
   }
+  if (
+    typeof value.path === "string" &&
+    value.path.split("/").some((segment) => segment.includes("**") && segment !== "**")
+  ) {
+    throw new Error(`${at}.path: ** must be a whole segment`);
+  }
+  if (
+    typeof value.path === "string" &&
+    value.path.split("/").filter((s) => s === "**").length > 4
+  ) {
+    throw new Error(`${at}.path: at most four ** segments`);
+  }
   if (value.header !== undefined) {
     const header = value.header;
     if (!isRecord(header)) throw new Error(`${at}.header must be an object`);
@@ -255,6 +267,11 @@ function checkShield(value: unknown, at: string): void {
     throw new Error(`${at}.action must be "reject" or "stripHeader"`);
   }
   checkShieldMatch(value.match, `${at}.match`);
+  if (Object.is(value.action, "stripHeader") && isRecord(value.match)) {
+    if (value.match.bodyLargerThan !== undefined) {
+      throw new Error(`${at}: bodyLargerThan goes with reject, not stripHeader`);
+    }
+  }
 }
 
 function checkFastPackage(value: unknown, at: string): void {

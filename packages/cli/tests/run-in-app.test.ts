@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import { RERUN_ENV, rerunInApp } from "../src/run-in-app";
+import { forwardedExecArgv, RERUN_ENV, rerunInApp } from "../src/run-in-app";
 
 const APP = "/work/repo/apps/site";
 
@@ -46,5 +46,24 @@ describe("rerunInApp(): when the CLI re-runs itself in the app", () => {
       "3100",
       "/work/3100",
     ]);
+  });
+});
+
+describe("forwardedExecArgv(): Bun's flags for the child (PRD-159)", () => {
+  it("keeps every flag, with --preload paths made absolute", () => {
+    expect(
+      forwardedExecArgv(
+        ["--preload", "./keys.ts", "--smol", "--preload=x/y.ts", "-r", "z.ts"],
+        "/repo",
+      ),
+    ).toEqual([
+      "--preload",
+      "/repo/keys.ts",
+      "--smol",
+      "--preload=/repo/x/y.ts",
+      "-r",
+      "/repo/z.ts",
+    ]);
+    expect(forwardedExecArgv([], "/repo")).toEqual([]);
   });
 });

@@ -27,6 +27,7 @@ import {
   type FeedSource,
 } from "../../../core/src/advisories/loader";
 import { type PatchChoice, selectPatch } from "../../../core/src/advisories/select";
+import { forwardedExecArgv } from "../run-in-app";
 import { isPatchTransient } from "./errors";
 import { OVERLAY_ENV, type OverlayMapping, type ServedPatch } from "./overlay";
 import { createPatchStore, type InstalledPackage, type PreparedPatch } from "./patch-store";
@@ -65,7 +66,8 @@ export interface SupervisorOptions {
 type WorkerMessage =
   | { type: "ready"; port: number; routes: string[]; loaded: ServedPatch[] }
   | { type: "listening"; port: number }
-  | { type: "drained" };
+  | { type: "drained" }
+  | { type: "applied" };
 
 interface Worker {
   proc: import("bun").Subprocess;
@@ -201,6 +203,8 @@ export async function runSupervisor(options: SupervisorOptions): Promise<never> 
     const proc = Bun.spawn(
       [
         process.execPath,
+        // The app's own Bun flags (an instrumentation --preload, say) run in every worker too.
+        ...forwardedExecArgv(process.execArgv, process.cwd()),
         "--preload",
         options.workerCommand.preload,
         options.workerCommand.entry,
@@ -219,8 +223,10 @@ export async function runSupervisor(options: SupervisorOptions): Promise<never> 
         ipc(message) {
           const typed = message as WorkerMessage;
           const resolve = waiting.get(typed.type);
-          if (resolve === undefined) received.push(typed);
-          else {
+          // An unawaited "applied" (a later status update) is not kept.
+          if (resolve === undefined) {
+            if (typed.type !== "applied") received.push(typed);
+          } else {
             waiting.delete(typed.type);
             resolve(typed);
           }
@@ -266,6 +272,11 @@ export async function runSupervisor(options: SupervisorOptions): Promise<never> 
       >;
       const loadProblem = checkLoaded(patches, ready.loaded);
       if (loadProblem !== null) throw new Error(loadProblem);
+      // The shields are in force before the worker is checked or takes any traffic.
+      if (loader !== null) {
+        worker.send({ type: "status", feed: loader.status(), current: loader.current() });
+        await worker.next("applied", WORKER_READY_MS);
+      }
       const problem = await checkWorker(ready.port, ready.routes, worker.running);
       if (problem !== null) throw new Error(problem);
       return { worker, problem: null };
@@ -415,7 +426,7 @@ export async function runSupervisor(options: SupervisorOptions): Promise<never> 
   function sendStatus(): void {
     if (current === null || loader === null) return;
     try {
-      current.send({ type: "status", feed: loader.status() });
+      current.send({ type: "status", feed: loader.status(), current: loader.current() });
     } catch {
       // The worker is gone; its exit is handled where it is watched.
     }

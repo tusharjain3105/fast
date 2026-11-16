@@ -166,11 +166,16 @@ const command = positionals[0];
     env: process.env,
   });
   if (rerun !== null) {
-    const child = Bun.spawn([process.execPath, process.argv[1] as string, ...rerun.args], {
-      cwd: rerun.cwd,
-      env: { ...process.env, [RERUN_ENV]: "1" },
-      stdio: ["inherit", "inherit", "inherit"],
-    });
+    const { forwardedExecArgv } = await import("./run-in-app");
+    const bunFlags = forwardedExecArgv(process.execArgv, process.cwd());
+    const child = Bun.spawn(
+      [process.execPath, ...bunFlags, process.argv[1] as string, ...rerun.args],
+      {
+        cwd: rerun.cwd,
+        env: { ...process.env, [RERUN_ENV]: "1" },
+        stdio: ["inherit", "inherit", "inherit"],
+      },
+    );
     for (const signal of ["SIGINT", "SIGTERM"] as const) {
       process.on(signal, () => child.kill(signal));
     }
@@ -5410,21 +5415,30 @@ export default undefined;
     const workerModule = underSupervisor ? await import("./autopatch/worker") : null;
     const overlayModule = underSupervisor ? await import("./autopatch/overlay") : null;
     const fastHealthInstalled: Record<string, string> = {};
-    if (underSupervisor) {
-      for (const [name, dir] of [
-        ["@fast/core", pkgCoreDir],
-        ["@fast/cli", pkgCliDir],
-        ["@fast/compiler", pkgCompilerDir],
-      ] as const) {
-        try {
-          fastHealthInstalled[name] = (
-            JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as { version: string }
-          ).version;
-        } catch {
-          // Not installed beside the CLI: not reported.
-        }
+    for (const [name, dir] of [
+      ["@fast/core", pkgCoreDir],
+      ["@fast/cli", pkgCliDir],
+      ["@fast/compiler", pkgCompilerDir],
+    ] as const) {
+      try {
+        fastHealthInstalled[name] = (
+          JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as { version: string }
+        ).version;
+      } catch {
+        // Not installed beside the CLI: not reported.
       }
     }
+    // PRD-159 FR4: shields from the verified feed, outermost. Empty until a feed brings some,
+    // and then the servers are reloaded with the stage in front (applyShields below).
+    const { createShieldStage } = await import("./shield-stage");
+    const shieldStage = createShieldStage((line) => console.warn(kleur.yellow(line)));
+    const { readAutoPatch } = await import("./security-config");
+    const shieldSettings = readAutoPatch(fastConfig?.security);
+    const shieldSeverities = new Set(
+      (["critical", "high", "medium", "low"] as const).filter(
+        (severity) => shieldSettings[severity],
+      ),
+    );
     // `{ ok: true }` for anyone (a load balancer may poll it); versions and the feed only for
     // this machine with no proxy in front. A route, so no other request pays for it.
     function withFastHealth(options: typeof serveOptions): typeof serveOptions {
@@ -5434,7 +5448,12 @@ export default undefined;
       const routes = (options as { routes?: Record<string, unknown> }).routes ?? {};
       const answer = (req: Request, server: AppServer): Response =>
         worker.healthAnswer(server.requestIP(req)?.address, req.headers, () =>
-          worker.fastHealth(fastHealthInstalled, overlay.servedPatches(), advisoryFeedStatus()),
+          worker.fastHealth(
+            fastHealthInstalled,
+            overlay.servedPatches(),
+            advisoryFeedStatus(),
+            shieldStage.status(),
+          ),
         );
       return { ...options, routes: { ...routes, "/__fast/health": answer } } as typeof serveOptions;
     }
@@ -5473,14 +5492,67 @@ export default undefined;
             } as typeof serveOptions),
       ),
     );
+    // Every server this process answers on: one, or a worker's private and shared ones.
+    const servers: import("bun").Server<WsData>[] = [];
+    // A new feed may bring, change or retire shields: each server is reloaded with the stage in
+    // front, or with its own options again once none is active.
+    function applyShields(
+      feed: import("../../core/src/advisories/feed").AdvisoryFeed | null,
+    ): void {
+      const running: Record<string, string> = {};
+      for (const patch of overlayModule?.servedPatches() ?? []) running[patch.name] = patch.version;
+      const changed = shieldStage.update(feed, {
+        installed: fastHealthInstalled,
+        running,
+        severities: shieldSeverities,
+      });
+      if (!changed) return;
+      const options = shieldStage.wrap(finalServeOptions);
+      for (const each of servers) each.reload(options as Parameters<typeof each.reload>[0]);
+    }
+    // PRD-159: the signed advisory feed, read before the server listens and checked in the
+    // background, in `fast dev` and an unsupervised `fast start`: its shields are applied here.
+    // A worker's supervisor holds the feed and sends it (onStatus above). Code swaps run only
+    // under the supervisor.
+    if (!underSupervisor && shieldSeverities.size > 0) {
+      const { ADVISORY_FEED_ENV, createAdvisoryLoader, feedSourceFrom } =
+        await import("../../core/src/advisories/loader");
+      const source = feedSourceFrom(process.env[ADVISORY_FEED_ENV], projectPath);
+      if (source.kind !== "off") {
+        const { advisoryKeySet } = await import("../../core/src/advisories/keys");
+        const interval = Number(process.env.FAST_ADVISORY_INTERVAL_MS ?? "");
+        const mirror = (process.env[ADVISORY_FEED_ENV] ?? "") !== "";
+        const loader = createAdvisoryLoader({
+          source,
+          keySet: advisoryKeySet(),
+          cacheFile: join(projectPath, ".fast", "cache", "advisories.json"),
+          log: (line) => console.warn(kleur.yellow(line)),
+          intervalMs:
+            mirror && Number.isFinite(interval) && interval >= 1000 ? interval : undefined,
+          onUpdate: (feed) => applyShields(feed),
+        });
+        loader.start();
+        // The cached feed is read before the server listens, so its shields are in force from
+        // the first request; the network check runs in the background.
+        await loader.cached();
+        applyShields(loader.current());
+        advisoryFeedStatus = () => loader.status();
+        if (isDev) studioContext.getShields = () => shieldStage.status();
+      }
+    }
+
     const server = Bun.serve<WsData>(
       underSupervisor
-        ? ({ ...finalServeOptions, port: 0, hostname: "127.0.0.1" } as typeof serveOptions)
-        : finalServeOptions,
+        ? ({
+            ...shieldStage.wrap(finalServeOptions),
+            port: 0,
+            hostname: "127.0.0.1",
+          } as typeof serveOptions)
+        : shieldStage.wrap(finalServeOptions),
     );
     listening = server;
-    // Every server this process answers on: one, or a worker's private and shared ones.
-    const servers: import("bun").Server<WsData>[] = [server];
+    servers.push(server);
+
     // Startup allocated the plans, modules and file lists once; collect the rest now.
     if (!isDev) Bun.gc(false);
 
@@ -5536,7 +5608,7 @@ export default undefined;
         routes: smokeRoutes,
         listen: () => {
           const shared = Bun.serve<WsData>({
-            ...finalServeOptions,
+            ...shieldStage.wrap(finalServeOptions),
             port: sharedPort,
             reusePort: true,
           } as typeof serveOptions);
@@ -5562,8 +5634,9 @@ export default undefined;
           ]);
           process.exit(0);
         },
-        onStatus: (status) => {
+        onStatus: (status, feed) => {
           advisoryFeedStatus = () => status;
+          applyShields(feed);
         },
       });
     }
@@ -5579,31 +5652,6 @@ export default undefined;
     console.log(kleur.dim(`   --port / -p to change (current: ${publicPort})\n`));
     if (rpcCount > 0) {
       console.log(kleur.dim(`   Server functions: ${rpcCount} module(s) registered\n`));
-    }
-
-    // PRD-159: the signed advisory feed, checked after the server listens and in the
-    // background. Here it only reports; code swaps run under the supervisor.
-    if (!isDev) {
-      const { autoPatchEnabled, readAutoPatch } = await import("./security-config");
-      const { ADVISORY_FEED_ENV, createAdvisoryLoader, feedSourceFrom } =
-        await import("../../core/src/advisories/loader");
-      const source = feedSourceFrom(process.env[ADVISORY_FEED_ENV], projectPath);
-      // A worker's supervisor holds the feed and sends its state.
-      if (
-        !underSupervisor &&
-        autoPatchEnabled(readAutoPatch(fastConfig?.security)) &&
-        source.kind !== "off"
-      ) {
-        const { advisoryKeySet } = await import("../../core/src/advisories/keys");
-        const loader = createAdvisoryLoader({
-          source,
-          keySet: advisoryKeySet(),
-          cacheFile: join(projectPath, ".fast", "cache", "advisories.json"),
-          log: (line) => console.warn(kleur.yellow(line)),
-        });
-        loader.start();
-        advisoryFeedStatus = () => loader.status();
-      }
     }
 
     // Watch project pages — re-scan routes, bust static/ISR caches, trigger reload

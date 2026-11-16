@@ -103,3 +103,41 @@ PM, not asked:
 - Typed failures (`errors.ts`): only a network failure or a registry answer is transient and retried; refused content, a tarball without `package.json`, rename collisions and other errors mark the version bad.
 - gunzip is capped at 65 MiB of output while inflating; pax records are read by byte length; `imports`, `main`, `bin` and `type` are pinned too; leftover `.staging-*` folders are removed when the store opens; two downloads of one version both succeed; the private loopback server stops once the worker is live; `FAST_WORKER` and `FAST_WORKER_PORT` are removed from the worker's environment after reading, and `FAST_PATCH_OVERLAY` by the preload.
 - Documented: in-memory state starts fresh in the new worker, and WebSockets stay on the old one until it drains, then close.
+
+## Task 4: shields (FR4)
+
+### What shipped
+
+- `core/src/advisories/shields.ts`: which shields apply (the advisory's severity enabled by `security.autoPatch`, `code: true` not needed; the running version in the affected range; retired once the installed or running version reaches `fixed`), compiled matchers, path readings and a glob matcher written by hand (`*` within a segment, `**` across segments with a memo; no regular expression is ever built from feed data). The schema now refuses `**` that is not a whole segment.
+- `cli/src/shield-stage.ts`: the boundary stage. With no shield active it returns the server's options untouched; when a feed brings or retires shields, every server is reloaded (`server.reload`) with the fetch and every route wrapped (a static Response route is answered with a clone), or with its plain options again. Reject answers `{ error, requestId }` with 400 or 403 and `Cache-Control: no-store`; strip deletes the header from the request itself, so Bun's route params survive. A body with no usable length is read up to the limit and refused once over, with `Connection: close`.
+- Wired outermost in `fast start` and `fast dev`. Unsupervised and in dev, the loader's cached feed is read before the server listens, so cached shields apply from the first request; the network check runs in the background and its updates reload the servers. Under the supervisor, the worker receives the verified feed with its status and confirms ("applied") before the supervisor checks it, so the shields are in force before it takes traffic.
+- Reporting: one line per shield when it loads and on its first match (with the request id), then a count; the supervised `/__fast/health` local details list each shield and its hits; `fast dev` serves `GET /__studio/api/shields`. Studio's Inspect UI does not show them yet (a note for the Studio work).
+- `fast start <dir>` from another folder re-runs itself in the app's folder; it now forwards Bun's own flags (`--preload` paths made absolute), and so does the supervisor to its workers, so an app's instrumentation preload runs in the real server. Found when the e2e-prod spec's key preload did not reach the re-run process.
+- e2e-prod: `tests/e2e-prod/shields.spec.ts` with a fixture feed signed by a test key (`tests/e2e-prod/fixtures/`; only the public key and the signed feed are in the repo), pinned through the test-only preload in `playwright.production.config.ts`.
+
+### Path matching decision
+
+PM, not asked: match a shield's path against every reading of the request path (as received; decoded once, twice and three times; each normalized: duplicate slashes, dot segments, `;params`, trailing slash, case) rather than refusing ambiguous encodings. It is the simpler of the two, it errs toward blocking, and it never refuses a request no shield is about. Tested: `//admin`, `/%61dmin`, `/%2561dmin`, `/admin/.`, `/./admin`, `/x/../admin`, `/%2e/admin`, `/x/%2e%2e/admin`, `/x%2f..%2fadmin`, `/admin;x`, `/admin/`, `/ADMIN`, sent raw over a socket so nothing normalizes them first.
+
+### Numbers
+
+`bench server --quick` still excludes Fast (the pre-existing conformance bug on hashed client file names), so `bun scripts/bench-shields.ts` measures the stage in process: 0 shields leave the options unchanged (nothing to measure; the app's own fetch call is 0.7 ns); 20 shields cost a median 617 ns on a request none matches and 875 ns with an escaped path and query.
+
+### Decided
+
+PM, not asked:
+- The cached feed's shields apply before the server listens (a few milliseconds of file read); the network check never delays startup.
+- Strip rules count a hit only when the header was present.
+- A stale feed's shields stay in force (task 2's decision); only code swaps stop.
+
+### Review fixes (task 4)
+
+- HIGH: `/__fast/nav/<page>` and `/__fast/data/<page>` reached a shielded page, because the server turns them into the page's URL after the shield ran. Every reading that is a navigation URL now adds the page path's readings, through the same decode loop. Audit of other aliases that end at an app route: none (no locale prefix, base path, `index` alias or `.json`/`.data` suffix in Fast; `/__fast/rpc` and `/_fast/flow|link` name functions and flows, not paths).
+- A Host header Bun cannot place in a URL (`x/y`, with `?` or `#`) leaves `req.url` relative; the shield read `/`. It now reads the path the router reads (a relative URL is the path; otherwise a plain host is sliced, anything odd parsed).
+- Several body-size shields: the smallest limit is counted and the hit goes to its shield. Bodies are counted on GET and HEAD too when they carry a length or Transfer-Encoding. The schema allows a size only with `reject`.
+- Static routes: one that no active shield could match (by the route's literal path and method) stays Bun's static route, byte for byte; one that could is answered as Bun answers it (ETag as Bun's xxHash64 of the body, a file's Last-Modified and type, 304 to If-None-Match and If-Modified-Since, HEAD with the full length, a single byte range for a file). Tested against a plain server for each case.
+- A counted body is replayed with the original abort signal, and the app's server object maps the replay back to the original request, so `requestIP` answers.
+- Caps: readings over 2048 characters or 128 segments after normalizing match no shield path; at most four `**` per feed path.
+- The first-hit log line names the shield's pattern and at most 64 characters of the path.
+- Docs and CHANGELOG: `fast dev` reads the feed and writes `.fast/cache`, with the off switches; Studio's `/__studio/api/shields` noted as open like its sibling dev endpoints.
+- Bench after the fixes: 20 shields, a median 621 to 637 ns on a request none matches, 882 to 888 ns with an escaped path and query.

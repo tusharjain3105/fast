@@ -1,6 +1,6 @@
 # Security patches
 
-A running `fast start` server can take a security fix to Fast itself without a rebuild or a redeploy. It reads a signed advisory feed, downloads the fixed patch release of its own `@fast/*` package, starts a second process on it, checks it, and hands the port over with no request dropped. This page covers the configuration, the feed and the swap. Shields (request rules from the feed) and `fast patch` come in later releases.
+A running `fast start` server can take a security fix to Fast itself without a rebuild or a redeploy. It reads a signed advisory feed, downloads the fixed patch release of its own `@fast/*` package, starts a second process on it, checks it, and hands the port over with no request dropped. Before a patch exists, or where code swaps are off, shields from the same feed refuse exploit-shaped requests at the server's front door. This page covers the configuration, the feed, shields and the swap. `fast patch` comes in a later release.
 
 ## API
 
@@ -53,6 +53,21 @@ A framework compiled into the build output can only be fixed by a rebuild and a 
 Code swaps are off by default: they put the feed's signing key in the path to every app's code. Turn them on where an unattended fix is worth more than a reviewed one.
 
 ## How to use
+
+### Shields
+
+A shield is a rule in a verified advisory, data only: what to match and what to do. It runs in `fast start` (one process or supervised) and in `fast dev`, ahead of routing, the health route, public files, CSRF, sessions and every app middleware.
+
+- **Which run:** the advisories whose severity `security.autoPatch` enables (critical by default, no config needed; shields need no `code: true`), and only while the version running is in the advisory's affected range. A shield retires once the installed or the running (patched) version reaches the advisory's fixed version. `security.autoPatch: false` or `FAST_ADVISORY_FEED=off` runs none.
+- **Actions:** reject with 400 or 403 and Fast's generic error body, `{ "error": "Forbidden", "requestId": "..." }`, never anything from the app; or strip a header from the request before the app sees it.
+- **Matchers**, all of a rule's must match: method; path glob (`*` within one segment, `**` any number of segments, no regular expressions); header present, absent, equal to or starting with a value (names and values without case, each value of a repeated header checked); query key present (decoded); content type (the media type, or a family such as `multipart/*`); body larger than a size. A declared `Content-Length` is checked at once; a body with none (chunked) is counted as it streams, whatever the method, and refused the moment it passes the smallest size any matching shield sets, and the connection is closed. The app then gets the counted body with the original request's abort signal, and `server.requestIP` still answers for it. A size goes with `reject` only.
+- **Navigation URLs:** Fast answers `/__fast/nav/<page>` and `/__fast/data/<page>` as the page, so a shield on a page's path also matches them. Fast has no other alias that ends at an app route (no locale prefix, base path or `.json` suffix).
+- **Paths:** a request matches when any reading of its path does: as received, and percent-decoded once, twice and three times, each with duplicate slashes collapsed, `.` and `..` resolved, `;params` dropped, the trailing slash removed, compared without case. `//admin`, `/%61dmin`, `/%2561dmin`, `/admin/.`, `/./admin`, `/x/../admin`, `/admin;x`, `/admin/` and `/ADMIN` all match `/admin`. This errs toward blocking: a shield may also match a path the router would not send to its target, never miss one it would. A reading longer than 2048 characters or with more than 128 segments, after normalizing, is matched by no shield path; normalizing first means dot segments and doubled slashes cannot pad a short path past the cap. A feed's path may hold at most four `**`. The path read is the one the router reads, also when a malformed `Host` header leaves Bun with a relative request URL.
+- **Logs:** one line when each shield loads and one the first time it matches (its pattern, the first 64 characters of the path and the request id), then only a count.
+- **Where to see them:** under the supervisor, the local details of `/__fast/health` list each shield with its count; in `fast dev`, `GET /__studio/api/shields` does (Studio's Inspect does not show them yet). That endpoint is open to whatever can reach the dev server, like Studio's other dev endpoints.
+- **Static routes:** a pre-rendered page or public file that no active shield could match (by its path and method) stays Bun's own static route, byte for byte. One that a shield could match (any shield without a path, for one) is answered behind the shield as Bun would answer it: the same ETag (Bun's xxHash64 of the body) or file Last-Modified, 304 to If-None-Match and If-Modified-Since, HEAD with the full Content-Length, and a single byte range for a file.
+- **In `fast dev`:** the feed is read and cached in `.fast/cache/advisories.json` as in `fast start`; `security.autoPatch: false` or `FAST_ADVISORY_FEED=off` turns that off too.
+- **Cost:** compiled once per feed. With no shield in force the server's options are left as they are, so there is nothing to pay. With 20 shields the stage costs about 0.6 microseconds on a request none matches (0.9 with an escaped path and query), measured in process by `bun scripts/bench-shields.ts`.
 
 ### What has to be true for a swap
 

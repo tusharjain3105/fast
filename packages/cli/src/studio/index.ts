@@ -77,6 +77,8 @@ export interface StudioContext {
   getDetails?: (id: string) => RequestDetails | undefined;
   // Speed view: per-page render mode, timings and suggestions (PRD-81 task 4).
   getSpeed?: () => Promise<SpeedReport>;
+  // PRD-159 FR4: the security shields in force from the advisory feed, and their hit counts.
+  getShields?: () => import("../shield-stage").ShieldStatus[];
   // Playground: the app's endpoints, and server function calls (PRD-81 task 5).
   getCatalog?: () => Promise<EndpointCatalog>;
   // Every Playground request is sent from here, with the chosen profile's cookies (PRD-82).
@@ -193,6 +195,9 @@ export function createStudioHandler(
       if (pathname === `${mountPath}/trace-events`) return eventStream(traces.subscribe);
     }
 
+    if (req.method === "GET" && pathname === `${mountPath}/api/shields`) {
+      return jsonResponse({ shields: ctx.getShields?.() ?? [] });
+    }
     if (req.method === "GET" && pathname === `${mountPath}/api/speed` && ctx.getSpeed) {
       return jsonResponse(ctx.getSpeed());
     }

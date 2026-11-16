@@ -1,0 +1,9 @@
+{
+  "payload": "{\n  \"schema\": 1,\n  \"sequence\": 2,\n  \"issuedAt\": \"2026-11-16T00:00:00Z\",\n  \"expiresAt\": \"2099-01-01T00:00:00Z\",\n  \"revokedKeys\": [],\n  \"advisories\": [\n    {\n      \"id\": \"FAST-E2E-SHIELD\",\n      \"severity\": \"critical\",\n      \"package\": \"@fast/core\",\n      \"affected\": \"<99.0.0\",\n      \"fixed\": \"99.0.0\",\n      \"summary\": \"e2e fixture: an exploit-shaped header\",\n      \"shields\": [\n        {\n          \"action\": \"reject\",\n          \"status\": 403,\n          \"match\": {\n            \"path\": \"/**\",\n            \"header\": {\n              \"name\": \"x-fast-e2e-exploit\",\n              \"present\": true\n            }\n          }\n        }\n      ]\n    }\n  ]\n}\n",
+  "signatures": [
+    {
+      "keyId": "e2e-test-key",
+      "signature": "fmAAfbK3U9epGjJrc39TtET7a/3v8qpQr9D1zMdFJDpF8prOur0aXhmPoJA8MADckJqdRHpsdq5fM+ti/MI2Dw=="
+    }
+  ]
+}

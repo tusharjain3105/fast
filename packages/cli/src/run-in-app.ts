@@ -49,3 +49,24 @@ export function rerunInApp(input: RerunInput): { cwd: string; args: string[] } |
   }
   return { cwd: app, args };
 }
+
+/**
+ * Bun's own flags this process started with (`--preload`, `--smol`, ...), for a child that runs
+ * the same server: the re-run in the app's folder, and the autopatch supervisor's workers.
+ * A `--preload` path is made absolute, as the child starts in another folder.
+ */
+export function forwardedExecArgv(execArgv: readonly string[], cwd: string): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < execArgv.length; i++) {
+    const arg = execArgv[i] as string;
+    if ((arg === "--preload" || arg === "-r") && i + 1 < execArgv.length) {
+      out.push(arg, resolve(cwd, execArgv[i + 1] as string));
+      i++;
+    } else if (arg.startsWith("--preload=")) {
+      out.push(`--preload=${resolve(cwd, arg.slice("--preload=".length))}`);
+    } else {
+      out.push(arg);
+    }
+  }
+  return out;
+}

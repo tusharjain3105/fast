@@ -106,6 +106,7 @@ describe("fastHealth(): installed, running, patchedFrom", () => {
       running: installed,
       patchedFrom: null,
       feed: null,
+      shields: [],
     });
   });
 
