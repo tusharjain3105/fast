@@ -761,6 +761,29 @@ bun fast dev
 
 ---
 
+### Fast Studio as the development environment (PRD-154)
+
+Fast is a framework with an AI-native Studio: the framework stays the product, Studio is its edge.
+`fast studio` is a separate local process (127.0.0.1, a per-run token) that supervises `fast dev`
+and works before the app exists. It runs the user's own Claude Code, with their own login, so
+Studio holds no API key and nothing is hosted.
+
+- **Generators first.** Fast's tested generators write the standard parts (config, entities,
+  routes, sign-in, sockets, flows, SEO, deploy) as MCP tools Claude calls; Claude writes the
+  domain code. Every Studio build runs `check`, `build` and the app's tests itself.
+- **Entry.** `bun create fast` asks "Build in Studio or in the terminal?" (`--studio`,
+  `--terminal`); the terminal path is unchanged.
+- **Onboarding.** One description, a conversation beside a live blueprint, Build it on its own git
+  branch, try it as each role, then keep or discard.
+- **Project settings.** Add to the description; Claude proposes only what is new and Build it adds
+  it on a new branch. Nothing existing is removed; turning a capability off deletes no code.
+- **Off switch.** Dev-only and opt-in: an app created in the terminal never starts it, and nothing
+  of it reaches a production build.
+
+See `docs/tooling/studio.mdx`.
+
+---
+
 ## 18. Project Structure (recommended)
 
 ```

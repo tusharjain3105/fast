@@ -146,7 +146,9 @@ claude -p --output-format stream-json --verbose \
 
 ### Onboarding
 
-In a folder with no `package.json`, Studio shows onboarding instead of the workbench: "What
+In a folder with no `package.json`, or in the base `bun create fast --studio` wrote (one commit,
+"New Fast app, ready for Studio", and nothing changed since but `bun.lock`), Studio shows
+onboarding instead of the workbench: "What
 should we build?", with a sketch or spec to attach (read in the browser, kept on this machine), a
 site you like (passed to Claude as text; Studio never opens it), examples, and "Prefer forms?".
 
@@ -185,7 +187,9 @@ every entity, field and route, and every role pass the same name and path rules 
 tools use (no reserved words, globals, prototype keys, automatic fields, traversal, dot or
 underscore segments), whoever edited `plan.json`. Then, in order:
 
-1. **The base app**, when the folder has none: create-fast's own scaffold function with the plan's
+1. **The base app**, when the folder has none, or still holds the untouched base
+   `bun create fast --studio` wrote (whose files Studio removes first, keeping `node_modules`):
+   create-fast's own scaffold function with the plan's
    answers (Tailwind or plain CSS, sign-in, SEO, deploy), a `check` script (`fast types && tsc
    --noEmit`), `bun install`, the users table (`email`, `name`, `role`) through `create_entity`
    when the app signs people in, `git init`, and one commit, "New Fast app". An app that signs
@@ -262,6 +266,36 @@ your own ("you"), with the files each changed and who wrote them, and the build 
 - **Rewind to here** saves a checkpoint, then puts the app's files back as they were at that commit
   as a new commit. Every later commit stays reachable.
 
+### Project settings
+
+Settings in the top bar. Two sections:
+
+- **Describe.** The app's original description, as onboarding kept it, and what was added since.
+  "Add to the description" takes what changed ("we now also rent items out, with a deposit");
+  Propose changes runs one planning turn of your own `claude`, the same read-only command line,
+  schema and validator as onboarding, with a prompt holding the original description, earlier
+  additions, the new text and the app as it is now: the plan's entities, routes and flows, plus
+  the tables in `db/index.ts` and the pages and APIs under `routes/` (Claude may read the app's
+  files too). Claude returns only what is new; Studio drops anything the app or plan has already
+  (entities by name, singular or plural; routes by path, params by place; flows by name) and
+  lists what it left out, so nothing existing is removed or changed. A new entity may relate to an
+  existing one. The proposal shows the new entities, routes, flows, the capabilities it turns on
+  and its questions. **Plan it with Claude** adds it to the plan, the new parts marked, and opens
+  the plan conversation with a banner; there you answer its questions or edit the blueprint, and
+  Build it builds only the new part on a new `studio/build-<id>` branch, with the original
+  description appended to, never replaced. Its build prompt lists the new part and the whole plan
+  as context, and tells Claude to keep every existing page, entity, flow and test. **Back to
+  settings** puts the plan back as it was; Start over is hidden meanwhile. **Discard** drops the
+  proposal. Keep, Discard and See the diff work as for any build.
+- **Capabilities.** Each of the ten capabilities, on or off (from the plan, or for an app made
+  without Studio, from its code), with the files that look like they use it. **Turn off** records
+  it off in the plan and deletes nothing: it lists the files that still use it, to remove yourself
+  or ask Claude to. **Turn on** writes code, so it goes through Describe: it fills in "We now also
+  need ..." for you to propose.
+
+Settings is refused while a build runs or waits to be kept. Its state is `settings.json` in
+Studio's state folder (0600); a Studio stopped mid-proposal keeps the text and says so.
+
 ## Why
 
 **Studio has to outlive the app.** Inside `fast dev`, Studio dies with the dev server, which is
@@ -335,8 +369,12 @@ need PRD-85's dev tags). Ask Claude from the bar at the bottom; Cmd J (Ctrl J) o
 Full switches between the bar, a sidebar and full screen with every thread, remembered per app.
 Inspect is Studio 2's request list and waterfall, with "Explain this trace". The Proof chip shows
 whether the shown page sent its security headers (CSP, `X-Content-Type-Options`,
-`Referrer-Policy`) and its server time, from its latest trace. Map, Data, Flows and Settings say
-what is coming; History lists every commit with undo, rewind and preview.
+`Referrer-Policy`) and its server time, from its latest trace. Map, Data and Flows say what is
+coming; History lists every commit with undo, rewind and preview; Settings re-describes the app.
+
+A new app can start here: `bun create fast my-app` asks "Build in Studio or in the terminal?"
+(`--studio` skips the question), writes Studio's base app, installs it, commits it and prints
+`bunx fast studio --open`. Studio opens on onboarding.
 
 Without Claude Code installed or signed in, Studio shows the command to run and everything else
 works.

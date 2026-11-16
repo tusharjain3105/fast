@@ -28,9 +28,32 @@ bun add -g file:$HOME/.fast/releases/<version>/create-fast-<version>.tgz
 Then, anywhere:
 
 ```bash
-create-fast my-app             # prompts for Tailwind, SQLite, a protected /admin, git, install
+create-fast my-app             # asks: Build in Studio or in the terminal?
 cd my-app
 ```
+
+After the name it asks where to build:
+
+- **In Fast Studio**: it writes Studio's base app (Tailwind, SEO and deploy files, no database
+  yet), installs it, makes one git commit ("New Fast app, ready for Studio") and prints the
+  command that opens it:
+
+  ```bash
+  cd my-app
+  bunx fast studio --open      # without --open it prints the URL instead
+  ```
+
+  Studio then asks what to build, your own Claude Code plans it with you, and Build it writes the
+  app on a git branch. See [fast studio](../tooling/studio.mdx). Nothing opens a browser until
+  you pass `--open`.
+- **In the terminal**: the questions it always asked (how to start, Tailwind, SQLite, a protected
+  `/admin`, SEO, deployment files, git, install), with the same output as before.
+
+`--studio` and `--terminal` choose without asking. A flag that answers a terminal question
+(`--db`, `--tailwind`, `--template`, `--yes` and the like) means the terminal; with `--studio` it
+is refused, as is `--no-git` (Studio keeps its checkpoints in git). A run that is not in a
+terminal (CI, a script, piped input) takes the terminal path. `--no-install` skips the install
+on either path.
 
 The project's `@fast/*` dependencies point at that release's tarballs. Inside the
 Fast repo itself, `create-fast` uses `workspace:*` instead, so an app under `apps/`
