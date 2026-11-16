@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**115 of 139 PRDs complete**, 466 of 529 tasks ticked.
+**116 of 139 PRDs complete**, 467 of 529 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (24)
+## Open (23)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -46,10 +46,9 @@ its own commits and solution note saying the old number.
 | 147 | [server-hygiene](./prd-147-server-hygiene/) | A slow handler cannot hold a connection forever, every request leaves one log line, and only your hostnames are served | Not started |
 | 148 | [sanitize-html](./prd-148-sanitize-html/) | User-written HTML can be rendered safely with one allowlist-based call | Not started |
 | 153 | [server-speed-regression](./prd-153-server-speed-regression/) | Fast's server beats Elysia on every route again, and a check keeps it there | In progress (1/4) |
-| 154 | [studio-workbench](./prd-154-studio-workbench/) | Fast Studio is where you build the app, not only where you inspect it | In progress (4/5) |
 | 159 | [security-patches](./prd-159-security-patches/) | Autopatch: security fixes reach running apps without a redeploy | In progress (4/5) |
 
-## Complete (115)
+## Complete (116)
 
 | # | PRD | Title | Tasks | Solution note |
 |---|-----|-------|-------|---------------|
@@ -168,6 +167,7 @@ its own commits and solution note saying the old number.
 | 150 | [flow-pages](./prd-150-flow-pages/) | A page shows a flow run's real step on first paint and sends its events safely over any network, with or without JavaScript | 5 | yes |
 | 151 | [flow-studio-cli](./prd-151-flow-studio-cli/) | Every flow and run is visible and fixable from Studio and the terminal | 4 | yes |
 | 152 | [compile-binary](./prd-152-compile-binary/) | `fast build --compile` makes a binary that starts, and runs from anywhere | 3 | yes |
+| 154 | [studio-workbench](./prd-154-studio-workbench/) | Fast Studio is where you build the app, not only where you inspect it | 5 | yes |
 
 ## Planned, with no folder yet
 

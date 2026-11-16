@@ -96,3 +96,31 @@ PM, not asked:
 - An independent review found, all fixed with tests: Studio's checks ran Claude-written code unsandboxed (reproduced: listed `~/.ssh`, wrote outside the app); renaming `.fast` forged Studio's state, including the MCP command `claude` starts (reproduced); a planted pinned-flow bundle ran without a hash check (reproduced); the generated sign-in was an unsigned cookie that worked in production (reproduced); runner output was not redacted; `riskyGitSetting` missed header-line keys and merge drivers; a file named `*` made a checkpoint commit `.env` on machines without a global ignore.
 - The sandboxed dev server needed macOS file events allowed for route watching, its own process group so Stop ends it, and a trace list that waits for the dev server.
 - Open: raw TCP to remote hosts (a hosted Postgres) is refused inside the dev sandbox; Linux bubblewrap is untested; `/tmp/claude` stays writable for every sandboxed command.
+
+## Step 5: the entry, Project settings and docs (FR5, FR8 settings part), 2026-11-16
+
+### What shipped
+
+- `bun create fast` asks "Build in Studio or in the terminal?" after the name, in a terminal session only. Studio writes Studio's base app (`scaffoldStudioApp`: create-fast's blank scaffold with Tailwind, SEO and deploy files, no database or admin area, plus the `check` script; the same function Build it calls), installs it, commits it once on `main` as "New Fast app, ready for Studio" (no hooks or signing, a fallback identity only when none is set) and prints `cd <name>` and `bunx fast studio --open`. It opens nothing itself. `--studio` and `--terminal` choose without asking; a terminal-only flag (`--db`, `--tailwind`, `--auth`, `--seo`, `--deploy`, `--template`, `--tutorial`, `--yes`), or a run that is not a terminal session, takes the terminal path. `--studio` with any of those, with `--terminal` or with `--no-git` is refused before anything is written.
+- The terminal path prints byte for byte what it printed before, for four recorded runs (all flags, `--yes`, piped prompt answers, a template), with and without `--terminal`, and writes the same files.
+- Studio reads an app whose one commit is that subject, with nothing changed since but `bun.lock`, as not built yet: onboarding shows, and Build it removes the base's tracked files (keeping `node_modules`) and writes the base again with the plan's choices, then "New Fast app" on top.
+- Project settings (Settings.dc.html): Describe keeps the original description and what was added since; Propose changes runs the onboarding planner (same argv, schema and validator, `knownEntities` added so a new entity may relate to an existing one) with the app as it is (plan entities, routes and flows, `db/index.ts` tables, `routes/` pages and APIs). Studio drops whatever the app has (entities singular or plural, routes with params by place, flows by name) and lists it. Plan it with Claude merges the proposal into the plan (only adds; description appended; capabilities and surfaces only grow; questions renamed on a clash) and opens the plan conversation with a banner; Back to settings restores the plan; Start over is refused meanwhile. Build it then starts an extension build on a new branch with its own system prompt and a prompt listing only the new part; Studio's sign-in rules are included only when `server/sign-in.ts` exists, otherwise a newly turned-on sign-in goes through `add_auth`. Capabilities lists each one with the files that look like they use it; Turn off records it off in the plan, deletes nothing and lists those files; Turn on fills the description instead, since it writes code.
+- Docs: `docs/tooling/studio.mdx` (entry, onboarding from the base, Project settings), `docs/getting-started/installation.mdx` (the question and flags), and a Studio section in `PRODUCT.md`.
+
+### Decided
+
+PM, not asked (the user asked for these to be listed, not decided silently):
+- The question defaults to Studio (first, Enter picks it). Non-interactive runs default to the terminal, as specified.
+- Studio's base is Tailwind, SEO and deploy files, no database, no admin area: `--yes`'s choices without the database question. Build it rewrites it with the plan's choices anyway.
+- How Studio knows the app is new: the base commit's subject, one commit, a clean tree. Discarding a build of such an app leaves two commits, so the workbench shows, as for any other app.
+- `--no-install` is honoured on the Studio path (it then prints `bun install`); `--no-git` is refused there.
+- Settings sections built: Describe and Capabilities. The mockup's other seven (Surfaces and category, Auth, Payments, SEO and app icons, Environment, Security, Deploy) are not built and not shown.
+- Capability use is detected by file paths and imports (heuristic, read only); the list says the files "look like they use it".
+- An addition is recorded in Settings once its build starts, not when it is proposed or planned.
+
+### What running it found
+
+- Real `claude` (Sonnet, through the real planner argv) on a scratch copy of `fast-try` (a terminal-made app with todos): "We now also want a small blog: posts written by the team, with tags, and readers can leave comments" gave a valid proposal on the first try in 11 s for $0.047: Post, Tag and Comment, eight routes under `/blog`, `/admin` and `/api`, one flow, three questions, nothing that repeated `/todos` or Todo. Neither `fast-try` nor the copy changed.
+- Onboarding, a view, rendered as "[object Object]" when the screen switched to it from the workbench after the first paint; it is now wrapped in an element.
+- A Settings area that loaded its state while rendering re-rendered itself in a loop; loading moved to opening the area.
+- The pty tests use Python's `pty` module: macOS `script` refuses a piped stdin.
