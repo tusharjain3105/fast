@@ -10,6 +10,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -22,6 +23,7 @@ import {
   cleanPreviews,
   commitBuild,
   discardBuild,
+  filePatch,
   keepBuild,
   listBuildBranches,
   listHistory,
@@ -236,6 +238,24 @@ describe("build-git: the diff", () => {
     const todos = files.find((f) => f.path === "routes/todos.tsx");
     expect(todos).toMatchObject({ status: "added", added: 3, removed: 0, by: "claude" });
     expect(files.find((f) => f.path === "routes/index.tsx")).toMatchObject({ status: "modified" });
+  });
+
+  it("filePatch and the counts: a path is literal, and a link is never read through", async () => {
+    const root = await newApp();
+    const branch = await startBuildBranch(root, "fafafa", "t");
+    const since = Date.now() - 1000;
+    const outside = join(freshDir(), "secret.txt");
+    writeFileSync(outside, "outside-secret-1\noutside-secret-2\n");
+    write(root, { "routes/[id].tsx": "one\n", "routes/i.tsx": "iii\n" });
+    symlinkSync(outside, join(root, "routes", "link.tsx"));
+    const files = await buildDiff(root, branch, since);
+    expect(files.find((f) => f.path === "routes/link.tsx")).toMatchObject({ added: 0 });
+    const linkPatch = await filePatch(root, branch, "routes/link.tsx");
+    expect(linkPatch).not.toContain("outside-secret");
+    // `[id]` as a glob matches routes/i.tsx; literal, it is only itself.
+    const patch = await filePatch(root, branch, "routes/[id].tsx");
+    expect(patch).toContain("+one");
+    expect(patch).not.toContain("iii");
   });
 });
 

@@ -6,7 +6,16 @@
 // program a repository's config could name).
 
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs";
 import { join } from "node:path";
 
 import { readProvenanceFiles } from "./app-files";
@@ -172,6 +181,8 @@ async function forkPoint(root: string, b: BuildBranch): Promise<string> {
 
 function lineCount(path: string): number {
   try {
+    // Never through a link: the build could point one at any file the user can read.
+    if (!lstatSync(path).isFile()) return 0;
     const text = readFileSync(path, "utf8");
     if (text === "") return 0;
     return text.split("\n").length - (text.endsWith("\n") ? 1 : 0);
@@ -219,10 +230,25 @@ export async function filePatch(root: string, b: BuildBranch, path: string): Pro
   const file = files.find((f) => Object.is(f.path, path));
   if (file === undefined) throw new Error("That file did not change in this build.");
   const from = await forkPoint(root, b);
-  const tracked = await git(root, ["diff", "--relative", "--no-renames", from, "--", path]);
+  const tracked = await git(root, [
+    "--literal-pathspecs",
+    "diff",
+    "--relative",
+    "--no-renames",
+    from,
+    "--",
+    path,
+  ]);
   let patch = tracked.out;
   if (patch === "" && file.status === "added") {
-    const text = readFileSync(join(root, path), "utf8");
+    const full = join(root, path);
+    const stat = lstatSync(full);
+    // A link shows where it points, never what it points at.
+    const text = stat.isSymbolicLink()
+      ? `(a link to ${readlinkSync(full)})`
+      : stat.isFile()
+        ? readFileSync(full, "utf8")
+        : "";
     patch = text
       .split("\n")
       .map((line) => `+${line}`)
