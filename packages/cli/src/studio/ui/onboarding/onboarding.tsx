@@ -8,6 +8,7 @@ import { compute, state } from "@fast/core";
 import { view } from "../shared";
 import { backToBuild, build } from "../workbench/build-state";
 import { LogoIcon, SendIcon } from "../workbench/icons";
+import { backToSettings, settings } from "../workbench/settings-state";
 import { availability } from "../workbench/state";
 import { BlueprintPane, BlueprintPending, summaryOf } from "./blueprint";
 import {
@@ -404,19 +405,23 @@ function PlanHeader({ doc }: { doc: PlanDoc }): Node {
               </button>
             ) as Node)
           : ""}
-        <button
-          type="button"
-          className="ob-link ob-quiet"
-          onClick={() => {
-            if (confirm("Start over? The plan and its attachments are forgotten.")) {
-              description.value = "";
-              buildResult.value = null;
-              void act("reset", {});
-            }
-          }}
-        >
-          Start over
-        </button>
+        {settings.value?.extending
+          ? ""
+          : ((
+              <button
+                type="button"
+                className="ob-link ob-quiet"
+                onClick={() => {
+                  if (confirm("Start over? The plan and its attachments are forgotten.")) {
+                    description.value = "";
+                    buildResult.value = null;
+                    void act("reset", {});
+                  }
+                }}
+              >
+                Start over
+              </button>
+            ) as Node)}
         <button
           type="button"
           className="ob-build"
@@ -773,6 +778,26 @@ function Handoff({ doc }: { doc: PlanDoc }): Node {
 // Asking a build for changes: the plan again, the build's branch still checked out
 // ---------------------------------------------------------------------------
 
+/** A Settings proposal in the plan (PRD-154 step 5): the app exists; Build it adds to it. */
+function ExtendBanner(): Node {
+  return view(
+    () => settings.value?.extending ?? null,
+    (extending) => {
+      if (extending === null) return null;
+      return (
+        <div className="wb-banner" role="region" aria-label="Adding to the app">
+          <p>
+            {`Adding to the app: "${extending.added}". The new parts are marked. Answer, edit or tell Claude what to change, then Build it: Studio builds only what is new, on its own branch. Nothing existing is removed.`}
+          </p>
+          <button type="button" className="wb-btn" onClick={() => void backToSettings()}>
+            Back to settings
+          </button>
+        </div>
+      ) as Node;
+    },
+  ) as unknown as Node;
+}
+
 function ChangesBanner(): Node {
   return view(
     () => [build.value?.phase ?? null, build.value?.branch?.branch ?? null] as const,
@@ -816,6 +841,7 @@ export function Onboarding(): Node {
             () => PlanHeader({ doc: planNow() ?? doc }),
           )}
           <ChangesBanner />
+          <ExtendBanner />
           <BuildIssues />
           <ErrorLine />
           {status === "handoff" ? (

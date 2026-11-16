@@ -14,6 +14,8 @@ import { build, loadBuild } from "./build-state";
 import { ClaudeBar, ClaudeFull, ClaudeSide } from "./claude";
 import { HistoryArea } from "./history";
 import { LogoIcon } from "./icons";
+import { SettingsArea } from "./settings";
+import { loadSettings, settings } from "./settings-state";
 import {
   appName,
   type Area,
@@ -177,7 +179,8 @@ function AreaView(): Node {
       {one("app", () => (<AppArea />) as Node)}
       {one("inspect", () => (<InspectArea />) as Node)}
       {one("history", () => (<HistoryArea />) as Node)}
-      {(["map", "data", "flows", "settings"] as const).map((id) =>
+      {one("settings", () => (<SettingsArea />) as Node)}
+      {(["map", "data", "flows"] as const).map((id) =>
         one(id, () => (<ComingArea id={id} />) as Node),
       )}
     </div>
@@ -218,13 +221,18 @@ window.addEventListener("keydown", onKey);
 // The app frame forwards its own Cmd J, since a key pressed in it never reaches this page.
 window.addEventListener("fast-studio:cycle", () => cycleSize());
 
-// A folder with no app yet gets onboarding instead of the workbench, until an app appears. A build
-// in progress or waiting to be kept gets the build screen; asking it for changes, the plan again.
-const noApp = compute(() => (status.value?.app.state ?? initialAppState) === "no-app");
+// A folder with no app yet, or the untouched base `bun create fast --studio` wrote, gets onboarding
+// instead of the workbench. A build in progress or waiting to be kept gets the build screen; asking
+// it for changes, or a Settings proposal put into the plan, the plan again.
+const noApp = compute(() => {
+  const app = status.value?.app;
+  if (app === undefined) return initialAppState === "no-app";
+  return app.state === "no-app" || app.fresh === true;
+});
 const screen = compute((): "build" | "onboarding" | "workbench" => {
   const current = build.value;
   if (current !== null && current.phase !== "changes") return "build";
-  if (current !== null || noApp.value) return "onboarding";
+  if (current !== null || noApp.value || settings.value?.extending) return "onboarding";
   return "workbench";
 });
 
@@ -234,7 +242,12 @@ function Root(): Node {
       {view(
         () => screen.value,
         (which) =>
-          which === "build" ? BuildScreen() : which === "onboarding" ? Onboarding() : Workbench(),
+          which === "build"
+            ? BuildScreen()
+            : which === "onboarding"
+              ? // Onboarding is itself a view; in an element it renders when the screen switches to it.
+                ((<div style="display: contents">{Onboarding()}</div>) as Node)
+              : Workbench(),
       )}
     </div>
   ) as Node;
@@ -251,3 +264,8 @@ void loadGit();
 void loadRoutes();
 void loadPlan();
 void loadBuild();
+void loadSettings();
+// The capability list reads the app's files, so it is read again each time Settings opens.
+window.addEventListener("hashchange", () => {
+  if (area.value === "settings") void loadSettings();
+});

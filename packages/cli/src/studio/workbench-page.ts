@@ -7,6 +7,7 @@ import { randomBytes } from "node:crypto";
 
 import { BUILD_CSS } from "./build-styles";
 import { ONBOARDING_CSS } from "./onboarding-styles";
+import { SETTINGS_CSS } from "./settings-styles";
 import { STUDIO_CSS } from "./shell-styles";
 import { UI_PREFIX, WORKBENCH_IMPORT_MAP } from "./workbench-assets";
 
@@ -60,7 +61,7 @@ export function renderWorkbenchPage(options: WorkbenchPageOptions): {
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" />
-  <style nonce="${nonce}">${STUDIO_CSS}${WORKBENCH_CSS}${ONBOARDING_CSS}${BUILD_CSS}</style>
+  <style nonce="${nonce}">${STUDIO_CSS}${WORKBENCH_CSS}${ONBOARDING_CSS}${BUILD_CSS}${SETTINGS_CSS}</style>
   <script type="importmap" nonce="${nonce}">${JSON.stringify(WORKBENCH_IMPORT_MAP)}</script>
 </head>
 <body>
