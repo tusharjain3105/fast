@@ -36,6 +36,17 @@ export type BridgeEvent =
 export interface ParseOptions {
   /** The app folder, so absolute file paths are shown relative to it. */
   root: string;
+  /** Applied to every string of a line before Studio reads or caps any of it. */
+  redact?: (text: string) => string;
+}
+
+function redactDeep(node: unknown, redact: (text: string) => string): unknown {
+  if (typeof node === "string") return redact(node);
+  if (Array.isArray(node)) return node.map((item) => redactDeep(item, redact));
+  if (!isObject(node)) return node;
+  const out: Json = {};
+  for (const [key, value] of Object.entries(node)) out[key] = redactDeep(value, redact);
+  return out;
 }
 
 const FAST_PREFIX = "mcp__fast__";
@@ -195,12 +206,14 @@ function num(value: unknown): number | null {
 /** The events one line of stream-json holds; none for a line Studio does not show. */
 export function parseStreamLine(raw: string, options: ParseOptions): BridgeEvent[] {
   if (raw.trim() === "") return [];
-  let line: unknown;
+  let parsed: unknown;
   try {
-    line = JSON.parse(raw);
+    parsed = JSON.parse(raw);
   } catch {
     return [];
   }
+  if (options.redact !== undefined) parsed = redactDeep(parsed, options.redact);
+  const line = parsed;
   if (!isObject(line)) return [];
   if (line.type === "system" && line.subtype === "init") {
     const sessionId = str(line.session_id);

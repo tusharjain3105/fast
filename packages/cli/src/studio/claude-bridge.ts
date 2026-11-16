@@ -9,6 +9,7 @@ import type { Subprocess } from "bun";
 
 import { buildClaudeArgv } from "./claude-argv";
 import { type BridgeEvent, createLineSplitter, parseStreamLine } from "./claude-stream";
+import { createValueRedactor, envFileValues } from "./redact";
 
 export type ClaudeAvailability =
   | { state: "missing" }
@@ -196,8 +197,11 @@ export function runClaudeTurn(options: TurnOptions): RunningTurn {
   let stopped = false;
   let timedOut = false;
   let sawResult = false;
+  // Sandboxed commands read the app's .env, so their output can hold its values; Studio's UI and
+  // saved threads never do. Read once: the turn cannot write .env.
+  const redact = createValueRedactor(envFileValues(options.root));
   const splitter = createLineSplitter((line) => {
-    for (const event of parseStreamLine(line, { root: options.root })) {
+    for (const event of parseStreamLine(line, { root: options.root, redact })) {
       if (event.type === "result") sawResult = true;
       options.onEvent(event);
     }
@@ -242,7 +246,7 @@ export function runClaudeTurn(options: TurnOptions): RunningTurn {
       stopped,
       timedOut,
       sawResult,
-      stderr: stderr.trim(),
+      stderr: redact(stderr).trim(),
     };
   })();
 

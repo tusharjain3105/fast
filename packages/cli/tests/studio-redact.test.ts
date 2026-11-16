@@ -1,6 +1,24 @@
-import { describe, expect, it } from "bun:test";
+import { afterAll, describe, expect, it } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 
-import { REDACTED, redactSecrets } from "../src/studio/redact";
+import { createValueRedactor, envFileValues, REDACTED, redactSecrets } from "../src/studio/redact";
+
+const dirs: string[] = [];
+afterAll(() => {
+  for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+});
+
+function appWith(files: Record<string, string>): string {
+  const root = mkdtempSync(join(tmpdir(), "fast-env-redact-"));
+  dirs.push(root);
+  for (const [rel, body] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, rel)), { recursive: true });
+    writeFileSync(join(root, rel), body);
+  }
+  return root;
+}
 
 function masks(value: unknown): unknown {
   return redactSecrets(value).value;
@@ -102,5 +120,67 @@ describe("redactSecrets(): credentials inside URLs", () => {
       mail: "someone@example.com",
     });
     expect(redacted).toEqual(["database.url", "monitoring.0", "note"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-154 step 4 review: the app's .env values, out of what Studio shows and keeps
+// ---------------------------------------------------------------------------
+
+describe("envFileValues(): what a sandboxed command may have printed", () => {
+  it("reads every .env file at the root and below, in each way a value is written", () => {
+    const root = appWith({
+      ".env": [
+        "# a comment",
+        "DATABASE_URL=postgres://u:hunter2-long@db/app",
+        "export STRIPE_KEY=sk_test_1234567890",
+        'QUOTED="a quoted secret"',
+        "SINGLE='single quoted secret'",
+        "INLINE=inline-value-1234 # trailing comment",
+        "SHORT=true",
+        "PORT=3000",
+        "EMPTY=",
+      ].join("\n"),
+      ".env.local": "LOCAL_TOKEN=local-token-abcdef\n",
+      "apps/api/.env.production": "NESTED_SECRET=nested-secret-xyz\n",
+    });
+    expect(envFileValues(root).sort()).toEqual(
+      [
+        "a quoted secret",
+        "inline-value-1234",
+        "local-token-abcdef",
+        "nested-secret-xyz",
+        "postgres://u:hunter2-long@db/app",
+        "single quoted secret",
+        "sk_test_1234567890",
+      ].sort(),
+    );
+  });
+
+  it("skips values under 8 characters, examples, and folders that are not the app's", () => {
+    const root = appWith({
+      ".env": "SHORT=1234567\n",
+      ".env.example": "EXAMPLE_URL=http://localhost:3000\n",
+      "node_modules/pkg/.env": "DEP_SECRET=dependency-secret\n",
+      ".git/.env": "GIT_SECRET=git-folder-secret\n",
+    });
+    expect(envFileValues(root)).toEqual([]);
+  });
+
+  it("an app with no .env has nothing to redact", () => {
+    expect(envFileValues(appWith({ "package.json": "{}" }))).toEqual([]);
+  });
+});
+
+describe("createValueRedactor(): the values, out of text", () => {
+  it("replaces every occurrence, the longer value first", () => {
+    const redact = createValueRedactor(["secret-value", "secret-value-longer"]);
+    expect(redact("a secret-value-longer and secret-value, secret-value")).toBe(
+      `a ${REDACTED} and ${REDACTED}, ${REDACTED}`,
+    );
+  });
+
+  it("with no values, text is unchanged", () => {
+    expect(createValueRedactor([])("anything at all")).toBe("anything at all");
   });
 });

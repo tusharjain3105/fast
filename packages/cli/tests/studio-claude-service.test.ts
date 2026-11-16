@@ -191,6 +191,25 @@ describe("claude-service: a turn", () => {
     expect(svc.listThreads()).toHaveLength(1);
   });
 
+  it("a value from the app's .env never reaches the UI or the saved thread", async () => {
+    const root = app(true);
+    // A phrase of the recorded turn's text stands in for a secret a command printed.
+    const secret = "Post entity with Fast";
+    writeFileSync(join(root, ".env"), `SOME_SECRET="${secret}"\nSHORT=yes\n`);
+    const { bin } = fakeClaude();
+    const { svc, sent } = start(root, bin);
+    const answer = (await svc.send({ threadId: null, prompt: "Add posts", context: null })) as {
+      threadId: string;
+    };
+    const thread = await settled(svc, answer.threadId);
+    expect(JSON.stringify(thread)).toContain("[redacted]");
+    expect(JSON.stringify(thread)).not.toContain(secret);
+    expect(JSON.stringify(sent)).not.toContain(secret);
+    const saved = readFileSync(join(root, ".fast", "studio", "threads", `${answer.threadId}.json`));
+    expect(saved.toString()).toContain("[redacted]");
+    expect(saved.toString()).not.toContain(secret);
+  });
+
   it("a second turn resumes the thread's session and carries the context first", async () => {
     const root = app(true);
     const { bin, log } = fakeClaude();
