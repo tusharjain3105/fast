@@ -95,6 +95,8 @@ export interface AdvisoryLoader {
   refresh(): Promise<RefreshOutcome>;
   /** Settles once the start's cache read and first check have. */
   settled(): Promise<void>;
+  /** Settles once the start's cache read has: no network involved. */
+  cached(): Promise<void>;
   /** The last good feed, or null. */
   current(): AdvisoryFeed | null;
   status(): AdvisoryStatus;
@@ -181,6 +183,7 @@ export function createAdvisoryLoader(options: AdvisoryLoaderOptions): AdvisoryLo
   let timer: ReturnType<typeof setInterval> | null = null;
   let inFlight: Promise<RefreshOutcome> | null = null;
   let startup: Promise<void> = Promise.resolve();
+  let cacheRead: Promise<void> = Promise.resolve();
   let lastLogged: string | null = null;
   let staleLogged: number | null = null;
 
@@ -326,7 +329,8 @@ export function createAdvisoryLoader(options: AdvisoryLoaderOptions): AdvisoryLo
   return {
     start(): void {
       if (options.source.kind === "off" || noKeys || timer !== null) return;
-      startup = readCache()
+      cacheRead = readCache().catch(() => undefined);
+      startup = cacheRead
         .then(() => refresh())
         .then(() => undefined)
         .catch((e: unknown) => note(`check failed: ${e instanceof Error ? e.message : e}`));
@@ -340,6 +344,7 @@ export function createAdvisoryLoader(options: AdvisoryLoaderOptions): AdvisoryLo
     },
     refresh,
     settled: () => startup,
+    cached: () => cacheRead,
     current: () => current,
     status: (): AdvisoryStatus => {
       const stale = isStale();

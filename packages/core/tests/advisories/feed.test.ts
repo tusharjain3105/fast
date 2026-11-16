@@ -309,6 +309,13 @@ describe("checkFeedSchema(): advisories", () => {
     expect(() => checkFeedSchema(withAdvisory({ rebuild: "yes" }))).toThrow("rebuild");
   });
 
+  it("** only as a whole path segment", () => {
+    const shield = (path: string): unknown =>
+      withAdvisory({ shields: [{ action: "reject", match: { path } }] });
+    expect(() => checkFeedSchema(shield("/api/**"))).not.toThrow();
+    expect(() => checkFeedSchema(shield("/api/a**b"))).toThrow("whole segment");
+  });
+
   it("refuses a shield that is not data the matcher knows", () => {
     expect(() =>
       checkFeedSchema(withAdvisory({ shields: [{ action: "eval", match: { path: "/" } }] })),

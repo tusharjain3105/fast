@@ -209,6 +209,12 @@ function checkShieldMatch(value: unknown, at: string): void {
   if (value.path !== undefined && (typeof value.path !== "string" || !PATH_GLOB.test(value.path))) {
     throw new Error(`${at}.path must be a glob starting with /`);
   }
+  if (
+    typeof value.path === "string" &&
+    value.path.split("/").some((segment) => segment.includes("**") && segment !== "**")
+  ) {
+    throw new Error(`${at}.path: ** must be a whole segment`);
+  }
   if (value.header !== undefined) {
     const header = value.header;
     if (!isRecord(header)) throw new Error(`${at}.header must be an object`);
