@@ -9,6 +9,7 @@
 // It errs toward blocking: a shield never fails to match a path the router would route to its
 // pattern, and may also match a few that the router would not.
 
+import { readNavigationPath } from "../router/nav-url";
 import type { Advisory, AdvisoryFeed, AdvisorySeverity, ShieldMatch, ShieldRule } from "./feed";
 
 export interface ActiveShield {
@@ -78,8 +79,36 @@ function canonical(path: string): string {
 // trailing slash. Most requests, which then cost no allocation.
 const PLAIN_PATH = /^(?:\/[a-z0-9_~!$&'()*+,=:@-][a-z0-9_.~!$&'()*+,=:@-]*)*\/?$/;
 
-/** Every reading of a pathname a shield's path is matched against. */
+/** A reading longer than this, or with more segments, is matched by no shield path. */
+export const MAX_READING_LENGTH = 2048;
+export const MAX_READING_SEGMENTS = 128;
+
+function withinCaps(reading: string): boolean {
+  if (reading.length > MAX_READING_LENGTH) return false;
+  let segments = 0;
+  for (let i = 0; i < reading.length; i++) if (reading.charCodeAt(i) === 47) segments++;
+  return segments <= MAX_READING_SEGMENTS;
+}
+
+/**
+ * Every reading of a pathname a shield's path is matched against: its own, and, for one of
+ * Fast's navigation URLs (`/__fast/nav/<page>`, `/__fast/data/<page>`, which the server answers
+ * as the page), the page's. Readings past the caps are dropped: they are checked after
+ * normalization, so dot segments and doubled slashes cannot pad a short path past them.
+ */
 export function pathReadings(pathname: string): string[] {
+  const readings = decodedReadings(pathname);
+  for (const reading of [...readings]) {
+    const navigation = readNavigationPath(reading);
+    if (navigation === null) continue;
+    for (const page of decodedReadings(navigation.path)) {
+      if (!readings.includes(page)) readings.push(page);
+    }
+  }
+  return readings.filter(withinCaps);
+}
+
+function decodedReadings(pathname: string): string[] {
   if (PLAIN_PATH.test(pathname) && !pathname.includes("/.")) {
     return [pathname.length > 1 && pathname.endsWith("/") ? pathname.slice(0, -1) : pathname];
   }
@@ -195,7 +224,12 @@ function mediaType(headers: Headers): string {
   return (headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
 }
 
-function compileMatch(match: ShieldMatch): { test: Test; bodyLargerThan: number | null } {
+function compileMatch(match: ShieldMatch): {
+  test: Test;
+  bodyLargerThan: number | null;
+  methods: ReadonlySet<string> | null;
+  glob: ((path: string) => boolean) | null;
+} {
   const tests: Test[] = [];
   if (match.method !== undefined) {
     const methods = new Set(match.method.map((method) => method.toUpperCase()));
@@ -234,16 +268,16 @@ function compileMatch(match: ShieldMatch): { test: Test; bodyLargerThan: number 
     tests.push((request) => request.queryHas(key));
   }
   // The path last: it is the costliest to read.
-  if (match.path !== undefined) {
-    const glob = compileGlob(match.path);
-    tests.push((_request, readings) => readings().some(glob));
-  }
+  const pathGlob = match.path === undefined ? null : compileGlob(match.path);
+  if (pathGlob !== null) tests.push((_request, readings) => readings().some(pathGlob));
   return {
     test: (request, readings) => {
       for (const test of tests) if (!test(request, readings)) return false;
       return true;
     },
     bodyLargerThan: match.bodyLargerThan ?? null,
+    methods: match.method === undefined ? null : new Set(match.method.map((m) => m.toUpperCase())),
+    glob: pathGlob,
   };
 }
 
@@ -254,15 +288,20 @@ export interface CompiledShield {
   action: ShieldRule["action"];
   status: 400 | 403;
   header: string | null;
+  /** What it matches, for the log: its path glob, or "any path". */
+  pattern: string;
   /** Every matcher but body size. */
   test: Test;
+  /** Its methods and path, when it names them: what a route could be ruled out by. */
+  methods: ReadonlySet<string> | null;
+  glob: ((path: string) => boolean) | null;
   bodyLargerThan: number | null;
   hits: number;
 }
 
 export function compileShields(active: readonly ActiveShield[]): CompiledShield[] {
   return active.map((shield) => {
-    const { test, bodyLargerThan } = compileMatch(shield.rule.match);
+    const { test, bodyLargerThan, methods, glob } = compileMatch(shield.rule.match);
     return {
       label: `${shield.advisoryId}#${shield.index + 1}`,
       advisoryId: shield.advisoryId,
@@ -270,7 +309,10 @@ export function compileShields(active: readonly ActiveShield[]): CompiledShield[
       action: shield.rule.action,
       status: shield.rule.status ?? 400,
       header: shield.rule.header ?? null,
+      pattern: shield.rule.match.path ?? "any path",
       test,
+      methods,
+      glob,
       bodyLargerThan,
       hits: 0,
     };
@@ -300,7 +342,9 @@ export function decide(
     readingsCache ??= pathReadings(request.pathname());
     return readingsCache;
   };
-  let pendingBody: ShieldDecision | null = null;
+  // Several body-size shields can match one request: the smallest limit is counted, and the
+  // shield it belongs to is the one crossed.
+  let pendingBody: { kind: "count-body"; shield: CompiledShield; limit: number } | null = null;
   for (const shield of shields) {
     if (!shield.test(request, readings)) continue;
     if (shield.bodyLargerThan !== null) {
@@ -308,10 +352,12 @@ export function decide(
       if (declared !== null && DECIMAL.test(declared)) {
         if (Number(declared) <= shield.bodyLargerThan) continue;
       } else {
-        // No plain length: counted as it streams, unless the request has no body at all.
-        if (request.method === "GET" || request.method === "HEAD") continue;
+        // No plain length: counted as it streams, whatever the method, unless the request
+        // carries no sign of a body at all.
         if (declared === null && !request.headers.has("transfer-encoding")) continue;
-        pendingBody ??= { kind: "count-body", shield, limit: shield.bodyLargerThan };
+        if (pendingBody === null || shield.bodyLargerThan < pendingBody.limit) {
+          pendingBody = { kind: "count-body", shield, limit: shield.bodyLargerThan };
+        }
         continue;
       }
     }
@@ -322,4 +368,25 @@ export function decide(
     }
   }
   return pendingBody ?? { kind: "pass" };
+}
+
+/**
+ * Whether a shield could match a request a route answers: false only when the route's path
+ * (a literal, as the router keys it) is outside the shield's path, or its method outside the
+ * shield's methods. A route that no shield could match keeps its own handling.
+ */
+export function couldMatchRoute(
+  shield: CompiledShield,
+  routeKey: string,
+  method: string | null,
+): boolean {
+  if (method !== null && shield.methods !== null) {
+    const methods = method === "GET" ? ["GET", "HEAD"] : [method];
+    if (!methods.some((each) => shield.methods?.has(each))) return false;
+  }
+  if (shield.glob === null) return true;
+  // A pattern route (`/:id`, `/*`) can answer any path: it could match.
+  if (routeKey.includes(":") || routeKey.includes("*")) return true;
+  const glob = shield.glob;
+  return pathReadings(routeKey).some((reading) => glob(reading));
 }

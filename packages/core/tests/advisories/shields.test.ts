@@ -113,6 +113,28 @@ describe("shield paths: bypass variants all match", () => {
     }
   });
 
+  it("navigation and data URLs read as the page they answer for", () => {
+    for (const path of [
+      "/__fast/nav/admin",
+      "/__fast/data/admin",
+      "/__fast/data/%61dmin",
+      "/__fast/nav//admin/",
+      "/__fast/%6eav/admin",
+    ]) {
+      expect(kind(admin, request(path)), path).toBe("reject");
+    }
+    expect(kind(admin, request("/__fast/nav/other"))).toBe("pass");
+  });
+
+  it("past 2048 characters or 128 segments after normalizing, no path shield matches", () => {
+    const everything = shields({ action: "reject", match: { path: "/**" } });
+    expect(kind(everything, request(`/${"a/".repeat(127)}b`))).toBe("reject");
+    expect(kind(everything, request(`/${"a/".repeat(130)}b`))).toBe("pass");
+    expect(kind(everything, request(`/${"a".repeat(2100)}`))).toBe("pass");
+    // Padding with dot segments normalizes away: it cannot push /admin past the caps.
+    expect(kind(admin, request(`/${"./".repeat(1500)}admin`))).toBe("reject");
+  });
+
   it("readings: decoded up to three times, normalized each time", () => {
     expect(pathReadings("/a//b/./c/../d;v=1/")).toEqual(["/a/b/d"]);
     expect(pathReadings("/%252561")).toContain("/a");
@@ -218,6 +240,27 @@ describe("shield matchers", () => {
     const chunked = request("/", { method: "POST", headers: [["transfer-encoding", "chunked"]] });
     expect(decide(rule, chunked)).toMatchObject({ kind: "count-body", limit: 10 });
     expect(kind(rule, request("/", { method: "GET" }))).toBe("pass");
+  });
+
+  it("several body-size shields: the smallest limit is counted, attributed to its shield", () => {
+    const rules = shields(
+      { action: "reject", match: { bodyLargerThan: 100 } },
+      { action: "reject", status: 403, match: { bodyLargerThan: 10 } },
+    );
+    const chunked = request("/", { method: "POST", headers: [["transfer-encoding", "chunked"]] });
+    expect(decide(rules, chunked)).toMatchObject({
+      kind: "count-body",
+      limit: 10,
+      shield: { label: "FAST-1#2" },
+    });
+  });
+
+  it("a GET or HEAD with a body is counted too", () => {
+    const rule = shields({ action: "reject", match: { bodyLargerThan: 10 } });
+    expect(kind(rule, request("/", { headers: [["content-length", "11"]] }))).toBe("reject");
+    expect(
+      kind(rule, request("/", { method: "HEAD", headers: [["transfer-encoding", "chunked"]] })),
+    ).toBe("count-body");
   });
 
   it("stripHeader removes the header from the request and passes it on", () => {
