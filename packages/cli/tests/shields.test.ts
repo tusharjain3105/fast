@@ -30,6 +30,7 @@ const RULES: ShieldRule[] = [
   },
   { action: "reject", match: { method: ["POST"], path: "/api/upload", bodyLargerThan: 16 } },
   { action: "reject", match: { path: "/static-page", query: "boom" } },
+  { action: "reject", status: 403, match: { path: "/secret" } },
 ];
 
 function advisory(overrides: Partial<Advisory> = {}): Advisory {
@@ -121,7 +122,12 @@ async function start(
 }
 
 // Raw requests: fetch would normalize `//exploit` and the like before sending.
-async function raw(origin: string, line: string, headers: string[] = []): Promise<number> {
+async function raw(
+  origin: string,
+  line: string,
+  headers: string[] = [],
+  host = "localhost",
+): Promise<number> {
   const { port } = new URL(origin);
   const reply = await new Promise<string>((resolveReply, reject) => {
     let text = "";
@@ -131,7 +137,7 @@ async function raw(origin: string, line: string, headers: string[] = []): Promis
       socket: {
         open(socket) {
           socket.write(
-            `${line} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n${headers.join("\r\n")}${headers.length > 0 ? "\r\n" : ""}\r\n`,
+            `${line} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n${headers.join("\r\n")}${headers.length > 0 ? "\r\n" : ""}\r\n`,
           );
         },
         data(_socket, chunk) {
@@ -166,6 +172,11 @@ beforeAll(async () => {
   }
   mkdirSync(join(app, "routes", "api"), { recursive: true });
   mkdirSync(join(app, "routes", "static-page"), { recursive: true });
+  mkdirSync(join(app, "routes", "secret"), { recursive: true });
+  writeFileSync(
+    join(app, "routes", "secret", "index.tsx"),
+    'export function loader(): { secret: string } {\n  return { secret: "the secret" };\n}\nexport default function Secret({ data }: { data: { secret: string } }) {\n  return <p>{data.secret}</p>;\n}\n',
+  );
   writeFileSync(join(app, "package.json"), JSON.stringify({ name: "shields", type: "module" }));
   writeFileSync(
     join(app, "tsconfig.json"),
@@ -241,7 +252,34 @@ describe("shields: fast start with the default config (critical, no code: true)"
       expect((await fetch(`${server.origin}/static-page`)).status).toBe(200);
       // One line when each shield loads, one the first time it blocks, then a count.
       expect(server.output().split("[shield] FAST-SHIELD-1#1 active").length - 1).toBe(1);
-      expect(server.output().split("[shield] FAST-SHIELD-1#1 blocked").length - 1).toBe(1);
+      expect(server.output().split("[shield] FAST-SHIELD-1#1 (/exploit) blocked").length - 1).toBe(
+        1,
+      );
+    } finally {
+      await server.stop();
+    }
+  }, 120_000);
+
+  it("navigation and data URLs of a shielded page, and odd Host headers, are refused", async () => {
+    const feed = await writeFeed([advisory()]);
+    const server = await start("start", { FAST_ADVISORY_FEED: feed });
+    try {
+      expect(await raw(server.origin, "GET /secret")).toBe(403);
+      for (const path of [
+        "/__fast/nav/secret",
+        "/__fast/data/secret",
+        "/__fast/nav//secret",
+        "/__fast/data/%73ecret",
+        "/__fast/nav/./secret/",
+        "/__fast/%64ata/secret",
+      ]) {
+        expect(await raw(server.origin, `GET ${path}`), path).toBe(403);
+      }
+      for (const host of ["x/y", "x?y", "x#y", "a/b?c#d"]) {
+        expect(await raw(server.origin, "GET /secret", [], host), host).toBe(403);
+      }
+      // Not over-blocked: another page's navigation URL is served.
+      expect(await raw(server.origin, "GET /__fast/data/static-page")).not.toBe(403);
     } finally {
       await server.stop();
     }
@@ -318,7 +356,7 @@ describe("shields: fast dev", () => {
       const { shields } = (await res.json()) as { shields: { shield: string; hits: number }[] };
       const first = shields.find((entry) => entry.shield === "FAST-SHIELD-1#1");
       expect(first?.hits).toBe(8);
-      expect(shields.length).toBe(4);
+      expect(shields.length).toBe(5);
     } finally {
       await server.stop();
     }

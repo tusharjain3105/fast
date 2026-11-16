@@ -9,6 +9,7 @@ import {
   activeShields,
   type CompiledShield,
   compileShields,
+  couldMatchRoute,
   decide,
   type ShieldRequest,
   type ShieldVersions,
@@ -39,15 +40,26 @@ export interface ShieldStage {
   status(): ShieldStatus[];
 }
 
+// The request's path as the router reads it. A Host header Bun cannot place in a URL (`x/y`,
+// one with `?` or `#`) can leave `req.url` relative or with the host's tail in the path; the
+// shield then reads what the router will.
 function pathnameOf(url: string): string {
-  const start = url.indexOf("/", url.indexOf("//") + 2);
-  if (start === -1) return "/";
-  let end = url.length;
-  const query = url.indexOf("?", start);
-  if (query !== -1) end = query;
-  const hash = url.indexOf("#", start);
-  if (hash !== -1 && hash < end) end = hash;
-  return url.slice(start, end);
+  if (url.startsWith("/")) {
+    const end = url.search(/[?#]/);
+    return end === -1 ? url : url.slice(0, end);
+  }
+  // The common case without parsing: scheme, a plain host, then the path.
+  const hostStart = url.indexOf("//") + 2;
+  const pathStart = url.indexOf("/", hostStart);
+  if (hostStart > 1 && pathStart !== -1 && !/[?#@\\]/.test(url.slice(hostStart, pathStart))) {
+    const end = url.slice(pathStart).search(/[?#]/);
+    return end === -1 ? url.slice(pathStart) : url.slice(pathStart, pathStart + end);
+  }
+  try {
+    return new URL(url).pathname;
+  } catch {
+    return "/";
+  }
 }
 
 function shieldRequest(req: Request): ShieldRequest {
@@ -84,7 +96,8 @@ function refusal(status: 400 | 403, requestId: string, closeConnection: boolean)
   );
 }
 
-// Reads a body with no usable length up to the limit; null once it goes over.
+// Reads a body with no usable length up to the limit; null once it goes over. The replayed
+// request keeps the original's abort signal.
 async function readUpTo(req: Request, limit: number): Promise<Request | null> {
   const body = req.body;
   if (body === null) return req;
@@ -98,7 +111,30 @@ async function readUpTo(req: Request, limit: number): Promise<Request | null> {
   const headers = new Headers(req.headers);
   headers.delete("transfer-encoding");
   headers.set("content-length", String(size));
-  return new Request(req.url, { method: req.method, headers, body: Buffer.concat(chunks) });
+  return new Request(req.url, {
+    method: req.method,
+    headers,
+    body: Buffer.concat(chunks),
+    signal: req.signal,
+  });
+}
+
+/**
+ * The server as the app sees it for a replayed request: every method that takes the request
+ * (`requestIP`, `timeout`, `upgrade`) is given the original, which Bun knows the socket of.
+ */
+function serverFor(server: object, original: Request, replay: Request): object {
+  return new Proxy(server, {
+    get(target, property): unknown {
+      const value = Reflect.get(target, property, target) as unknown;
+      if (typeof value !== "function") return value;
+      return (...args: unknown[]): unknown =>
+        (value as (...rest: unknown[]) => unknown).apply(
+          target,
+          args.map((arg) => (arg === replay ? original : arg)),
+        );
+    },
+  });
 }
 
 function etagMatches(header: string | null, etag: string): boolean {
@@ -110,27 +146,113 @@ function etagMatches(header: string | null, etag: string): boolean {
     .some((value) => value === "*" || value.replace(/^W\//, "") === bare);
 }
 
-const NOT_MODIFIED_HEADERS = ["cache-control", "content-location", "etag", "expires", "vary"];
+const NOT_MODIFIED_HEADERS = [
+  "cache-control",
+  "content-location",
+  "content-type",
+  "etag",
+  "expires",
+  "last-modified",
+  "vary",
+];
+
+interface StaticBody {
+  blob: Blob;
+  headers: Headers;
+  isFile: boolean;
+}
+
+// What Bun derives for a static Response route: an xxHash64 ETag for an in-memory body, the
+// file's Last-Modified and type for a file body, and the Content-Length.
+async function staticBody(fixed: Response): Promise<StaticBody> {
+  const blob = await fixed.clone().blob();
+  const headers = new Headers(fixed.headers);
+  const file = blob as Blob & { name?: unknown; lastModified?: number };
+  const isFile = typeof file.name === "string";
+  if (isFile) {
+    if (!headers.has("last-modified") && typeof file.lastModified === "number") {
+      headers.set("last-modified", new Date(file.lastModified).toUTCString());
+    }
+  } else if (!headers.has("etag") && blob.size > 0) {
+    const hash = Bun.hash.xxHash64(new Uint8Array(await blob.arrayBuffer()));
+    headers.set("etag", `"${hash.toString(16).padStart(16, "0")}"`);
+  }
+  if (!headers.has("content-type") && blob.type !== "") headers.set("content-type", blob.type);
+  headers.set("content-length", String(blob.size));
+  return { blob, headers, isFile };
+}
+
+function notModified(req: Request, headers: Headers): boolean {
+  const etag = headers.get("etag");
+  const ifNoneMatch = req.headers.get("if-none-match");
+  if (ifNoneMatch !== null) return etag !== null && etagMatches(ifNoneMatch, etag);
+  const lastModified = headers.get("last-modified");
+  const since = req.headers.get("if-modified-since");
+  if (lastModified === null || since === null) return false;
+  const modified = Date.parse(lastModified);
+  const sinceTime = Date.parse(since);
+  return !Number.isNaN(modified) && !Number.isNaN(sinceTime) && modified <= sinceTime;
+}
+
+// A single `bytes=` range, as Bun answers one for a file; null to serve the whole body.
+function byteRange(header: string | null, size: number): [number, number] | "unsatisfiable" | null {
+  if (header === null) return null;
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (match === null) return null;
+  const [, from, to] = match;
+  if (from === "" && to === "") return null;
+  let start: number;
+  let end: number;
+  if (from === "") {
+    start = Math.max(0, size - Number(to));
+    end = size - 1;
+  } else {
+    start = Number(from);
+    end = to === "" ? size - 1 : Math.min(Number(to), size - 1);
+  }
+  if (start >= size || start > end) return "unsatisfiable";
+  return [start, end];
+}
 
 /**
- * A static Response route as a function, answering as Bun does for the static one: a 304 to
- * a matching If-None-Match, no body to HEAD, and a fresh copy of the response otherwise.
+ * A static Response route as a function, answering as Bun answers the static one: ETag and
+ * Last-Modified as Bun derives them, 304 to If-None-Match or If-Modified-Since, HEAD with the
+ * full Content-Length, and a single byte range for a file body.
  */
 function staticAnswer(fixed: Response): Answer {
-  const etag = fixed.headers.get("etag");
-  return (req) => {
-    if (etag !== null && etagMatches(req.headers.get("if-none-match"), etag)) {
-      const headers = new Headers();
+  let prepared: Promise<StaticBody> | null = null;
+  return async (req) => {
+    prepared ??= staticBody(fixed);
+    const { blob, headers, isFile } = await prepared;
+    if (fixed.status === 200 && notModified(req, headers)) {
+      const kept = new Headers();
       for (const name of NOT_MODIFIED_HEADERS) {
-        const value = fixed.headers.get(name);
-        if (value !== null) headers.set(name, value);
+        const value = headers.get(name);
+        if (value !== null) kept.set(name, value);
       }
-      return new Response(null, { status: 304, headers });
+      return new Response(null, { status: 304, headers: kept });
     }
-    if (req.method === "HEAD") {
-      return new Response(null, { status: fixed.status, headers: fixed.headers });
+    if (isFile && fixed.status === 200) {
+      const range = byteRange(req.headers.get("range"), blob.size);
+      if (range === "unsatisfiable") {
+        const out = new Headers(headers);
+        out.set("accept-ranges", "bytes");
+        out.set("content-range", `bytes */${blob.size}`);
+        out.set("content-length", "0");
+        return new Response(null, { status: 416, headers: out });
+      }
+      if (range !== null) {
+        const [start, end] = range;
+        const out = new Headers(headers);
+        out.set("accept-ranges", "bytes");
+        out.set("content-range", `bytes ${start}-${end}/${blob.size}`);
+        out.set("content-length", String(end - start + 1));
+        const part = req.method === "HEAD" ? null : blob.slice(start, end + 1);
+        return new Response(part, { status: 206, headers: out });
+      }
     }
-    return fixed.clone();
+    if (req.method === "HEAD") return new Response(null, { status: fixed.status, headers });
+    return new Response(blob, { status: fixed.status, statusText: fixed.statusText, headers });
   };
 }
 
@@ -145,8 +267,10 @@ export function createShieldStage(log: (line: string) => void): ShieldStage {
     counts.set(shield.label, total);
     shield.hits = total;
     if (total === 1) {
+      const path = pathnameOf(req.url);
+      const shown = path.length > 64 ? `${path.slice(0, 64)}...` : path;
       log(
-        `[shield] ${shield.label} ${what} ${req.method} ${pathnameOf(req.url)} (request ${requestId}); further hits are counted`,
+        `[shield] ${shield.label} (${shield.pattern}) ${what} ${req.method} ${JSON.stringify(shown)} (request ${requestId}); further hits are counted`,
       );
     }
   }
@@ -164,7 +288,8 @@ export function createShieldStage(log: (line: string) => void): ShieldStage {
       }
       const { shield, limit } = decision;
       return readUpTo(req, limit).then((read) => {
-        if (read !== null) return next(read, server);
+        if (read === req) return next(req, server);
+        if (read !== null) return next(read, serverFor(server as object, req, read) as never);
         hit(shield, req, "blocked", requestId);
         // The rest of the body is never read: the connection cannot carry another request.
         return refusal(shield.status, requestId, true);
@@ -172,17 +297,18 @@ export function createShieldStage(log: (line: string) => void): ShieldStage {
     };
   }
 
-  function wrapRoute(route: unknown): unknown {
+  // A static Response no active shield could match stays Bun's own static route, byte for
+  // byte; one that some shield could match is answered by staticAnswer behind the guard.
+  function wrapRoute(route: unknown, key: string, method: string | null): unknown {
     if (typeof route === "function") return guard(route as Answer);
-    if (route instanceof Response) return guard(staticAnswer(route));
+    if (route instanceof Response) {
+      if (!shields.some((shield) => couldMatchRoute(shield, key, method))) return route;
+      return guard(staticAnswer(route));
+    }
     if (typeof route === "object" && route !== null) {
       const byMethod: Record<string, unknown> = {};
-      const done = new Map<unknown, unknown>();
-      for (const [method, answer] of Object.entries(route)) {
-        if (answer === undefined) continue;
-        const wrapped = done.get(answer) ?? wrapRoute(answer);
-        done.set(answer, wrapped);
-        byMethod[method] = wrapped;
+      for (const [each, answer] of Object.entries(route)) {
+        if (answer !== undefined) byMethod[each] = wrapRoute(answer, key, each.toUpperCase());
       }
       return byMethod;
     }
@@ -219,7 +345,7 @@ export function createShieldStage(log: (line: string) => void): ShieldStage {
           ? {}
           : {
               routes: Object.fromEntries(
-                Object.entries(routes).map(([path, route]) => [path, wrapRoute(route)]),
+                Object.entries(routes).map(([path, route]) => [path, wrapRoute(route, path, null)]),
               ),
             }),
       };
