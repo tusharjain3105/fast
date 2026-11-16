@@ -11,8 +11,12 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { SignedFeed } from "../../src/advisories/feed";
-import { PLACEHOLDER_PRODUCTION_FEED_URL, PRODUCTION_KEY_SET } from "../../src/advisories/keys";
+import { MAX_SEQUENCE_JUMP, type SignedFeed } from "../../src/advisories/feed";
+import {
+  PINNED_SEQUENCE_FLOOR,
+  PLACEHOLDER_PRODUCTION_FEED_URL,
+  PRODUCTION_KEY_SET,
+} from "../../src/advisories/keys";
 import {
   type AdvisoryLoaderOptions,
   createAdvisoryLoader,
@@ -55,6 +59,14 @@ function servedFrom(feeds: () => SignedFeed | Error): {
   };
 }
 
+function writeCache(feed: SignedFeed | null, sequence: number, revoked: string[] = []): void {
+  mkdirSync(join(dir, "cache"), { recursive: true });
+  writeFileSync(
+    join(dir, "cache", "advisories.json"),
+    JSON.stringify({ version: 1, feed, highWater: { sequence, revoked } }),
+  );
+}
+
 function loaderWith(
   overrides: Partial<AdvisoryLoaderOptions>,
 ): ReturnType<typeof createAdvisoryLoader> {
@@ -62,6 +74,7 @@ function loaderWith(
     source: { kind: "url", url: "https://mirror.test/feed.json" },
     keySet: keySetOf([key]),
     cacheFile: join(dir, "cache", "advisories.json"),
+    sequenceFloor: 0,
     log: (line) => lines.push(line),
     ...overrides,
   });
@@ -115,7 +128,7 @@ describe("createAdvisoryLoader(): fetching", () => {
     expect(served.calls[0]?.init.method).toBe("GET");
     expect(served.calls[0]?.init.body).toBeUndefined();
     const cached = JSON.parse(readFileSync(join(dir, "cache", "advisories.json"), "utf8"));
-    expect(cached).toEqual(signed);
+    expect(cached).toEqual({ version: 1, feed: signed, highWater: { sequence: 3, revoked: [] } });
     expect(loader.status()).toMatchObject({ sequence: 3, lastError: null, cache: "file" });
   });
 
@@ -207,10 +220,7 @@ describe("createAdvisoryLoader(): the cache", () => {
   it("a tampered cache file is ignored", async () => {
     mkdirSync(join(dir, "cache"), { recursive: true });
     const signed = await signFeed(feedOf({ sequence: 8 }), [key]);
-    writeFileSync(
-      join(dir, "cache", "advisories.json"),
-      JSON.stringify({ ...signed, payload: signed.payload.replace("critical", "low") }),
-    );
+    writeCache({ ...signed, payload: signed.payload.replace("critical", "low") }, 8);
     const loader = loaderWith({ fetch: servedFrom(() => new Error("offline")).fetch });
     loader.start();
     await loader.settled();
@@ -219,23 +229,37 @@ describe("createAdvisoryLoader(): the cache", () => {
     expect(lines.some((line) => line.includes("ignoring the cached feed"))).toBe(true);
   });
 
-  it("an expired cached feed stays in force, marked stale", async () => {
+  it("an expired cached feed stays in force for shields, stale, and starts no code swap", async () => {
     const now = Date.now();
     const feed = feedOf({ sequence: 4, expiresAt: new Date(now + 1000).toISOString() }, now);
-    mkdirSync(join(dir, "cache"), { recursive: true });
-    writeFileSync(
-      join(dir, "cache", "advisories.json"),
-      JSON.stringify(await signFeed(feed, [key])),
-    );
+    writeCache(await signFeed(feed, [key]), 4);
     const loader = loaderWith({
       now: () => now + 5000,
       fetch: servedFrom(() => new Error("offline")).fetch,
     });
     loader.start();
     await loader.settled();
+    await loader.refresh();
     loader.stop();
     expect(loader.current()?.sequence).toBe(4);
-    expect(loader.status().stale).toBe(true);
+    expect(loader.status()).toMatchObject({
+      stale: true,
+      codeSwaps: false,
+      issuedAt: feed.issuedAt,
+      expiresAt: feed.expiresAt,
+    });
+    expect(lines.filter((line) => line.includes("expired at")).length).toBe(1);
+  });
+
+  it("a fresh feed allows code swaps", async () => {
+    const loader = loaderWith({
+      fetch: servedFrom(() => new Error("unused")).fetch,
+    });
+    expect(loader.status()).toMatchObject({ stale: false, codeSwaps: false, expiresAt: null });
+    const signed = await signFeed(feedOf({ sequence: 2 }), [key]);
+    const fresh = loaderWith({ fetch: servedFrom(() => signed).fetch });
+    await fresh.refresh();
+    expect(fresh.status()).toMatchObject({ stale: false, codeSwaps: true });
   });
 
   it("read-only filesystem: keeps the feed in memory", async () => {
@@ -247,6 +271,99 @@ describe("createAdvisoryLoader(): the cache", () => {
     expect(loader.current()?.sequence).toBe(2);
     expect(loader.status().cache).toBe("memory");
     expect(lines.filter((line) => line.includes("cache not writable")).length).toBe(1);
+  });
+});
+
+describe("createAdvisoryLoader(): the high-water mark", () => {
+  it("a missing cache starts from the pinned floor, not 0", async () => {
+    expect(
+      createAdvisoryLoader({
+        source: { kind: "off" },
+        keySet: keySetOf([key]),
+        cacheFile: join(dir, "cache", "advisories.json"),
+      }).status().highWater,
+    ).toBe(PINNED_SEQUENCE_FLOOR);
+    let next: SignedFeed = await signFeed(feedOf({ sequence: 50 }), [key]);
+    const loader = loaderWith({ sequenceFloor: 50, fetch: servedFrom(() => next).fetch });
+    expect(await loader.refresh()).toMatchObject({ status: "rejected", reason: "replayed" });
+    next = await signFeed(feedOf({ sequence: 51 + MAX_SEQUENCE_JUMP }), [key]);
+    expect(await loader.refresh()).toMatchObject({ status: "rejected", reason: "sequence-jump" });
+    next = await signFeed(feedOf({ sequence: 51 }), [key]);
+    expect(await loader.refresh()).toEqual({ status: "updated", sequence: 51 });
+  });
+
+  it("a cache's high-water mark never drops below the floor in code", async () => {
+    writeCache(null, 3);
+    const signed = await signFeed(feedOf({ sequence: 20 }), [key]);
+    const loader = loaderWith({ sequenceFloor: 20, fetch: servedFrom(() => signed).fetch });
+    loader.start();
+    await loader.settled();
+    loader.stop();
+    expect(loader.status()).toMatchObject({ highWater: 20, lastError: "rejected: replayed" });
+  });
+
+  it("a floor raised past the cached feed retires it", async () => {
+    writeCache(await signFeed(feedOf({ sequence: 4 }), [key]), 4);
+    const loader = loaderWith({
+      sequenceFloor: 9,
+      fetch: servedFrom(() => new Error("offline")).fetch,
+    });
+    loader.start();
+    await loader.settled();
+    loader.stop();
+    expect(loader.current()).toBeNull();
+  });
+
+  it("the cache keeps the last sequence and every revoked id", async () => {
+    const keyB = await makeKey("key-b");
+    const signed = await signFeed(feedOf({ sequence: 6, revokedKeys: ["old-key"] }), [keyB]);
+    const loader = loaderWith({
+      keySet: keySetOf([key, keyB]),
+      fetch: servedFrom(() => signed).fetch,
+    });
+    await loader.refresh();
+    const cached = JSON.parse(readFileSync(join(dir, "cache", "advisories.json"), "utf8"));
+    expect(cached.highWater).toEqual({ sequence: 6, revoked: ["old-key"] });
+  });
+});
+
+describe("createAdvisoryLoader(): sticky revocation", () => {
+  it("a key revoked by any accepted feed stays revoked after later feeds drop it, and across restarts", async () => {
+    const keyB = await makeKey("key-b");
+    const keySet = keySetOf([key, keyB]);
+    const queue: SignedFeed[] = [
+      await signFeed(feedOf({ sequence: 2, revokedKeys: ["test-key"] }), [keyB]),
+      await signFeed(feedOf({ sequence: 3, revokedKeys: [] }), [keyB]),
+      await signFeed(feedOf({ sequence: 4, revokedKeys: [] }), [key]),
+    ];
+    const loader = loaderWith({
+      keySet,
+      fetch: servedFrom(() => queue.shift() as SignedFeed).fetch,
+    });
+    expect((await loader.refresh()).status).toBe("updated");
+    expect((await loader.refresh()).status).toBe("updated");
+    expect(await loader.refresh()).toMatchObject({ status: "rejected", reason: "revoked-key" });
+    expect(loader.status().revokedKeys).toEqual(["test-key"]);
+
+    // The cached feed (sequence 3) does not list the revocation; the high-water mark does.
+    const higher = await signFeed(feedOf({ sequence: 900 }), [key]);
+    const restarted = loaderWith({ keySet, fetch: servedFrom(() => higher).fetch });
+    restarted.start();
+    await restarted.settled();
+    restarted.stop();
+    expect(restarted.current()?.sequence).toBe(3);
+    expect(restarted.status().lastError).toBe("rejected: revoked-key");
+  });
+
+  it("revocations pinned in code apply with no cache and no feed naming them", async () => {
+    const keyB = await makeKey("key-b");
+    const signed = await signFeed(feedOf({ sequence: 2 }), [key]);
+    const loader = loaderWith({
+      keySet: keySetOf([key, keyB], 1, ["test-key"]),
+      fetch: servedFrom(() => signed).fetch,
+    });
+    expect(await loader.refresh()).toMatchObject({ status: "rejected", reason: "revoked-key" });
+    expect(loader.status().revokedKeys).toEqual(["test-key"]);
   });
 });
 

@@ -101,6 +101,7 @@ export type FeedRejection =
   | "revoked-key"
   | "expired"
   | "replayed"
+  | "sequence-jump"
   | "invalid-schema"
   | "no-keys";
 
@@ -108,21 +109,40 @@ export type FeedVerification =
   | { ok: true; feed: AdvisoryFeed; signedBy: string[] }
   | { ok: false; reason: FeedRejection; detail: string };
 
+/**
+ * What a server has accepted so far, kept in its cache file. Starts from the floor pinned in
+ * code, never from 0, so a missing cache cannot reopen old sequence numbers.
+ */
+export interface HighWater {
+  /** The last accepted sequence, or the pinned floor. */
+  sequence: number;
+  /** Every key id any accepted feed has revoked. Never shrinks. */
+  revoked: readonly string[];
+}
+
 export interface VerifyOptions {
   keySet: AdvisoryKeySet;
   now: number;
-  /** The last feed accepted: its sequence must be passed, and its revocations still hold. */
-  previous?: AdvisoryFeed | null;
+  highWater: HighWater;
   /** Accept a feed past its expiry: the server's own cache, read back at boot. */
   allowExpired?: boolean;
+  /** Accept the high-water sequence itself: the cached feed that set it. */
+  allowSameSequence?: boolean;
 }
+
+/**
+ * The most a feed's sequence may pass the last accepted one by. A stolen key could otherwise
+ * sign sequence 2^53 and leave every app refusing the maintainer's recovery feed for good;
+ * capped, the recovery feed needs only to sit within this bound of what apps last accepted.
+ */
+export const MAX_SEQUENCE_JUMP = 1000;
 
 /** The largest feed accepted, in bytes: an advisory list, not a download. */
 export const MAX_FEED_BYTES = 1_048_576;
 
-const SEMVER = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/;
-const COMPARATOR =
-  /^(?:>=|<=|>|<|=|\^|~)?(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z.-]+)?$/;
+// Digits and dots only: later tasks build file paths from these versions.
+const SEMVER = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
+const COMPARATOR = /^(?:>=|<=|>|<|=|\^|~)?(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 const SRI_SHA512 = /^sha512-[A-Za-z0-9+/]{86}==$/;
 const ADVISORY_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const HEADER_NAME = /^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,128}$/;
@@ -155,7 +175,7 @@ function optionalString(value: unknown, at: string, max = 1024): void {
   if (value !== undefined) requireString(value, at, max);
 }
 
-/** A strict semver version: `1.2.3` or `1.2.3-rc.1`. */
+/** A strict release version, `1.2.3`: no prerelease, build tag or leading zero. */
 export function isSemverVersion(value: unknown): value is string {
   return typeof value === "string" && SEMVER.test(value);
 }
@@ -306,6 +326,9 @@ export function checkFeedSchema(value: unknown): asserts value is AdvisoryFeed {
   }
   if (!isTimestamp(value.issuedAt)) throw new Error("feed.issuedAt must be a timestamp");
   if (!isTimestamp(value.expiresAt)) throw new Error("feed.expiresAt must be a timestamp");
+  if (Date.parse(value.expiresAt) <= Date.parse(value.issuedAt)) {
+    throw new Error("feed.expiresAt must be after feed.issuedAt");
+  }
   if (!Array.isArray(value.revokedKeys)) throw new Error("feed.revokedKeys must be an array");
   value.revokedKeys.forEach((key, index) => requireString(key, `feed.revokedKeys[${index}]`, 128));
   if (!Array.isArray(value.advisories)) throw new Error("feed.advisories must be an array");
@@ -366,13 +389,13 @@ export function parseSignedFeed(text: string): SignedFeed | null {
 /**
  * Verifies a signed feed against the pinned key set: enough distinct, unrevoked keys signed
  * its exact payload, it fits the schema, it has not expired, and its sequence is past the
- * last accepted one.
+ * high-water mark by at most MAX_SEQUENCE_JUMP.
  */
 export async function verifyFeed(
   signed: SignedFeed,
   options: VerifyOptions,
 ): Promise<FeedVerification> {
-  const { keySet, now, previous, allowExpired = false } = options;
+  const { keySet, now, highWater, allowExpired = false, allowSameSequence = false } = options;
   if (Object.keys(keySet.keys).length === 0 || keySet.threshold < 1) {
     return fail("no-keys", "no advisory keys are pinned in this version of Fast");
   }
@@ -402,13 +425,9 @@ export async function verifyFeed(
   }
   const feed = parsed;
 
-  // Revocations only grow: pinned ones, the last accepted feed's, and this feed's own, so a
-  // feed cannot count the signature of a key it revokes.
-  const revoked = new Set([
-    ...(keySet.revoked ?? []),
-    ...(previous?.revokedKeys ?? []),
-    ...feed.revokedKeys,
-  ]);
+  // Revocations only grow: pinned in code, every one an accepted feed carried, and this
+  // feed's own, so a feed cannot count the signature of a key it revokes.
+  const revoked = new Set([...(keySet.revoked ?? []), ...highWater.revoked, ...feed.revokedKeys]);
   const trusted = [...signers].filter((keyId) => !revoked.has(keyId));
   if (trusted.length < keySet.threshold) {
     const revokedSigner = [...signers].find((keyId) => revoked.has(keyId));
@@ -421,10 +440,19 @@ export async function verifyFeed(
   if (!allowExpired && isExpired(feed, now)) {
     return fail("expired", `the feed expired at ${feed.expiresAt}`);
   }
-  if (previous !== null && previous !== undefined && feed.sequence <= previous.sequence) {
+  const replayed = allowSameSequence
+    ? feed.sequence < highWater.sequence
+    : feed.sequence <= highWater.sequence;
+  if (replayed) {
     return fail(
       "replayed",
-      `sequence ${feed.sequence} is not past the last accepted ${previous.sequence}`,
+      `sequence ${feed.sequence} is not past the last accepted ${highWater.sequence}`,
+    );
+  }
+  if (feed.sequence - highWater.sequence > MAX_SEQUENCE_JUMP) {
+    return fail(
+      "sequence-jump",
+      `sequence ${feed.sequence} is more than ${MAX_SEQUENCE_JUMP} past the last accepted ${highWater.sequence}`,
     );
   }
   return { ok: true, feed, signedBy: trusted };

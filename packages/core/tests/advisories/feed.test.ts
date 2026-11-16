@@ -3,11 +3,20 @@ import { beforeAll, describe, expect, it } from "bun:test";
 import {
   checkFeedSchema,
   isSemverRange,
+  isSemverVersion,
+  MAX_SEQUENCE_JUMP,
   parseSignedFeed,
   verifyFeed,
 } from "../../src/advisories/feed";
-import { PLACEHOLDER_PRODUCTION_FEED_URL, PRODUCTION_KEY_SET } from "../../src/advisories/keys";
+import {
+  PINNED_REVOKED_KEYS,
+  PINNED_SEQUENCE_FLOOR,
+  PLACEHOLDER_PRODUCTION_FEED_URL,
+  PRODUCTION_KEY_SET,
+} from "../../src/advisories/keys";
 import { feedOf, keySetOf, makeKey, signFeed, signPayload, type TestKey } from "./test-keys";
+
+const HW0 = { sequence: 0, revoked: [] };
 
 let keyA: TestKey;
 let keyB: TestKey;
@@ -26,6 +35,7 @@ beforeAll(async () => {
 describe("verifyFeed(): signatures", () => {
   it("valid: accepts a feed signed by a pinned key", async () => {
     const result = await verifyFeed(await signFeed(feedOf(), [keyA]), {
+      highWater: HW0,
       keySet: keySetOf([keyA]),
       now: Date.now(),
     });
@@ -39,24 +49,34 @@ describe("verifyFeed(): signatures", () => {
   it("tampered: a payload changed after signing is refused", async () => {
     const signed = await signFeed(feedOf(), [keyA]);
     const tampered = { ...signed, payload: signed.payload.replace("critical", "low") };
-    const result = await verifyFeed(tampered, { keySet: keySetOf([keyA]), now: Date.now() });
+    const result = await verifyFeed(tampered, {
+      highWater: HW0,
+      keySet: keySetOf([keyA]),
+      now: Date.now(),
+    });
     expect(result).toMatchObject({ ok: false, reason: "bad-signature" });
   });
 
   it("unsigned: a feed with no signature is refused", async () => {
     const signed = { payload: JSON.stringify(feedOf()), signatures: [] };
-    const result = await verifyFeed(signed, { keySet: keySetOf([keyA]), now: Date.now() });
+    const result = await verifyFeed(signed, {
+      highWater: HW0,
+      keySet: keySetOf([keyA]),
+      now: Date.now(),
+    });
     expect(result).toMatchObject({ ok: false, reason: "unsigned" });
   });
 
   it("a key not pinned does not count, even under a pinned key's id", async () => {
     const result = await verifyFeed(await signFeed(feedOf(), [stranger]), {
+      highWater: HW0,
       keySet: keySetOf([keyA]),
       now: Date.now(),
     });
     expect(result).toMatchObject({ ok: false, reason: "bad-signature" });
     const unknown = await makeKey("key-z");
     const other = await verifyFeed(await signFeed(feedOf(), [unknown]), {
+      highWater: HW0,
       keySet: keySetOf([keyA]),
       now: Date.now(),
     });
@@ -65,9 +85,14 @@ describe("verifyFeed(): signatures", () => {
 
   it("under threshold: one signature where two are required is refused", async () => {
     const keySet = keySetOf([keyA, keyB], 2);
-    const one = await verifyFeed(await signFeed(feedOf(), [keyA]), { keySet, now: Date.now() });
+    const one = await verifyFeed(await signFeed(feedOf(), [keyA]), {
+      highWater: HW0,
+      keySet,
+      now: Date.now(),
+    });
     expect(one).toMatchObject({ ok: false, reason: "under-threshold" });
     const two = await verifyFeed(await signFeed(feedOf(), [keyA, keyB]), {
+      highWater: HW0,
       keySet,
       now: Date.now(),
     });
@@ -77,6 +102,7 @@ describe("verifyFeed(): signatures", () => {
   it("the same key signing twice counts once", async () => {
     const signed = await signFeed(feedOf(), [keyA, keyA]);
     const result = await verifyFeed(signed, {
+      highWater: HW0,
       keySet: keySetOf([keyA, keyB], 2),
       now: Date.now(),
     });
@@ -85,6 +111,7 @@ describe("verifyFeed(): signatures", () => {
 
   it("no pinned keys: nothing is trusted", async () => {
     const result = await verifyFeed(await signFeed(feedOf(), [keyA]), {
+      highWater: HW0,
       keySet: PRODUCTION_KEY_SET,
       now: Date.now(),
     });
@@ -95,6 +122,7 @@ describe("verifyFeed(): signatures", () => {
 describe("verifyFeed(): revocation", () => {
   it("revoked: a key pinned as revoked does not count", async () => {
     const result = await verifyFeed(await signFeed(feedOf(), [keyA]), {
+      highWater: HW0,
       keySet: keySetOf([keyA, keyB], 1, ["key-a"]),
       now: Date.now(),
     });
@@ -102,17 +130,17 @@ describe("verifyFeed(): revocation", () => {
   });
 
   it("revoked: a key the last accepted feed revoked stays revoked", async () => {
-    const previous = feedOf({ sequence: 1, revokedKeys: ["key-a"] });
+    const highWater = { sequence: 1, revoked: ["key-a"] };
     const result = await verifyFeed(await signFeed(feedOf({ sequence: 2 }), [keyA]), {
+      highWater,
       keySet: keySetOf([keyA, keyB]),
       now: Date.now(),
-      previous,
     });
     expect(result).toMatchObject({ ok: false, reason: "revoked-key" });
     const byB = await verifyFeed(await signFeed(feedOf({ sequence: 2 }), [keyB]), {
+      highWater,
       keySet: keySetOf([keyA, keyB]),
       now: Date.now(),
-      previous,
     });
     expect(byB.ok).toBe(true);
   });
@@ -120,6 +148,7 @@ describe("verifyFeed(): revocation", () => {
   it("a feed cannot count the key it revokes", async () => {
     const feed = feedOf({ revokedKeys: ["key-a"] });
     const result = await verifyFeed(await signFeed(feed, [keyA]), {
+      highWater: HW0,
       keySet: keySetOf([keyA, keyB]),
       now: Date.now(),
     });
@@ -132,11 +161,13 @@ describe("verifyFeed(): expiry and replay", () => {
     const now = Date.now();
     const feed = feedOf({ expiresAt: new Date(now - 1).toISOString() }, now);
     const result = await verifyFeed(await signFeed(feed, [keyA]), {
+      highWater: HW0,
       keySet: keySetOf([keyA]),
       now,
     });
     expect(result).toMatchObject({ ok: false, reason: "expired" });
     const cached = await verifyFeed(await signFeed(feed, [keyA]), {
+      highWater: HW0,
       keySet: keySetOf([keyA]),
       now,
       allowExpired: true,
@@ -144,22 +175,61 @@ describe("verifyFeed(): expiry and replay", () => {
     expect(cached.ok).toBe(true);
   });
 
-  it("replayed: a sequence not past the last accepted one is refused", async () => {
-    const previous = feedOf({ sequence: 5 });
+  it("replayed: a sequence not past the high-water mark is refused", async () => {
+    const highWater = { sequence: 5, revoked: [] };
     for (const sequence of [4, 5]) {
       const result = await verifyFeed(await signFeed(feedOf({ sequence }), [keyA]), {
+        highWater,
         keySet: keySetOf([keyA]),
         now: Date.now(),
-        previous,
       });
       expect(result).toMatchObject({ ok: false, reason: "replayed" });
     }
     const next = await verifyFeed(await signFeed(feedOf({ sequence: 6 }), [keyA]), {
+      highWater,
       keySet: keySetOf([keyA]),
       now: Date.now(),
-      previous,
     });
     expect(next.ok).toBe(true);
+    const cached = await verifyFeed(await signFeed(feedOf({ sequence: 5 }), [keyA]), {
+      highWater,
+      keySet: keySetOf([keyA]),
+      now: Date.now(),
+      allowSameSequence: true,
+    });
+    expect(cached.ok).toBe(true);
+  });
+
+  it("sequence jump: more than MAX_SEQUENCE_JUMP past the high-water mark is refused", async () => {
+    const highWater = { sequence: 10, revoked: [] };
+    const atBound = await verifyFeed(
+      await signFeed(feedOf({ sequence: 10 + MAX_SEQUENCE_JUMP }), [keyA]),
+      { highWater, keySet: keySetOf([keyA]), now: Date.now() },
+    );
+    expect(atBound.ok).toBe(true);
+    const past = await verifyFeed(
+      await signFeed(feedOf({ sequence: 11 + MAX_SEQUENCE_JUMP }), [keyA]),
+      { highWater, keySet: keySetOf([keyA]), now: Date.now() },
+    );
+    expect(past).toMatchObject({ ok: false, reason: "sequence-jump" });
+    const ratchet = await verifyFeed(
+      await signFeed(feedOf({ sequence: Number.MAX_SAFE_INTEGER }), [keyA]),
+      { highWater, keySet: keySetOf([keyA]), now: Date.now() },
+    );
+    expect(ratchet).toMatchObject({ ok: false, reason: "sequence-jump" });
+    expect(MAX_SEQUENCE_JUMP).toBe(1000);
+  });
+
+  it("revocation is independent of sequence: a high-water revocation holds at any sequence", async () => {
+    const highWater = { sequence: 3, revoked: ["key-a"] };
+    for (const sequence of [4, 500]) {
+      const result = await verifyFeed(await signFeed(feedOf({ sequence }), [keyA]), {
+        highWater,
+        keySet: keySetOf([keyA, keyB]),
+        now: Date.now(),
+      });
+      expect(result).toMatchObject({ ok: false, reason: "revoked-key" });
+    }
   });
 });
 
@@ -229,27 +299,73 @@ describe("checkFeedSchema(): advisories", () => {
     expect(() => checkFeedSchema({ ...feedOf(), sequence: 1.5 })).toThrow("sequence");
     expect(() => checkFeedSchema({ ...feedOf(), expiresAt: "soon" })).toThrow("expiresAt");
     expect(() => checkFeedSchema({ ...feedOf(), schema: 2 })).toThrow("schema");
+    expect(() => checkFeedSchema({ ...feedOf(), issuedAt: "later" })).toThrow("issuedAt");
+    const feed = feedOf();
+    expect(() => checkFeedSchema({ ...feed, expiresAt: feed.issuedAt })).toThrow(
+      "expiresAt must be after feed.issuedAt",
+    );
   });
 
   it("an invalid payload with a good signature is refused as invalid-schema", async () => {
     const keyC = await makeKey("key-c");
     const signed = await signPayload(JSON.stringify({ ...feedOf(), sequence: -1 }), [keyC]);
-    const result = await verifyFeed(signed, { keySet: keySetOf([keyC]), now: Date.now() });
+    const result = await verifyFeed(signed, {
+      highWater: HW0,
+      keySet: keySetOf([keyC]),
+      now: Date.now(),
+    });
     expect(result).toMatchObject({ ok: false, reason: "invalid-schema" });
   });
 });
 
 describe("isSemverRange(): only plain comparators", () => {
   it("accepts comparator ranges and alternatives", () => {
-    for (const range of [">=0.2.0 <0.2.4", "^0.2.0", "0.2.3", "<1.0.0-rc.1 || >=2.0.0"]) {
+    for (const range of [">=0.2.0 <0.2.4", "^0.2.0", "0.2.3", "<1.0.0 || >=2.0.0"]) {
       expect(isSemverRange(range)).toBe(true);
     }
   });
 
   it("refuses anything else", () => {
-    for (const range of ["", "*", "latest", "0.2", ">=0.2.0 <", "x.y.z", "a || b"]) {
+    for (const range of ["", "*", "latest", "0.2", ">=0.2.0 <", "x.y.z", "a || b", "<1.0.0-rc.1"]) {
       expect(isSemverRange(range)).toBe(false);
     }
+  });
+});
+
+describe("isSemverVersion(): digits and dots only", () => {
+  it("accepts a release version", () => {
+    for (const version of ["0.2.4", "1.0.0", "10.20.30"])
+      expect(isSemverVersion(version)).toBe(true);
+  });
+
+  it("refuses anything a path could misuse", () => {
+    for (const version of [
+      "0.2.4-rc.1",
+      "0.2.4+build",
+      "../../0.2.4",
+      "0.2.4/..",
+      "01.2.3",
+      "0.2",
+      " 0.2.4",
+      "v0.2.4",
+    ]) {
+      expect(isSemverVersion(version)).toBe(false);
+    }
+  });
+
+  it("the schema holds fixed and patch versions to it", () => {
+    const feed = feedOf();
+    const advisory = feed.advisories[0];
+    if (advisory === undefined) throw new Error("no advisory");
+    expect(() =>
+      checkFeedSchema({ ...feed, advisories: [{ ...advisory, fixed: "0.2.4-rc.1" }] }),
+    ).toThrow("fixed");
+    expect(() =>
+      checkFeedSchema({
+        ...feed,
+        advisories: [{ ...advisory, patch: { ...advisory.patch, version: "../0.2.4" } }],
+      }),
+    ).toThrow("patch.version");
   });
 });
 
@@ -269,6 +385,8 @@ describe("parseSignedFeed(): the envelope", () => {
 describe("production keys: placeholders until task 5", () => {
   it("pins no key and names an address that never resolves", () => {
     expect(Object.keys(PRODUCTION_KEY_SET.keys)).toEqual([]);
+    expect(PRODUCTION_KEY_SET.revoked).toBe(PINNED_REVOKED_KEYS);
+    expect(PINNED_SEQUENCE_FLOOR).toBeGreaterThan(0);
     expect(new URL(PLACEHOLDER_PRODUCTION_FEED_URL).hostname.endsWith(".invalid")).toBe(true);
   });
 });

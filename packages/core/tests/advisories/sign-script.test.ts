@@ -63,6 +63,7 @@ describe("sign-advisories: keygen and sign", () => {
     const signed = parseSignedFeed(text);
     if (signed === null) throw new Error("not a signed feed");
     const verified = await verifyFeed(signed, {
+      highWater: { sequence: 0, revoked: [] },
       keySet: { keys: { [keyId]: publicKey }, threshold: 1 },
       now: Date.now(),
     });
@@ -79,6 +80,7 @@ describe("sign-advisories: keygen and sign", () => {
     if (signed === null) throw new Error("not a signed feed");
     expect(signed.signatures.map((s) => s.keyId)).toEqual([keyId, keyId2]);
     const verified = await verifyFeed(signed, {
+      highWater: { sequence: 0, revoked: [] },
       keySet: { keys: { [keyId]: publicKey, [keyId2]: publicKey2 }, threshold: 2 },
       now: Date.now(),
     });

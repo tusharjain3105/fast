@@ -9,13 +9,14 @@ import { fileURLToPath } from "node:url";
 import {
   type AdvisoryFeed,
   type AdvisoryKeySet,
+  type HighWater,
   isExpired,
   MAX_FEED_BYTES,
   parseSignedFeed,
   type SignedFeed,
   verifyFeed,
 } from "./feed";
-import { PLACEHOLDER_PRODUCTION_FEED_URL } from "./keys";
+import { PINNED_SEQUENCE_FLOOR, PLACEHOLDER_PRODUCTION_FEED_URL } from "./keys";
 
 export const ADVISORY_FEED_ENV = "FAST_ADVISORY_FEED";
 export const ADVISORY_INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -48,13 +49,25 @@ export interface AdvisoryStatus {
   source: string;
   /** The sequence of the feed in force, or null when there is none. */
   sequence: number | null;
+  /** The high-water mark: the last accepted sequence, or the pinned floor. */
+  highWater: number;
+  /** Key ids revoked locally for good: pinned in code plus every accepted feed's. */
+  revokedKeys: string[];
   lastCheck: number | null;
   /** Why the last check did not take a new feed; null after a success. */
   lastError: string | null;
   /** `memory` once the cache file could not be written: a read-only filesystem. */
   cache: "file" | "memory";
-  /** The feed in force is past its expiry; it stays in force until a newer one verifies. */
+  /** When the feed in force was signed and when it expires, ISO 8601; null with no feed. */
+  issuedAt: string | null;
+  expiresAt: string | null;
+  /**
+   * The feed in force is past its signed expiry. It stays in force for shields until a newer
+   * one verifies, and never starts a new code swap.
+   */
   stale: boolean;
+  /** Whether the feed in force may start a new code swap: there is one and it is not stale. */
+  codeSwaps: boolean;
 }
 
 export interface AdvisoryLoaderOptions {
@@ -62,6 +75,8 @@ export interface AdvisoryLoaderOptions {
   keySet: AdvisoryKeySet;
   /** Usually `<app>/.fast/cache/advisories.json`. */
   cacheFile: string;
+  /** Where a server with no cache starts. Default: PINNED_SEQUENCE_FLOOR. */
+  sequenceFloor?: number;
   log?: (line: string) => void;
   now?: () => number;
   fetch?: (url: string, init: RequestInit) => Promise<Response>;
@@ -82,9 +97,43 @@ export interface AdvisoryLoader {
   status(): AdvisoryStatus;
 }
 
+/** The cache file: the last good feed as signed, and the high-water mark beside it. */
+interface CacheFile {
+  version: 1;
+  feed: SignedFeed | null;
+  highWater: HighWater;
+}
+
 function sourceLabel(source: FeedSource): string {
   if (source.kind === "off") return "off";
   return source.kind === "url" ? source.url : source.path;
+}
+
+function readCacheFile(file: string): CacheFile | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+  if (typeof value !== "object" || value === null) return null;
+  const cache = value as Partial<CacheFile>;
+  const highWater = cache.highWater as Partial<HighWater> | undefined;
+  const sequence = highWater?.sequence;
+  const revoked = highWater?.revoked;
+  return {
+    version: 1,
+    feed:
+      cache.feed === null || cache.feed === undefined
+        ? null
+        : parseSignedFeed(JSON.stringify(cache.feed)),
+    highWater: {
+      sequence: typeof sequence === "number" && Number.isSafeInteger(sequence) ? sequence : 0,
+      revoked: Array.isArray(revoked)
+        ? revoked.filter((id): id is string => typeof id === "string")
+        : [],
+    },
+  };
 }
 
 export function createAdvisoryLoader(options: AdvisoryLoaderOptions): AdvisoryLoader {
@@ -93,10 +142,13 @@ export function createAdvisoryLoader(options: AdvisoryLoaderOptions): AdvisoryLo
   const fetchFeed = options.fetch ?? ((url: string, init: RequestInit) => fetch(url, init));
   const intervalMs = options.intervalMs ?? ADVISORY_INTERVAL_MS;
   const timeoutMs = options.timeoutMs ?? FETCH_TIMEOUT_MS;
+  const floor = options.sequenceFloor ?? PINNED_SEQUENCE_FLOOR;
   const noKeys = Object.keys(options.keySet.keys).length === 0;
 
   let current: AdvisoryFeed | null = null;
-  let currentPayload: string | null = null;
+  let currentSigned: SignedFeed | null = null;
+  // A missing cache starts from the floor in code, never from 0.
+  let highWater: HighWater = { sequence: floor, revoked: [...(options.keySet.revoked ?? [])] };
   let lastCheck: number | null = null;
   let lastError: string | null = null;
   let cacheMode: "file" | "memory" = "file";
@@ -104,6 +156,7 @@ export function createAdvisoryLoader(options: AdvisoryLoaderOptions): AdvisoryLo
   let inFlight: Promise<RefreshOutcome> | null = null;
   let startup: Promise<void> = Promise.resolve();
   let lastLogged: string | null = null;
+  let staleLogged: number | null = null;
 
   function note(line: string): void {
     // A source that stays down is one line, not one every six hours.
@@ -112,12 +165,33 @@ export function createAdvisoryLoader(options: AdvisoryLoaderOptions): AdvisoryLo
     log(`[advisories] ${line}`);
   }
 
-  function writeCache(signed: SignedFeed): void {
+  function isStale(): boolean {
+    return current !== null && isExpired(current, now());
+  }
+
+  // One line per feed when it goes stale, for the log; /__fast/health reads status().
+  function noteStale(): void {
+    if (current === null || !isStale() || Object.is(staleLogged, current.sequence)) return;
+    staleLogged = current.sequence;
+    log(
+      `[advisories] the feed in force (sequence ${current.sequence}) expired at ${current.expiresAt}; its shields stay on, it starts no code swap`,
+    );
+  }
+
+  function raiseHighWater(feed: AdvisoryFeed): void {
+    highWater = {
+      sequence: Math.max(highWater.sequence, feed.sequence),
+      revoked: [...new Set([...highWater.revoked, ...feed.revokedKeys])],
+    };
+  }
+
+  function writeCache(): void {
     if (cacheMode === "memory") return;
     try {
       mkdirSync(dirname(options.cacheFile), { recursive: true });
       const temp = `${options.cacheFile}.${process.pid}.tmp`;
-      writeFileSync(temp, JSON.stringify(signed));
+      const cache: CacheFile = { version: 1, feed: currentSigned, highWater };
+      writeFileSync(temp, JSON.stringify(cache));
       renameSync(temp, options.cacheFile);
     } catch (e) {
       cacheMode = "memory";
@@ -127,27 +201,32 @@ export function createAdvisoryLoader(options: AdvisoryLoaderOptions): AdvisoryLo
   }
 
   async function readCache(): Promise<void> {
-    let text: string;
-    try {
-      text = readFileSync(options.cacheFile, "utf8");
-    } catch {
-      return;
-    }
-    const signed = parseSignedFeed(text);
-    if (signed === null) return;
-    // Re-verified: the cache sits in a writable folder. Its own expiry does not drop it, it
-    // is this server's last good feed.
-    const result = await verifyFeed(signed, {
+    const cache = readCacheFile(options.cacheFile);
+    if (cache === null) return;
+    // The high-water mark only moves up: never below the floor in code, and revocations join
+    // the pinned ones.
+    highWater = {
+      sequence: Math.max(highWater.sequence, cache.highWater.sequence),
+      revoked: [...new Set([...highWater.revoked, ...cache.highWater.revoked])],
+    };
+    if (cache.feed === null) return;
+    // Re-verified: the cache sits in a writable folder. Its own expiry does not drop it, it is
+    // this server's last good feed; status() marks it stale.
+    const result = await verifyFeed(cache.feed, {
       keySet: options.keySet,
       now: now(),
+      highWater,
       allowExpired: true,
+      allowSameSequence: true,
     });
     if (!result.ok) {
       note(`ignoring the cached feed: ${result.detail}`);
       return;
     }
     current = result.feed;
-    currentPayload = signed.payload;
+    currentSigned = cache.feed;
+    raiseHighWater(result.feed);
+    noteStale();
   }
 
   async function readSource(): Promise<string> {
@@ -190,25 +269,24 @@ export function createAdvisoryLoader(options: AdvisoryLoaderOptions): AdvisoryLo
       note(`rejected the feed: not a signed feed; the last good feed stays`);
       return { status: "rejected", reason: "malformed", detail: "not a signed feed" };
     }
-    if (current !== null && Object.is(signed.payload, currentPayload)) {
+    if (current !== null && Object.is(signed.payload, currentSigned?.payload)) {
       lastError = null;
+      noteStale();
       return { status: "unchanged", sequence: current.sequence };
     }
-    const result = await verifyFeed(signed, {
-      keySet: options.keySet,
-      now: now(),
-      previous: current,
-    });
+    const result = await verifyFeed(signed, { keySet: options.keySet, now: now(), highWater });
     if (!result.ok) {
+      noteStale();
       lastError = `rejected: ${result.reason}`;
       note(`rejected the feed (${result.reason}): ${result.detail}; the last good feed stays`);
       return { status: "rejected", reason: result.reason, detail: result.detail };
     }
     current = result.feed;
-    currentPayload = signed.payload;
+    currentSigned = signed;
+    raiseHighWater(result.feed);
     lastError = null;
     lastLogged = null;
-    writeCache(signed);
+    writeCache();
     return { status: "updated", sequence: result.feed.sequence };
   }
 
@@ -237,13 +315,21 @@ export function createAdvisoryLoader(options: AdvisoryLoaderOptions): AdvisoryLo
     refresh,
     settled: () => startup,
     current: () => current,
-    status: (): AdvisoryStatus => ({
-      source: sourceLabel(options.source),
-      sequence: current?.sequence ?? null,
-      lastCheck,
-      lastError: noKeys && options.source.kind !== "off" ? "no advisory keys pinned" : lastError,
-      cache: cacheMode,
-      stale: current !== null && isExpired(current, now()),
-    }),
+    status: (): AdvisoryStatus => {
+      const stale = isStale();
+      return {
+        source: sourceLabel(options.source),
+        sequence: current?.sequence ?? null,
+        highWater: highWater.sequence,
+        revokedKeys: [...highWater.revoked],
+        lastCheck,
+        lastError: noKeys && options.source.kind !== "off" ? "no advisory keys pinned" : lastError,
+        cache: cacheMode,
+        issuedAt: current?.issuedAt ?? null,
+        expiresAt: current?.expiresAt ?? null,
+        stale,
+        codeSwaps: current !== null && !stale,
+      };
+    },
   };
 }
