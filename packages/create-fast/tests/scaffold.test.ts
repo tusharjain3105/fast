@@ -1535,6 +1535,9 @@ describe("create-fast: --deploy and --no-deploy", () => {
     expect(dockerfile).toContain("USER bun");
     expect(dockerfile).toMatch(/HEALTHCHECK .*\n {2}CMD \["bun", "-e", ".*\/healthz/);
     expect(dockerfile).toContain('CMD ["bun", "node_modules/.bin/fast", "start"]');
+    // PRD-159: autopatch's patch releases survive a restart on a volume the app's user owns.
+    expect(dockerfile).toContain("RUN mkdir -p .fast/patches && chown -R bun:bun .fast");
+    expect(dockerfile).toContain("-v shipit-patches:/app/.fast/patches");
     // The runtime runs Fast from node_modules (PRD-159), so the CLI is a dependency: a
     // production install keeps it.
     const pkg = JSON.parse(readFileSync(join(appDir, "package.json"), "utf8"));

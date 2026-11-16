@@ -28,6 +28,7 @@ Every reference page follows the same five sections:
 | Rendering | [modes and hydration](rendering/modes-and-hydration.mdx), [ISR, PPR and static](rendering/isr-ppr-static.mdx), [preferences](rendering/preferences.mdx), [SEO](rendering/seo.mdx), [icons and installability](rendering/icons-and-installability.mdx) |
 | Real-time | [channel, live and sse](realtime/realtime.mdx) |
 | Server | [API routes, context and cookies](server/context-and-api-routes.mdx), [server functions](server/server-functions.mdx), [validation](server/validation.mdx), [CORS](server/cors.mdx), [security headers and CSP](server/security-headers.mdx), [flows](server/flows.mdx) |
+| Security | [security patches and autopatch](security/patches.mdx) |
 | Data | [database](data/database.mdx), [auth and session](data/auth-and-session.mdx), [cache](data/cache.mdx) |
 | Design notes | [real HMR](design/hmr.mdx) |
 | Tooling | [CLI, compiler and Studio](tooling/cli-and-compiler.mdx), [fast.config.ts](tooling/config.mdx), [environment variables](tooling/env.mdx), [deploying](tooling/deploying.mdx), [fast studio and the MCP server](tooling/studio.mdx), [Studio overview](studio/overview.mdx) |

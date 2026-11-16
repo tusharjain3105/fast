@@ -59,3 +59,36 @@ PM, not asked:
 - The server bundle now needs `@fast/cli` at runtime; a bundle with no Fast beside it exits 1 with one line saying so. Resolved by the dependencies move above.
 - Follow-up: `bench server --quick` excludes Fast on main. Its SSR conformance compares exact bytes and the built client entry name carries a content hash (`client-entry-52408htk.js`, expected `-00000000.js`). A pre-existing bench bug, not fixed in this branch, so the bench gave no Fast numbers before or after.
 - `security/headers.ts`'s `_setSecurityHeaders` is not on every page response's path (page GETs get their headers elsewhere); the test patches `commonSecurityHeaders`, which every path reads.
+
+## Task 3: autopatch, the swap (FR3)
+
+### What shipped
+
+- `fast start` becomes a supervisor (`packages/cli/src/autopatch/supervisor.ts`) when an advisory could swap code: `security.autoPatch` enables a severity with `code: true`, the feed is not off, and keys are pinned. Otherwise it is one process, as before. Never in `fast dev`, never in a `--compile` binary, never inside a worker. The supervisor serves no request; it holds the feed and runs the app as a worker (`fast start` itself, `FAST_WORKER=1`), and works the same for `bun .fast/dist/server/index.js`.
+- Selection (`core/src/advisories/select.ts`): the advisory affects the installed version, its severity swaps code, it has a patch and is not `rebuild`, the patch is for `@fast/core`, `@fast/cli` or `@fast/compiler`, in the installed major.minor, newer than installed and running, at or past `fixed`, not marked bad.
+- Download (`autopatch/patch-store.ts`): registry metadata, then the exact tarball, same origin as the registry, https unless the registry is on this machine, size-capped, no redirects. The feed's sha512 must match and npm's integrity must agree. `autopatch/tar.ts` reads the whole archive before writing anything: only regular files and folders under `package/`; `..`, absolute paths, backslashes, NULs, symlinks, hardlinks, devices and duplicate paths fail it. Unpacked into a 0700 staging folder, `package.json` name and version checked, `dependencies`, `peerDependencies`, `optionalDependencies` and `exports` compared with the installed copy, then renamed into `.fast/patches/<version>/<package>/` beside its tarball and a file-hash manifest. `FAST_PATCH_DIR` moves it; a temp folder is used when neither can be written.
+- The worker loads the patch through a runtime plugin preloaded with `bun --preload` (`autopatch/overlay.ts`). Bun's runtime onResolve does not see static imports (checked on 1.4.4), so the overlay works at load time: every module keeps its installed path and onLoad serves the patch's source, so the app's `@fast/core` and the CLI's `../../core/src` imports share one module. A file only the patch has is imported by its absolute patch path, and its imports of files the installed package also has point back at the installed paths.
+- The swap: a new worker listens only on a private loopback port and reports up to three parameterless page paths; the supervisor checks `/__fast/health` (the patched version must be running) and renders those pages on that port; then the worker joins the shared port with `reusePort`, and the old worker stops accepting, waits for its in-flight requests and WebSockets (up to 30 s), runs its shutdown tasks and exits. Every worker, the first included, is checked this way before it takes traffic. A failure kills the new worker, keeps the old, adds `name@version` to `.fast/cache/autopatch.json` (memory on a read-only filesystem) and logs one line. Refused content is final; an unreachable registry is retried at 30 s, 2 min, 10 min, then hourly.
+- Boot: the cached feed, then one check, then the patch: a stored one is checked again (its tarball against the signed feed's sha512, the unpacked tree against the tarball's files; a mismatch is deleted, never run); a missing one is downloaded if that finishes within 5 s overall, else the app serves unpatched and the download continues.
+- `/__fast/health` (every `fast start` worker or single process): installed and running versions, `patchedFrom`, and the feed's sequence, `stale`, `codeSwaps`, issue and expiry times and last error. Answered only to loopback clients, `Cache-Control: no-store`; anyone else gets whatever the app answers at that path.
+- Deploy kit: the Dockerfile creates `.fast/patches` owned by the app's user and documents `-v <name>-patches:/app/.fast/patches`. Docs: `docs/security/patches.mdx`, and a note in `docs/tooling/deploying.mdx`.
+
+### How the zero-failed-requests swap was measured
+
+`packages/cli/tests/autopatch/swap.test.ts`: a built app under the supervisor, a test-key-signed feed in a file checked every second, and a local registry. Eight clients loop `fetch("/")` (Bun's fetch, keep-alive) for the whole run; a new feed naming the patch is written after 0.5 s; the load runs until the supervisor logs the swap, plus one more second. Every non-2xx status and every thrown fetch counts as a failure. Two runs: 89,303 and 89,643 requests, 0 failures, about half of them answered by the patched worker (checked by a response header only the patched core sets).
+
+### Decided
+
+PM, not asked:
+- A supervisor process, only when code swaps are possible. A worker replacing itself would end the container when the old one exits as PID 1.
+- `/__fast/health` answers loopback clients only, because it names versions; operators read it from the host or the container. A reverse proxy on the same host would see it as loopback: do not forward `/__fast/*`.
+- A stale feed may re-apply at boot a patch that is already stored and checks out (otherwise a restart would go back to vulnerable code); it never downloads or swaps to a new one.
+- Only `@fast/core`, `@fast/cli` and `@fast/compiler` swap; an advisory for `@fast/auth` and the like gets shields only.
+- `FAST_ADVISORY_INTERVAL_MS` (at least 1 s) is honoured only with `FAST_ADVISORY_FEED` set, so Fast's own feed is always checked every 6 hours.
+- Tests put a test key set on `globalThis` from a `--preload` module (`advisoryKeySet()`); production reads no environment variable for keys.
+- No e2e-prod spec: the supervisor needs pinned keys, which only exist as test keys loaded by a preload, and the CLI test runs the real processes against the built fixture under load. Revisit with task 5's real key.
+
+### What running it found
+
+- Bun's runtime `onResolve` is not consulted for static imports, so the existing `monorepo-runtime-ssr` onResolve hooks in `ensureSsrPlugin` do nothing for them. Not changed here.
+- A patch cannot change files Fast reads as text rather than imports (browser runtime sources); those are browser-side and need a rebuild anyway.
