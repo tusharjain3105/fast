@@ -36,8 +36,10 @@ export function startRegistry(): Registry {
       const versions = packages.get(path.slice(1));
       if (versions === undefined) return new Response("not found", { status: 404 });
       const origin = `http://127.0.0.1:${server.port}`;
+      const latest = [...versions.keys()].sort((a, b) => Bun.semver.order(a, b)).at(-1);
       return Response.json({
         name: path.slice(1),
+        "dist-tags": latest === undefined ? {} : { latest },
         versions: Object.fromEntries(
           [...versions].map(([version, entry]) => [
             version,

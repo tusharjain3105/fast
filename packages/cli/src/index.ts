@@ -212,6 +212,7 @@ if (!command) {
   if (findFlowFiles(process.cwd()).length > 0) {
     console.log("  flows    Flow runs: list, show, retry, cancel, send, advance, upgrade");
   }
+  console.log("  patch    Security advisories for the installed @fast/*: list, --status, update");
   console.log("  studio   Open Fast Studio");
   console.log("  upgrade  Move this app to the newest local Fast release\n");
   process.exit(0);
@@ -5514,6 +5515,10 @@ export default undefined;
     // background, in `fast dev` and an unsupervised `fast start`: its shields are applied here.
     // A worker's supervisor holds the feed and sends it (onStatus above). Code swaps run only
     // under the supervisor.
+    // PRD-159 FR5: in fast dev, one line each when the installed @fast/* has an advisory, or
+    // when autopatch left a patch release newer than the lockfile (production ran it).
+    let devFeed: import("../../core/src/advisories/feed").AdvisoryFeed | null = null;
+    let noteDrift: (() => void) | null = null;
     if (!underSupervisor && shieldSeverities.size > 0) {
       const { ADVISORY_FEED_ENV, createAdvisoryLoader, feedSourceFrom } =
         await import("../../core/src/advisories/loader");
@@ -5529,16 +5534,38 @@ export default undefined;
           log: (line) => console.warn(kleur.yellow(line)),
           intervalMs:
             mirror && Number.isFinite(interval) && interval >= 1000 ? interval : undefined,
-          onUpdate: (feed) => applyShields(feed),
+          onUpdate: (feed) => {
+            applyShields(feed);
+            devFeed = feed;
+            noteDrift?.();
+          },
         });
         loader.start();
         // The cached feed is read before the server listens, so its shields are in force from
         // the first request; the network check runs in the background.
         await loader.cached();
         applyShields(loader.current());
+        devFeed = loader.current();
         advisoryFeedStatus = () => loader.status();
         if (isDev) studioContext.getShields = () => shieldStage.status();
       }
+    }
+    if (isDev) {
+      const drift = await import("./patch-advisories");
+      const printed = new Set<string>();
+      noteDrift = (): void => {
+        const lines = drift.driftWarnings(
+          devFeed,
+          drift.readInstalledFast(projectPath),
+          drift.patchesFolder(projectPath, process.env),
+        );
+        for (const line of lines) {
+          if (printed.has(line)) continue;
+          printed.add(line);
+          console.warn(kleur.yellow(`[advisories] ${line}`));
+        }
+      };
+      noteDrift();
     }
 
     const server = Bun.serve<WsData>(
@@ -6860,6 +6887,19 @@ ${embeddedAppSource({
   case "upgrade": {
     await runUpgrade(positionals[1] ?? process.cwd());
     break;
+  }
+
+  // PRD-159 FR5: `fast patch [--dry-run | --status [--port n] | --force]`.
+  case "patch": {
+    const { runPatchCommand } = await import("./patch-command");
+    const code = await runPatchCommand({
+      projectPath: process.cwd(),
+      args: process.argv.slice(process.argv.indexOf("patch") + 1),
+      env: process.env,
+      log: (line) => console.log(line),
+      error: (line) => console.error(kleur.red(line)),
+    });
+    process.exit(code);
   }
 
   // PRD-149: `fast flows upgrade <flow>`; PRD-151: list, show, retry, cancel, send, advance.
