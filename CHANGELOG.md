@@ -8,6 +8,15 @@ in a collapsed Commits list. `bun run release` turns the Unreleased section into
 
 ## Unreleased
 
+### Security
+
+- **Shields from Fast's signed advisory feed (PRD-159).** `fast start` and `fast dev` refuse
+  exploit-shaped requests named by a verified advisory, ahead of routing and middleware, for the
+  severities `security.autoPatch` enables (critical by default). `fast dev` now reads the feed too
+  and caches it in `.fast/cache/advisories.json`. Turn it off with `security.autoPatch: false` or
+  `FAST_ADVISORY_FEED=off`. No production key is pinned yet, so no feed is trusted or fetched until
+  the feed goes live. See `docs/security/patches.mdx`.
+
 ## v0.2.3 (2026-11-08)
 
 Since v0.2.2, built on the `feat/export-routes` branch: 114 commits plus 21 merges, 2026-10-10 to

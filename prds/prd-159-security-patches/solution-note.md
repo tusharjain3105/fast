@@ -129,3 +129,15 @@ PM, not asked:
 - The cached feed's shields apply before the server listens (a few milliseconds of file read); the network check never delays startup.
 - Strip rules count a hit only when the header was present.
 - A stale feed's shields stay in force (task 2's decision); only code swaps stop.
+
+### Review fixes (task 4)
+
+- HIGH: `/__fast/nav/<page>` and `/__fast/data/<page>` reached a shielded page, because the server turns them into the page's URL after the shield ran. Every reading that is a navigation URL now adds the page path's readings, through the same decode loop. Audit of other aliases that end at an app route: none (no locale prefix, base path, `index` alias or `.json`/`.data` suffix in Fast; `/__fast/rpc` and `/_fast/flow|link` name functions and flows, not paths).
+- A Host header Bun cannot place in a URL (`x/y`, with `?` or `#`) leaves `req.url` relative; the shield read `/`. It now reads the path the router reads (a relative URL is the path; otherwise a plain host is sliced, anything odd parsed).
+- Several body-size shields: the smallest limit is counted and the hit goes to its shield. Bodies are counted on GET and HEAD too when they carry a length or Transfer-Encoding. The schema allows a size only with `reject`.
+- Static routes: one that no active shield could match (by the route's literal path and method) stays Bun's static route, byte for byte; one that could is answered as Bun answers it (ETag as Bun's xxHash64 of the body, a file's Last-Modified and type, 304 to If-None-Match and If-Modified-Since, HEAD with the full length, a single byte range for a file). Tested against a plain server for each case.
+- A counted body is replayed with the original abort signal, and the app's server object maps the replay back to the original request, so `requestIP` answers.
+- Caps: readings over 2048 characters or 128 segments after normalizing match no shield path; at most four `**` per feed path.
+- The first-hit log line names the shield's pattern and at most 64 characters of the path.
+- Docs and CHANGELOG: `fast dev` reads the feed and writes `.fast/cache`, with the off switches; Studio's `/__studio/api/shields` noted as open like its sibling dev endpoints.
+- Bench after the fixes: 20 shields, a median 621 to 637 ns on a request none matches, 882 to 888 ns with an escaped path and query.
