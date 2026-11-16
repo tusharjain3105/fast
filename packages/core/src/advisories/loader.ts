@@ -82,6 +82,8 @@ export interface AdvisoryLoaderOptions {
   now?: () => number;
   fetch?: (url: string, init: RequestInit) => Promise<Response>;
   intervalMs?: number;
+  /** Called with each newly accepted feed, after the cache is written. */
+  onUpdate?: (feed: AdvisoryFeed) => void;
   timeoutMs?: number;
 }
 
@@ -310,6 +312,7 @@ export function createAdvisoryLoader(options: AdvisoryLoaderOptions): AdvisoryLo
     lastError = null;
     lastLogged = null;
     writeCache();
+    options.onUpdate?.(result.feed);
     return { status: "updated", sequence: result.feed.sequence };
   }
 

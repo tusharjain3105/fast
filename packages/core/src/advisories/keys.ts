@@ -27,3 +27,15 @@ export const PRODUCTION_KEY_SET: AdvisoryKeySet = Object.freeze({
  * install never accepts a replayed old feed.
  */
 export const PINNED_SEQUENCE_FLOOR = 1;
+
+const TEST_KEY_SET = Symbol.for("fast.advisories.testKeySet");
+
+/**
+ * The key set a server verifies the feed with: the production one. Fast's own end-to-end tests
+ * put a test key set on globalThis from a `--preload` module; setting it takes running code in
+ * the process already, which could do anything a forged feed could.
+ */
+export function advisoryKeySet(): AdvisoryKeySet {
+  const override = (globalThis as Record<symbol, unknown>)[TEST_KEY_SET];
+  return (override as AdvisoryKeySet | undefined) ?? PRODUCTION_KEY_SET;
+}
