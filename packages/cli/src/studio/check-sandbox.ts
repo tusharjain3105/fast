@@ -156,8 +156,141 @@ export async function checkSandbox(root: string): Promise<CheckSandbox> {
     wrap: (argv, env) => ({
       argv: [process.execPath, entry, "-s", settingsFile, "--", ...argv],
       // The only folder outside the app a check may write: its own temp.
-      env: { ...env, TMPDIR: temp, BUN_INSTALL_CACHE_DIR: join(temp, "bun-cache") },
+      // CLAUDE_CODE_TMPDIR is where sandbox-runtime points the command's TMPDIR, instead of the
+      // /tmp/claude every sandboxed command shares.
+      env: {
+        ...env,
+        CLAUDE_CODE_TMPDIR: temp,
+        TMPDIR: temp,
+        BUN_INSTALL_CACHE_DIR: join(temp, "bun-cache"),
+      },
     }),
+    cleanup: () => rmSync(temp, { recursive: true, force: true }),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// The dev server: the app's own `fast dev` (and a preview's), sandboxed with the network open
+// ---------------------------------------------------------------------------
+
+export interface DevSandboxSettings {
+  network: {
+    allowedDomains: string[];
+    deniedDomains: string[];
+    allowLocalBinding: boolean;
+    allowMachLookup: string[];
+  };
+  filesystem: {
+    denyRead: string[];
+    allowRead: string[];
+    allowWrite: string[];
+    denyWrite: string[];
+  };
+}
+
+/**
+ * sandbox-runtime's settings for a dev server on `root`: no reads of keys, Claude's files or
+ * Studio's state (but `readable`, a preview's own folder in it), writes only in the app and a
+ * temp folder, its loopback port open. Outbound hosts are allowed by sandbox-launcher.ts.
+ */
+export function devSandboxSettings(
+  root: string,
+  temp: string,
+  o: { readable?: readonly string[]; home?: string } = {},
+): DevSandboxSettings {
+  const home = o.home ?? homedir();
+  return {
+    network: {
+      allowedDomains: [],
+      deniedDomains: [],
+      allowLocalBinding: true,
+      // macOS file events: without them the dev server never sees a route Claude adds.
+      allowMachLookup: ["com.apple.FSEvents"],
+    },
+    filesystem: {
+      denyRead: [...SECRET_HOME_PATHS.map((path) => join(home, path)), studioHome()],
+      allowRead: [...(o.readable ?? [])],
+      allowWrite: [root, temp],
+      denyWrite: APP_NO_WRITE.map((path) => join(root, path)),
+    },
+  };
+}
+
+export interface DevSandbox {
+  kind: "srt" | "none";
+  /** Why there is none, when there is none. */
+  reason: string | null;
+  /** The argv that runs `argv` in the sandbox. */
+  command(argv: string[]): string[];
+  /** Added to the dev server's environment. */
+  env: Record<string, string>;
+  cleanup(): void;
+}
+
+const LAUNCHER = join(import.meta.dir, "sandbox-launcher.ts");
+let devProbed: { ok: boolean; reason: string | null } | null = null;
+
+async function probeDev(settingsFile: string): Promise<{ ok: boolean; reason: string | null }> {
+  if (devProbed !== null) return devProbed;
+  const proc = Bun.spawn([process.execPath, LAUNCHER, settingsFile, "--", "true"], {
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const timer = setTimeout(() => proc.kill("SIGKILL"), 20_000);
+  const err = await new Response(proc.stderr).text();
+  const code = await proc.exited;
+  clearTimeout(timer);
+  devProbed =
+    code === 0
+      ? { ok: true, reason: null }
+      : {
+          ok: false,
+          reason: `the sandbox did not start: ${err.trim().slice(-300) || `exit ${code}`}`,
+        };
+  return devProbed;
+}
+
+/** For tests: forget the dev probe's answer. */
+export function _resetDevSandboxProbe(): void {
+  devProbed = null;
+}
+
+/** No sandbox for the dev server, on the person's word. */
+export function noDevSandbox(reason: string): DevSandbox {
+  return { kind: "none", reason, command: (argv) => argv, env: {}, cleanup: () => {} };
+}
+
+/**
+ * The sandbox for a dev server on `root`, or kind "none" with why. `name` keeps the app's and a
+ * preview's settings apart. FAST_STUDIO_DEV_SANDBOX=off stands in for a machine without one.
+ */
+export async function devSandbox(
+  root: string,
+  o: { name: string; stateRoot?: string; readable?: readonly string[] },
+): Promise<DevSandbox> {
+  if (process.env.FAST_STUDIO_DEV_SANDBOX === "off") {
+    return noDevSandbox("FAST_STUDIO_DEV_SANDBOX is off.");
+  }
+  const realRoot = realpathSync(root);
+  const temp = realpathSync(mkdtempSync(join(tmpdir(), "fast-studio-dev-")));
+  const dir = stateDir(realpathSync(o.stateRoot ?? root));
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const settingsFile = join(dir, `${o.name}-sandbox.json`);
+  writeStateFile(
+    settingsFile,
+    JSON.stringify(devSandboxSettings(realRoot, temp, { readable: o.readable })),
+  );
+  const found = await probeDev(settingsFile);
+  if (!found.ok) {
+    rmSync(temp, { recursive: true, force: true });
+    return noDevSandbox(found.reason ?? "the sandbox did not start");
+  }
+  return {
+    kind: "srt",
+    reason: null,
+    command: (argv) => [process.execPath, LAUNCHER, settingsFile, "--", ...argv],
+    env: { CLAUDE_CODE_TMPDIR: temp, TMPDIR: temp },
     cleanup: () => rmSync(temp, { recursive: true, force: true }),
   };
 }

@@ -129,9 +129,18 @@ function addTraces(incoming: Trace[]): void {
 export const traceStream = live(`${mountPath}/trace-events`);
 traceStream.on("message", (trace) => addTraces([trace as Trace]));
 
-void getJson<Trace[]>("/api/traces")
-  .then(addTraces)
-  .catch(() => undefined);
+function loadTraceSnapshot(): void {
+  void getJson<Trace[]>("/api/traces")
+    .then(addTraces)
+    .catch(() => undefined);
+}
+
+loadTraceSnapshot();
+// Each time the stream connects again, catch up on what it missed meanwhile: under fast studio
+// the dev server may have come up, or restarted, in between.
+traceStream.state.subscribe((connection) => {
+  if (connection === "open") loadTraceSnapshot();
+});
 
 export const connected = compute(() => traceStream.connected.value);
 

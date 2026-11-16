@@ -136,6 +136,14 @@ function FrameEmpty({
   ) as Node;
 }
 
+async function runWithoutSandbox(): Promise<void> {
+  const ok = confirm(
+    "Run the app's dev server without a sandbox? It runs the app's code, Claude's included, with your user's access to your files.",
+  );
+  if (!ok) return;
+  await fetch("/api/dev/run-unsandboxed", { method: "POST" });
+}
+
 export function Frame(): Node {
   return view(
     () =>
@@ -143,6 +151,7 @@ export function Frame(): Node {
         status.value?.app.state ?? null,
         status.value?.devServer.state ?? null,
         devUrl.value,
+        status.value?.devServer.sandbox?.state ?? null,
       ] as const,
     ([app, dev, url]) => {
       if (app === "no-app") {
@@ -156,6 +165,22 @@ export function Frame(): Node {
           title: "No routes yet",
           body: "Add a routes folder with a page, or ask Claude to make one.",
         });
+      }
+      const sandbox = status.value?.devServer.sandbox ?? null;
+      if (url === null && sandbox?.state === "unavailable") {
+        return (
+          <div className="wb-frame-empty" role="status">
+            <strong>No sandbox for your app's dev server</strong>
+            <span>
+              Studio runs the app in a sandbox that keeps it away from your keys and files outside
+              the app. It could not start here, so the app is not running.
+            </span>
+            <pre>{sandbox.reason ?? "unknown"}</pre>
+            <button type="button" className="wb-btn" onClick={() => void runWithoutSandbox()}>
+              Run without a sandbox
+            </button>
+          </div>
+        ) as Node;
       }
       if (url === null) {
         const exit = status.value?.devServer.lastExit;

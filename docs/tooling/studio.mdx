@@ -9,6 +9,19 @@ folder up, as `bun run dev` would find it, so the dev server matches the `@fast/
 imports even when Studio is a newer CLI. Only an app with no `@fast/cli` installed runs on
 Studio's own, and Studio says so in the terminal and above the app frame.
 
+That `fast dev`, and History's preview server, runs in Anthropic's sandbox-runtime
+(`@anthropic-ai/sandbox-runtime`, Seatbelt on macOS, bubblewrap on Linux), since it runs the
+code Claude writes. It cannot read `~/.ssh`, `~/.aws`, `~/.claude`, the keychains, other
+credential files or `~/.fast/studio`; it writes only in the app (never `.git`, `.claude`,
+`node_modules`, `package.json`, `bun.lock`, `bunfig.toml`, `.npmrc` or `.env`) and a temp folder
+of its own (`TMPDIR`). It listens on its loopback port, may connect to loopback ports, and its
+outbound requests go through the sandbox's proxy, which allows every host: an app calls APIs.
+Raw TCP to a remote host (a hosted database, say) does not go through that proxy and is refused.
+It still sees file changes, so a route Claude writes is served. Its environment is Studio's own,
+as before. When the sandbox cannot start here, Studio does not run the app: the App area shows
+why, with "Run without a sandbox" (`POST /api/dev/run-unsandboxed`), which runs it and its
+previews unsandboxed for that Studio run. `GET /api/status` reports it as `devServer.sandbox`.
+
 Studio inside the dev server (`/__studio` under `fast dev`) is unchanged. An app that never runs
 `fast studio` gets nothing new.
 
@@ -204,8 +217,8 @@ underscore segments), whoever edited `plan.json`. Then, in order:
    files or Studio's state. Where the sandbox cannot start, Studio runs nothing and the build
    screen says why, with "Run checks without a sandbox" for the person to choose. Then every
    page and GET API route on the running dev server, as everyone and as each role, dynamic ones
-   with an id from the dev database. Server errors and 404s are listed. The dev server itself
-   runs the app as `fast dev` always does, outside any sandbox.
+   with an id from the dev database. Server errors and 404s are listed. The dev server they
+   open runs in its own sandbox, described above.
 
 The build screen streams each step under its section (config and security, data, sign-in and
 payments, domain rules, pages, checks), labelled Fast tool, Claude or Studio with file counts,

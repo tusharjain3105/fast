@@ -21,6 +21,7 @@ import {
 } from "./build-git";
 import { BUILD_STARTED } from "./build-handoff";
 import { type BuildService, createBuildService } from "./build-service";
+import { type DevSandbox, devSandbox } from "./check-sandbox";
 import { changedSince, headSha } from "./checkpoint";
 import { findClaude } from "./claude-bridge";
 import { type ClaudeService, createClaudeService } from "./claude-service";
@@ -104,9 +105,17 @@ function urlHost(host: string): string {
 }
 const APP_POLL_MS = 1_000;
 
+/** Whether the dev server runs sandboxed: checking first, then one of the other three. */
+export interface DevSandboxView {
+  state: "checking" | "sandboxed" | "unavailable" | "unsandboxed";
+  /** Why there is no sandbox, when there is none. */
+  reason: string | null;
+}
+
 function devView(
   status: DevChildStatus | null,
   cli: DevCli | null = null,
+  sandbox: DevSandboxView | null = null,
 ): DevServerView & Record<string, unknown> {
   const cliView = cli === null ? null : { source: cli.source, version: cli.version };
   if (status === null) {
@@ -117,6 +126,7 @@ function devView(
       restarts: 0,
       lastExit: null,
       cli: cliView,
+      sandbox,
     };
   }
   return {
@@ -127,6 +137,7 @@ function devView(
     lastExit: status.lastExit,
     backoffMs: status.backoffMs,
     cli: cliView,
+    sandbox,
   };
 }
 
@@ -140,6 +151,14 @@ async function proxyDevStudio(
   req: Request,
 ): Promise<Response> {
   if (devUrl === null) {
+    // Before the dev server is up (its sandbox takes a moment), the workbench's first reads
+    // find nothing yet rather than an error: no traces, and a stream that asks to come back.
+    if (Object.is(rest, "/api/traces")) return Response.json([]);
+    if (Object.is(rest, "/trace-events")) {
+      return new Response("retry: 1000\n\n", {
+        headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
+      });
+    }
     return Response.json({ error: "The app's dev server is not running." }, { status: 503 });
   }
   try {
@@ -216,6 +235,12 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
   let child: DevChild | null = null;
   // Which CLI runs the app's `fast dev`, resolved each time the dev server is created.
   let devCli: DevCli | null = null;
+  // The dev server's sandbox, found once before its first start. Without one, the dev server
+  // waits until the person says to run it unsandboxed (POST /api/dev/run-unsandboxed).
+  let devBox: DevSandbox | null = null;
+  let devBoxView: DevSandboxView = { state: "checking", reason: null };
+  let devBoxPending = false;
+  let unsandboxedOk = false;
   const studioCli = { entry: options.cliEntry, version: options.version };
   const sockets = new Set<ServerWebSocket<undefined>>();
 
@@ -229,7 +254,7 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
         routesDir: app.routesDir,
         routeFiles: app.routeFiles,
       },
-      devServer: devView(child?.status() ?? null, devCli),
+      devServer: devView(child?.status() ?? null, devCli, devBoxView),
     };
   }
 
@@ -301,7 +326,7 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
   const builder: BuildService = build;
 
   // History's "Preview here": one commit at a time in a worktree, on a dev server of its own.
-  let preview: { sha: string; dir: string; child: DevChild } | null = null;
+  let preview: { sha: string; dir: string; child: DevChild; box: DevSandbox } | null = null;
   function previewView(): Record<string, unknown> | null {
     if (preview === null) return null;
     const previewStatus = preview.child.status();
@@ -309,26 +334,41 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
   }
   async function stopPreview(): Promise<void> {
     if (preview === null) return;
-    const { dir, child: previewChild } = preview;
+    const { dir, child: previewChild, box } = preview;
     preview = null;
     await previewChild.stop();
+    box.cleanup();
     await removePreviewWorktree(root, dir).catch(() => undefined);
     send({ type: "preview", preview: null });
   }
   async function startPreview(sha: string): Promise<Record<string, unknown>> {
     await stopPreview();
     const dir = await addPreviewWorktree(root, sha);
+    // The preview lives in Studio's state folder, which the sandbox otherwise keeps unreadable.
+    const box = await devSandbox(dir, { name: "preview", stateRoot: root, readable: [dir] });
+    if (box.kind === "none" && !unsandboxedOk) {
+      await removePreviewWorktree(root, dir).catch(() => undefined);
+      throw new Error(`There is no sandbox for the preview's dev server: ${box.reason}`);
+    }
     const previewChild = createDevChild({
       root: dir,
-      command: [process.execPath, resolveDevCli(dir, studioCli).entry, "dev", dir, "--port", "0"],
+      command: box.command([
+        process.execPath,
+        resolveDevCli(dir, studioCli).entry,
+        "dev",
+        dir,
+        "--port",
+        "0",
+      ]),
       env: {
         FORCE_COLOR: "0",
         FAST_STUDIO_ORIGINS: studioOrigins().join(" "),
         [DEV_SIGN_IN_ENV]: "1",
+        ...box.env,
       },
       onChange: () => send({ type: "preview", preview: previewView() }),
     });
-    preview = { sha, dir, child: previewChild };
+    preview = { sha, dir, child: previewChild, box };
     previewChild.start();
     return previewView() ?? {};
   }
@@ -488,6 +528,21 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
     }
     if (Object.is(route, "GET /api/git")) return json(await claude.git());
     if (Object.is(route, "POST /api/git/init")) return answerOf(await claude.initGit());
+    if (Object.is(route, "POST /api/dev/run-unsandboxed")) {
+      if (devBoxView.state !== "unavailable") {
+        return answerOf({
+          ok: false,
+          status: 409,
+          error: "The dev server is not waiting for that.",
+        });
+      }
+      // The person's word, for this Studio run: the app's dev server and its previews.
+      unsandboxedOk = true;
+      devBoxView = { state: "unsandboxed", reason: devBoxView.reason };
+      broadcast();
+      tick();
+      return answerOf({ ok: true });
+    }
     if (Object.is(route, "GET /api/history")) {
       const head = await headSha(root).catch(() => null);
       const pending = head === null ? 0 : (await changedSince(root, head).catch(() => [])).length;
@@ -586,6 +641,29 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
     }
     if (child !== null || devHold) return;
     if (readAppStatus(root).state !== "ready") return;
+    if (devBox === null) {
+      if (devBoxPending) return;
+      devBoxPending = true;
+      void devSandbox(root, { name: "dev" }).then((box) => {
+        devBox = box;
+        devBoxPending = false;
+        devBoxView =
+          box.kind === "srt"
+            ? { state: "sandboxed", reason: null }
+            : { state: "unavailable", reason: box.reason };
+        if (box.kind === "none") {
+          options.onNote?.(
+            `The app's dev server has no sandbox here (${box.reason}); Studio waits for "Run without a sandbox".`,
+            "warn",
+          );
+        }
+        broadcast();
+        tick();
+      });
+      return;
+    }
+    if (devBox.kind === "none" && !unsandboxedOk) return;
+    const box = devBox;
     const cli = resolveDevCli(root, studioCli);
     if (devCli === null || !Object.is(cli.entry, devCli.entry)) {
       options.onNote?.(describeDevCli(cli), cli.source === "app" ? "info" : "warn");
@@ -594,13 +672,14 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
     child = createDevChild({
       root,
       // The app path in argv names whose dev server this is, for stale-session cleanup.
-      command: [process.execPath, cli.entry, "dev", root, "--port", "0"],
+      command: box.command([process.execPath, cli.entry, "dev", root, "--port", "0"]),
       // The app's pages may be framed by this Studio only, and report Alt-clicks to it.
       env: {
         FORCE_COLOR: "0",
         FAST_STUDIO_ORIGINS: studioOrigins().join(" "),
         [SIGN_IN_KEY_ENV]: ticketKey,
         [DEV_SIGN_IN_ENV]: "1",
+        ...box.env,
       },
       onLine: options.onDevLine,
       onChange: (devStatus) => {
@@ -630,6 +709,7 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
       await Promise.all([claude.shutdown(), onboarding.shutdown(), stopPreview()]);
       for (const socket of sockets) socket.close();
       await child?.stop();
+      devBox?.cleanup();
       server?.stop(true);
       removeSessionFiles(root);
     },
@@ -759,11 +839,19 @@ function planRoute(
   }
 }
 
+/**
+ * A dev server leads its own process group (dev-child.ts), so the whole group is signalled; one
+ * an older Studio started may not, so then the process alone.
+ */
 function killQuietly(pid: number, signal: NodeJS.Signals): void {
   try {
-    process.kill(pid, signal);
+    process.kill(-pid, signal);
   } catch {
-    // Already gone.
+    try {
+      process.kill(pid, signal);
+    } catch {
+      // Already gone.
+    }
   }
 }
 

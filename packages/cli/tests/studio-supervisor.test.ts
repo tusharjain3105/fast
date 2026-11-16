@@ -297,6 +297,78 @@ const server = Bun.serve({
 console.log("Server active at http://127.0.0.1:" + server.port);
 `;
 
+// ---------------------------------------------------------------------------
+// PRD-154 step 4 review: the app's dev server runs in a sandbox
+// ---------------------------------------------------------------------------
+
+// A route that tries what a hostile build could: read ~/.ssh, write outside the app.
+const HOSTILE_ROUTE = (outside: string): string => `
+import { readdirSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+export function GET(): Response {
+  const seen: string[] = [];
+  try { readdirSync(homedir() + "/.ssh"); seen.push("ssh:read"); } catch { seen.push("ssh:refused"); }
+  try { writeFileSync(${JSON.stringify(outside)}, "pwned"); seen.push("outside:written"); } catch { seen.push("outside:refused"); }
+  try { writeFileSync("inside.txt", "ok"); seen.push("inside:written"); } catch { seen.push("inside:refused"); }
+  return Response.json({ seen });
+}
+`;
+
+describe("fast studio: the dev server's sandbox", () => {
+  it("serves the app, and a route cannot read ~/.ssh or write outside the app", async () => {
+    const outsideDir = realpathSync(mkdtempSync(join(tmpdir(), "fast-dev-outside-")));
+    dirs.push(outsideDir);
+    const outside = join(outsideDir, "PWNED");
+    const dir = app({ ...PAGE, "routes/api/probe.ts": HOSTILE_ROUTE(outside) });
+    running = await startStudio(dir);
+    const up = await running.waitFor((s) => s.devServer.state === "running", 30_000);
+    expect(up.devServer.sandbox).toEqual({ state: "sandboxed", reason: null });
+    const page = await fetch(up.devServer.url as string);
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain("home");
+    const probe = (await (await fetch(`${up.devServer.url}/api/probe`)).json()) as {
+      seen: string[];
+    };
+    expect(probe.seen).toEqual(["ssh:refused", "outside:refused", "inside:written"]);
+    expect(existsSync(outside)).toBe(false);
+    expect(readFileSync(join(dir, "inside.txt"), "utf8")).toBe("ok");
+    // It still sees file changes: a route written after it started is served.
+    writeFileSync(
+      join(dir, "routes", "later.tsx"),
+      "export default function Later() { return <h1>later</h1>; }\n",
+    );
+    let later = 0;
+    for (let i = 0; i < 100 && later !== 200; i++) {
+      await Bun.sleep(100);
+      later = (await fetch(`${up.devServer.url}/later`)).status;
+    }
+    expect(later).toBe(200);
+  }, 60_000);
+
+  it("no sandbox: the app does not run until the person says to run it without one", async () => {
+    const dir = app(PAGE);
+    running = await startStudio(dir, [], { FAST_STUDIO_DEV_SANDBOX: "off" });
+    const held = await running.waitFor((s) => s.devServer.sandbox?.state === "unavailable");
+    expect(held.devServer.state).toBe("not-started");
+    // The workbench's first reads find nothing yet, not an error.
+    const traces = await running.get("/dev/__studio/api/traces");
+    expect([traces.status, await traces.json()]).toEqual([200, []]);
+    const stream = await running.get("/dev/__studio/trace-events");
+    expect(stream.headers.get("content-type")).toBe("text/event-stream");
+    expect(await stream.text()).toContain("retry:");
+    expect(held.devServer.sandbox?.reason).toContain("FAST_STUDIO_DEV_SANDBOX");
+    await Bun.sleep(1_500);
+    expect((await running.status()).devServer.state).toBe("not-started");
+    expect(running.output()).toContain("Run without a sandbox");
+    const answer = await running.get("/api/dev/run-unsandboxed", { method: "POST" });
+    expect(answer.status).toBe(200);
+    const up = await running.waitFor((s) => s.devServer.state === "running", 30_000);
+    expect(up.devServer.sandbox?.state).toBe("unsandboxed");
+    expect((await fetch(up.devServer.url as string)).status).toBe(200);
+    expect((await running.get("/api/dev/run-unsandboxed", { method: "POST" })).status).toBe(409);
+  }, 60_000);
+});
+
 describe("fast studio: which fast dev runs the app", () => {
   it("runs the app's installed @fast/cli, not Studio's, and says which", async () => {
     const dir = app({

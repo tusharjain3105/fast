@@ -14,7 +14,11 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { runChecks, runMigrations, seedDevDatabase } from "../src/studio/build-checks";
-import { checkSandbox, checkSandboxSettings } from "../src/studio/check-sandbox";
+import {
+  checkSandbox,
+  checkSandboxSettings,
+  devSandboxSettings,
+} from "../src/studio/check-sandbox";
 import { studioHome } from "../src/studio/state-dir";
 
 const dirs: string[] = [];
@@ -46,6 +50,31 @@ describe("check-sandbox: checkSandboxSettings", () => {
       expect(settings.filesystem.denyWrite).toContain(`/work/app/${path}`);
     }
     for (const path of [".ssh", ".aws", ".claude", "Library/Keychains", ".netrc", ".npmrc"]) {
+      expect(settings.filesystem.denyRead).toContain(`/home/me/${path}`);
+    }
+    expect(settings.filesystem.denyRead).toContain(studioHome());
+  });
+});
+
+describe("check-sandbox: devSandboxSettings", () => {
+  it("the dev server: its loopback port open, reads and writes fenced as for the checks", () => {
+    const settings = devSandboxSettings("/work/app", "/tmp/dev-1", {
+      home: "/home/me",
+      readable: ["/home/me/.fast/studio/x/preview/abc"],
+    });
+    // Outbound hosts are allowed by sandbox-launcher.ts's ask callback, not by a list.
+    expect(settings.network).toEqual({
+      allowedDomains: [],
+      deniedDomains: [],
+      allowLocalBinding: true,
+      allowMachLookup: ["com.apple.FSEvents"],
+    });
+    expect(settings.filesystem.allowWrite).toEqual(["/work/app", "/tmp/dev-1"]);
+    expect(settings.filesystem.allowRead).toEqual(["/home/me/.fast/studio/x/preview/abc"]);
+    for (const path of [".git", ".claude", "node_modules", "package.json", ".env", ".env.local"]) {
+      expect(settings.filesystem.denyWrite).toContain(`/work/app/${path}`);
+    }
+    for (const path of [".ssh", ".aws", ".claude", "Library/Keychains"]) {
       expect(settings.filesystem.denyRead).toContain(`/home/me/${path}`);
     }
     expect(settings.filesystem.denyRead).toContain(studioHome());

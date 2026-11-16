@@ -31,6 +31,7 @@ export interface StudioStatusBody {
     url: string | null;
     restarts: number;
     cli?: { source: "app" | "studio"; version: string | null } | null;
+    sandbox?: { state: string; reason: string | null } | null;
   };
 }
 

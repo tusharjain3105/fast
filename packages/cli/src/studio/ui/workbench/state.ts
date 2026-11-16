@@ -111,6 +111,11 @@ export interface StudioStatus {
     backoffMs?: number | null;
     /** Which @fast/cli runs `fast dev`: the app's own, or Studio's when the app has none. */
     cli?: { source: "app" | "studio"; version: string | null } | null;
+    /** Whether the dev server runs in a sandbox; "unavailable" waits for the person's word. */
+    sandbox?: {
+      state: "checking" | "sandboxed" | "unavailable" | "unsandboxed";
+      reason: string | null;
+    } | null;
   };
 }
 
