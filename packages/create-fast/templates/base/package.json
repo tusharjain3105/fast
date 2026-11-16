@@ -12,11 +12,11 @@
     "format": "bun fmt"
   },
   "dependencies": {
+    "@fast/cli": "latest",
     "@fast/core": "latest",
     "zod": "^4.3.6"
   },
   "devDependencies": {
-    "@fast/cli": "latest",
     "@types/bun": "latest",
     "oxlint": "1.80.0",
     "typescript": "latest"

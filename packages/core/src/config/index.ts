@@ -534,6 +534,45 @@ export interface FastSecurityJsonConfig {
 }
 
 /**
+ * `security.autoPatch` as an object (PRD-159): which advisories from Fast's signed feed act on
+ * this server. A chosen severity's shields run; `code` also lets those advisories swap in
+ * Fast's patch release with no downtime.
+ */
+export interface FastAutoPatchConfig {
+  /**
+   * Act on critical advisories. An object keeps this on unless it says `critical: false`:
+   * `{ high: true }` acts on critical and high.
+   *
+   * Default: true
+   */
+  critical?: boolean;
+  /**
+   * Act on high advisories.
+   *
+   * Default: false
+   */
+  high?: boolean;
+  /**
+   * Act on medium advisories.
+   *
+   * Default: false
+   */
+  medium?: boolean;
+  /**
+   * Act on low advisories.
+   *
+   * Default: false
+   */
+  low?: boolean;
+  /**
+   * Let the chosen advisories swap in Fast's fixed patch release, not only run shields.
+   *
+   * Default: false
+   */
+  code?: boolean;
+}
+
+/**
  * Security headers and the Content-Security-Policy on every response the server sends, and
  * what the server refuses at the request boundary.
  */
@@ -588,6 +627,14 @@ export interface FastSecurityConfig {
    * Default: true
    */
   csrf?: boolean;
+  /**
+   * Security fixes from Fast's signed advisory feed, applied by the running server.
+   * `false` turns off every fetch, shield and swap; `true` acts on every severity and swaps
+   * code. `FAST_ADVISORY_FEED=off` also turns it off.
+   *
+   * Default: { critical: true }
+   */
+  autoPatch?: boolean | FastAutoPatchConfig;
 }
 
 /** `validation` as an object: input stays `"required"`, and these fields are set. */

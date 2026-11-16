@@ -114,6 +114,7 @@
       },
       "dependencies": {
         "@anthropic-ai/sandbox-runtime": "0.0.83",
+        "@fast/core": "workspace:*",
         "kleur": "^4.1.5",
       },
     },

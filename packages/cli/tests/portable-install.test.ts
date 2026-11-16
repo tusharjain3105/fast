@@ -76,7 +76,15 @@ describe("portable install: tarballs outside the monorepo", () => {
     for (const name of Object.keys(manifest.devDependencies)) {
       if (name.startsWith("@fast/")) delete manifest.devDependencies[name];
     }
-    writeFileSync(join(appDir, "package.json"), JSON.stringify(manifest, null, 2));
+    // @fast/cli depends on its exact @fast/core version (PRD-159); as create-fast does for a
+    // local release, overrides keep that dependency on the tarball, not the registry.
+    const withOverrides = {
+      ...manifest,
+      overrides: Object.fromEntries(
+        PACKAGES.map((pkg) => [`@fast/${pkg}`, `file:${join(releaseDir, tarballName(pkg))}`]),
+      ),
+    };
+    writeFileSync(join(appDir, "package.json"), JSON.stringify(withOverrides, null, 2));
 
     const installed = await run(["bun", "install"], appDir);
     expect(installed.code).toBe(0);
@@ -103,4 +111,47 @@ describe("portable install: tarballs outside the monorepo", () => {
     expect(built.code).toBe(0);
     expect(existsSync(join(appDir, ".fast", "dist", "manifest.json"))).toBe(true);
   }, 120_000);
+
+  // PRD-159: the server bundle loads Fast from node_modules, so a production install (no
+  // devDependencies) must still carry @fast/cli beside @fast/core.
+  it("the built server bundle starts after a production install", async () => {
+    rmSync(join(appDir, "node_modules"), { recursive: true, force: true });
+    const installed = await run(["bun", "install", "--production"], appDir);
+    expect(installed.code, installed.output).toBe(0);
+    expect(existsSync(join(appDir, "node_modules", "typescript"))).toBe(false);
+    expect(existsSync(join(appDir, "node_modules", "@fast", "cli"))).toBe(true);
+    // One @fast/core: the CLI's exact-version dependency is the app's own, not a nested copy.
+    expect(existsSync(join(appDir, "node_modules", "@fast", "cli", "node_modules", "@fast"))).toBe(
+      false,
+    );
+
+    const proc = Bun.spawn(["bun", join(appDir, ".fast", "dist", "server", "index.js")], {
+      cwd: appDir,
+      env: { ...process.env, PORT: "0", NODE_ENV: "production" },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    let out = "";
+    const decoder = new TextDecoder();
+    const reading = Promise.all(
+      [proc.stdout, proc.stderr].map(async (stream) => {
+        for await (const chunk of stream) out += decoder.decode(chunk);
+      }),
+    );
+    try {
+      const deadline = Date.now() + 30_000;
+      let origin: string | undefined;
+      while (origin === undefined && Date.now() < deadline && proc.exitCode === null) {
+        origin = /Server active at (http:\/\/localhost:\d+)/.exec(out)?.[1];
+        if (origin === undefined) await Bun.sleep(50);
+      }
+      expect(origin, out.slice(-2000)).toBeDefined();
+      const res = await fetch(`${origin}/about`);
+      expect(res.status, out.slice(-2000)).toBe(200);
+    } finally {
+      proc.kill();
+      await proc.exited;
+      await reading;
+    }
+  }, 180_000);
 });

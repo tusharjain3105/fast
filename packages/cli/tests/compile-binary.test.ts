@@ -138,6 +138,12 @@ describe("fast build --compile (PRD-152)", () => {
     }
   }, 60_000);
 
+  // The binary bundles the CLI: Studio's dev-only sign-in is stubbed out of it.
+  it("holds no Studio dev sign-in code (PRD-154, PRD-159)", () => {
+    const bundled = readFileSync(join(app, ".fast", "dist", "server-entry-bundled.js"), "utf8");
+    expect(bundled.includes("That sign-in ticket")).toBe(false);
+  });
+
   it("answers server.health (PRD-130)", async () => {
     const server = await run(binary(), elsewhere);
     try {
