@@ -25,6 +25,17 @@ Written as each build step lands.
 - The cache file is `{ version, feed, highWater: { sequence, revoked } }`. A missing cache starts from `PINNED_SEQUENCE_FLOOR` in code (1 now, raised in releases to the latest published sequence), never 0; a cached mark below the floor is raised to it, and a floor raised past the cached feed retires that feed.
 - Limit: "forever" is as long as the cache file survives. A fresh container with no cache relies on `PINNED_REVOKED_KEYS` and the floor, which is why both live in code.
 
+### Independent review fixes
+
+- MEDIUM: a signature entry with keyId `constructor`, `__proto__` or `toString` found Object.prototype's member and failed a valid feed as `bad-signature`. Keys are looked up with `Object.hasOwn`, and an invalid signature is skipped; only valid ones count, and `bad-signature` is reported only when the valid ones fall short.
+- The cache is not trusted: revocations are the pinned ones, plus the re-verified cached feed's, plus the cache's own list only as an addition; a cached feed below the cache's stored high-water sequence is refused; an expired cached feed never allows a code swap. The cache read is size-capped (2 MiB) and written through a temp file with a random name, created exclusively, mode 0600.
+- A feed body with no content-length is read as a stream and cut off past 1 MiB.
+- The dev-sign-in stub moved to the `--compile` build, the one bundle that still holds the CLI; the binary carried the sign-in endpoint's code before this (now tested). The server bundle holds no CLI code. `fast start` and the bundle answer 404 or 405 at `/__fast/studio/sign-in` with Studio's variables set or not.
+- The bundle's boot shim matches `ERR_MODULE_NOT_FOUND` for the `@fast/cli` specifier only.
+- One core: in production, `fast start` exits 1 with one line when the app's `@fast/core` and the CLI's are different real paths (a binary is exempt). `@fast/cli` now depends on `@fast/core` as `workspace:*`, which packs as the exact version; a local-release install keeps it on the tarball through overrides, as create-fast already writes.
+- The signing script resolves symlinks before its git check, refuses to sign with a key file inside a git work tree, and checks the key file's keyId against its public key.
+- Timestamps are ISO 8601 UTC only (`YYYY-MM-DDTHH:MM:SS(.sss)Z`) and must be real dates.
+
 ### What stays baked into `.fast/dist`, and why
 
 - The server bundle: the app's own code (routes compiled by the build's `@fast/compiler`, SSR templates included, the route manifest, env.ts, `.server` modules, flows) and the third-party packages the app imports (zod on the fixture). A compiler fix therefore needs a rebuild; a core fix reaches it because compiled templates call `@fast/core` and `@fast/core/jsx-runtime` exports at runtime. That makes those exports a contract: a patch release must keep serving output the previous patch of the minor compiled.
