@@ -49,7 +49,7 @@ function git(cwd: string, args: string[]): string {
   return run.stdout.toString().trim();
 }
 
-function studioEnv(): Record<string, string> {
+function studioEnv(extra: Record<string, string> = {}): Record<string, string> {
   const bin = temp("fast-build-bin-");
   writeFileSync(
     join(bin, "claude"),
@@ -60,6 +60,7 @@ function studioEnv(): Record<string, string> {
     PATH: [bin, dirname(process.execPath), "/usr/bin", "/bin"].join(":"),
     FAST_HOME: fakeFastHome(temp("fast-build-home-"), REPO),
     FAST_STUDIO_SKIP_INSTALL: "1",
+    ...extra,
   };
 }
 
@@ -84,6 +85,7 @@ interface BuildBody {
     } | null;
     tryThese: { label: string; path: string; role: string | null }[];
     leftForYou: string[];
+    checksWaiting?: string | null;
     roles: string[];
     error: string | null;
     turns: number;
@@ -124,8 +126,8 @@ async function waitFor(
   }
 }
 
-async function planAndBuild(dir: string): Promise<void> {
-  running = await startStudio(dir, [], studioEnv());
+async function planAndBuild(dir: string, env: Record<string, string> = {}): Promise<void> {
+  running = await startStudio(dir, [], studioEnv(env));
   expect(
     (await post("/api/plan/start", { description: "A todo list for a small team." })).status,
   ).toBe(200);
@@ -303,5 +305,27 @@ describe("fast studio: Build it", () => {
     expect(git(dir, ["branch", "--list", "studio/*"])).toBe("");
     expect(existsSync(join(dir, "routes/team/index.tsx"))).toBe(false);
     expect(existsSync(join(dir, "package.json"))).toBe(true);
+  }, 300_000);
+
+  it("no sandbox for the checks: nothing runs until the person says to run them without one", async () => {
+    const dir = temp("fast-build-app-");
+    linkAppModules(dir, REPO);
+    await planAndBuild(dir, { FAST_STUDIO_CHECK_SANDBOX: "off" });
+    const held = await waitFor("review");
+    expect(held.checksWaiting).toContain("FAST_STUDIO_CHECK_SANDBOX");
+    expect(held.checks).toEqual([]);
+    expect(held.lines.some((l) => l.text.startsWith("Checks not run"))).toBe(true);
+    expect(held.leftForYou.join("\n")).toContain("did not run the checks");
+    expect((await post("/api/build/run-checks")).status).toBe(200);
+    const deadline = Date.now() + 150_000;
+    let ran = await buildState();
+    while ((ran?.checks.length ?? 0) === 0 || ran?.phase !== "review") {
+      if (Date.now() > deadline) throw new Error(JSON.stringify(ran).slice(0, 1000));
+      await Bun.sleep(200);
+      ran = await buildState();
+    }
+    expect(ran.checksWaiting ?? null).toBeNull();
+    expect(ran.checks.map((c) => c.name)).toEqual(["check", "build", "test"]);
+    expect((await post("/api/build/run-checks")).status).toBe(409);
   }, 300_000);
 });

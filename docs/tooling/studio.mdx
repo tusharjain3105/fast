@@ -188,9 +188,16 @@ underscore segments), whoever edited `plan.json`. Then, in order:
 4. **Studio's own checks**, whatever Claude said it ran: `bun run db:migrate`, one dev user per
    role in the dev database (`<role>@studio.invalid`), `bun run check`, `bun run build` and the
    app's tests, each with a minimal environment (no cloud, git or npm credentials, no
-   `DATABASE_URL`) and a timeout that kills its process group; then every page and GET API route
-   on the running dev server, as everyone and as each role, dynamic ones with an id from the dev
-   database. Server errors and 404s are listed.
+   `DATABASE_URL`) and a timeout that kills its process group. They run the code Claude wrote,
+   so they run in Anthropic's sandbox-runtime (`@anthropic-ai/sandbox-runtime`: Seatbelt on
+   macOS, bubblewrap on Linux): no network, writes only in the app and a temp folder (never
+   `.git`, `.claude`, `node_modules`, `package.json`, `bun.lock`, `bunfig.toml`, `.npmrc` or
+   `.env`), and no reads of `~/.ssh`, `~/.aws`, `~/.claude`, the keychains, other credential
+   files or Studio's state. Where the sandbox cannot start, Studio runs nothing and the build
+   screen says why, with "Run checks without a sandbox" for the person to choose. Then every
+   page and GET API route on the running dev server, as everyone and as each role, dynamic ones
+   with an id from the dev database. Server errors and 404s are listed. The dev server itself
+   runs the app as `fast dev` always does, outside any sandbox.
 
 The build screen streams each step under its section (config and security, data, sign-in and
 payments, domain rules, pages, checks), labelled Fast tool, Claude or Studio with file counts,

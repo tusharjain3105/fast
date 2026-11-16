@@ -20,6 +20,7 @@ import {
   narrow,
   openDiff,
   patchShown,
+  runChecksUnsandboxed,
   showPatch,
   signInFrame,
   stopBuild,
@@ -217,6 +218,22 @@ function Progress(): Node {
                 <p className="wb-error" role="alert">
                   {b.error}
                 </p>
+              ) as Node)}
+          {b.checksWaiting === null || b.checksWaiting === undefined || b.phase !== "review"
+            ? ""
+            : ((
+                <div className="bs-note" role="alert">
+                  <p>
+                    {`Studio did not run the checks: there is no sandbox here to run the code Claude wrote in (${b.checksWaiting}).`}
+                  </p>
+                  <button
+                    type="button"
+                    className="wb-btn"
+                    onClick={() => void runChecksUnsandboxed()}
+                  >
+                    Run checks without a sandbox
+                  </button>
+                </div>
               ) as Node)}
           {Sections(b)}
           {b.summary === null

@@ -82,6 +82,15 @@ export async function askForChanges(): Promise<void> {
   if ((await post("/api/build/changes")) !== null) await loadBuild();
 }
 
+/** No sandbox on this machine: the checks run on the person's word, without one. */
+export async function runChecksUnsandboxed(): Promise<void> {
+  const ok = confirm(
+    "Run the checks without a sandbox? They run the code Claude wrote with your user's access to files and the network.",
+  );
+  if (!ok) return;
+  if ((await post("/api/build/run-checks")) !== null) await loadBuild();
+}
+
 export async function backToBuild(): Promise<void> {
   if ((await post("/api/build/back")) !== null) await loadBuild();
 }

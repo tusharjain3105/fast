@@ -2,11 +2,13 @@
 // app's check, build and tests, its migrations, the plan's dev users in the dev database, and a
 // smoke pass over every route on the running dev server. Each command is a child process with a
 // minimal environment (no cloud, git or npm credentials, no DATABASE_URL, so only the dev
-// database) and a timeout that kills its whole process group.
+// database) and a timeout that kills its whole process group. The ones that run the app's code
+// run in check-sandbox.ts's sandbox when the caller passes one.
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
+import type { CheckSandbox } from "./check-sandbox";
 import { turnPath } from "./claude-bridge";
 import { DEV_USER_COOKIE, devUserEmail } from "./dev-users";
 
@@ -59,12 +61,13 @@ function signalGroup(pid: number, signal: NodeJS.Signals): void {
 export async function runCommand(
   root: string,
   argv: string[],
-  o: { timeoutMs: number; env?: Record<string, string> },
+  o: { timeoutMs: number; env?: Record<string, string>; sandbox?: CheckSandbox },
 ): Promise<CommandResult> {
   const started = Date.now();
-  const proc = Bun.spawn(argv, {
+  const wrapped = o.sandbox?.wrap(argv, o.env ?? checkEnv()) ?? { argv, env: o.env ?? checkEnv() };
+  const proc = Bun.spawn(wrapped.argv, {
     cwd: root,
-    env: o.env ?? checkEnv(),
+    env: wrapped.env,
     detached: true,
     stdin: "ignore",
     stdout: "pipe",
@@ -146,18 +149,26 @@ function skipped(name: CheckRun["name"], command: string, why: string): CheckRun
 }
 
 /** Migrations first, so the dev database has the tables the seed and the pages need. */
-export async function runMigrations(root: string, timeoutMs: number): Promise<CheckRun> {
+export async function runMigrations(
+  root: string,
+  timeoutMs: number,
+  sandbox?: CheckSandbox,
+): Promise<CheckRun> {
   const has = scripts(root);
   const command = "bun run db:migrate";
   if (has["db:migrate"] === undefined)
     return skipped("migrate", command, "The app has no database.");
-  const result = await runCommand(root, ["bun", "run", "db:migrate"], { timeoutMs });
+  const result = await runCommand(root, ["bun", "run", "db:migrate"], { timeoutMs, sandbox });
   return { name: "migrate", command, skipped: null, ...result };
 }
 
 /** check (or types and tsc), build and tests, one after the other. */
-export async function runChecks(root: string, o: { timeoutMs?: number } = {}): Promise<CheckRun[]> {
+export async function runChecks(
+  root: string,
+  o: { timeoutMs?: number; sandbox?: CheckSandbox } = {},
+): Promise<CheckRun[]> {
   const timeoutMs = o.timeoutMs ?? DEFAULT_CHECK_TIMEOUT_MS;
+  const sandbox = o.sandbox;
   const has = scripts(root);
   const runs: CheckRun[] = [];
   if (has.check !== undefined) {
@@ -165,13 +176,13 @@ export async function runChecks(root: string, o: { timeoutMs?: number } = {}): P
       name: "check",
       command: "bun run check",
       skipped: null,
-      ...(await runCommand(root, ["bun", "run", "check"], { timeoutMs })),
+      ...(await runCommand(root, ["bun", "run", "check"], { timeoutMs, sandbox })),
     });
   } else {
     // Route types first, as `bun run dev` would have written them.
-    const types = await runCommand(root, ["bun", "run", "types"], { timeoutMs });
+    const types = await runCommand(root, ["bun", "run", "types"], { timeoutMs, sandbox });
     const tsc = types.ok
-      ? await runCommand(root, ["bunx", "--no-install", "tsc", "--noEmit"], { timeoutMs })
+      ? await runCommand(root, ["bunx", "--no-install", "tsc", "--noEmit"], { timeoutMs, sandbox })
       : types;
     runs.push({
       name: "check",
@@ -186,7 +197,7 @@ export async function runChecks(root: string, o: { timeoutMs?: number } = {}): P
       name: "build",
       command: "bun run build",
       skipped: null,
-      ...(await runCommand(root, ["bun", "run", "build"], { timeoutMs })),
+      ...(await runCommand(root, ["bun", "run", "build"], { timeoutMs, sandbox })),
     });
   }
   if (has.test !== undefined) {
@@ -194,14 +205,14 @@ export async function runChecks(root: string, o: { timeoutMs?: number } = {}): P
       name: "test",
       command: "bun run test",
       skipped: null,
-      ...(await runCommand(root, ["bun", "run", "test"], { timeoutMs })),
+      ...(await runCommand(root, ["bun", "run", "test"], { timeoutMs, sandbox })),
     });
   } else if (hasTestFiles(root)) {
     runs.push({
       name: "test",
       command: "bun test",
       skipped: null,
-      ...(await runCommand(root, ["bun", "test"], { timeoutMs })),
+      ...(await runCommand(root, ["bun", "test"], { timeoutMs, sandbox })),
     });
   } else {
     runs.push(skipped("test", "bun test", "The app has no tests yet."));
@@ -281,7 +292,7 @@ process.exit(0);
 export async function seedDevDatabase(
   root: string,
   roles: readonly string[],
-  o: { timeoutMs?: number } = {},
+  o: { timeoutMs?: number; sandbox?: CheckSandbox } = {},
 ): Promise<SeedResult> {
   const users = roles.map((role) => ({ role, email: devUserEmail(role) }));
   if (!existsSync(join(root, "db", "index.ts"))) {
@@ -293,6 +304,7 @@ export async function seedDevDatabase(
   }
   const result = await runCommand(root, ["bun", "-e", SEED_SCRIPT, root, JSON.stringify(users)], {
     timeoutMs: o.timeoutMs ?? 60_000,
+    sandbox: o.sandbox,
   });
   const line = result.output.split("\n").find((l) => l.startsWith("FAST_STUDIO_SEED "));
   if (line === undefined) {

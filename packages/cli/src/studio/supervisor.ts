@@ -667,6 +667,8 @@ async function buildRoute(
       return answerOf(build.askForChanges());
     case "POST /api/build/back":
       return answerOf(build.back());
+    case "POST /api/build/run-checks":
+      return answerOf(build.runChecksUnsandboxed());
     case "POST /api/build/sign-in":
       if (body.role !== null && typeof body.role !== "string") {
         return answerOf({ ok: false, status: 400, error: "role is a role name or null" });

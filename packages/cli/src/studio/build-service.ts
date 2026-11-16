@@ -40,6 +40,7 @@ import {
 } from "./build-git";
 import { BUILD_SYSTEM_PROMPT, changeBuildPrompt, firstBuildPrompt } from "./build-prompt";
 import { type BuildSpec, buildSpecOf, plannedLeftovers } from "./build-spec";
+import { type CheckSandbox, checkSandbox, noSandbox } from "./check-sandbox";
 import { commitAll, gitInfo, initRepo } from "./checkpoint";
 import { STUDIO_BASH_COMMANDS } from "./claude-argv";
 import type { Answer, ClaudeService } from "./claude-service";
@@ -115,6 +116,11 @@ export interface BuildState {
   error: string | null;
   /** When the person asked for changes, so the next turn hears what they said since. */
   changesAt?: string | null;
+  /**
+   * Set when there is no sandbox to run the checks in: why, until the person says to run them
+   * without one. Claude wrote the code they would run.
+   */
+  checksWaiting?: string | null;
 }
 
 export interface BuildServiceOptions {
@@ -148,6 +154,8 @@ export interface BuildService {
   patch(path: string): Promise<Answer<{ patch: string }>>;
   /** A one-time ticket the frame posts to the dev server's sign-in path (ui/sign-in-path.ts). */
   signIn(role: string | null): Answer<{ ticket: string }>;
+  /** Runs the checks a missing sandbox held back, without one, as the person asked. */
+  runChecksUnsandboxed(): Answer<object>;
   /** True while a build step runs, so History and other writers wait. */
   busy(): boolean;
   settled(): Promise<void>;
@@ -652,14 +660,23 @@ export function createBuildService(options: BuildServiceOptions): BuildService {
     for (const hit of current.smoke?.hits ?? []) {
       if (!hit.ok) left.push(`${hit.path} as ${hit.role ?? "everyone"}: ${hit.problem}`);
     }
+    if (current.checksWaiting !== null && current.checksWaiting !== undefined) {
+      left.push(
+        `Studio did not run the checks: no sandbox here (${current.checksWaiting}). Run them without one from the build screen, or install the sandbox.`,
+      );
+    }
     if (current.turnStatus === "stopped")
       left.push("The build was stopped before Claude finished.");
     if (current.turnStatus === "error") left.push("Claude's build turn ended with an error.");
     return [...new Set(left)].slice(0, LEFT_MAX);
   }
 
+  // The spec of the last turn, for checks run later on the person's word; gone after a restart.
+  let lastSpec: BuildSpec | null = null;
+
   async function afterTurn(spec: BuildSpec, turn: Turn): Promise<void> {
     if (state === null) return;
+    lastSpec = spec;
     state.turnStatus = turn.status;
     state.turns += 1;
     for (const line of state.lines) if (line.ok === null) line.ok = false;
@@ -668,10 +685,35 @@ export function createBuildService(options: BuildServiceOptions): BuildService {
     } catch (error) {
       state.error = `The build's changes could not be committed: ${messageOf(error)}`;
     }
+    const sandbox = await checkSandbox(root);
+    if (sandbox.kind === "none") {
+      state.checksWaiting = sandbox.reason ?? "no sandbox";
+      addLine({
+        section: "checks",
+        label: "Studio",
+        text: "Checks not run: there is no sandbox to run Claude's code in here",
+        ok: false,
+        files: [],
+      });
+      state.leftForYou = leftovers(spec, state);
+      state.phase = "review";
+      publish(true);
+      return;
+    }
+    try {
+      await studioChecks(spec, sandbox);
+    } finally {
+      sandbox.cleanup();
+    }
+  }
+
+  async function studioChecks(spec: BuildSpec, sandbox: CheckSandbox): Promise<void> {
+    if (state === null) return;
+    state.checksWaiting = null;
     state.phase = "checking";
     publish(true);
     state.migrate = await studioStep("checks", "Studio", "Migrate the dev database", async () => ({
-      value: await runMigrations(root, checkTimeoutMs),
+      value: await runMigrations(root, checkTimeoutMs, sandbox),
     }));
     if (spec.auth) {
       state.seed = await studioStep(
@@ -679,11 +721,11 @@ export function createBuildService(options: BuildServiceOptions): BuildService {
         "Studio",
         `Dev users: ${spec.roles.join(", ")}`,
         async () => ({
-          value: await seedDevDatabase(root, spec.roles),
+          value: await seedDevDatabase(root, spec.roles, { sandbox }),
         }),
       );
     } else {
-      state.seed = await seedDevDatabase(root, []);
+      state.seed = await seedDevDatabase(root, [], { sandbox });
     }
     const checksLine = addLine({
       section: "checks",
@@ -692,10 +734,11 @@ export function createBuildService(options: BuildServiceOptions): BuildService {
       ok: null,
       files: [],
     });
-    state.checks = await runChecks(root, { timeoutMs: checkTimeoutMs });
+    state.checks = await runChecks(root, { timeoutMs: checkTimeoutMs, sandbox });
     const tests = testCounts(state.checks.find((r) => r.name === "test")?.output ?? "");
     checksLine.ok = state.checks.every((r) => r.ok);
     checksLine.text = [
+      ...(sandbox.kind === "none" ? ["no sandbox"] : []),
       ...state.checks.map(
         (r) => `${r.name} ${r.skipped !== null ? "skipped" : r.ok ? "passes" : "fails"}`,
       ),
@@ -955,6 +998,26 @@ export function createBuildService(options: BuildServiceOptions): BuildService {
       } catch (error) {
         return fail(404, messageOf(error));
       }
+    },
+
+    runChecksUnsandboxed(): Answer<object> {
+      if (busy()) return fail(409, "Wait for the build to finish.");
+      if (state === null || !state.checksWaiting) return fail(409, "No checks are waiting.");
+      const spec = lastSpec;
+      if (spec === null) {
+        return fail(409, "Studio restarted since this build; ask for changes to run its checks.");
+      }
+      running = true;
+      task = studioChecks(spec, noSandbox(state.checksWaiting))
+        .catch((error: unknown) => {
+          if (state !== null) state.error = messageOf(error);
+        })
+        .finally(() => {
+          running = false;
+          if (state !== null && state.phase === "checking") state.phase = "review";
+          publish(true);
+        });
+      return { ok: true };
     },
 
     signIn(role): Answer<{ ticket: string }> {
