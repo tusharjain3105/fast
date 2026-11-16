@@ -635,9 +635,23 @@ export interface ServerBundleResult {
   logs: import("bun").BuildOutput["logs"];
 }
 
+// PRD-159: Fast itself is never baked into the server bundle. Every `@fast/*` import stays an
+// import, resolved from the app's node_modules when the server starts, so a patch release of
+// Fast reaches a built app with a restart and no rebuild. First, so no later plugin resolves
+// one to a source file. `fast build --compile` does not use this: a binary holds everything.
+export const fastExternalPlugin: import("bun").BunPlugin = {
+  name: "fast-external",
+  setup(build) {
+    build.onResolve({ filter: /^@fast\/[^/]+(\/.*)?$/ }, (args) => ({
+      path: args.path,
+      external: true,
+    }));
+  },
+};
+
 // buildServerBundle — bundle the server entry for production with `target: "bun"`
-// into a single runnable file. Returns the build result instead of throwing so
-// the CLI can report logs and exit cleanly on failure.
+// into a single runnable file, `@fast/*` left external. Returns the build result instead of
+// throwing so the CLI can report logs and exit cleanly on failure.
 export async function buildServerBundle(options: ServerBundleOptions): Promise<ServerBundleResult> {
   try {
     const result = await Bun.build({
@@ -646,7 +660,7 @@ export async function buildServerBundle(options: ServerBundleOptions): Promise<S
       minify: true,
       // NODE_ENV read when the server runs, not frozen at the build machine's value.
       define: serverDefine(),
-      plugins: options.plugins ?? [],
+      plugins: [fastExternalPlugin, ...(options.plugins ?? [])],
     });
 
     if (result.success && result.outputs[0]) {

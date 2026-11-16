@@ -136,12 +136,14 @@ describe("fast build: dev-only code leaves the production client bundle", () => 
   });
 
   // Bun inlines the build machine's NODE_ENV unless told not to: the server must
-  // still decide when it runs, as `fast start` sets production.
-  it("the server bundle keeps the warning and reads NODE_ENV at run time", () => {
+  // still decide when it runs, as `fast start` sets production. Since PRD-159 the
+  // warning's code is not in the bundle at all: @fast/core loads from node_modules at
+  // start, where its NODE_ENV read is never inlined.
+  it("the server bundle loads query() from @fast/core and inlines no NODE_ENV", () => {
     const server = readFileSync(join(dir, ".fast", "dist", "server", "index.js"), "utf8");
-    expect(server).toContain(QUERY_WARNING);
-    expect(server).toContain("process.env.NODE_ENV");
-    expect(server).not.toContain('Object.is("development","production")');
+    expect(server.includes('"@fast/core"')).toBe(true);
+    expect(server.includes(QUERY_WARNING)).toBe(false);
+    expect(server.includes('Object.is("development","production")')).toBe(false);
   });
 });
 
