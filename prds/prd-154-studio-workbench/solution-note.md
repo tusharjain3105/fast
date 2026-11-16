@@ -110,7 +110,7 @@ PM, not asked:
 ### Decided
 
 PM, not asked (the user asked for these to be listed, not decided silently):
-- The question defaults to Studio (first, Enter picks it). Non-interactive runs default to the terminal, as specified.
+- The question defaults to Studio (first, Enter picks it); confirmed by the user on 2026-11-16 (option A). Non-interactive runs default to the terminal, as specified.
 - Studio's base is Tailwind, SEO and deploy files, no database, no admin area: `--yes`'s choices without the database question. Build it rewrites it with the plan's choices anyway.
 - How Studio knows the app is new: the base commit's subject, one commit, a clean tree. Discarding a build of such an app leaves two commits, so the workbench shows, as for any other app.
 - `--no-install` is honoured on the Studio path (it then prints `bun install`); `--no-git` is refused there.
