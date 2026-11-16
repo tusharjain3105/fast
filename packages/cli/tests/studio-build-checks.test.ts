@@ -16,7 +16,11 @@ import {
   smokeRoutes,
   testCounts,
 } from "../src/studio/build-checks";
-import { firstBuildPrompt } from "../src/studio/build-prompt";
+import {
+  BUILD_SYSTEM_PROMPT,
+  changeBuildPrompt,
+  firstBuildPrompt,
+} from "../src/studio/build-prompt";
 import { buildSpecOf, plannedLeftovers } from "../src/studio/build-spec";
 import { packageName, roleName } from "../src/studio/ui/code-names";
 import {
@@ -355,6 +359,18 @@ describe("build-spec: the plan at the build boundary", () => {
     const prompt = firstBuildPrompt(result.spec);
     expect(prompt).toContain('"member", "team-lead"');
     expect(prompt).toContain("user` cookie");
+  });
+
+  it("build prompts: Claude migrates and builds for production itself, and fixes what fails", () => {
+    const result = buildSpecOf(todoPlan());
+    if (!result.ok) throw new Error(result.errors.join("; "));
+    expect(BUILD_SYSTEM_PROMPT).toContain("`bun run db:migrate`");
+    expect(BUILD_SYSTEM_PROMPT).toContain("`bun run build`");
+    expect(BUILD_SYSTEM_PROMPT).toMatch(/server-only code reaches the\s+browser bundle/);
+    for (const prompt of [firstBuildPrompt(result.spec), changeBuildPrompt(result.spec, "more")]) {
+      expect(prompt).toContain("`bun run db:migrate`");
+      expect(prompt).toContain("`bun run build`");
+    }
   });
 
   it("buildSpecOf: refuses a plan.json edited to smuggle code-like names past the onboarding checks", () => {

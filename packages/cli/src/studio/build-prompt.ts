@@ -19,7 +19,11 @@ export const BUILD_SYSTEM_PROMPT = [
   "own code yourself: the domain rules in server/*.server.ts, the pages' content and components.",
   "Keep to the plan's entities and routes; do not invent features it does not ask for.",
   "Add bun tests for the domain rules under tests/ (bun:test).",
-  "Then run `bun run check`, `bun test` and `bun run build`, and fix what fails until they pass.",
+  "After each create_entity or other schema change, run `bun run db:migrate` so the dev database",
+  "has the tables. Before you finish, run `bun run check`, `bun test` and `bun run build`, and",
+  "fix what fails until all three pass. The build also fails when server-only code reaches the",
+  "browser bundle, which dev does not catch: read which module it names and keep it out of what",
+  "pages and components import.",
   "Never add a dependency; use what package.json has (Fast, zod, Bun's built-ins).",
   "When you finish, reply with two or three sentences on what you built, then a line",
   '"Left for you:" followed by one line per placeholder or decision the person still has to make.',
@@ -54,7 +58,8 @@ export function firstBuildPrompt(spec: BuildSpec): string {
     ...authRules(spec),
     "## Done means",
     "Every route in the plan exists and renders without an error as each role that may see it,",
-    "the main flows work end to end, and `bun run check`, `bun test` and `bun run build` pass.",
+    "the main flows work end to end, `bun run db:migrate` has applied every migration, and",
+    "`bun run check`, `bun test` and `bun run build` pass.",
   ].join("\n");
 }
 
@@ -62,8 +67,9 @@ export function firstBuildPrompt(spec: BuildSpec): string {
 export function changeBuildPrompt(spec: BuildSpec, request: string | null): string {
   return [
     "The person tried the app and asked for changes. The plan, as it is now, is below: build",
-    "what it adds or changes on top of what is already here, keep what still fits, and run the",
-    "checks again.",
+    "what it adds or changes on top of what is already here, keep what still fits, run",
+    "`bun run db:migrate` if the schema changed, and run `bun run check`, `bun test` and",
+    "`bun run build` again until they pass.",
     ...(request === null || request.trim() === ""
       ? []
       : ["", "What they said:", "```text", request.trim(), "```"]),

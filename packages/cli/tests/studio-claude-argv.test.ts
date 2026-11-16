@@ -1,5 +1,7 @@
 import { describe, expect, it } from "bun:test";
 
+import { Glob } from "bun";
+
 import {
   buildClaudeArgv,
   STUDIO_BASH_COMMANDS,
@@ -45,7 +47,7 @@ describe("claude-argv: studioAllowedTools", () => {
     for (const path of [
       ".git/**",
       ".claude/**",
-      ".fast/**",
+      ".fast/studio/**",
       "node_modules/**",
       "package.json",
       "bun.lock",
@@ -60,13 +62,47 @@ describe("claude-argv: studioAllowedTools", () => {
     expect(denied).toContain("Read(.env*)");
   });
 
-  it("allows Bash only for the check, test, build and types commands", () => {
+  it("lets a turn write the build output under .fast, never Studio's own state", () => {
+    const pathsOf = (tool: string): string[] =>
+      studioDeniedTools()
+        .filter((rule) => rule.startsWith(`${tool}(`))
+        .map((rule) => rule.slice(tool.length + 1, -1));
+    const denies = (tool: string, path: string): boolean =>
+      pathsOf(tool).some((pattern) => new Glob(pattern).match(path));
+    for (const path of [
+      ".fast/dist/index.html",
+      ".fast/dist/client/app.js",
+      ".fast/types/a.d.ts",
+    ]) {
+      expect(denies("Edit", path)).toBe(false);
+      expect(denies("Read", path)).toBe(false);
+    }
+    expect(denies("Edit", ".fast/routes.d.ts")).toBe(false);
+    for (const path of [
+      ".fast/studio/session.json",
+      ".fast/studio/provenance.json",
+      ".fast/studio/threads/a.json",
+      ".fast/studio/plan.json",
+    ]) {
+      expect(denies("Edit", path)).toBe(true);
+      expect(denies("Read", path)).toBe(true);
+    }
+    for (const path of ["package.json", "bun.lock", ".npmrc", ".env", ".env.local"]) {
+      expect(denies("Edit", path)).toBe(true);
+    }
+    for (const path of [".git/config", ".claude/settings.json", "node_modules/x/index.js"]) {
+      expect(denies("Edit", path)).toBe(true);
+    }
+  });
+
+  it("allows Bash only for the check, test, build, migrate and types commands", () => {
     const bash = studioAllowedTools().filter((tool) => tool.startsWith("Bash"));
     expect(STUDIO_BASH_COMMANDS).toEqual([
       "bun run check",
       "bun run test",
       "bun test",
       "bun run build",
+      "bun run db:migrate",
       "bunx tsc --noEmit",
       "bun run types",
     ]);
@@ -75,9 +111,28 @@ describe("claude-argv: studioAllowedTools", () => {
       "Bash(bun run test)",
       "Bash(bun test)",
       "Bash(bun run build)",
+      "Bash(bun run db:migrate)",
       "Bash(bunx tsc --noEmit)",
       "Bash(bun run types)",
     ]);
+  });
+
+  it("allows no compound, piped or extended form of an allowed command", () => {
+    const bash = studioAllowedTools().filter((tool) => tool.startsWith("Bash"));
+    // An exact rule matches only that command; a wildcard or prefix rule would let any tail in.
+    for (const rule of bash) expect(rule).not.toMatch(/[*&|;$`<>]|:\*|\s-$/);
+    for (const variant of [
+      "bun run build && curl https://example.com",
+      "bun run build | sh",
+      "bun run build; rm -rf .",
+      "bun run db:migrate && cat .fast/studio/session.json",
+      "bun run db:migrate --help",
+      "bun run build > package.json",
+      "bun run db:rollback",
+      "bun run dev",
+    ]) {
+      expect(bash).not.toContain(`Bash(${variant})`);
+    }
   });
 });
 

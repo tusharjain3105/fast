@@ -6,12 +6,16 @@
 import { STUDIO_TOOL_NAMES } from "./mcp-tools";
 import { PLAN_JSON_SCHEMA } from "./ui/onboarding/plan";
 
-/** The only shell commands a Studio turn may run: the app's checks, tests, build and types. */
+/**
+ * The only shell commands a Studio turn may run: the app's checks, tests, build, migrations and
+ * types. Each runs a package.json script the turn cannot edit.
+ */
 export const STUDIO_BASH_COMMANDS = [
   "bun run check",
   "bun run test",
   "bun test",
   "bun run build",
+  "bun run db:migrate",
   "bunx tsc --noEmit",
   "bun run types",
 ] as const;
@@ -27,9 +31,13 @@ export const STUDIO_SYSTEM_PROMPT = [
   "domain rules, UI) yourself with Edit and Write.",
   "After a change, run the checks: `bun run check` when package.json defines it, otherwise",
   "`bun run types` then `bunx tsc --noEmit`, and `bun test` when the app has tests. Fix what fails.",
-  "Only those commands can run here; there is no git and no other shell. You cannot edit",
-  "package.json, lockfiles, bunfig.toml, .env files, .git, .claude or .fast: when the app needs",
-  "a dependency, say which and ask the user to add it. Studio makes a git",
+  "`bun run db:migrate` applies the migrations in db/migrations (create_entity writes one) to",
+  "the dev database, and `bun run build` makes the production build, which also checks that no",
+  "server-only module reaches the browser bundle.",
+  "Only those commands can run here, exactly as written; there is no git and no other shell.",
+  "You cannot edit package.json, lockfiles, bunfig.toml, .env files, .git, .claude or",
+  ".fast/studio: when the app needs a dependency, say which and ask the user to add it.",
+  "Studio makes a git",
   "checkpoint before each turn, so the user can undo it.",
   "Keep replies short: say what changed and what to look at in the running app.",
 ].join(" ");
@@ -51,12 +59,14 @@ export function studioAllowedTools(): string[] {
 /**
  * Paths Claude may not edit inside the app, because a change there runs code outside the turn
  * (git config and hooks, Claude's own settings, packages and their scripts) or holds secrets;
- * and Studio's own state, which it may not read either. A deny wins over any allow.
+ * and Studio's own state, which it may not read either. A deny wins over any allow. The rest of
+ * .fast is the app's generated output (the build in .fast/dist, route and icon types), which
+ * `bun run build` must write; the dev server runs the app's own code anyway.
  */
 const NO_EDIT = [
   ".git/**",
   ".claude/**",
-  ".fast/**",
+  ".fast/studio/**",
   "node_modules/**",
   "package.json",
   "bun.lock",
