@@ -5,6 +5,7 @@
 import type { BuildSpec } from "./build-spec";
 import { STUDIO_SYSTEM_PROMPT } from "./claude-argv";
 import { DEV_USER_COOKIE } from "./dev-users";
+import { SIGN_IN_MODULE } from "./sign-in-scaffold";
 
 export const BUILD_SYSTEM_PROMPT = [
   STUDIO_SYSTEM_PROMPT,
@@ -36,10 +37,14 @@ function authRules(spec: BuildSpec): string[] {
     `The plan's roles are ${spec.roles.map((r) => `"${r}"`).join(", ")}.`,
     "Studio already created the users table with create_entity (server/users.server.ts): email",
     "(unique), name and role. Keep those three columns; add others only as optional fields.",
-    `The signed-in user is the one whose email is in the \`${DEV_USER_COOKIE}\` cookie: change`,
-    "routes/login.tsx so it signs in by email (look the user up, set that cookie to the email),",
-    "and read the user and their role from that cookie on the server (middleware or a helper",
-    "in server/), never from the browser. Guard each page and API by role on the server.",
+    `Studio already wrote the dev sign-in: ${SIGN_IN_MODULE} reads and sets the`,
+    `\`${DEV_USER_COOKIE}\` cookie (an email) and refuses in production until the app uses @fast/session,`,
+    "routes/login.tsx signs in by email with it, and tests/sign-in.test.ts proves production",
+    "refuses a forged cookie. Keep all three as they are. Make routes/login.tsx's POST look the",
+    `user up and refuse an unknown email, and read the signed-in user only through`,
+    `signedInEmail() in ${SIGN_IN_MODULE}, on the server (middleware or a helper in server/),`,
+    "never by reading the cookie yourself and never from the browser. Guard each page and API",
+    "by role on the server.",
     `Studio seeds one dev user per role, \`<role>@studio.invalid\`, and signs its preview in by`,
     "setting the same cookie, so do not rename it or change what it holds.",
     "",

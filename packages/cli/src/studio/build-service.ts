@@ -8,8 +8,8 @@
 // state lives in Studio's state folder (build.json), so a refresh or a restart shows the same build.
 
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 
 import type * as Releases from "../../../create-fast/releases";
 import type * as Scaffold from "../../../create-fast/scaffold";
@@ -48,6 +48,7 @@ import type { BridgeEvent } from "./claude-stream";
 import { mintTicket } from "./dev-users";
 import type { McpTool } from "./mcp";
 import { createValueRedactor, envFileValues, redactInPlace } from "./redact";
+import { signInFiles } from "./sign-in-scaffold";
 import { statePath, writeStateFile } from "./state-dir";
 import type { Turn } from "./threads";
 import type { PlanDoc } from "./ui/onboarding/plan";
@@ -493,6 +494,19 @@ export function createBuildService(options: BuildServiceOptions): BuildService {
         value: undefined,
         files: ["routes/login.tsx", "routes/logout.ts", "routes/admin/_middleware.ts"],
       }));
+      await studioStep(
+        "auth",
+        "Studio",
+        "Dev sign-in by email, refused in production until @fast/session",
+        async () => {
+          const files = signInFiles();
+          for (const [rel, text] of Object.entries(files)) {
+            mkdirSync(dirname(join(root, rel)), { recursive: true });
+            writeFileSync(join(root, rel), text);
+          }
+          return { value: undefined, files: Object.keys(files) };
+        },
+      );
     }
     if (process.env.FAST_STUDIO_SKIP_INSTALL === "1" && existsSync(join(root, "node_modules"))) {
       addLine({

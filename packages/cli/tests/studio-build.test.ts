@@ -205,7 +205,12 @@ describe("fast studio: Build it", () => {
       ["build", true, null],
       ["test", true, null],
     ]);
-    expect(state.checks.find((c) => c.name === "test")?.output).toContain("2 pass");
+    // Claude's two tests and Studio's sign-in test, which proves production refuses the cookie.
+    expect(state.checks.find((c) => c.name === "test")?.output).toContain("4 pass");
+    expect(state.checks.find((c) => c.name === "test")?.output).toContain(
+      "production refuses a forged Cookie: user=admin@x",
+    );
+    expect(readFileSync(join(dir, "server/sign-in.ts"), "utf8")).toContain("@fast/session");
     expect(state.roles).toEqual(["owner", "member"]);
     expect(state.seed?.users.map((u) => [u.role, u.ok])).toEqual([
       ["owner", true],
