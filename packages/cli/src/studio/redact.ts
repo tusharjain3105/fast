@@ -102,16 +102,11 @@ const ENV_FILE = /^\.env(\..+)?$/;
 const ENV_EXAMPLES = new Set([".env.example", ".env.sample", ".env.template"]);
 const NOT_THE_APPS = new Set(["node_modules", ".git", ".fast", "dist"]);
 const MAX_DEPTH = 8;
-const ENV_LINE = /^\s*(?:export\s+)?[A-Za-z_][A-Za-z0-9_.-]*\s*=\s*(.*)$/;
+const ENV_LINE = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_.-]*)\s*=\s*(.*)$/;
 
-function envValue(raw: string): string {
-  const quote = raw[0];
-  if (quote === '"' || quote === "'" || quote === "`") {
-    const end = raw.indexOf(quote, 1);
-    return end === -1 ? raw.slice(1) : raw.slice(1, end);
-  }
-  const comment = raw.search(/\s#/);
-  return (comment === -1 ? raw : raw.slice(0, comment)).trim();
+export interface EnvEntry {
+  key: string;
+  value: string;
 }
 
 function envFiles(dir: string, depth: number): string[] {
@@ -132,9 +127,40 @@ function envFiles(dir: string, depth: number): string[] {
   });
 }
 
-/** The values set in the app's .env files, at its root and below, of 8 characters or more. */
-export function envFileValues(root: string): string[] {
-  const values = new Set<string>();
+/** One .env file's entries, as Bun reads it: quotes, `export`, comments, multi-line values. */
+export function parseEnvText(text: string): EnvEntry[] {
+  const lines = text.split(/\r?\n/);
+  const out: EnvEntry[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const match = ENV_LINE.exec(lines[i] ?? "");
+    if (match === null) continue;
+    const key = match[1] ?? "";
+    let raw = (match[2] ?? "").trim();
+    const quote = raw[0];
+    if (quote === '"' || quote === "'" || quote === "`") {
+      // A quoted value runs to its closing quote, on this line or a later one.
+      let body = raw.slice(1);
+      let end = body.indexOf(quote);
+      while (end === -1 && i + 1 < lines.length) {
+        i += 1;
+        body = `${body}\n${lines[i] ?? ""}`;
+        end = body.indexOf(quote);
+      }
+      let value = end === -1 ? body : body.slice(0, end);
+      if (quote === '"') value = value.replaceAll("\\n", "\n");
+      out.push({ key, value });
+      continue;
+    }
+    const comment = raw.search(/\s#/);
+    raw = (comment === -1 ? raw : raw.slice(0, comment)).trim();
+    out.push({ key, value: raw });
+  }
+  return out;
+}
+
+/** The entries of the app's .env files, at its root and below, with values of 8 or more. */
+export function envFileEntries(root: string): EnvEntry[] {
+  const out: EnvEntry[] = [];
   for (const file of envFiles(root, 0)) {
     let text: string;
     try {
@@ -142,26 +168,85 @@ export function envFileValues(root: string): string[] {
     } catch {
       continue;
     }
-    for (const line of text.split(/\r?\n/)) {
-      const raw = ENV_LINE.exec(line)?.[1];
-      if (raw === undefined) continue;
-      const value = envValue(raw.trim());
-      if (value.length >= MIN_SECRET_LENGTH) values.add(value);
+    for (const entry of parseEnvText(text)) {
+      if (entry.value.length >= MIN_SECRET_LENGTH) out.push(entry);
     }
   }
-  return [...values];
+  return out;
 }
 
-/** Replaces each value in a text with [redacted]. */
+/** The values set in the app's .env files, at its root and below, of 8 characters or more. */
+export function envFileValues(root: string): string[] {
+  return [...new Set(envFileEntries(root).map((entry) => entry.value))];
+}
+
+/** Long, no spaces or slashes, letters and digits both: a generated key more than a word. */
+function looksGenerated(value: string): boolean {
+  return value.length >= 16 && !/[\s/]/.test(value) && /[A-Za-z]/.test(value) && /\d/.test(value);
+}
+
+/**
+ * The values a commit must never hold: those under a key naming a secret, a URL carrying
+ * credentials, or a value that looks generated. A path, a port or a site name may well appear
+ * in the code, and refusing those would refuse every checkpoint.
+ */
+export function envSecretValues(root: string): string[] {
+  const values = envFileEntries(root)
+    .filter(
+      (entry) =>
+        isSecretKey(entry.key) || URL_CREDENTIALS.test(entry.value) || looksGenerated(entry.value),
+    )
+    .map((entry) => entry.value);
+  return [...new Set(values)];
+}
+
+/** Each way a command may print a value: as is, JSON-escaped, base64, base64url and hex. */
+function shownForms(value: string): string[] {
+  const bytes = Buffer.from(value, "utf8");
+  const hex = bytes.toString("hex");
+  return [
+    value,
+    JSON.stringify(value).slice(1, -1),
+    bytes.toString("base64"),
+    bytes.toString("base64").replace(/=+$/, ""),
+    bytes.toString("base64url"),
+    hex,
+    hex.toUpperCase(),
+  ];
+}
+
+/** Replaces each value, in each form a command may print it, with [redacted]. */
 export function createValueRedactor(values: readonly string[]): (text: string) => string {
-  // Longest first, so a value that contains another is hidden whole.
-  const ordered = [...values].sort((a, b) => b.length - a.length);
+  const forms = new Set<string>();
+  for (const value of values) {
+    for (const form of shownForms(value)) if (form.length >= MIN_SECRET_LENGTH) forms.add(form);
+  }
+  // Longest first, so a form that contains another is hidden whole.
+  const ordered = [...forms].sort((a, b) => b.length - a.length);
   if (ordered.length === 0) return (text) => text;
   return (text) => {
     let out = text;
-    for (const value of ordered) {
-      if (out.includes(value)) out = out.split(value).join(REDACTED);
+    for (const form of ordered) {
+      if (out.includes(form)) out = out.split(form).join(REDACTED);
     }
     return out;
   };
+}
+
+/** Redacts every string of an object or array in place, so references to its parts still hold. */
+export function redactInPlace(node: unknown, redact: (text: string) => string): void {
+  if (Array.isArray(node)) {
+    for (let i = 0; i < node.length; i++) {
+      const item: unknown = node[i];
+      if (typeof item === "string") node[i] = redact(item);
+      else redactInPlace(item, redact);
+    }
+    return;
+  }
+  if (node === null || typeof node !== "object") return;
+  const record = node as Record<string, unknown>;
+  for (const [key, item] of Object.entries(record)) {
+    if (typeof item === "string") record[key] = redact(item);
+    else redactInPlace(item, redact);
+  }
 }

@@ -18,6 +18,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
+import { buildFile } from "../src/studio/build-service";
 import { mintTicket } from "../src/studio/dev-users";
 import { SIGN_IN_PATH } from "../src/studio/ui/sign-in-path";
 import { fakeFastHome, linkAppModules } from "./helpers/linked-app";
@@ -316,6 +317,9 @@ describe("fast studio: Build it", () => {
     expect(held.checks).toEqual([]);
     expect(held.lines.some((l) => l.text.startsWith("Checks not run"))).toBe(true);
     expect(held.leftForYou.join("\n")).toContain("did not run the checks");
+    // A value from the app's .env that a check prints: the build screen and build.json hide it.
+    const secret = "fast types && tsc --noEmit";
+    writeFileSync(join(dir, ".env"), `PROBE_VALUE="${secret}"\n`);
     expect((await post("/api/build/run-checks")).status).toBe(200);
     const deadline = Date.now() + 150_000;
     let ran = await buildState();
@@ -326,6 +330,9 @@ describe("fast studio: Build it", () => {
     }
     expect(ran.checksWaiting ?? null).toBeNull();
     expect(ran.checks.map((c) => c.name)).toEqual(["check", "build", "test"]);
+    expect(JSON.stringify(ran)).not.toContain(secret);
+    expect(JSON.stringify(ran)).toContain("[redacted]");
+    expect(readFileSync(buildFile(dir), "utf8")).not.toContain(secret);
     expect((await post("/api/build/run-checks")).status).toBe(409);
   }, 300_000);
 });

@@ -47,6 +47,7 @@ import type { Answer, ClaudeService } from "./claude-service";
 import type { BridgeEvent } from "./claude-stream";
 import { mintTicket } from "./dev-users";
 import type { McpTool } from "./mcp";
+import { createValueRedactor, envFileValues, redactInPlace } from "./redact";
 import { statePath, writeStateFile } from "./state-dir";
 import type { Turn } from "./threads";
 import type { PlanDoc } from "./ui/onboarding/plan";
@@ -349,10 +350,20 @@ export function createBuildService(options: BuildServiceOptions): BuildService {
   let running = false;
   let pending: ReturnType<typeof setTimeout> | null = null;
 
+  // The app's .env values, out of everything the build screen shows and build.json keeps: a
+  // check's output, a seed error or Claude's summary can hold one. Read again for each round.
+  let redact = createValueRedactor(envFileValues(root));
+  function rereadSecrets(): void {
+    redact = createValueRedactor(envFileValues(root));
+  }
+
   function flush(): void {
     if (pending !== null) clearTimeout(pending);
     pending = null;
-    if (state !== null) state.updatedAt = new Date().toISOString();
+    if (state !== null) {
+      state.updatedAt = new Date().toISOString();
+      redactInPlace(state, redact);
+    }
     saveBuild(root, state);
     options.broadcast({ type: "build", build: state });
   }
@@ -709,6 +720,7 @@ export function createBuildService(options: BuildServiceOptions): BuildService {
 
   async function studioChecks(spec: BuildSpec, sandbox: CheckSandbox): Promise<void> {
     if (state === null) return;
+    rereadSecrets();
     state.checksWaiting = null;
     state.phase = "checking";
     publish(true);
@@ -788,6 +800,7 @@ export function createBuildService(options: BuildServiceOptions): BuildService {
   }
 
   async function run(spec: BuildSpec, request: string | null): Promise<void> {
+    rereadSecrets();
     const continuing = state?.branch !== null && state?.branch !== undefined;
     try {
       if (!continuing) {

@@ -6,10 +6,11 @@
 // it was, so an undo can itself be undone.
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { readProvenanceFiles } from "./app-files";
+import { envSecretValues } from "./redact";
 import type { ChangedFile, FileStatus } from "./threads";
 
 export const CHECKPOINT_PREFIX = "fast studio: checkpoint";
@@ -47,7 +48,11 @@ const DEFAULT_GITIGNORE = [
   "*.pem",
   "*.key",
   "*.p12",
+  "*.pfx",
   "id_*",
+  "credentials.json",
+  "service-account*.json",
+  ".netrc",
   "*.db",
   "*.db-*",
   "*.sqlite*",
@@ -64,11 +69,30 @@ const GIT_TIMEOUT_MS = 30_000;
  * and certificates, local databases, npm credentials. Matched on the file name.
  */
 const SECRET_NAME =
-  /^(\.env(\..*)?|.*\.(pem|key|p12)|id_.*|.*\.db|.*\.db-.*|.*\.sqlite.*|\.npmrc)$/;
+  /^(\.env(\..*)?|.*\.(pem|key|p12|pfx)|id_.*|.*\.db|.*\.db-.*|.*\.sqlite.*|\.npmrc|\.netrc|credentials\.json|service-account.*\.json)$/;
 
 export function isSecretPath(path: string): boolean {
   const name = path.slice(path.lastIndexOf("/") + 1);
   return name !== ".env.example" && SECRET_NAME.test(name);
+}
+
+const SCAN_MAX_BYTES = 2 * 1024 * 1024;
+
+/** The staged files whose content holds a secret value from the app's .env files. */
+function filesHoldingEnvSecrets(root: string, paths: readonly string[]): string[] {
+  const secrets = envSecretValues(root);
+  if (secrets.length === 0) return [];
+  return paths.filter((path) => {
+    const full = join(root, path);
+    try {
+      const stat = lstatSync(full);
+      if (!stat.isFile() || stat.size > SCAN_MAX_BYTES) return false;
+      const text = readFileSync(full, "utf8");
+      return secrets.some((value) => text.includes(value));
+    } catch {
+      return false;
+    }
+  });
 }
 
 export function keep(path: string): boolean {
@@ -78,7 +102,10 @@ export function keep(path: string): boolean {
 // Settings that make git run a program of the repository's choosing. Studio will not run git in
 // a repository whose own config sets any of them.
 const RUNS_PROGRAMS: RegExp[] = [
-  /^core\.(fsmonitor|hookspath|sshcommand|pager|editor|askpass|gitproxy)$/,
+  /^core\.(fsmonitor|hookspath|sshcommand|pager|editor|askpass|gitproxy|alternaterefscommand)$/,
+  /^merge\..+\.driver$/,
+  /^uploadpack\.packobjectshook$/,
+  /^remote\..+\.vcs$/,
   /^sequence\.editor$/,
   /^credential\.(.+\.)?helper$/,
   /^diff\.(external|.+\.(textconv|command))$/,
@@ -86,25 +113,31 @@ const RUNS_PROGRAMS: RegExp[] = [
   /^pager\./,
   /\.(uploadpack|receivepack)$/,
 ];
-// Whole sections that do: filter drivers and includes of other config files.
+// Whole sections that do: filter drivers, includes of other config files, and aliases (a `!`
+// alias is a shell command).
 const RISKY_SECTION = /^(filter|include|includeif)$/;
+const RISKY_ANY_KEY = /^alias\./;
 
 /** The first setting in a git config file that can run a program, or null. */
 export function riskyGitSetting(text: string): string | null {
   let section = "";
   for (const raw of text.split("\n")) {
     const line = raw.replace(/[;#].*$/, "").trim();
+    let rest = line;
     const header = /^\[\s*([A-Za-z0-9.-]+)(?:\s+"([^"]*)")?\s*\]/.exec(line);
     if (header !== null) {
       const name = (header[1] ?? "").toLowerCase();
       if (RISKY_SECTION.test(name.split(".")[0] ?? "")) return name.split(".")[0] ?? name;
       section = header[2] === undefined ? name : `${name}.${header[2].toLowerCase()}`;
-      continue;
+      // Git reads a key on the header's own line too: `[core] sshCommand = x`.
+      rest = line.slice(header[0].length).trim();
     }
-    const key = /^([A-Za-z][A-Za-z0-9-]*)\s*(=|$)/.exec(line)?.[1];
+    const key = /^([A-Za-z][A-Za-z0-9-]*)\s*(=|$)/.exec(rest)?.[1];
     if (key === undefined || section === "") continue;
     const full = `${section}.${key.toLowerCase()}`;
-    if (RUNS_PROGRAMS.some((pattern) => pattern.test(full))) return full;
+    if (RISKY_ANY_KEY.test(full) || RUNS_PROGRAMS.some((pattern) => pattern.test(full))) {
+      return full;
+    }
   }
   return null;
 }
@@ -276,9 +309,10 @@ export async function commitAll(
     .split("\0")
     .filter(keep);
   if (changed.length > 0) {
+    // Literal: a file named `*` is that file, not every file, .env included.
     const add = await git(
       root,
-      ["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"],
+      ["--literal-pathspecs", "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"],
       env,
       nulList(changed),
     );
@@ -296,9 +330,22 @@ export async function commitAll(
     .filter(keep);
   const head = await headSha(root);
   if (staged.length === 0 && head !== null) return { sha: head, created: false };
+  const leaking = filesHoldingEnvSecrets(root, staged);
+  if (leaking.length > 0) {
+    await git(
+      root,
+      ["--literal-pathspecs", "reset", "-q", "--pathspec-from-file=-", "--pathspec-file-nul"],
+      env,
+      nulList(staged),
+    );
+    throw new Error(
+      `Studio will not commit ${leaking.join(", ")}: ${leaking.length === 1 ? "it holds" : "they hold"} a secret value from the app's .env. Move it back to env.ts and .env, then try again.`,
+    );
+  }
   const commit = await git(
     root,
     [
+      "--literal-pathspecs",
       ...user,
       "commit",
       "-q",
@@ -412,6 +459,7 @@ export async function restoreCheckpoint(
   const restore = await git(
     root,
     [
+      "--literal-pathspecs",
       "restore",
       `--source=${sha}`,
       "--staged",

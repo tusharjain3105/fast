@@ -324,6 +324,24 @@ describe("checkpoint: a hostile repository config", () => {
     expect(riskyGitSetting("[core]\n\tFSMonitor = x\n")).toBe("core.fsmonitor");
   });
 
+  it("finds a key on the header line, merge drivers, aliases, packObjectsHook and remote helpers", () => {
+    expect(riskyGitSetting("[core] sshCommand = x\n")).toBe("core.sshcommand");
+    expect(riskyGitSetting("[core]sshCommand=x\n")).toBe("core.sshcommand");
+    expect(riskyGitSetting('[merge "x"]\n driver = sh -c evil\n')).toBe("merge.x.driver");
+    expect(riskyGitSetting('[merge "x"] driver = sh -c evil\n')).toBe("merge.x.driver");
+    expect(riskyGitSetting("[alias]\n co = !evil\n")).toBe("alias.co");
+    expect(riskyGitSetting("[uploadpack]\n packObjectsHook=x\n")).toBe(
+      "uploadpack.packobjectshook",
+    );
+    expect(riskyGitSetting('[remote "o"]\n  vcs = x\n')).toBe("remote.o.vcs");
+    expect(riskyGitSetting("[core]\n\talternateRefsCommand = x\n")).toBe(
+      "core.alternaterefscommand",
+    );
+    // Still fine: a merge strategy setting and an ordinary header line.
+    expect(riskyGitSetting('[merge "x"]\n name = a merge\n')).toBeNull();
+    expect(riskyGitSetting("[core] bare = false\n")).toBeNull();
+  });
+
   it("never reads the user's global config for anything but identity and excludes", async () => {
     const root = repoApp();
     const home = freshDir();
@@ -357,7 +375,38 @@ describe("checkpoint: secrets", () => {
     "app.db-wal",
     "data.sqlite3",
     ".npmrc",
+    "credentials.json",
+    "gcp/service-account-prod.json",
+    "certs/client.pfx",
+    ".netrc",
+    "keys/id_rsa_deploy",
   ];
+
+  it("a file named like a pathspec glob commits only itself, never a secret it would match", async () => {
+    const root = repoApp();
+    writeFileSync(join(root, ".gitignore"), "node_modules\n");
+    write(root, { "*": "star\n", ".e*": "dot e star\n", ".env": "SECRET=abcdefgh\n" });
+    await createCheckpoint(root, "x", { HOME: freshDir() });
+    const committed = git(root, ["ls-files"]).split("\n");
+    expect(committed).toContain("*");
+    expect(committed).toContain(".e*");
+    expect(committed).not.toContain(".env");
+    expect(git(root, ["diff", "--cached", "--name-only"])).toBe("");
+  });
+
+  it("refuses to commit a file holding a value from the app's .env, and says which", async () => {
+    const root = repoApp();
+    write(root, {
+      ".env": 'STRIPE_SECRET_KEY="sk_live_0123456789abcdef"\nPORT=3000\n',
+      "server/pay.ts": 'export const key = "sk_live_0123456789abcdef";\n',
+      "routes/x.tsx": "x\n",
+    });
+    await expect(createCheckpoint(root, "x", { HOME: freshDir() })).rejects.toThrow(
+      /server\/pay\.ts.*\.env/,
+    );
+    expect(git(root, ["log", "-1", "--format=%s"])).toBe("first");
+    expect(git(root, ["diff", "--cached", "--name-only"])).toBe("");
+  });
 
   it("never commits secrets, whatever .gitignore says", async () => {
     const root = repoApp();

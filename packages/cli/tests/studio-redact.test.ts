@@ -3,7 +3,14 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { createValueRedactor, envFileValues, REDACTED, redactSecrets } from "../src/studio/redact";
+import {
+  createValueRedactor,
+  envFileValues,
+  envSecretValues,
+  REDACTED,
+  redactInPlace,
+  redactSecrets,
+} from "../src/studio/redact";
 
 const dirs: string[] = [];
 afterAll(() => {
@@ -182,5 +189,69 @@ describe("createValueRedactor(): the values, out of text", () => {
 
   it("with no values, text is unchanged", () => {
     expect(createValueRedactor([])("anything at all")).toBe("anything at all");
+  });
+});
+
+describe("redaction review: multi-line values, encodings, secrets by key", () => {
+  it("a multi-line double-quoted value is one value, with \\n read as a newline", () => {
+    const root = appWith({
+      ".env": [
+        'PRIVATE_KEY="-----BEGIN KEY-----',
+        "line-two-of-the-key",
+        '-----END KEY-----"',
+        'ESCAPED="first-line\\nsecond-line"',
+        "AFTER=after-value-123",
+      ].join("\n"),
+    });
+    const values = envFileValues(root);
+    expect(values).toContain("-----BEGIN KEY-----\nline-two-of-the-key\n-----END KEY-----");
+    expect(values).toContain("first-line\nsecond-line");
+    expect(values).toContain("after-value-123");
+  });
+
+  it("hides a value however a command printed it: JSON-escaped, base64, base64url or hex", () => {
+    const secret = 'pa"ss\\word/with+chars?';
+    const redact = createValueRedactor([secret]);
+    const b64 = Buffer.from(secret).toString("base64");
+    const b64url = Buffer.from(secret).toString("base64url");
+    const hex = Buffer.from(secret).toString("hex");
+    for (const shown of [
+      secret,
+      JSON.stringify(secret).slice(1, -1),
+      b64,
+      b64url,
+      hex,
+      hex.toUpperCase(),
+    ]) {
+      expect(redact(`before ${shown} after`)).toBe(`before ${REDACTED} after`);
+    }
+  });
+
+  it("envSecretValues: the values that look like secrets, not paths or ports", () => {
+    const root = appWith({
+      ".env": [
+        "DATABASE_URL=db/app-local.db",
+        "API_TOKEN=plain-but-named-token",
+        "REMOTE_DB=postgres://user:pw-1234@db.example.com/app",
+        "RANDOMISH=Zx9q81LmPw02aBc7Ke4T",
+        "SITE_NAME=My Great Site",
+      ].join("\n"),
+    });
+    expect(envSecretValues(root).sort()).toEqual(
+      [
+        "Zx9q81LmPw02aBc7Ke4T",
+        "plain-but-named-token",
+        "postgres://user:pw-1234@db.example.com/app",
+      ].sort(),
+    );
+  });
+
+  it("redactInPlace: every string of an object, keeping the object's identity", () => {
+    const line = { text: "has secret-value-99", ok: true };
+    const state = { lines: [line], nested: { output: "x secret-value-99 y" }, n: 1 };
+    redactInPlace(state, createValueRedactor(["secret-value-99"]));
+    expect(state.lines[0]).toBe(line);
+    expect(line.text).toBe(`has ${REDACTED}`);
+    expect(state.nested.output).toBe(`x ${REDACTED} y`);
   });
 });
