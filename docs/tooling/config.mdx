@@ -85,6 +85,12 @@ Every key Fast reads:
 | `security.json.maxStringLength` | number or false | 1048576 | The most characters a string or key may have. `false`: no limit. |
 | `security.hideErrors` | boolean | true, in fast start only | An unexpected server error answers a generic body with a request id; the log has the rest. |
 | `security.csrf` | boolean | true | An unsafe request with a form, text/plain or untyped body and no CSRF token is a 403. |
+| `security.autoPatch` | boolean or object | { critical: true } | Fixes from Fast's signed advisory feed: which severities act, and whether they swap code. `false`: off. |
+| `security.autoPatch.critical` | boolean | true | Act on critical advisories. |
+| `security.autoPatch.high` | boolean | false | Act on high advisories. |
+| `security.autoPatch.medium` | boolean | false | Act on medium advisories. |
+| `security.autoPatch.low` | boolean | false | Act on low advisories. |
+| `security.autoPatch.code` | boolean | false | Let those advisories swap in Fast's fixed patch release, not only run shields. |
 | `validation` | string, false or object | "required" | `"required"`: `fast build` fails for each endpoint that takes input without a schema. `"optional"` requires none; `false` ignores every schema and stops response stripping, so an undeclared field such as `passwordHash` is sent. |
 | `validation.responses` | boolean | true | Run response schemas, `route({ response })` and `rpc(schema, fn, { response })`. `false` sends what a handler or server function returns as it is. |
 | `preferences` | object | none | Visitor preferences applied to `<html>` before the first paint, each in a `fast-pref-<name>` cookie. |

@@ -8,6 +8,7 @@ import {
   defineConfig,
   type FastAppConfig,
   type FastAppIconsConfig,
+  type FastAutoPatchConfig,
   type FastCacheConfig,
   type FastConfig,
   type FastCspConfig,
@@ -73,6 +74,7 @@ const BLOCK_VARIABLES: Record<string, string> = {
   headers: "security.headers",
   hsts: "security.headers.hsts",
   json: "security.json",
+  autoPatch: "security.autoPatch",
   validation: "validation",
 };
 
@@ -163,6 +165,7 @@ describe("FastConfig: one documented member per listed key", () => {
     const headers: Equal<keyof FastSecurityHeadersConfig, FieldsOf<"security.headers">> = true;
     const hsts: Equal<keyof FastHstsConfig, FieldsOf<"security.headers.hsts">> = true;
     const json: Equal<keyof FastSecurityJsonConfig, FieldsOf<"security.json">> = true;
+    const autoPatch: Equal<keyof FastAutoPatchConfig, FieldsOf<"security.autoPatch">> = true;
     const validation: Equal<keyof FastValidationConfig, FieldsOf<"validation">> = true;
     const seo: Equal<keyof FastSeoConfig, FieldsOf<"seo">> = true;
     const app: Equal<keyof FastAppConfig, FieldsOf<"app">> = true;
@@ -170,9 +173,18 @@ describe("FastConfig: one documented member per listed key", () => {
     expect([top, server, cache, dev, ssr, routes, studio, flows, memory, icons]).not.toContain(
       false,
     );
-    expect([security, csp, headers, hsts, json, validation, seo, app, appIcons]).not.toContain(
-      false,
-    );
+    expect([
+      security,
+      csp,
+      headers,
+      hsts,
+      json,
+      autoPatch,
+      validation,
+      seo,
+      app,
+      appIcons,
+    ]).not.toContain(false);
   });
 
   it("the literal unions are the values the validator accepts", () => {
