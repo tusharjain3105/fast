@@ -59,6 +59,10 @@ export function dockerfileSource(options: DockerfileOptions): string {
           "# context and puts them at the same path. `bun run upgrade` keeps working: every",
           "# release is in that folder.",
         ]),
+    "#",
+    "# Autopatch (security.autoPatch with code: true) keeps the patch releases it applies in",
+    "# /app/.fast/patches. Mount a volume there so a restarted container re-applies them",
+    `# before serving instead of downloading them again: -v ${options.name}-patches:/app/.fast/patches`,
     ...(options.useDb
       ? [
           "#",
@@ -95,7 +99,8 @@ export function dockerfileSource(options: DockerfileOptions): string {
     "# fast start compiles route modules from source, with the compiler and the build's",
     "# dependencies (icon sets among them), so the runtime keeps the whole node_modules.",
     "COPY --from=build /app ./",
-    "RUN chown -R bun:bun .fast",
+    "# .fast/patches exists in the image, so a fresh volume mounted there is the app's user's.",
+    "RUN mkdir -p .fast/patches && chown -R bun:bun .fast",
     ...dbRuntime,
     "USER bun",
     "EXPOSE 3000",

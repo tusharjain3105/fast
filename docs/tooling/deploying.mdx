@@ -49,6 +49,8 @@ A route file or a public file at the same path is a conflict: `fast dev` and `fa
 
 The route reports that the process is up and serving. It does not check the database or any other dependency.
 
+With `security.autoPatch` swapping code, keep `/app/.fast/patches` on a volume (`-v <name>-patches:/app/.fast/patches`) so a restart re-applies a patch before serving; the generated Dockerfile creates the folder owned by the app's user. See [security patches](../security/patches.mdx).
+
 ### The Dockerfile
 
 ```bash
