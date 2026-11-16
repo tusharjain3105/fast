@@ -235,6 +235,23 @@ export function CliNote(): Node {
   ) as unknown as Node;
 }
 
+/** PRD-159: a security advisory for the app's @fast/* version, or a patch the lockfile lacks. */
+export function SecurityNote(): Node {
+  return view(
+    () => (status.value?.security?.warnings ?? []).join("\n"),
+    (joined) => {
+      if (joined === "") return null;
+      return (
+        <div role="status">
+          {joined.split("\n").map((line) => (
+            <p className="wb-cli-note">{line}</p>
+          ))}
+        </div>
+      ) as Node;
+    },
+  ) as unknown as Node;
+}
+
 export function AppArea(): Node {
   return (
     <main className="wb-app" aria-label="App">
@@ -266,6 +283,7 @@ export function AppArea(): Node {
         </span>
       </div>
       <CliNote />
+      <SecurityNote />
       <div className="wb-frame">
         <Frame />
       </div>
