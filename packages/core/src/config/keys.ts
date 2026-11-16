@@ -571,7 +571,8 @@ export const CONFIG_KEYS = [
     accepts: ["boolean"],
     defaultValue: true,
     defaultText: "true",
-    summary: "Act on critical advisories.",
+    summary:
+      "Act on critical advisories. An object keeps this on unless it says `critical: false`.",
   },
   {
     path: "security.autoPatch.high",

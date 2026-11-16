@@ -16,6 +16,15 @@ Written as each build step lands.
 - `security.autoPatch: boolean | { critical, high, medium, low, code }` in `FastConfig`, CONFIG_KEYS, the docs table and the validator (unknown key and wrong type are config errors). `readAutoPatch` fills defaults.
 - `scripts/sign-advisories.ts`: `keygen <file>` writes a JWK key file (0600, refuses to overwrite or to write inside a git work tree) and prints only the key id and public key; `sign <feed.json> --key <file> [--out]` checks the schema and signs, or adds a signature to an already signed feed for a threshold above 1. It never prints a private key.
 
+### Security review hardening (task 2)
+
+- Sticky revocation, independent of sequence: the loader keeps every key id any accepted feed revoked in its high-water mark, which never shrinks and is saved in the cache file; `PINNED_REVOKED_KEYS` in `keys.ts` (shipped in code, part of the production key set) applies whatever any feed or cache says. A feed cannot count the signature of a key it revokes.
+- Sequence jumps capped: `MAX_SEQUENCE_JUMP` is 1000. A feed more than 1000 past the high-water mark is refused (`sequence-jump`), so a stolen key cannot push every app past the maintainer's recovery feed; a recovery feed needs only to sit within 1000 of what apps last accepted.
+- Signed `issuedAt` and `expiresAt` are required, `expiresAt` must be after `issuedAt`, and a fetched feed past expiry is refused. `status()` exposes `issuedAt`, `expiresAt`, `stale` and `codeSwaps` (false with no feed or a stale one) for task 3's `/__fast/health`; the loader logs one line per feed when it goes stale.
+- Every version in the feed (`fixed`, `patch.version`, and range comparators) is digits and dots only: no prerelease, build tag or leading zero, since task 3 builds paths from them.
+- The cache file is `{ version, feed, highWater: { sequence, revoked } }`. A missing cache starts from `PINNED_SEQUENCE_FLOOR` in code (1 now, raised in releases to the latest published sequence), never 0; a cached mark below the floor is raised to it, and a floor raised past the cached feed retires that feed.
+- Limit: "forever" is as long as the cache file survives. A fresh container with no cache relies on `PINNED_REVOKED_KEYS` and the floor, which is why both live in code.
+
 ### What stays baked into `.fast/dist`, and why
 
 - The server bundle: the app's own code (routes compiled by the build's `@fast/compiler`, SSR templates included, the route manifest, env.ts, `.server` modules, flows) and the third-party packages the app imports (zod on the fixture). A compiler fix therefore needs a rebuild; a core fix reaches it because compiled templates call `@fast/core` and `@fast/core/jsx-runtime` exports at runtime. That makes those exports a contract: a patch release must keep serving output the previous patch of the minor compiled.
@@ -27,14 +36,15 @@ Written as each build step lands.
 ### Decided
 
 PM, not asked:
-- An object `security.autoPatch` keeps `critical` on unless it says `critical: false`; `high`, `medium`, `low` and `code` default to false.
-- The last good feed stays in force past its expiry (marked stale) rather than being dropped, so shields keep running when the feed host is down; a newly fetched expired feed is refused.
+- `@fast/cli` moves to `dependencies` in create-fast's base template (scaffolded apps already got it there from `pinFastDeps`), so a production install keeps it for the server bundle and the deploy kit's `fast start`. Tested: a production install of the packed tarballs starts the built server bundle; a `--deploy` scaffold lists core, cli and compiler as dependencies and no `@fast/*` devDependency. `templates/.synced-version` not bumped.
+- An object `security.autoPatch` keeps `critical` on unless it says `critical: false`; `high`, `medium`, `low` and `code` default to false. Documented in the config reference.
+- The last good feed stays in force past its expiry (marked stale) for shields rather than being dropped, so they keep running when the feed host is down; a stale feed never starts a new code swap (`status().codeSwaps`); a newly fetched expired feed is refused.
 - A feed revoking a key cannot count that key's signature; revocations carry forward from the last accepted feed.
 - Key ids are the first 16 hex digits of the public key's SHA-256.
 - The deploy kit needs no change for tasks 1 and 2 (it keeps `node_modules` and runs `fast start`); the patches volume is task 3.
 
 ### What running it found
 
-- The server bundle now needs `@fast/cli` at runtime, and create-fast puts `@fast/cli` in devDependencies, so `bun install --production` then `bun .fast/dist/server/index.js` fails (with a clear line). `fast start` always needed it. Open question for the user.
-- `bench server --quick` excludes Fast on main: its SSR conformance compares exact bytes and the built client entry name carries a content hash (`client-entry-52408htk.js`, expected `-00000000.js`). Pre-existing; not fixed here.
+- The server bundle now needs `@fast/cli` at runtime; a bundle with no Fast beside it exits 1 with one line saying so. Resolved by the dependencies move above.
+- Follow-up: `bench server --quick` excludes Fast on main. Its SSR conformance compares exact bytes and the built client entry name carries a content hash (`client-entry-52408htk.js`, expected `-00000000.js`). A pre-existing bench bug, not fixed in this branch, so the bench gave no Fast numbers before or after.
 - `security/headers.ts`'s `_setSecurityHeaders` is not on every page response's path (page GETs get their headers elsewhere); the test patches `commonSecurityHeaders`, which every path reads.

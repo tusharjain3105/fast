@@ -540,7 +540,8 @@ export interface FastSecurityJsonConfig {
  */
 export interface FastAutoPatchConfig {
   /**
-   * Act on critical advisories.
+   * Act on critical advisories. An object keeps this on unless it says `critical: false`:
+   * `{ high: true }` acts on critical and high.
    *
    * Default: true
    */

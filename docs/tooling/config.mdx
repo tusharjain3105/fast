@@ -86,7 +86,7 @@ Every key Fast reads:
 | `security.hideErrors` | boolean | true, in fast start only | An unexpected server error answers a generic body with a request id; the log has the rest. |
 | `security.csrf` | boolean | true | An unsafe request with a form, text/plain or untyped body and no CSRF token is a 403. |
 | `security.autoPatch` | boolean or object | { critical: true } | Fixes from Fast's signed advisory feed: which severities act, and whether they swap code. `false`: off. |
-| `security.autoPatch.critical` | boolean | true | Act on critical advisories. |
+| `security.autoPatch.critical` | boolean | true | Act on critical advisories. An object keeps this on unless it says `critical: false`. |
 | `security.autoPatch.high` | boolean | false | Act on high advisories. |
 | `security.autoPatch.medium` | boolean | false | Act on medium advisories. |
 | `security.autoPatch.low` | boolean | false | Act on low advisories. |
