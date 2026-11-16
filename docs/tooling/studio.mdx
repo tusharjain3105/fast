@@ -177,9 +177,11 @@ underscore segments), whoever edited `plan.json`. Then, in order:
    --noEmit`), `bun install`, the users table (`email`, `name`, `role`) through `create_entity`
    when the app signs people in, `git init`, and one commit, "New Fast app". An app that signs
    people in gets a dev sign-in: `server/sign-in.ts` reads and sets an unsigned `user` cookie
-   holding an email, and throws in production (`NODE_ENV=production`, which `fast start` sets)
-   with a message to use `@fast/session`; `routes/login.tsx` signs in by email through it, and
-   `tests/sign-in.test.ts` proves production refuses `Cookie: user=admin@x` on every check. Outside the Fast repo
+   holding an email, and works only in the dev server Studio starts, which sets
+   `FAST_STUDIO_DEV_SIGN_IN=1` in its environment. It reads that at run time under a name no build
+   inlines, so every other server, `fast start` of a build made with any `NODE_ENV` included,
+   throws with a message to use `@fast/session`. `routes/login.tsx` signs in by email through it,
+   and `tests/sign-in.test.ts` proves the refusal of `Cookie: user=admin@x` on every check. Outside the Fast repo
    it installs the local release matching create-fast's version, as `bun create fast` does.
 2. **A branch**: a checkpoint of the current branch, then `studio/build-<id>` from it. Nothing else
    is switched or touched; an app inside another repository is refused.

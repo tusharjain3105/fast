@@ -497,7 +497,7 @@ export function createBuildService(options: BuildServiceOptions): BuildService {
       await studioStep(
         "auth",
         "Studio",
-        "Dev sign-in by email, refused in production until @fast/session",
+        "Dev sign-in by email, refused outside Studio's dev server until @fast/session",
         async () => {
           const files = signInFiles();
           for (const [rel, text] of Object.entries(files)) {

@@ -9,6 +9,11 @@ export { ROLE_NAME };
 
 /** The dev server's environment variable holding the ticket key. */
 export const SIGN_IN_KEY_ENV = "FAST_STUDIO_SIGN_IN_KEY";
+/**
+ * Set to "1" only in the environment of the `fast dev` Studio starts (the app's and a preview's).
+ * A build's dev sign-in (server/sign-in.ts) works only while it is set, read at run time.
+ */
+export const DEV_SIGN_IN_ENV = "FAST_STUDIO_DEV_SIGN_IN";
 /** The cookie the app's sign-in sets and its middleware reads: the signed-in user's email. */
 export const DEV_USER_COOKIE = "user";
 export const TICKET_TTL_MS = 60_000;

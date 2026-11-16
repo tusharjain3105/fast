@@ -205,8 +205,8 @@ describe("fast studio: Build it", () => {
       ["build", true, null],
       ["test", true, null],
     ]);
-    // Claude's two tests and Studio's sign-in test, which proves production refuses the cookie.
-    expect(state.checks.find((c) => c.name === "test")?.output).toContain("4 pass");
+    // Claude's two tests and Studio's three sign-in tests, which prove the cookie is refused.
+    expect(state.checks.find((c) => c.name === "test")?.output).toContain("5 pass");
     expect(state.checks.find((c) => c.name === "test")?.output).toContain(
       "production refuses a forged Cookie: user=admin@x",
     );

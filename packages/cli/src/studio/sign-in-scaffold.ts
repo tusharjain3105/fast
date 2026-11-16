@@ -1,35 +1,41 @@
 // PRD-154 step 4 review: the sign-in a Studio build starts from. It is a dev stand-in, an
 // unsigned `user` cookie holding an email that anyone could forge, so the one module that reads
-// and sets it refuses in production (NODE_ENV=production, which `fast start` sets) until the app
-// signs people in with @fast/session. The app's own test proves the refusal on every check.
+// and sets it works only in the `fast dev` Studio starts, which sets DEV_SIGN_IN_ENV in its
+// environment. It is read at run time under a name no build can inline, so every other server,
+// `fast start` of any build included, refuses until the app signs people in with @fast/session.
+// The app's own test proves the refusal on every check.
 
-import { DEV_USER_COOKIE } from "./dev-users";
+import { DEV_SIGN_IN_ENV, DEV_USER_COOKIE } from "./dev-users";
 
 export const SIGN_IN_MODULE = "server/sign-in.ts";
 
 const SIGN_IN = `// Who is signed in: the email in the \`${DEV_USER_COOKIE}\` cookie, which routes/login.tsx sets in dev
 // and Fast Studio's dev sign-in sets for its preview. The cookie is not signed, so anyone could
-// forge it: production refuses it until the app signs people in with @fast/session. Read the
-// signed-in user only through this module.
+// forge it: it works only in the dev server Fast Studio starts, and every other server refuses it
+// until the app signs people in with @fast/session. Read the signed-in user only through this
+// module.
 
 export const SIGN_IN_COOKIE = ${JSON.stringify(DEV_USER_COOKIE)};
 
 export const PRODUCTION_REFUSAL =
   "Sign-in here is Fast Studio's dev stand-in: an unsigned \`${DEV_USER_COOKIE}\` cookie anyone could forge, " +
-  "so production refuses it. Sign people in with @fast/session before deploying.";
+  "so only the dev server Fast Studio starts accepts it. Sign people in with @fast/session before deploying.";
+
+// Studio sets this for its own \`fast dev\` only. Spelled out at run time, so no build inlines it.
+const DEV_MARKER = ${JSON.stringify(DEV_SIGN_IN_ENV.split("_"))}.join("_");
 
 function refuseInProduction(): void {
-  if (process.env.NODE_ENV === "production") throw new Error(PRODUCTION_REFUSAL);
+  if (process.env[DEV_MARKER] !== "1") throw new Error(PRODUCTION_REFUSAL);
 }
 
-/** The signed-in email, or null. Throws in production. */
+/** The signed-in email, or null. Throws outside Studio's dev server. */
 export function signedInEmail(cookies: { get(name: string): string | undefined }): string | null {
   refuseInProduction();
   const value = cookies.get(SIGN_IN_COOKIE)?.trim() ?? "";
   return value === "" ? null : value;
 }
 
-/** The Set-Cookie header that signs \`email\` in. Throws in production. */
+/** The Set-Cookie header that signs \`email\` in. Throws outside Studio's dev server. */
 export function signInCookie(email: string): string {
   refuseInProduction();
   return \`\${SIGN_IN_COOKIE}=\${encodeURIComponent(email)}; Path=/; HttpOnly; SameSite=Lax\`;
@@ -103,17 +109,21 @@ const SIGN_IN_TEST = `import { afterEach, describe, expect, it } from "bun:test"
 import middleware from "../routes/admin/_middleware";
 import { signedInEmail, signInCookie } from "../server/sign-in";
 
-// Written by Fast Studio: the dev sign-in must never work in production.
-const before = process.env.NODE_ENV;
+// Written by Fast Studio: the dev sign-in works only in the dev server Studio starts.
+const MARKER = ${JSON.stringify(DEV_SIGN_IN_ENV)};
+const before = { node: process.env.NODE_ENV, marker: process.env[MARKER] };
 const forged = { get: (name: string) => (name === "user" ? "admin@x" : undefined) };
 
 afterEach(() => {
-  if (before === undefined) delete process.env.NODE_ENV;
-  else process.env.NODE_ENV = before;
+  if (before.node === undefined) delete process.env.NODE_ENV;
+  else process.env.NODE_ENV = before.node;
+  if (before.marker === undefined) delete process.env[MARKER];
+  else process.env[MARKER] = before.marker;
 });
 
 describe("sign-in: Fast Studio's dev stand-in", () => {
   it("production refuses a forged Cookie: user=admin@x, and signs no one in", async () => {
+    delete process.env[MARKER];
     process.env.NODE_ENV = "production";
     expect(() => signedInEmail(forged)).toThrow(/@fast\\/session/);
     expect(() => signInCookie("admin@x")).toThrow(/@fast\\/session/);
@@ -123,8 +133,16 @@ describe("sign-in: Fast Studio's dev stand-in", () => {
     ).rejects.toThrow(/@fast\\/session/);
   });
 
-  it("dev reads the cookie", () => {
-    process.env.NODE_ENV = "development";
+  it("any server Studio did not start refuses it, whatever NODE_ENV says", () => {
+    delete process.env[MARKER];
+    for (const mode of ["development", "test"]) {
+      process.env.NODE_ENV = mode;
+      expect(() => signedInEmail(forged)).toThrow(/@fast\\/session/);
+    }
+  });
+
+  it("Studio's dev server reads the cookie", () => {
+    process.env[MARKER] = "1";
     expect(signedInEmail(forged)).toBe("admin@x");
   });
 });

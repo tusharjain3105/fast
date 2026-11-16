@@ -5,6 +5,7 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+import { DEV_SIGN_IN_ENV } from "../src/studio/dev-users";
 import { signInFiles } from "../src/studio/sign-in-scaffold";
 import { CLI, REPO, writeApp } from "./helpers/app-server";
 
@@ -15,8 +16,9 @@ function cleanEnv(): Record<string, string | undefined> {
 async function startServer(
   root: string,
   env: Record<string, string | undefined>,
+  command: "start" | "dev" = "start",
 ): Promise<{ origin: string; output(): string; stop(): Promise<void> }> {
-  const proc = Bun.spawn(["bun", CLI, "start", "--port", "0"], {
+  const proc = Bun.spawn(["bun", CLI, command, "--port", "0"], {
     cwd: root,
     env,
     stdout: "pipe",
@@ -40,7 +42,7 @@ async function startServer(
   };
   if (origin === undefined) {
     await stop();
-    throw new Error(`fast start did not come up:\n${out}`);
+    throw new Error(`fast ${command} did not come up:\n${out}`);
   }
   return { origin, output: () => out, stop };
 }
@@ -72,42 +74,86 @@ describe("sign-in scaffold: the dev stand-in", () => {
       env: { ...cleanEnv(), NODE_ENV: "test" },
     });
     const out = run.stdout.toString() + run.stderr.toString();
-    expect(out).toContain("2 pass");
+    expect(out).toContain("3 pass");
     expect(run.exitCode).toBe(0);
   });
 
-  it("fast start refuses Cookie: user=admin@x on a guarded page and on POST /login", async () => {
-    const root = writeApp("studio-sign-in-start", {
+  // Built however it was built, a server Studio did not start refuses: NODE_ENV at build time
+  // decides nothing, and a marker set while building is not baked into the bundle.
+  const builds: [string, Record<string, string>][] = [
+    ["NODE_ENV=production", { NODE_ENV: "production" }],
+    ["NODE_ENV=development", { NODE_ENV: "development" }],
+    [
+      "NODE_ENV=test and Studio's marker set while building",
+      { NODE_ENV: "test", [DEV_SIGN_IN_ENV]: "1" },
+    ],
+  ];
+  for (const [label, buildEnv] of builds) {
+    it(`fast start of an app built with ${label} refuses Cookie: user=admin@x`, async () => {
+      const root = writeApp("studio-sign-in-start", {
+        ...signInFiles(),
+        "routes/index.tsx": "export default function Home() { return <h1>home</h1>; }\n",
+        "routes/admin/index.tsx":
+          "export default function Admin() { return <h1>admin area</h1>; }\n",
+      });
+      dirs.push(root);
+      linkZod(root);
+      rmSync(join(root, "tests"), { recursive: true, force: true });
+      const env = cleanEnv();
+      delete env[DEV_SIGN_IN_ENV];
+      const built = Bun.spawnSync(["bun", CLI, "build"], {
+        cwd: root,
+        env: { ...env, ...buildEnv },
+      });
+      expect(built.exitCode).toBe(0);
+      const server = await startServer(root, { ...env, NODE_ENV: buildEnv.NODE_ENV });
+      try {
+        const forged = await fetch(`${server.origin}/admin`, {
+          headers: { cookie: "user=admin@x" },
+          redirect: "manual",
+        });
+        expect(forged.status).toBeGreaterThanOrEqual(500);
+        expect(await forged.text()).not.toContain("admin area");
+        expect(server.output()).toContain("@fast/session");
+        const signIn = await fetch(`${server.origin}/login`, {
+          method: "POST",
+          headers: { "content-type": "application/x-www-form-urlencoded", origin: server.origin },
+          body: "email=admin%40x",
+          redirect: "manual",
+        });
+        expect(signIn.headers.get("set-cookie") ?? "").not.toContain("user=admin");
+      } finally {
+        await server.stop();
+      }
+    }, 120_000);
+  }
+
+  it("fast dev started with Studio's marker signs in; without it, it refuses", async () => {
+    const root = writeApp("studio-sign-in-dev", {
       ...signInFiles(),
       "routes/index.tsx": "export default function Home() { return <h1>home</h1>; }\n",
       "routes/admin/index.tsx": "export default function Admin() { return <h1>admin area</h1>; }\n",
     });
     dirs.push(root);
     linkZod(root);
-    rmSync(join(root, "tests"), { recursive: true, force: true });
-    // As a deploy builds and runs it. bun test's own NODE_ENV=test would otherwise be inlined
-    // into the server bundle.
-    const env = { ...cleanEnv(), NODE_ENV: "production" };
-    const built = Bun.spawnSync(["bun", CLI, "build"], { cwd: root, env });
-    expect(built.exitCode).toBe(0);
-    const server = await startServer(root, env);
-    try {
-      const forged = await fetch(`${server.origin}/admin`, {
-        headers: { cookie: "user=admin@x" },
-        redirect: "manual",
-      });
-      expect(forged.status).toBeGreaterThanOrEqual(500);
-      expect(await forged.text()).not.toContain("admin area");
-      expect(server.output()).toContain("@fast/session");
-      const signIn = await fetch(`${server.origin}/login`, {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded", origin: server.origin },
-        body: "email=admin%40x",
-        redirect: "manual",
-      });
-      expect(signIn.headers.get("set-cookie") ?? "").not.toContain("user=admin");
-    } finally {
-      await server.stop();
+    const env = cleanEnv();
+    delete env[DEV_SIGN_IN_ENV];
+    for (const marker of [true, false]) {
+      const server = await startServer(
+        root,
+        { ...env, NODE_ENV: "development", ...(marker ? { [DEV_SIGN_IN_ENV]: "1" } : {}) },
+        "dev",
+      );
+      try {
+        const res = await fetch(`${server.origin}/admin`, {
+          headers: { cookie: "user=admin@x" },
+          redirect: "manual",
+        });
+        const admitted = res.status === 200 && (await res.text()).includes("admin area");
+        expect({ marker, admitted }).toEqual({ marker, admitted: marker });
+      } finally {
+        await server.stop();
+      }
     }
   }, 120_000);
 });

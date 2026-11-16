@@ -26,7 +26,7 @@ import { findClaude } from "./claude-bridge";
 import { type ClaudeService, createClaudeService } from "./claude-service";
 import { createDevChild, type DevChild, type DevChildStatus } from "./dev-child";
 import { describeDevCli, type DevCli, resolveDevCli } from "./dev-cli";
-import { SIGN_IN_KEY_ENV, signInKey } from "./dev-users";
+import { DEV_SIGN_IN_ENV, SIGN_IN_KEY_ENV, signInKey } from "./dev-users";
 import { allowedHostnames, checkStudioRequest, newStudioToken } from "./guard";
 import { createMcpHandler, handleRaw, type McpHandler } from "./mcp";
 import { createStudioTools, type DevServerView, type ToolContext } from "./mcp-tools";
@@ -321,7 +321,11 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
     const previewChild = createDevChild({
       root: dir,
       command: [process.execPath, resolveDevCli(dir, studioCli).entry, "dev", dir, "--port", "0"],
-      env: { FORCE_COLOR: "0", FAST_STUDIO_ORIGINS: studioOrigins().join(" ") },
+      env: {
+        FORCE_COLOR: "0",
+        FAST_STUDIO_ORIGINS: studioOrigins().join(" "),
+        [DEV_SIGN_IN_ENV]: "1",
+      },
       onChange: () => send({ type: "preview", preview: previewView() }),
     });
     preview = { sha, dir, child: previewChild };
@@ -596,6 +600,7 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
         FORCE_COLOR: "0",
         FAST_STUDIO_ORIGINS: studioOrigins().join(" "),
         [SIGN_IN_KEY_ENV]: ticketKey,
+        [DEV_SIGN_IN_ENV]: "1",
       },
       onLine: options.onDevLine,
       onChange: (devStatus) => {
