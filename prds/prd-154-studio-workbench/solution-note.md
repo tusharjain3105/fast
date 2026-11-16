@@ -66,3 +66,33 @@ PM, not asked (implementer proposals accepted on review, 2026-11-09):
 - Real `claude` (Opus, collectibles prompt): valid plan on the first try in 65 s for $0.28; "Gavel & Relic", 9 entities, 27 routes, 4 flows, 6 domain questions. The recording is the e2e fixture.
 - The workbench root was built outside a disposal scope, so every rebuild left old views subscribed and the page froze after a few plan updates; it now mounts with `mountApp`.
 - Review: the validators accepted `/.git/config`, `/.env`, `constructor`, `id` and global names that step 4 would turn into files or code; a reset then start could route the new plan to forms; edits during a turn were lost; the saved plan was only shape-checked; Stop dropped into forms; text uploads read up to 6 MB before the 200 KB refusal. All fixed with tests.
+
+## Step 4: build, try, keep and History (FR3, FR4, FR8), merged 2026-11-16
+
+### What shipped
+
+- "Build it" builds the approved plan on a `studio/build-<hex>` branch from a checkpoint: Fast's MCP tools first, then Claude for domain rules, pages and tests. Claude runs `bun run db:migrate`, `bun run check`, `bun test` and `bun run build` itself and fixes failures; Studio then runs migrate, seed, check, build and tests again in a sandbox and lists what is left for the user.
+- The build screen shows progress per part, the running app with "Viewing as" (a dev-only sign-in as each role through a one-time 60 s ticket), "Try these" and "Left for you". Keep merges with `--no-ff`; Discard deletes the branch. History lists checkpoints with tool or Claude labels per file, preview, undo one change (revert) and rewind (restore), never force or reset.
+- Studio runs the app's own installed `fast dev`, falling back to its own CLI with a visible warning.
+- Studio's state lives in `~/.fast/studio/<sha256 of the app path>/` (0700, `FAST_STUDIO_HOME` overrides), moved once from the old `.fast/studio`.
+
+### Decided
+
+User (2026-11-16):
+- Claude may run `bun run build` and `bun run db:migrate` and write `.fast/` (option A).
+- Sandboxed commands may read `.env*`; Claude's file tools may not, and nothing writes them (option B). Values reach Claude's context, Anthropic's API and Claude Code's transcript; Studio masks them in its UI, threads, build state and broadcasts, including encoded forms, and refuses checkpoints that contain them.
+- Studio's dev server and previews run sandboxed (option A): no reads of credentials or Studio's state, writes only in the app, outbound network open through the sandbox proxy. Without a sandbox Studio asks before running unsandboxed.
+
+PM, not asked:
+- Post-turn checks run under `@anthropic-ai/sandbox-runtime`, or after an explicit "Run checks without a sandbox".
+- The generated sign-in fails closed: it works only when Studio's `fast dev` sets `FAST_STUDIO_DEV_SIGN_IN=1` at run time; every other server refuses the cookie.
+- Build turns may not edit `CLAUDE.md`, `.gitignore`, `.fast/flows-versions`, `.fast/flows.db*` or `.fast/dev-mail*`.
+
+### What running it found
+
+- Real `claude` build of a two-role team todo app: $3.84, about 10 minutes, 4 entities, 7 pages, 25 tests; check and tests passed but the production build failed on a server module in the client bundle, which Claude could not see because it was not allowed to build. That led to the option A change.
+- `/login` returned 500 from version skew (Studio's newer CLI against the app's 0.2.3 core), fixed by running the app's own CLI.
+- The client bundle audit stat'd every file, including `.env.example`, which the sandbox refuses; it now only stats files it checks. Apps on 0.2.3 get this with the next release.
+- An independent review found, all fixed with tests: Studio's checks ran Claude-written code unsandboxed (reproduced: listed `~/.ssh`, wrote outside the app); renaming `.fast` forged Studio's state, including the MCP command `claude` starts (reproduced); a planted pinned-flow bundle ran without a hash check (reproduced); the generated sign-in was an unsigned cookie that worked in production (reproduced); runner output was not redacted; `riskyGitSetting` missed header-line keys and merge drivers; a file named `*` made a checkpoint commit `.env` on machines without a global ignore.
+- The sandboxed dev server needed macOS file events allowed for route watching, its own process group so Stop ends it, and a trace list that waits for the dev server.
+- Open: raw TCP to remote hosts (a hosted Postgres) is refused inside the dev sandbox; Linux bubblewrap is untested; `/tmp/claude` stays writable for every sandboxed command.
