@@ -32,6 +32,7 @@ import {
   responseBytes,
   ROUTES,
   SOCKET_ROUTES,
+  withoutAssetHashes,
   withoutNonces,
 } from "../src/conformance";
 import type { RouteSpec } from "../src/conformance";
@@ -167,6 +168,55 @@ describe("server conformance: per-response nonces", () => {
       ),
     ).toBe('<style>x</style><script type="module" src="/e.js"></script>');
     expect(withoutNonces(expectedSsrBody())).toBe(expectedSsrBody());
+  });
+});
+
+describe("server conformance: per-build asset hashes", () => {
+  it("withoutAssetHashes(): reads each built chunk's 8-character hash as zeros", () => {
+    expect(
+      withoutAssetHashes(
+        '<link rel="modulepreload" href="/routes/ssr-52408htk.js"><script type="module" src="/.fast/dist/client-entry-a1b2c3d4.js"></script>',
+      ),
+    ).toBe(
+      '<link rel="modulepreload" href="/routes/ssr-00000000.js"><script type="module" src="/.fast/dist/client-entry-00000000.js"></script>',
+    );
+    expect(withoutAssetHashes(expectedSsrBody())).toBe(expectedSsrBody());
+  });
+
+  it("withoutAssetHashes(): keeps the chunk name, and leaves text, JSON and short suffixes alone", () => {
+    expect(withoutAssetHashes('<script src="/.fast/dist/other-entry-52408htk.js"></script>')).toBe(
+      '<script src="/.fast/dist/other-entry-00000000.js"></script>',
+    );
+    for (const body of [
+      '<link rel="modulepreload" href="/routes/ssr-5240.js">',
+      "<p>build-52408htk.js</p>",
+      '{"file":"ssr-52408htk.js"}',
+    ]) {
+      expect(withoutAssetHashes(body)).toBe(body);
+    }
+  });
+
+  it("a Fast page with hashed chunks conforms; one with a different body still fails", async () => {
+    const hashed = expectedSsrBody()
+      .replace("ssr-00000000.js", "ssr-52408htk.js")
+      .replace("client-entry-00000000.js", "client-entry-9zq81mxa.js");
+    const ssr = ROUTES.filter((route) => route.name === "ssr");
+    const serve = (page: string): ReturnType<typeof Bun.serve> =>
+      Bun.serve({
+        port: 0,
+        fetch: () => new Response(page, { headers: { "content-type": "text/html" } }),
+      });
+    const good = serve(hashed);
+    const bad = serve(hashed.replace("Item 99", "Item 98"));
+    try {
+      expect(await checkConformance(good.url.origin, { routes: ssr })).toEqual([]);
+      const problems = await checkConformance(bad.url.origin, { routes: ssr });
+      expect(problems).toHaveLength(1);
+      expect(problems[0]).toMatch(/^ssr: body differs/);
+    } finally {
+      good.stop(true);
+      bad.stop(true);
+    }
   });
 });
 

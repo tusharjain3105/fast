@@ -647,6 +647,20 @@ describe("runner: runBench", () => {
     expect(out).toMatch(/not saved: the machine was busy \(load guard threshold 5\.00\)/);
   });
 
+  it("a suite that excluded a framework: a loud EXCLUDED summary, still saved, exit 1", async () => {
+    const suite: Suite = {
+      name: "partial",
+      scenarios: () => [],
+      conditions: () => ({ excluded: ["fast: fails conformance"] }),
+    };
+    const code = await runBench({ argv: ["partial"], suites: [suite], resultsDir: dir, log });
+    expect(code).toBe(1);
+    expect(readdirSync(dir)).toHaveLength(1);
+    expect(lines.join("\n")).toMatch(
+      /EXCLUDED 1 framework\(s\), not measured: fast: fails conformance/,
+    );
+  });
+
   it("a guarded run that stayed quiet: saved with its load records", async () => {
     const suite: Suite = {
       name: "quiet",

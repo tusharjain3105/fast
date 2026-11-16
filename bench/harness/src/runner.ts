@@ -82,6 +82,8 @@ export interface RunConditions {
   load?: LoadGuardResult;
   /** Why the run cannot be trusted, e.g. a busy machine. Such a run is printed, never saved. */
   invalid?: string[];
+  /** Frameworks the suite dropped before measuring, each with why; the run exits 1. */
+  excluded?: string[];
 }
 
 export interface Suite {
@@ -333,6 +335,7 @@ interface SuiteOutcome {
   /** The load guard tripped: the numbers mean nothing. */
   busy: boolean;
   results: ScenarioResult[];
+  excluded: string[];
 }
 
 async function runSuite(
@@ -382,13 +385,17 @@ async function runSuite(
     formatScenario(scenario, changes, notes, log);
   }
 
+  const excluded = conditions.excluded ?? [];
+  if (excluded.length > 0) {
+    log(`  EXCLUDED ${excluded.length} framework(s), not measured: ${excluded.join("; ")}`);
+  }
   const invalid = conditions.invalid ?? [];
   if (invalid.length > 0) {
     for (const reason of invalid) log(`  ${reason}`);
     const threshold = conditions.load?.threshold;
     const limit = threshold === undefined ? "" : ` (load guard threshold ${threshold.toFixed(2)})`;
     log(`  not saved: the machine was busy${limit}. Rerun with nothing else running.`);
-    return { saved: false, busy: true, results };
+    return { saved: false, busy: true, results, excluded };
   }
   const path = saveResult(options.resultsDir, result);
   const overridden = Object.entries(overrides).map(([name, value]) => `${name}=${value}`);
@@ -404,7 +411,7 @@ async function runSuite(
     log(`  compared with runs from ${baseline.from.join(", ")}: ${regressions} regression(s)`);
   }
   log(`  saved ${path}`);
-  return { saved: true, busy: false, results };
+  return { saved: true, busy: false, results, excluded };
 }
 
 /**
@@ -456,6 +463,7 @@ export async function runBench(options: RunBenchOptions): Promise<number> {
         : args.only;
   let allSaved = true;
   let lost = false;
+  let anyExcluded = false;
   for (const suite of chosen) {
     const context: SuiteContext = {
       only,
@@ -470,6 +478,7 @@ export async function runBench(options: RunBenchOptions): Promise<number> {
     };
     const outcome = await runSuite(suite, context, options);
     allSaved &&= outcome.saved;
+    anyExcluded ||= outcome.excluded.length > 0;
     if (args.against === null) continue;
     if (outcome.busy) {
       log(`comparison with ${args.against} is void: the machine was busy. Rerun when it is quiet.`);
@@ -480,5 +489,5 @@ export async function runBench(options: RunBenchOptions): Promise<number> {
     for (const line of formatAgainst(rows, args.against)) log(line);
     lost ||= againstFailed(rows);
   }
-  return allSaved && !lost ? 0 : 1;
+  return allSaved && !lost && !anyExcluded ? 0 : 1;
 }
