@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+
 import { defineConfig } from "@playwright/test";
 
 import { e2ePort } from "./tests/e2e/e2e-port";
@@ -9,6 +11,14 @@ requireFreePort(PORT, "playwright.production.config.ts");
 
 // See playwright.config.ts: the links must exist before the server boots.
 linkFixturePackages(__dirname);
+
+// PRD-159 FR4: a fixture feed with one critical shield, signed by a test key whose public half
+// a test-only preload pins (production pins no key yet). No private key is in the repo.
+const SHIELD_FEED = `${__dirname}/tests/e2e-prod/fixtures/shield-feed.json`;
+const SHIELD_KEYS = readFileSync(`${__dirname}/tests/e2e-prod/fixtures/shield-keys.json`, "utf8");
+const KEYS_PRELOAD = "./packages/cli/tests/autopatch/test-keys-preload.ts";
+// Read by tests/e2e-prod/shields.spec.ts: only this config pins the test key.
+process.env.FAST_E2E_SHIELDS = "1";
 
 /**
  * The suite that runs against a built app: the e2e fixture, built and started.
@@ -32,11 +42,15 @@ export default defineConfig({
     // Build then start: testing a stale bundle would defeat the point.
     command:
       "bun packages/cli/src/index.ts build tests/e2e/fixture-app && " +
-      `bun packages/cli/src/index.ts start tests/e2e/fixture-app --port ${PORT}`,
+      `bun --preload ${KEYS_PRELOAD} packages/cli/src/index.ts start tests/e2e/fixture-app --port ${PORT}`,
     port: PORT,
     timeout: 120_000,
     reuseExistingServer: false,
     // fast start builds email links on server.origin only (PRD-150).
-    env: { FAST_E2E_ORIGIN: `http://localhost:${PORT}` },
+    env: {
+      FAST_E2E_ORIGIN: `http://localhost:${PORT}`,
+      FAST_ADVISORY_FEED: SHIELD_FEED,
+      FAST_TEST_ADVISORY_KEYS: SHIELD_KEYS.trim(),
+    },
   },
 });
