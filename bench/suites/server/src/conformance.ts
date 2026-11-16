@@ -115,8 +115,17 @@ export function withoutNonces(body: string): string {
   return body.replace(/ nonce="[^"]*"/g, "");
 }
 
+/**
+ * Fast names each built chunk `<name>-<8-character content hash>.js`, new whenever the build
+ * changes; the expected pages write the hash as zeros. Only the hash inside a src or href is
+ * read as zeros: the chunk's name, its path and every other byte are still compared.
+ */
+export function withoutAssetHashes(body: string): string {
+  return body.replace(/( (?:src|href)="[^"]*-)[a-z0-9]{8}(\.(?:js|css)")/g, "$100000000$2");
+}
+
 async function bodyOf(route: RouteSpec, response: Response): Promise<string> {
-  if (route.binary !== true) return withoutNonces(await response.text());
+  if (route.binary !== true) return withoutAssetHashes(withoutNonces(await response.text()));
   return Buffer.from(await response.arrayBuffer()).toString("base64");
 }
 

@@ -169,6 +169,8 @@ interface ConformingTargets {
   targets: ServerTarget[];
   /** Ids of the targets that also passed the WebSocket checks. */
   sockets: Set<string>;
+  /** "<id>: fails conformance" per target dropped from the run. */
+  excluded: string[];
 }
 
 function logProblems(log: (line: string) => void, heading: string, problems: string[]): void {
@@ -183,6 +185,7 @@ async function conformingTargets(
 ): Promise<ConformingTargets> {
   const passed: ServerTarget[] = [];
   const sockets = new Set<string>();
+  const excluded: string[] = [];
   for (const target of targets) {
     let problems: string[];
     let socketProblems: string[] = [];
@@ -201,6 +204,7 @@ async function conformingTargets(
     }
     if (problems.length > 0) {
       logProblems(log, `  ${target.id}: fails conformance, excluded from this run`, problems);
+      excluded.push(`${target.id}: fails conformance`);
       continue;
     }
     passed.push(target);
@@ -220,7 +224,7 @@ async function conformingTargets(
       socketProblems,
     );
   }
-  return { targets: passed, sockets };
+  return { targets: passed, sockets, excluded };
 }
 
 export function createServerSuite(options: ServerSuiteOptions = {}): Suite {
@@ -228,6 +232,7 @@ export function createServerSuite(options: ServerSuiteOptions = {}): Suite {
   let environment: Record<string, string> = {};
   let overrides: Record<string, string> = {};
   let guard: LoadGuard | null = null;
+  let excludedTargets: string[] = [];
   return {
     name: "server",
     frameworks: [
@@ -268,7 +273,7 @@ export function createServerSuite(options: ServerSuiteOptions = {}): Suite {
           : allNames.filter((name) => !SOCKET_ROUTES.some((route) => route.name === name));
       const names = wanted.length === 0 ? defaultNames : allNames.filter((n) => wanted.includes(n));
       const socketRoutes = SOCKET_ROUTES.filter((route) => names.includes(route.name));
-      const { targets, sockets } = await conformingTargets(
+      const { targets, sockets, excluded } = await conformingTargets(
         chosen,
         socketRoutes.length > 0,
         context.log,
@@ -282,6 +287,7 @@ export function createServerSuite(options: ServerSuiteOptions = {}): Suite {
           `  warning: the kernel caps a listen backlog at ${backlog} connections, below ${Math.max(...levels)}: connections beyond it are reset while k6 opens them, and count as errors`,
         );
       }
+      excludedTargets = excluded;
       environment = {
         k6: k6.split(" ")[1] ?? k6,
         "load-duration": duration,
@@ -317,6 +323,7 @@ export function createServerSuite(options: ServerSuiteOptions = {}): Suite {
       mode: quick ? "quick" : "standard",
       environment,
       overrides,
+      excluded: excludedTargets,
       ...(guard === null
         ? {}
         : {

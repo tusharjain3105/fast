@@ -68,6 +68,7 @@ describe("server suite: scenarios", () => {
     expect(lines.join("\n")).toMatch(
       /broken: fails conformance, excluded[^\n]*\n\s+json: body differs/,
     );
+    expect(suite.conditions?.().excluded).toEqual(["broken: fails conformance"]);
   }, 60_000);
 
   it("interleaves frameworks per route and level, so drift during the run hits all of them", async () => {
