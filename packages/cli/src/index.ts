@@ -977,6 +977,23 @@ export default function Page() {
       }
       console.warn(kleur.yellow(`[config] Failed to load fast.config.ts: ${e}`));
     }
+    // PRD-159 FR3: when advisories may swap code, `fast start` supervises the server as a
+    // worker process it can replace with a patched one (autopatch/supervisor.ts). Never in
+    // `fast dev`, never for a --compile binary, never inside a worker.
+    if (!isDev && process.env.FAST_WORKER !== "1") {
+      const { startSupervisorIfWanted } = await import("./autopatch/launch");
+      await startSupervisorIfWanted({
+        projectPath,
+        config: fastConfig,
+        port: parseInt((globalValues.port as string | undefined) ?? process.env.PORT ?? "3000", 10),
+        packageDirs: {
+          "@fast/core": pkgCoreDir,
+          "@fast/cli": pkgCliDir,
+          "@fast/compiler": pkgCompilerDir,
+        },
+        log: (line) => console.warn(kleur.yellow(line)),
+      });
+    }
     // PRD-128: each app icon must be in public/. `fast start` serves the copy the build checked.
     const appManifest = await import("./app-manifest");
     const { checkAppIconFiles } = appManifest;
@@ -5353,7 +5370,10 @@ export default undefined;
             .shutdownSequence({
               health: reportsShutdown ? health : null,
               tasks: shutdownTasks,
-              pending: () => listening?.pendingRequests ?? 0,
+              pending: () =>
+                listening === null
+                  ? 0
+                  : servers.reduce((sum, each) => sum + each.pendingRequests, 0),
               limitMs: SHUTDOWN_LIMIT_MS,
             })
             .finally(() => process.exit(exitCodes[signal]));
@@ -5375,7 +5395,47 @@ export default undefined;
           : { routes: { ...routes, [route.path]: (req: Request) => route.answer(req) } }),
       } as typeof serveOptions;
     }
-    const server = Bun.serve<WsData>(
+    // PRD-159: /__fast/health, Fast's versions and the feed's state, on this machine only.
+    // A route, so no request path pays for it, ahead of any app route that could match.
+    const fastHealthInstalled: Record<string, string> = {};
+    for (const [name, dir] of [
+      ["@fast/core", pkgCoreDir],
+      ["@fast/cli", pkgCliDir],
+      ["@fast/compiler", pkgCompilerDir],
+    ] as const) {
+      try {
+        fastHealthInstalled[name] = (
+          JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as { version: string }
+        ).version;
+      } catch {
+        // Not installed beside the CLI: not reported.
+      }
+    }
+    let advisoryFeedStatus: () =>
+      import("../../core/src/advisories/loader").AdvisoryStatus | null = () => null;
+    const workerModule = isDev ? null : await import("./autopatch/worker");
+    function withFastHealth(options: typeof serveOptions): typeof serveOptions {
+      if (workerModule === null) return options;
+      const worker = workerModule;
+      const fetch = options.fetch as (req: Request, server: AppServer) => AppAnswer;
+      const routes = (options as { routes?: Record<string, unknown> }).routes ?? {};
+      const answer = (req: Request, server: AppServer): AppAnswer =>
+        worker.isLoopbackAddress(server.requestIP(req)?.address)
+          ? Response.json(
+              worker.fastHealth(
+                fastHealthInstalled,
+                process.env.FAST_PATCH_RUNNING,
+                advisoryFeedStatus(),
+              ),
+              { headers: { "Cache-Control": "no-store" } },
+            )
+          : fetch(req, server);
+      return { ...options, routes: { ...routes, "/__fast/health": answer } } as typeof serveOptions;
+    }
+    // PRD-159: under the autopatch supervisor, a worker serves on a private loopback port until
+    // the supervisor has checked it, then joins the shared port.
+    const underSupervisor = !isDev && process.env.FAST_WORKER === "1";
+    const finalServeOptions = withFastHealth(
       healthFirst(
         isDev
           ? withTracing(
@@ -5410,7 +5470,14 @@ export default undefined;
             } as typeof serveOptions),
       ),
     );
+    const server = Bun.serve<WsData>(
+      underSupervisor
+        ? ({ ...finalServeOptions, port: 0, hostname: "127.0.0.1" } as typeof serveOptions)
+        : finalServeOptions,
+    );
     listening = server;
+    // Every server this process answers on: one, or a worker's private and shared ones.
+    const servers: import("bun").Server<WsData>[] = [server];
     // Startup allocated the plans, modules and file lists once; collect the rest now.
     if (!isDev) Bun.gc(false);
 
@@ -5422,15 +5489,21 @@ export default undefined;
       ws: import("bun").ServerWebSocket<UserSocketData>,
       definition: ReturnType<typeof readSocketDefinition>,
     ): ReturnType<typeof createServerSocket> {
-      return createServerSocket(ws, (topic, frame) => server.publish(topic, frame), definition);
+      return createServerSocket(
+        ws,
+        (topic, frame) => {
+          for (const each of servers) each.publish(topic, frame);
+        },
+        definition,
+      );
     }
 
     // publish() from any handler, loader or rpc reaches this server's sockets.
     _setPublisher(
       (topic, frame) => {
-        server.publish(topic, frame);
+        for (const each of servers) each.publish(topic, frame);
       },
-      (topic) => server.subscriberCount(topic),
+      (topic) => servers.reduce((sum, each) => sum + each.subscriberCount(topic), 0),
     );
 
     // Import every .server module and register its rpc() exports. The server
@@ -5448,7 +5521,47 @@ export default undefined;
     rpcModulesReady = registering;
     const rpcCount = await registering;
 
-    console.log(kleur.cyan(`\n🌍 Server active at http://localhost:${server.port}`));
+    let publicPort = server.port;
+    if (underSupervisor && workerModule !== null) {
+      const sharedPort = Number(process.env.FAST_WORKER_PORT ?? port);
+      const smokeRoutes = (prodTable ?? [])
+        .filter((entry) => entry.hasPage && !/[[:*]/.test(entry.path))
+        .map((entry) => entry.path)
+        .slice(0, 3);
+      publicPort = await workerModule.workerHandshake({
+        privatePort: server.port ?? 0,
+        routes: smokeRoutes,
+        listen: () => {
+          const shared = Bun.serve<WsData>({
+            ...finalServeOptions,
+            port: sharedPort,
+            reusePort: true,
+          } as typeof serveOptions);
+          servers.push(shared);
+          return shared.port ?? sharedPort;
+        },
+        // Told by the supervisor once a newer worker serves the shared port.
+        drain: async () => {
+          for (const each of servers) each.stop(false);
+          const deadline = Date.now() + 30_000;
+          while (
+            servers.some((each) => each.pendingRequests > 0 || each.pendingWebSockets > 0) &&
+            Date.now() < deadline
+          ) {
+            await Bun.sleep(20);
+          }
+          await Promise.race([
+            Promise.all(shutdownTasks.map((task) => task().catch(() => undefined))),
+            Bun.sleep(SHUTDOWN_LIMIT_MS),
+          ]);
+          process.exit(0);
+        },
+        onStatus: (status) => {
+          advisoryFeedStatus = () => status;
+        },
+      });
+    }
+    console.log(kleur.cyan(`\n🌍 Server active at http://localhost:${publicPort}`));
     if (isDev) {
       if (studioCfg.enabled) {
         console.log(
@@ -5457,26 +5570,33 @@ export default undefined;
       }
       console.log(kleur.dim(`   Live reload: ws://localhost:${server.port}${HMR_PATH}`));
     }
-    console.log(kleur.dim(`   --port / -p to change (current: ${server.port})\n`));
+    console.log(kleur.dim(`   --port / -p to change (current: ${publicPort})\n`));
     if (rpcCount > 0) {
       console.log(kleur.dim(`   Server functions: ${rpcCount} module(s) registered\n`));
     }
 
     // PRD-159: the signed advisory feed, checked after the server listens and in the
-    // background. Nothing acts on it yet; no key is pinned until the feed goes live.
+    // background. Here it only reports; code swaps run under the supervisor.
     if (!isDev) {
       const { autoPatchEnabled, readAutoPatch } = await import("./security-config");
       const { ADVISORY_FEED_ENV, createAdvisoryLoader, feedSourceFrom } =
         await import("../../core/src/advisories/loader");
       const source = feedSourceFrom(process.env[ADVISORY_FEED_ENV], projectPath);
-      if (autoPatchEnabled(readAutoPatch(fastConfig?.security)) && source.kind !== "off") {
-        const { PRODUCTION_KEY_SET } = await import("../../core/src/advisories/keys");
-        createAdvisoryLoader({
+      // A worker's supervisor holds the feed and sends its state.
+      if (
+        !underSupervisor &&
+        autoPatchEnabled(readAutoPatch(fastConfig?.security)) &&
+        source.kind !== "off"
+      ) {
+        const { advisoryKeySet } = await import("../../core/src/advisories/keys");
+        const loader = createAdvisoryLoader({
           source,
-          keySet: PRODUCTION_KEY_SET,
+          keySet: advisoryKeySet(),
           cacheFile: join(projectPath, ".fast", "cache", "advisories.json"),
           log: (line) => console.warn(kleur.yellow(line)),
-        }).start();
+        });
+        loader.start();
+        advisoryFeedStatus = () => loader.status();
       }
     }
 
