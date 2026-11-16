@@ -19,6 +19,16 @@ Fast does this in three layers, cheapest and safest first:
 
 Target: most Fast-owned CVEs need no redeploy. Honest limits are in "Not covered".
 
+What layer 0 saves depends on how the app is deployed (added 2026-11-16 after the user asked for the impact):
+
+| Deployment | A Fast patch needs | Who removes the redeploy |
+|---|---|---|
+| A VM or host updated in place (`bun install`, restart) | `fast patch` and a restart, no build | Layer 0 |
+| A container image (Docker, Fly, ECS) | A new image, since `node_modules` lives in it; the app's `fast build` output is unchanged | Layer 1 now, layer 2 later |
+| A `--compile` binary | A full rebuild | Layer 1 now |
+
+Layer 0 is also what `fast patch` and layer 2 stand on. A patch release must serve output built by the previous patch of the same minor; compiler and browser-runtime fixes cannot meet that and say "rebuild" in their advisory.
+
 ## Decisions
 
 | Question | Decision | Alternatives considered |
