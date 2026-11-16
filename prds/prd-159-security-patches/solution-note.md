@@ -141,3 +141,31 @@ PM, not asked:
 - The first-hit log line names the shield's pattern and at most 64 characters of the path.
 - Docs and CHANGELOG: `fast dev` reads the feed and writes `.fast/cache`, with the off switches; Studio's `/__studio/api/shields` noted as open like its sibling dev endpoints.
 - Bench after the fixes: 20 shields, a median 621 to 637 ns on a request none matches, 882 to 888 ns with an escaped path and query.
+
+## Task 5, steps 1 and 2: fast patch, drift, docs (FR5)
+
+Task 5 is not done: `prd.json` keeps `passes: false` until step 3 (going live, with the user) is finished.
+
+### What shipped
+
+- `fast patch` (`packages/cli/src/patch-command.ts`, `patch-advisories.ts`): reads the feed with the same loader and verification (`FAST_ADVISORY_FEED` mirror, file or `off`); lists each advisory affecting the `@fast/*` installed in `node_modules` with severity, installed and fixed versions, shield and rebuild; moves every listed `@fast/*` to the lowest fixed patch release in the installed minor (never another minor or major), rewriting `package.json` ranges and running `bun install`; refuses on uncommitted `package.json` or `bun.lock` unless `--force`; restores `package.json` when the install fails; prints what changed and "Restart the server to apply". `--dry-run` changes nothing. `--status` reads a running server's local `/__fast/health` details (running versions, `patchedFrom`, feed, shield hits), else the feed's view. Exit codes: 0 nothing to do or updated, 1 refused or failed, 2 usage, 3 no verified feed, 10 advisories pending.
+- Drift: `fast dev` prints one line per advisory affecting the installed version ("@fast/core 0.2.3 has a critical advisory (FAST-...); run fast patch") and one when `.fast/patches` holds a patch newer than the lockfile installs. Studio's status carries the same lines (`security.warnings`, from the cached feed, verified) and the workbench shows them beside the CLI note.
+- Docs: `fast patch` in `docs/tooling/cli-and-compiler.mdx`, and the drift section of `docs/security/patches.mdx`.
+- Tests: unit tests for the plan and drift lines; command tests with a test-key-signed feed and an injected install (listing, dry run, other minor, off and no key, unknown option, update, dirty lockfile and `--force`, workspace ranges, failed install, `--status` with and without a server); an end-to-end run of the CLI with a real `bun install` from a local registry (9.1.0 to 9.1.1, not 9.2.0); `fast dev` printing both drift lines once.
+
+### Decided
+
+PM, not asked:
+- Every listed `@fast/*` moves to the same version: they are released together and `@fast/cli` pins its `@fast/core`, so moving one alone would install two cores.
+- A tag range (`latest`, `*`) becomes `^<fix>`, so the lockfile cannot hold the old version back.
+- `fast dev` reads the feed only where shields would run (`security.autoPatch` not false, feed not off), so the advisory lines follow the same switches; the patch-drift line needs no feed.
+
+### Going live: the user's steps for task 5 step 3
+
+1. Create the public GitHub repository `fast-advisories` with GitHub Pages serving its `main` branch, so `feed.json` is reachable at a stable https URL.
+2. On your own machine, outside any git repository: `bun scripts/sign-advisories.ts keygen ~/fast-advisory-key.json`. Store the key file in your password manager; never commit it.
+3. Send the printed `keyId` and `publicKey` (only those two lines), and the Pages URL of `feed.json`.
+4. Fast then pins them: `PRODUCTION_KEY_SET` and `PLACEHOLDER_PRODUCTION_FEED_URL` in `packages/core/src/advisories/keys.ts` (renamed to the real URL), and raises `PINNED_SEQUENCE_FLOOR` to the first published sequence.
+5. Publish the first feed (sequence 2, no advisories): write `feed.json` as the payload, `bun scripts/sign-advisories.ts sign payload.json --key ~/fast-advisory-key.json --out feed.json`, commit and push to `fast-advisories`.
+6. Update the release runbook: every security fix ships as a patch release of all `@fast/*` together, with an advisory (affected range, fixed version, the patch's `sha512` from the published tarball, shields if any, `rebuild: true` for compiler or browser fixes), signed and pushed after npm publishes the release; raise `PINNED_SEQUENCE_FLOOR` in each release to the latest published sequence.
+7. Run every suite against the real key with a test advisory, then set task 5 to passing.
