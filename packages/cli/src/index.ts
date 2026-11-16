@@ -5450,6 +5450,24 @@ export default undefined;
       console.log(kleur.dim(`   Server functions: ${rpcCount} module(s) registered\n`));
     }
 
+    // PRD-159: the signed advisory feed, checked after the server listens and in the
+    // background. Nothing acts on it yet; no key is pinned until the feed goes live.
+    if (!isDev) {
+      const { autoPatchEnabled, readAutoPatch } = await import("./security-config");
+      const { ADVISORY_FEED_ENV, createAdvisoryLoader, feedSourceFrom } =
+        await import("../../core/src/advisories/loader");
+      const source = feedSourceFrom(process.env[ADVISORY_FEED_ENV], projectPath);
+      if (autoPatchEnabled(readAutoPatch(fastConfig?.security)) && source.kind !== "off") {
+        const { PRODUCTION_KEY_SET } = await import("../../core/src/advisories/keys");
+        createAdvisoryLoader({
+          source,
+          keySet: PRODUCTION_KEY_SET,
+          cacheFile: join(projectPath, ".fast", "cache", "advisories.json"),
+          log: (line) => console.warn(kleur.yellow(line)),
+        }).start();
+      }
+    }
+
     // Watch project pages — re-scan routes, bust static/ISR caches, trigger reload
     if (isDev) {
       // Which stylesheets a component edit can have rebuilt. Scanned once here
