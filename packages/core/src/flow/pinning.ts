@@ -3,7 +3,16 @@
 // process can run an old run on the code it started with. The CLI wires this into
 // `fast build`, `fast start` and `fast flows upgrade`; `fast dev` never pins.
 
-import { existsSync, mkdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 
 import type { FlowEngine, UpgradedRun } from "./engine";
@@ -164,6 +173,15 @@ export interface FlowVersions {
 // earlier install in this process is evaluated again into this install's capture.
 let installs = 0;
 
+/** Whether `file` is a plain file (not a link) holding exactly `text`. */
+function isFileWith(file: string, text: string): boolean {
+  try {
+    return lstatSync(file).isFile() && Object.is(readFileSync(file, "utf8"), text);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Makes new runs record their flow's bundle hash and existing runs load their pinned
  * version's stored code, once per process.
@@ -190,13 +208,21 @@ export function installFlowVersions(options: FlowVersionsOptions): FlowVersions 
   const modules = new Map<string, Promise<AnyFlow[]>>();
 
   function importVersion(version: string, code: string): Promise<AnyFlow[]> {
+    // The stored code is the version only when it hashes to it; anything else was not stored
+    // by sync() and is never run.
+    if (!Object.is(flowVersionHash(code), version)) {
+      return Promise.reject(new Error(`stored code for flow version ${version} does not match it`));
+    }
     const dir = join(root, VERSIONS_DIR);
     const file = join(dir, `${version}.js`);
-    if (!existsSync(file)) {
+    const expected = restoreBundle(code, realOrSame(root));
+    // The file on disk is only a cache of the stored code: anything else there (a file a
+    // command in the app wrote) is replaced before it is imported.
+    if (!isFileWith(file, expected)) {
       mkdirSync(dir, { recursive: true });
       // Written whole then renamed, so another process never imports half a file.
       const partial = `${file}.${randomBase62(8)}.tmp`;
-      writeFileSync(partial, restoreBundle(code, realOrSame(root)));
+      writeFileSync(partial, expected);
       renameSync(partial, file);
     }
     return captureFlows(() => import(`${file}?install=${install}`));
