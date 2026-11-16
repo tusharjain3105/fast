@@ -980,7 +980,13 @@ export default function Page() {
     // PRD-159 FR3: when advisories may swap code, `fast start` supervises the server as a
     // worker process it can replace with a patched one (autopatch/supervisor.ts). Never in
     // `fast dev`, never for a --compile binary, never inside a worker.
-    if (!isDev && process.env.FAST_WORKER !== "1") {
+    // PRD-159: a worker of the autopatch supervisor. Read once and removed, so nothing this
+    // process starts (a flow step, a child process the app spawns) believes it is a worker.
+    const workerRole = !isDev && process.env.FAST_WORKER === "1";
+    const workerSharedPort = process.env.FAST_WORKER_PORT;
+    delete process.env.FAST_WORKER;
+    delete process.env.FAST_WORKER_PORT;
+    if (!isDev && !workerRole) {
       const { startSupervisorIfWanted } = await import("./autopatch/launch");
       await startSupervisorIfWanted({
         projectPath,
@@ -5395,46 +5401,43 @@ export default undefined;
           : { routes: { ...routes, [route.path]: (req: Request) => route.answer(req) } }),
       } as typeof serveOptions;
     }
-    // PRD-159: /__fast/health, Fast's versions and the feed's state, on this machine only.
-    // A route, so no request path pays for it, ahead of any app route that could match.
-    const fastHealthInstalled: Record<string, string> = {};
-    for (const [name, dir] of [
-      ["@fast/core", pkgCoreDir],
-      ["@fast/cli", pkgCliDir],
-      ["@fast/compiler", pkgCompilerDir],
-    ] as const) {
-      try {
-        fastHealthInstalled[name] = (
-          JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as { version: string }
-        ).version;
-      } catch {
-        // Not installed beside the CLI: not reported.
-      }
-    }
+    // PRD-159: under the autopatch supervisor, a worker serves on a private loopback port until
+    // the supervisor has checked it, then joins the shared port. Only then is /__fast/health a
+    // route: plain `fast start` is unchanged.
+    const underSupervisor = workerRole;
     let advisoryFeedStatus: () =>
       import("../../core/src/advisories/loader").AdvisoryStatus | null = () => null;
-    const workerModule = isDev ? null : await import("./autopatch/worker");
+    const workerModule = underSupervisor ? await import("./autopatch/worker") : null;
+    const overlayModule = underSupervisor ? await import("./autopatch/overlay") : null;
+    const fastHealthInstalled: Record<string, string> = {};
+    if (underSupervisor) {
+      for (const [name, dir] of [
+        ["@fast/core", pkgCoreDir],
+        ["@fast/cli", pkgCliDir],
+        ["@fast/compiler", pkgCompilerDir],
+      ] as const) {
+        try {
+          fastHealthInstalled[name] = (
+            JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as { version: string }
+          ).version;
+        } catch {
+          // Not installed beside the CLI: not reported.
+        }
+      }
+    }
+    // `{ ok: true }` for anyone (a load balancer may poll it); versions and the feed only for
+    // this machine with no proxy in front. A route, so no other request pays for it.
     function withFastHealth(options: typeof serveOptions): typeof serveOptions {
-      if (workerModule === null) return options;
+      if (workerModule === null || overlayModule === null) return options;
       const worker = workerModule;
-      const fetch = options.fetch as (req: Request, server: AppServer) => AppAnswer;
+      const overlay = overlayModule;
       const routes = (options as { routes?: Record<string, unknown> }).routes ?? {};
-      const answer = (req: Request, server: AppServer): AppAnswer =>
-        worker.isLoopbackAddress(server.requestIP(req)?.address)
-          ? Response.json(
-              worker.fastHealth(
-                fastHealthInstalled,
-                process.env.FAST_PATCH_RUNNING,
-                advisoryFeedStatus(),
-              ),
-              { headers: { "Cache-Control": "no-store" } },
-            )
-          : fetch(req, server);
+      const answer = (req: Request, server: AppServer): Response =>
+        worker.healthAnswer(server.requestIP(req)?.address, req.headers, () =>
+          worker.fastHealth(fastHealthInstalled, overlay.servedPatches(), advisoryFeedStatus()),
+        );
       return { ...options, routes: { ...routes, "/__fast/health": answer } } as typeof serveOptions;
     }
-    // PRD-159: under the autopatch supervisor, a worker serves on a private loopback port until
-    // the supervisor has checked it, then joins the shared port.
-    const underSupervisor = !isDev && process.env.FAST_WORKER === "1";
     const finalServeOptions = withFastHealth(
       healthFirst(
         isDev
@@ -5523,7 +5526,7 @@ export default undefined;
 
     let publicPort = server.port;
     if (underSupervisor && workerModule !== null) {
-      const sharedPort = Number(process.env.FAST_WORKER_PORT ?? port);
+      const sharedPort = Number(workerSharedPort ?? port);
       const smokeRoutes = (prodTable ?? [])
         .filter((entry) => entry.hasPage && !/[[:*]/.test(entry.path))
         .map((entry) => entry.path)
@@ -5538,6 +5541,9 @@ export default undefined;
             reusePort: true,
           } as typeof serveOptions);
           servers.push(shared);
+          // The private port was for the supervisor's checks only.
+          server.stop(false);
+          servers.splice(servers.indexOf(server), 1);
           return shared.port ?? sharedPort;
         },
         // Told by the supervisor once a newer worker serves the shared port.

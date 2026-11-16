@@ -12,7 +12,7 @@
 // every swap. It is the installed CLI and is never patched itself; it runs no app code.
 
 import { randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import type {
@@ -27,13 +27,12 @@ import {
   type FeedSource,
 } from "../../../core/src/advisories/loader";
 import { type PatchChoice, selectPatch } from "../../../core/src/advisories/select";
-import type { OverlayMapping } from "./overlay";
-import { OVERLAY_ENV } from "./overlay";
+import { isPatchTransient } from "./errors";
+import { OVERLAY_ENV, type OverlayMapping, type ServedPatch } from "./overlay";
 import { createPatchStore, type InstalledPackage, type PreparedPatch } from "./patch-store";
 
 export const WORKER_ENV = "FAST_WORKER";
 export const WORKER_PORT_ENV = "FAST_WORKER_PORT";
-export const RUNNING_ENV = "FAST_PATCH_RUNNING";
 
 /** How long a boot waits for a patch it does not have yet before serving unpatched. */
 const BOOT_BUDGET_MS = 5000;
@@ -64,13 +63,14 @@ export interface SupervisorOptions {
 
 /** Messages a worker sends. */
 type WorkerMessage =
-  | { type: "ready"; port: number; routes: string[] }
+  | { type: "ready"; port: number; routes: string[]; loaded: ServedPatch[] }
   | { type: "listening"; port: number }
   | { type: "drained" };
 
 interface Worker {
   proc: import("bun").Subprocess;
   running: Record<string, string>;
+  patches: PreparedPatch[];
   /** Resolves with the first message of a type. */
   next(type: WorkerMessage["type"], timeoutMs: number): Promise<WorkerMessage>;
   send(message: unknown): void;
@@ -136,6 +136,35 @@ async function checkWorker(
   }
 }
 
+/**
+ * Null when the worker really served every patch from its own folder: what it reports the
+ * overlay loaded, by real path, not what it was told to run.
+ */
+export function checkLoaded(
+  expected: readonly PreparedPatch[],
+  loaded: readonly ServedPatch[] | undefined,
+): string | null {
+  for (const patch of expected) {
+    const served = loaded?.find((entry) => Object.is(entry.name, patch.name));
+    if (served === undefined || served.modules === 0) {
+      return `the worker loaded nothing from ${patch.name}@${patch.version}`;
+    }
+    let folder: string;
+    try {
+      folder = realpathSync(patch.dir);
+    } catch {
+      return `${patch.dir} is gone`;
+    }
+    if (!Object.is(served.version, patch.version) || !Object.is(served.patch, folder)) {
+      return `the worker served ${served.name}@${served.version} from ${served.patch}, not ${patch.version} from ${folder}`;
+    }
+  }
+  if ((loaded ?? []).some((entry) => !expected.some((patch) => patch.name === entry.name))) {
+    return "the worker served a patch it was not given";
+  }
+  return null;
+}
+
 export async function runSupervisor(options: SupervisorOptions): Promise<never> {
   const { log } = options;
   const sharedPort = freePort(options.port);
@@ -158,7 +187,13 @@ export async function runSupervisor(options: SupervisorOptions): Promise<never> 
     for (const patch of patches) {
       const installed = options.installed[patch.name];
       if (installed === undefined) continue;
-      mappings.push({ installed: installed.root, patch: patch.dir });
+      mappings.push({
+        name: patch.name,
+        version: patch.version,
+        installed: installed.root,
+        patch: patch.dir,
+        files: patch.files,
+      });
       running[patch.name] = patch.version;
     }
     const waiting = new Map<string, (message: WorkerMessage) => void>();
@@ -178,7 +213,6 @@ export async function runSupervisor(options: SupervisorOptions): Promise<never> 
           [WORKER_ENV]: "1",
           [WORKER_PORT_ENV]: String(sharedPort),
           [OVERLAY_ENV]: JSON.stringify(mappings),
-          [RUNNING_ENV]: JSON.stringify(running),
           FAST_RERUN_IN_APP: "1",
         },
         stdio: ["inherit", "inherit", "inherit"],
@@ -196,6 +230,7 @@ export async function runSupervisor(options: SupervisorOptions): Promise<never> 
     return {
       proc,
       running,
+      patches,
       draining: false,
       send: (message) => proc.send(message),
       next(type, timeoutMs): Promise<WorkerMessage> {
@@ -225,10 +260,12 @@ export async function runSupervisor(options: SupervisorOptions): Promise<never> 
   ): Promise<{ worker: Worker; problem: null } | { worker: null; problem: string }> {
     const worker = spawnWorker(patches);
     try {
-      const ready = (await worker.next("ready", WORKER_READY_MS)) as {
-        port: number;
-        routes: string[];
-      };
+      const ready = (await worker.next("ready", WORKER_READY_MS)) as Extract<
+        WorkerMessage,
+        { type: "ready" }
+      >;
+      const loadProblem = checkLoaded(patches, ready.loaded);
+      if (loadProblem !== null) throw new Error(loadProblem);
       const problem = await checkWorker(ready.port, ready.routes, worker.running);
       if (problem !== null) throw new Error(problem);
       return { worker, problem: null };
@@ -310,17 +347,7 @@ export async function runSupervisor(options: SupervisorOptions): Promise<never> 
   }
 
   function runningPatches(): PreparedPatch[] {
-    if (current === null) return [];
-    const patches: PreparedPatch[] = [];
-    for (const [name, version] of Object.entries(current.running)) {
-      if (Object.is(version, installedVersions[name])) continue;
-      patches.push({
-        name,
-        version,
-        dir: join(options.patchRoot, version, name.replace(/^@fast\//, "")),
-      });
-    }
-    return patches;
+    return current?.patches ?? [];
   }
 
   async function swap(choice: PatchChoice): Promise<void> {
@@ -333,15 +360,16 @@ export async function runSupervisor(options: SupervisorOptions): Promise<never> 
         retryStep = 0;
       } catch (error) {
         const reason = error instanceof Error ? error.message : String(error);
-        // Refused content is final; an unreachable registry is tried again later.
-        if (/sha512|integrity|tarball:|changes |not @fast|refused/.test(reason)) {
-          markBad(choice.patch, reason);
-        } else {
+        // Only a typed transient failure (the network, the registry's answer) is retried;
+        // anything else about the patch is final.
+        if (isPatchTransient(error)) {
           retryAt = Date.now() + (RETRY_MS[Math.min(retryStep, RETRY_MS.length - 1)] ?? 3_600_000);
           retryStep += 1;
           log(
             `[autopatch] could not fetch ${choice.patch.name}@${choice.patch.version}: ${reason}; trying again later`,
           );
+        } else {
+          markBad(choice.patch, reason);
         }
         return;
       }
@@ -352,7 +380,17 @@ export async function runSupervisor(options: SupervisorOptions): Promise<never> 
         return;
       }
       const next = started.worker;
-      await goLive(next);
+      try {
+        await goLive(next);
+      } catch (error) {
+        // It never took the shared port over from the serving worker: stop it, keep that one.
+        if (current !== next) {
+          next.proc.kill("SIGKILL");
+          await next.proc.exited;
+        }
+        markBad(choice.patch, error instanceof Error ? error.message : String(error));
+        return;
+      }
       const previous = current;
       current = next;
       watch(next);

@@ -92,3 +92,14 @@ PM, not asked:
 
 - Bun's runtime `onResolve` is not consulted for static imports, so the existing `monorepo-runtime-ssr` onResolve hooks in `ensureSsrPlugin` do nothing for them. Not changed here.
 - A patch cannot change files Fast reads as text rather than imports (browser runtime sources); those are browser-side and need a rebuild anyway.
+
+### Review fixes (task 3)
+
+- PM change: `/__fast/health` is a route only under the supervisor; plain `fast start` has no new route and an unchanged route table. Every caller gets `{ ok: true }`; a loopback caller with no `Forwarded`, `Via` or `X-Forwarded-*` header also gets versions, `patchedFrom` and the feed's state. The reverse-proxy case is documented.
+- Patch folders: `.fast/patches`, `FAST_PATCH_DIR` and the temp fallback must be a real folder (lstat, not a link), owned by the process's uid, with no group or other access (tightened to 0700 when ours). The fallback is a per-uid folder under the temp dir, and a fresh mkdtemp one when that path is a link or someone else's.
+- `running` is what loaded: the overlay records the modules it served from each patch, the worker reports that in its ready message, and the supervisor requires each patch served from its own folder by real path before checking health. The overlay realpaths both folders, so a pnpm-style link to the package and a linked patch folder work (tested).
+- TOCTOU: the worker reads the patch into memory at preload, checks every file against the hashes from the verified tarball, and serves only that copy (a mismatch exits 70 before Fast loads; a file changed later is never read; a file in the folder but not in the verified list is refused). The stored tree is read-only (files 0444, folders 0555).
+- A worker that fails to take the shared port is killed unless it is the serving one, and its version marked bad (tested with a `@fast/cli` patch whose listen exits).
+- Typed failures (`errors.ts`): only a network failure or a registry answer is transient and retried; refused content, a tarball without `package.json`, rename collisions and other errors mark the version bad.
+- gunzip is capped at 65 MiB of output while inflating; pax records are read by byte length; `imports`, `main`, `bin` and `type` are pinned too; leftover `.staging-*` folders are removed when the store opens; two downloads of one version both succeed; the private loopback server stops once the worker is live; `FAST_WORKER` and `FAST_WORKER_PORT` are removed from the worker's environment after reading, and `FAST_PATCH_OVERLAY` by the preload.
+- Documented: in-memory state starts fresh in the new worker, and WebSockets stay on the old one until it drains, then close.

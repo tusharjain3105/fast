@@ -3,12 +3,13 @@
 // port when told to, and drains and exits when told to.
 
 import type { AdvisoryStatus } from "../../../core/src/advisories/loader";
+import { type ServedPatch, servedPatches } from "./overlay";
 
 export interface WorkerHooks {
   privatePort: number;
   /** Up to three page paths with no parameters, for the supervisor to render. */
   routes: string[];
-  /** Binds the shared port (SO_REUSEPORT) and returns it. */
+  /** Binds the shared port (SO_REUSEPORT), stops the private one, and returns the port. */
   listen: () => number;
   /** Stops accepting, finishes what is in flight, and exits the process. */
   drain: () => Promise<never>;
@@ -37,14 +38,17 @@ export function workerHandshake(hooks: WorkerHooks): Promise<number> {
     });
     // The supervisor going away leaves no one to swap or stop this worker: stop with it.
     process.on("disconnect", () => process.exit(1));
-    send({ type: "ready", port: hooks.privatePort, routes: hooks.routes });
+    // What the overlay actually served, not what this worker was told to run.
+    const loaded: ServedPatch[] = servedPatches();
+    send({ type: "ready", port: hooks.privatePort, routes: hooks.routes, loaded });
   });
 }
 
-/** What /__fast/health reports about Fast's versions. */
+/** What /__fast/health tells a caller on this machine, not behind a proxy. */
 export interface FastHealth {
-  status: "ok";
+  ok: true;
   installed: Record<string, string>;
+  /** The installed versions, with each patch the overlay really served modules from. */
   running: Record<string, string>;
   /** Each patched package's installed version; null when nothing is patched. */
   patchedFrom: Record<string, string> | null;
@@ -56,22 +60,16 @@ export interface FastHealth {
 
 export function fastHealth(
   installed: Record<string, string>,
-  runningEnv: string | undefined,
+  served: readonly ServedPatch[],
   feed: AdvisoryStatus | null,
 ): FastHealth {
-  let running: Record<string, string> = installed;
-  try {
-    if (runningEnv !== undefined && runningEnv !== "") {
-      running = { ...installed, ...(JSON.parse(runningEnv) as Record<string, string>) };
-    }
-  } catch {
-    // Not JSON: report the installed versions.
-  }
+  const running: Record<string, string> = { ...installed };
+  for (const patch of served) running[patch.name] = patch.version;
   const patchedFrom = Object.fromEntries(
     Object.entries(installed).filter(([name, version]) => !Object.is(running[name], version)),
   );
   return {
-    status: "ok",
+    ok: true,
     installed,
     running,
     patchedFrom: Object.keys(patchedFrom).length === 0 ? null : patchedFrom,
@@ -90,8 +88,27 @@ export function fastHealth(
 }
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+const PROXY_HEADERS = ["forwarded", "via"];
 
-/** /__fast/health names versions, so it answers only on this machine. */
-export function isLoopbackAddress(address: string | undefined): boolean {
-  return address !== undefined && LOOPBACK.has(address);
+/**
+ * Whether a /__fast/health caller may see versions: a loopback socket and no sign of a proxy
+ * in front (`Forwarded`, `Via`, any `X-Forwarded-*`). A proxy on the same host that strips
+ * those headers would pass; it should not forward /__fast/* at all.
+ */
+export function mayReadDetails(address: string | undefined, headers: Headers): boolean {
+  if (address === undefined || !LOOPBACK.has(address)) return false;
+  for (const name of PROXY_HEADERS) if (headers.has(name)) return false;
+  for (const name of headers.keys()) if (name.startsWith("x-forwarded-")) return false;
+  return true;
+}
+
+/** The answer for /__fast/health: `{ ok: true }` for anyone, the details for this machine. */
+export function healthAnswer(
+  address: string | undefined,
+  headers: Headers,
+  details: () => FastHealth,
+): Response {
+  return Response.json(mayReadDetails(address, headers) ? details() : { ok: true }, {
+    headers: { "Cache-Control": "no-store" },
+  });
 }

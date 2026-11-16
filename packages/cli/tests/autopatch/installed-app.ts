@@ -24,7 +24,16 @@ export function coreFiles(
   version: string,
   edit: (path: string, source: string) => string = (_path, source) => source,
 ): Record<string, string> {
-  const root = join(REPO, "packages", "core");
+  return packageFiles("core", version, edit);
+}
+
+/** A package's files from the repo, as a patch release would ship them, with edits applied. */
+export function packageFiles(
+  pkg: string,
+  version: string,
+  edit: (path: string, source: string) => string = (_path, source) => source,
+): Record<string, string> {
+  const root = join(REPO, "packages", pkg);
   const files: Record<string, string> = {};
   const walk = (dir: string): void => {
     for (const name of readdirSync(dir)) {

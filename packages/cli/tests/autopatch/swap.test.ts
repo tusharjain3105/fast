@@ -3,6 +3,7 @@
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -16,7 +17,13 @@ import { join } from "node:path";
 
 import type { Advisory, AdvisoryFeed } from "../../../core/src/advisories/feed";
 import { sri512 } from "../../src/autopatch/patch-store";
-import { coreFiles, installCopy, installedCoreVersion, nextPatch } from "./installed-app";
+import {
+  coreFiles,
+  installCopy,
+  installedCoreVersion,
+  nextPatch,
+  packageFiles,
+} from "./installed-app";
 import { type Registry, startRegistry } from "./registry-fixture";
 import { packageTarball } from "./tar-fixture";
 
@@ -208,6 +215,7 @@ beforeAll(async () => {
 }, 240_000);
 
 afterAll(() => {
+  Bun.spawnSync(["chmod", "-R", "u+w", app]);
   rmSync(app, { recursive: true, force: true });
 });
 
@@ -218,6 +226,7 @@ beforeEach(() => {
 
 function reset(): void {
   rmSync(join(app, ".fast", "cache"), { recursive: true, force: true });
+  Bun.spawnSync(["chmod", "-R", "u+w", join(app, ".fast", "patches")]);
   rmSync(join(app, ".fast", "patches"), { recursive: true, force: true });
 }
 
@@ -265,6 +274,10 @@ describe("autopatch: a swap under load", () => {
       await Bun.sleep(1000);
       stopLoad = true;
       await Promise.all(clients);
+      // For a report of the run: FAST_SWAP_REPORT=1 prints the totals.
+      if (process.env.FAST_SWAP_REPORT === "1") {
+        console.log(JSON.stringify({ ok, patchedAnswers, failures: failures.length }));
+      }
       expect(swapped, server.output().slice(-3000)).toBe(true);
       expect(failures).toEqual([]);
       expect(ok).toBeGreaterThan(100);
@@ -307,6 +320,9 @@ describe("autopatch: a swap under load", () => {
 
   it("tampered cache refused: a changed stored file is not run", async () => {
     const stored = join(app, ".fast", "patches", PATCHED, "core", "src", "security", "headers.ts");
+    // Read-only on disk; someone with the app's user can still change it.
+    chmodSync(join(stored, ".."), 0o755);
+    chmodSync(stored, 0o644);
     writeFileSync(stored, readFileSync(stored, "utf8").replace(PATCHED, "evil"));
     const server = await startApp();
     try {
@@ -349,6 +365,39 @@ describe("autopatch: failures keep the old server", () => {
     }
   }, 180_000);
 
+  it("a worker that passes its checks but cannot take the shared port is stopped and marked bad", async () => {
+    reset();
+    // A @fast/cli patch whose worker exits when told to listen.
+    const cliPatch = packageTarball(
+      packageFiles("cli", PATCHED, (path, source) =>
+        path === "src/autopatch/worker.ts"
+          ? source.replace("const port = hooks.listen();", "process.exit(3);")
+          : source,
+      ),
+    );
+    registry.publish("@fast/cli", PATCHED, { tarball: cliPatch });
+    writeFileSync(join(app, "feed.json"), await signedFeed(2, []));
+    const server = await startApp();
+    try {
+      const advisory: Advisory = {
+        id: "FAST-TEST-CLI",
+        severity: "critical",
+        package: "@fast/cli",
+        affected: `<${PATCHED}`,
+        fixed: PATCHED,
+        patch: { name: "@fast/cli", version: PATCHED, sha512: sri512(cliPatch) },
+      };
+      writeFileSync(join(app, "feed.json"), await signedFeed(3, [advisory]));
+      const marked = await waitFor(() => server.output().includes("marked bad"), 60_000);
+      expect(marked, server.output().slice(-3000)).toBe(true);
+      expect(server.output()).toContain(`@fast/cli@${PATCHED} not applied`);
+      expect((await fetch(`${server.origin}/`)).status).toBe(200);
+      expect((await health(server.origin)).running["@fast/cli"]).toBe(INSTALLED);
+    } finally {
+      await server.stop();
+    }
+  }, 180_000);
+
   it("stale feed: no swap, nothing downloaded", async () => {
     reset();
     registry.publish("@fast/core", PATCHED, { tarball: goodTarball });
@@ -377,14 +426,18 @@ describe("autopatch: failures keep the old server", () => {
     }
   }, 120_000);
 
-  it("/__fast/health answers on this machine, never cached", async () => {
+  it("/__fast/health: { ok: true } behind a proxy, details on this machine", async () => {
     reset();
     writeFileSync(join(app, "feed.json"), await signedFeed(2, []));
     const server = await startApp();
     try {
-      const local = await fetch(`${server.origin.replace("localhost", "127.0.0.1")}/__fast/health`);
+      const url = `${server.origin.replace("localhost", "127.0.0.1")}/__fast/health`;
+      const local = await fetch(url);
       expect(local.status).toBe(200);
       expect(local.headers.get("cache-control")).toBe("no-store");
+      expect((await local.json()).installed["@fast/core"]).toBe(INSTALLED);
+      const proxied = await fetch(url, { headers: { "x-forwarded-for": "203.0.113.9" } });
+      expect(await proxied.json()).toEqual({ ok: true });
     } finally {
       await server.stop();
     }

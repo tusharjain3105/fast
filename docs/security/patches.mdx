@@ -27,14 +27,14 @@ export default defineConfig({
 |---|---|
 | `FAST_ADVISORY_FEED` | Unset: Fast's feed. `off`: no feed at all. A URL or a file path: a mirror, for an air-gapped host. |
 | `FAST_ADVISORY_INTERVAL_MS` | With a mirror only: how often to check it (at least 1000). Fast's own feed is checked every 6 hours. |
-| `FAST_PATCH_DIR` | Where patch releases are kept. Default `.fast/patches`; a temp folder when neither can be written. |
+| `FAST_PATCH_DIR` | Where patch releases are kept. Default `.fast/patches`. The folder must be a real folder (not a link) owned by the server's user; it is made 0700. When it cannot be used, a folder of that user's under the system temp dir, checked the same way. |
 | `FAST_NPM_REGISTRY` | The registry patch tarballs come from. Default `https://registry.npmjs.org`. https only, except a registry on the same machine. |
 
-`GET /__fast/health`, answered only to a client on the same machine (`127.0.0.1` or `::1`), with `Cache-Control: no-store`:
+`GET /__fast/health`, only while the supervisor runs (plain `fast start` has no such route), with `Cache-Control: no-store`. Every caller gets `{ "ok": true }`, so a load balancer can poll it. A caller on the same machine (`127.0.0.1` or `::1`) whose request carries no `Forwarded`, `Via` or `X-Forwarded-*` header also gets the details:
 
 ```json
 {
-  "status": "ok",
+  "ok": true,
   "installed": { "@fast/core": "0.2.3", "@fast/cli": "0.2.3", "@fast/compiler": "0.2.3" },
   "running": { "@fast/core": "0.2.4", "@fast/cli": "0.2.3", "@fast/compiler": "0.2.3" },
   "patchedFrom": { "@fast/core": "0.2.3" },
@@ -42,7 +42,9 @@ export default defineConfig({
 }
 ```
 
-`patchedFrom` is null when nothing is patched; `feed` is null when no feed is in use. `codeSwaps` is false when there is no feed or the feed in force is past its expiry.
+`running` is what the worker really loaded: each patched package shows its patch version only when modules were served from the patch folder. `patchedFrom` is null when nothing is patched; `feed` is null when no feed is in use. `codeSwaps` is false when there is no feed or the feed in force is past its expiry.
+
+Behind a reverse proxy on the same host, the proxy's requests come from loopback. A proxy that adds `X-Forwarded-For` (nginx, Caddy and most others do by default) gets only `{ "ok": true }`; one that strips every forwarding header would get the details, so do not forward `/__fast/*` to the app from the internet.
 
 ## Why
 
@@ -67,12 +69,14 @@ Every one of these, or nothing happens:
 
 When code swaps are possible, `fast start` is a small supervisor that serves no request: it holds the feed and runs the app in a worker process, `fast start` itself. A process that replaced itself would, as PID 1 in a container, take the container down when the old one exits; the supervisor outlives every swap.
 
-1. The patch is downloaded, checked and unpacked into a fresh 0700 folder, then renamed into `.fast/patches/<version>/<package>/`, beside its tarball.
-2. A second worker starts on it, listening only on a private loopback port. Bun loads the patch in place of the installed package through a runtime plugin preloaded into the worker: each module keeps its installed path, and its source comes from the patch, so the app's `@fast/core` imports and the CLI's own see one copy.
-3. The supervisor checks that worker directly on its private port: `/__fast/health` must report the patched version, and up to three pages from the route table must render without a server error.
-4. The new worker joins the shared port (`SO_REUSEPORT`); the old one stops accepting, finishes the requests in flight, and exits.
+1. The patch is downloaded, checked and unpacked into a fresh 0700 folder, then renamed into `.fast/patches/<version>/<package>/`, beside its tarball, and made read-only.
+2. A second worker starts on it, listening only on a private loopback port. Bun loads the patch in place of the installed package through a runtime plugin preloaded into the worker: each module keeps its installed (real) path, and its source comes from the patch, so the app's `@fast/core` imports and the CLI's own see one copy. The worker reads the patch into memory once, checks every file against the hashes the supervisor verified, and serves only that copy: a file changed on disk afterwards is never loaded.
+3. The supervisor checks that worker directly on its private port: the worker must report modules served from the patch folder (by real path), `/__fast/health` must report the patched version, and up to three pages from the route table must render without a server error.
+4. The new worker joins the shared port (`SO_REUSEPORT`) and closes its private one; the old one stops accepting, finishes the requests in flight, and exits.
 
-Any failure keeps the old worker serving, marks that version bad in `.fast/cache/autopatch.json` so it is not tried again, and logs one line. A registry that cannot be reached is tried again later.
+Any failure keeps the old worker serving, marks that version bad in `.fast/cache/autopatch.json` so it is not tried again, and logs one line. Only a network failure or a registry answer (a timeout, a 404 while a release propagates, a 5xx) is tried again later; anything about the patch itself is final.
+
+What does not carry over a swap: state held in the worker's memory (module-level state, in-memory caches, the page cache) starts fresh in the new worker, and WebSocket connections stay on the old worker until it drains, then close; clients reconnect to the new one. Keep state that must survive a restart in a database or an external cache, as you would for any deploy.
 
 ### At boot
 
