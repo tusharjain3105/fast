@@ -152,7 +152,8 @@ body { font-size: 14px; color: var(--wb-ink); }
 .wb-frame-empty { margin: auto; max-width: 520px; padding: 32px 24px; text-align: center; display: flex; flex-direction: column; gap: 10px; align-items: center; color: var(--wb-muted); }
 .wb-frame-empty strong { color: var(--wb-ink); font-size: 16px; font-weight: 600; }
 .wb-frame-empty pre { text-align: left; max-width: 100%; overflow: auto; background: var(--wb-bg); padding: 10px 12px; border-radius: 8px; font-size: 12px; color: var(--wb-ink); }
-.wb[data-size="bar"] .wb-app { padding-bottom: 104px; }
+/* Room below every area for the floating bar; claude.tsx measures it into --wb-bar-space. */
+.wb[data-size="bar"] .wb-main { padding-bottom: var(--wb-bar-space, 104px); }
 
 /* inspector card */
 .wb-inspector { position: absolute; right: 32px; top: 60px; width: 300px; padding: 14px; border: 1px solid var(--wb-line); border-radius: 16px; background: var(--wb-panel); box-shadow: 0 12px 32px rgba(24,24,27,0.12); display: flex; flex-direction: column; gap: 10px; font-size: 13px; z-index: 5; }

@@ -13,7 +13,7 @@ export const SETTINGS_CSS = `
 .st-nav button { text-align: left; border: 0; background: transparent; padding: 10px 12px; min-height: 40px; border-radius: 8px; color: var(--wb-ink-2); cursor: pointer; font-size: 14px; }
 .st-nav button:hover { background: var(--wb-bg); }
 .st-nav button[aria-current="page"] { background: var(--wb-bg); color: var(--wb-ink); font-weight: 500; }
-.st-main { flex: 999 1 560px; min-width: 0; padding: 28px 32px 112px; display: flex; flex-direction: column; gap: 18px; }
+.st-main { flex: 999 1 560px; min-width: 0; padding: 28px 32px; display: flex; flex-direction: column; gap: 18px; }
 .st-section { display: flex; flex-direction: column; gap: 18px; }
 .st-intro { display: flex; flex-direction: column; gap: 8px; }
 .st-intro h2 { margin: 0; font-size: 18px; font-weight: 600; }
@@ -53,7 +53,7 @@ export const SETTINGS_CSS = `
 .st-cap[data-on="false"] .st-cap-name::before { content: "○"; color: var(--wb-line-2); margin-right: 8px; font-size: 10px; vertical-align: 2px; }
 @media (max-width: 720px) {
   .st-head { padding: 16px; }
-  .st-main { padding: 16px 16px 112px; }
+  .st-main { padding: 16px; }
   .st-nav { flex: 1 1 100%; flex-direction: row; border-right: 0; border-bottom: 1px solid var(--wb-line); padding: 8px 16px; overflow-x: auto; }
 }
 `;

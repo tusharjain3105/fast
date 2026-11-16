@@ -168,8 +168,23 @@ function Bubble(): Node {
   ) as unknown as Node;
 }
 
+// The bar floats over the area, so the area keeps this much room below its content: the bar's
+// height (it grows with a status bubble) plus its 24px offset and a 16px gap.
+const BAR_OFFSET_PX = 24 + 16;
+let barObserver: ResizeObserver | null = null;
+
+function reserveBarSpace(bar: HTMLElement): void {
+  barObserver?.disconnect();
+  barObserver = new ResizeObserver(() => {
+    if (!bar.isConnected) return;
+    const space = Math.ceil(bar.getBoundingClientRect().height) + BAR_OFFSET_PX;
+    document.documentElement.style.setProperty("--wb-bar-space", `${space}px`);
+  });
+  barObserver.observe(bar);
+}
+
 export function ClaudeBar(): Node {
-  return (
+  const bar = (
     <div className="wb-bar">
       <Bubble />
       <form className="wb-ask" onSubmit={onSubmit} aria-label="Ask Claude">
@@ -193,7 +208,9 @@ export function ClaudeBar(): Node {
         <SendOrStop dark={true} />
       </form>
     </div>
-  ) as Node;
+  ) as HTMLElement;
+  reserveBarSpace(bar);
+  return bar;
 }
 
 // ---------------------------------------------------------------------------

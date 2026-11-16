@@ -130,9 +130,25 @@ function collectErrors(page: Page): string[] {
   return errors;
 }
 
+/** The last capability row, scrolled to the bottom of the page, is what is at its center. */
+async function lastRowUncovered(page: Page): Promise<boolean> {
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  return page.evaluate(() => {
+    const rows = document.querySelectorAll(".st-cap");
+    const last = rows[rows.length - 1];
+    if (last === undefined) return false;
+    const box = last.getBoundingClientRect();
+    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    return hit !== null && last.contains(hit);
+  });
+}
+
 async function shot(page: Page, name: string): Promise<void> {
   mkdirSync(SHOTS, { recursive: true });
-  await page.screenshot({ path: join(SHOTS, `${name}.png`), fullPage: true });
+  // Scrolled to the end, as the person sees it: a full-page capture draws the fixed bar where the
+  // first viewport ended, over content it never covers on screen.
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await page.screenshot({ path: join(SHOTS, `${name}.png`) });
 }
 
 test.afterAll(() => {
@@ -235,6 +251,12 @@ test.describe("Studio: Project settings", () => {
     expect(existsSync(join(studio.root, "server", "sign-in.ts"))).toBe(true);
     await expect(page.getByRole("button", { name: "Turn Sign-in and accounts on" })).toBeVisible();
     await shot(page, "capabilities-off-1440");
+    // The floating Claude bar leaves room below every area: the last row is not under it.
+    await expect(page.locator(".wb-bar")).toBeVisible();
+    expect(await lastRowUncovered(page)).toBe(true);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect.poll(() => lastRowUncovered(page)).toBe(true);
+    await page.setViewportSize({ width: 1440, height: 980 });
 
     // Discard the proposal: back to an empty addition.
     await page
