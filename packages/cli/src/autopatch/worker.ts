@@ -2,7 +2,9 @@
 // serves only on a private loopback port, where the supervisor checks it; it joins the shared
 // port when told to, and drains and exits when told to.
 
+import type { AdvisoryFeed } from "../../../core/src/advisories/feed";
 import type { AdvisoryStatus } from "../../../core/src/advisories/loader";
+import type { ShieldStatus } from "../shield-stage";
 import { type ServedPatch, servedPatches } from "./overlay";
 
 export interface WorkerHooks {
@@ -13,11 +15,14 @@ export interface WorkerHooks {
   listen: () => number;
   /** Stops accepting, finishes what is in flight, and exits the process. */
   drain: () => Promise<never>;
-  onStatus: (status: AdvisoryStatus) => void;
+  /** The feed's state and the verified feed itself, for /__fast/health and the shields. */
+  onStatus: (status: AdvisoryStatus, feed: AdvisoryFeed | null) => void;
 }
 
 type SupervisorMessage =
-  { type: "listen" } | { type: "drain" } | { type: "status"; feed: AdvisoryStatus };
+  | { type: "listen" }
+  | { type: "drain" }
+  | { type: "status"; feed: AdvisoryStatus; current: AdvisoryFeed | null };
 
 /** Reports ready, then resolves with the shared port once the supervisor says to listen. */
 export function workerHandshake(hooks: WorkerHooks): Promise<number> {
@@ -33,7 +38,8 @@ export function workerHandshake(hooks: WorkerHooks): Promise<number> {
       } else if (message.type === "drain") {
         void hooks.drain();
       } else if (message.type === "status") {
-        hooks.onStatus(message.feed);
+        hooks.onStatus(message.feed, message.current);
+        send({ type: "applied" });
       }
     });
     // The supervisor going away leaves no one to swap or stop this worker: stop with it.
@@ -56,12 +62,15 @@ export interface FastHealth {
     AdvisoryStatus,
     "sequence" | "stale" | "codeSwaps" | "issuedAt" | "expiresAt" | "lastError"
   > | null;
+  /** The shields in force and how often each has matched. */
+  shields: ShieldStatus[];
 }
 
 export function fastHealth(
   installed: Record<string, string>,
   served: readonly ServedPatch[],
   feed: AdvisoryStatus | null,
+  shields: ShieldStatus[] = [],
 ): FastHealth {
   const running: Record<string, string> = { ...installed };
   for (const patch of served) running[patch.name] = patch.version;
@@ -84,6 +93,7 @@ export function fastHealth(
             expiresAt: feed.expiresAt,
             lastError: feed.lastError,
           },
+    shields,
   };
 }
 
