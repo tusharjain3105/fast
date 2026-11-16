@@ -283,6 +283,48 @@ describe("fast studio: supervising fast dev", () => {
 });
 
 // ---------------------------------------------------------------------------
+// PRD-154 step 4 review: the app's own fast dev
+// ---------------------------------------------------------------------------
+
+// An installed @fast/cli whose `fast dev` only says which CLI it is, so the test sees which ran.
+const FAKE_CLI = `
+const server = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  fetch: () => new Response("the app's own cli: " + process.argv.slice(2).join(" ")),
+});
+console.log("Server active at http://127.0.0.1:" + server.port);
+`;
+
+describe("fast studio: which fast dev runs the app", () => {
+  it("runs the app's installed @fast/cli, not Studio's, and says which", async () => {
+    const dir = app({
+      ...PAGE,
+      "node_modules/@fast/cli/package.json": JSON.stringify({
+        name: "@fast/cli",
+        version: "0.0.1-app",
+        bin: { fast: "src/index.ts" },
+      }),
+      "node_modules/@fast/cli/src/index.ts": FAKE_CLI,
+    });
+    running = await startStudio(dir);
+    const up = await running.waitFor((s) => s.devServer.state === "running");
+    expect(up.devServer.cli).toEqual({ source: "app", version: "0.0.1-app" });
+    expect(await (await fetch(up.devServer.url as string)).text()).toBe(
+      `the app's own cli: dev ${dir} --port 0`,
+    );
+    expect(running.output()).toContain("fast dev: the app's own @fast/cli 0.0.1-app");
+  });
+
+  it("an app with no @fast/cli: Studio's own runs it, and Studio says so", async () => {
+    running = await startStudio(app(PAGE));
+    const up = await running.waitFor((s) => s.devServer.state === "running");
+    expect(up.devServer.cli?.source).toBe("studio");
+    expect(running.output()).toContain("because the app has no @fast/cli installed");
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Cleanup
 // ---------------------------------------------------------------------------
 

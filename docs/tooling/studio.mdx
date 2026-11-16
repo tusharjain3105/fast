@@ -4,6 +4,11 @@
 `fast dev`, survives the app crashing, works before the app has any routes, and serves Fast's
 MCP server so Claude Code can read the live app and build with Fast's generators.
 
+The `fast dev` it runs is the app's own: the nearest `node_modules/@fast/cli` from the app's
+folder up, as `bun run dev` would find it, so the dev server matches the `@fast/core` the app
+imports even when Studio is a newer CLI. Only an app with no `@fast/cli` installed runs on
+Studio's own, and Studio says so in the terminal and above the app frame.
+
 Studio inside the dev server (`/__studio` under `fast dev`) is unchanged. An app that never runs
 `fast studio` gets nothing new.
 
@@ -26,7 +31,7 @@ It prints `http://127.0.0.1:<port>/?token=<token>`. Its HTTP surface, every path
 | Path | What |
 |---|---|
 | `GET /` | The workbench: App, Map, Data, Flows, Inspect, History and Settings, a Proof chip, and Claude as a bar, a sidebar or full screen |
-| `GET /api/status` | `{ app: { state, name, routesDir, routeFiles }, devServer: { state, url, pid, restarts, lastExit } }`. `app.state` is `no-app` (no package.json), `no-routes` or `ready`; `devServer.state` is `not-started`, `starting`, `running`, `backoff` or `stopped` |
+| `GET /api/status` | `{ app: { state, name, routesDir, routeFiles }, devServer: { state, url, pid, restarts, lastExit, cli } }`. `app.state` is `no-app` (no package.json), `no-routes` or `ready`; `devServer.state` is `not-started`, `starting`, `running`, `backoff` or `stopped`; `devServer.cli` is `{ source: "app" \| "studio", version }`, the CLI running `fast dev` |
 | `GET /ws` | A WebSocket that sends the status above on connect and on every dev server change |
 | `POST /mcp` | MCP over Streamable HTTP (JSON responses; `GET` is 405) |
 | `GET /api/routes` | `list_routes`, for the workbench |

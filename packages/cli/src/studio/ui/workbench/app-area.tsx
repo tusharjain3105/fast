@@ -194,6 +194,22 @@ export const host = compute(() => {
   return origin === null ? "app" : new URL(origin).host;
 });
 
+/** Shown only when the app has no @fast/cli, so Studio's own runs its dev server. */
+export function CliNote(): Node {
+  return view(
+    () => status.value?.devServer.cli ?? null,
+    (cli) => {
+      if (cli?.source !== "studio") return null;
+      const version = cli.version === null ? "" : ` (${cli.version})`;
+      return (
+        <p className="wb-cli-note" role="status">
+          {`The app has no @fast/cli installed, so Studio runs its dev server with its own${version}. Add @fast/cli to the app to run the version it was written for.`}
+        </p>
+      ) as Node;
+    },
+  ) as unknown as Node;
+}
+
 export function AppArea(): Node {
   return (
     <main className="wb-app" aria-label="App">
@@ -224,6 +240,7 @@ export function AppArea(): Node {
           click to select
         </span>
       </div>
+      <CliNote />
       <div className="wb-frame">
         <Frame />
       </div>

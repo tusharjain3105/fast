@@ -33,6 +33,7 @@ import { changedSince, headSha } from "./checkpoint";
 import { findClaude } from "./claude-bridge";
 import { type ClaudeService, createClaudeService } from "./claude-service";
 import { createDevChild, type DevChild, type DevChildStatus } from "./dev-child";
+import { describeDevCli, type DevCli, resolveDevCli } from "./dev-cli";
 import { SIGN_IN_KEY_ENV, signInKey } from "./dev-users";
 import { allowedHostnames, checkStudioRequest, newStudioToken } from "./guard";
 import { createMcpHandler, handleRaw, type McpHandler } from "./mcp";
@@ -54,6 +55,8 @@ export interface SupervisorOptions {
   version: string;
   /** Echo the dev server's output. */
   onDevLine?: (line: string, stream: "stdout" | "stderr") => void;
+  /** Studio's own notes for the terminal, such as which CLI runs `fast dev`. */
+  onNote?: (line: string, level: "info" | "warn") => void;
 }
 
 export interface Supervisor {
@@ -101,9 +104,20 @@ function urlHost(host: string): string {
 }
 const APP_POLL_MS = 1_000;
 
-function devView(status: DevChildStatus | null): DevServerView & Record<string, unknown> {
+function devView(
+  status: DevChildStatus | null,
+  cli: DevCli | null = null,
+): DevServerView & Record<string, unknown> {
+  const cliView = cli === null ? null : { source: cli.source, version: cli.version };
   if (status === null) {
-    return { state: "not-started", url: null, pid: null, restarts: 0, lastExit: null };
+    return {
+      state: "not-started",
+      url: null,
+      pid: null,
+      restarts: 0,
+      lastExit: null,
+      cli: cliView,
+    };
   }
   return {
     state: status.state,
@@ -112,6 +126,7 @@ function devView(status: DevChildStatus | null): DevServerView & Record<string, 
     restarts: status.restarts,
     lastExit: status.lastExit,
     backoffMs: status.backoffMs,
+    cli: cliView,
   };
 }
 
@@ -199,6 +214,9 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
   const { root } = options;
   const token = newStudioToken();
   let child: DevChild | null = null;
+  // Which CLI runs the app's `fast dev`, resolved each time the dev server is created.
+  let devCli: DevCli | null = null;
+  const studioCli = { entry: options.cliEntry, version: options.version };
   const sockets = new Set<ServerWebSocket<undefined>>();
 
   function status(): Record<string, unknown> {
@@ -211,7 +229,7 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
         routesDir: app.routesDir,
         routeFiles: app.routeFiles,
       },
-      devServer: devView(child?.status() ?? null),
+      devServer: devView(child?.status() ?? null, devCli),
     };
   }
 
@@ -302,7 +320,7 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
     const dir = await addPreviewWorktree(root, sha);
     const previewChild = createDevChild({
       root: dir,
-      command: [process.execPath, options.cliEntry, "dev", dir, "--port", "0"],
+      command: [process.execPath, resolveDevCli(dir, studioCli).entry, "dev", dir, "--port", "0"],
       env: { FORCE_COLOR: "0", FAST_STUDIO_ORIGINS: studioOrigins().join(" ") },
       onChange: () => send({ type: "preview", preview: previewView() }),
     });
@@ -567,10 +585,15 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
     }
     if (child !== null || devHold) return;
     if (readAppStatus(root).state !== "ready") return;
+    const cli = resolveDevCli(root, studioCli);
+    if (devCli === null || !Object.is(cli.entry, devCli.entry)) {
+      options.onNote?.(describeDevCli(cli), cli.source === "app" ? "info" : "warn");
+    }
+    devCli = cli;
     child = createDevChild({
       root,
       // The app path in argv names whose dev server this is, for stale-session cleanup.
-      command: [process.execPath, options.cliEntry, "dev", root, "--port", "0"],
+      command: [process.execPath, cli.entry, "dev", root, "--port", "0"],
       // The app's pages may be framed by this Studio only, and report Alt-clicks to it.
       env: {
         FORCE_COLOR: "0",
@@ -591,7 +614,7 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
     return hosts.map((host) => `http://${host}:${port}`);
   }
 
-  cleanStaleSession(root, options.cliEntry);
+  cleanStaleSession(root, [options.cliEntry, resolveDevCli(root, studioCli).entry]);
   await cleanPreviews(root).catch(() => undefined);
   tick();
   const poll = setInterval(tick, APP_POLL_MS);
@@ -759,7 +782,7 @@ function removeSessionFiles(root: string): void {
  * It is stopped only when its command line is still `fast dev` for this app, so a recycled pid
  * is never killed, and the old files are removed. A live Studio's session is left alone.
  */
-export function cleanStaleSession(root: string, cliEntry: string): void {
+export function cleanStaleSession(root: string, cliEntries: readonly string[]): void {
   const path = join(root, SESSION_FILE);
   if (!existsSync(path)) return;
   let session: { pid?: unknown; childPid?: unknown };
@@ -773,7 +796,9 @@ export function cleanStaleSession(root: string, cliEntry: string): void {
   if (typeof session.childPid === "number" && isAlive(session.childPid)) {
     const ps = Bun.spawnSync(["ps", "-o", "command=", "-p", String(session.childPid)]);
     const command = ps.stdout.toString();
-    if (command.includes(`${cliEntry} dev ${root}`)) killQuietly(session.childPid, "SIGTERM");
+    if (cliEntries.some((entry) => command.includes(`${entry} dev ${root}`))) {
+      killQuietly(session.childPid, "SIGTERM");
+    }
   }
   removeSessionFiles(root);
 }

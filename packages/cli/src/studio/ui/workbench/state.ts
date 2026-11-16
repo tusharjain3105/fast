@@ -109,6 +109,8 @@ export interface StudioStatus {
     restarts: number;
     lastExit: { code: number | null; signal: string | null } | null;
     backoffMs?: number | null;
+    /** Which @fast/cli runs `fast dev`: the app's own, or Studio's when the app has none. */
+    cli?: { source: "app" | "studio"; version: string | null } | null;
   };
 }
 

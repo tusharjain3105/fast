@@ -171,6 +171,8 @@ test.describe("Studio workbench without Claude", () => {
       "true",
     );
     await expect(page.locator(".wb-bubble")).toContainText("Claude Code is not installed");
+    // This app installs no @fast/cli, so Studio's own runs it and the App area says so.
+    await expect(page.locator(".wb-cli-note")).toContainText("The app has no @fast/cli installed");
     await shot(page, "bar-1440");
 
     for (const [name, heading] of [

@@ -6890,6 +6890,10 @@ ${embeddedAppSource({
         (stream === "stderr" ? process.stderr : process.stdout).write(
           `${kleur.dim("[app]")} ${line}\n`,
         ),
+      onNote: (line, level) =>
+        level === "warn"
+          ? console.error(kleur.yellow(`⚠ ${line}`))
+          : console.log(kleur.dim(`[studio] ${line}`)),
     });
     console.log(kleur.cyan(`\n🎨 Fast Studio: ${studio.url}`));
     console.log(kleur.dim(`   ${root}`));
