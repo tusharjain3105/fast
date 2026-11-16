@@ -119,6 +119,33 @@ export async function scaffoldBlank(o: BlankOptions): Promise<void> {
   );
 }
 
+/**
+ * The choices Fast Studio starts from: `bun create fast --studio` writes this before onboarding,
+ * and Studio's Build it writes the app again with the plan's own choices (PRD-154).
+ */
+export const STUDIO_BASE = {
+  useTailwind: true,
+  useDb: false,
+  useAuth: false,
+  useSeo: true,
+  useDeploy: true,
+} as const;
+
+/**
+ * The subject of the one commit `bun create fast --studio` makes. Fast Studio reads an app whose
+ * only commit is this, with nothing changed since, as not built yet, and shows onboarding.
+ */
+export const STUDIO_BASE_COMMIT = "New Fast app, ready for Studio";
+
+/** The blank app plus the `check` script every Studio build step runs. */
+export async function scaffoldStudioApp(o: BlankOptions): Promise<void> {
+  await scaffoldBlank(o);
+  const pkgPath = join(o.targetDir, "package.json");
+  const pkg = JSON.parse(await Bun.file(pkgPath).text()) as { scripts?: Record<string, string> };
+  pkg.scripts = { ...pkg.scripts, check: "fast types && tsc --noEmit" };
+  await writeFile(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
+}
+
 /** Fills the layout's `{/* fast:nav *\/}` marker; a layout without one is left alone. */
 async function writeNavLinks(
   layoutPath: string,

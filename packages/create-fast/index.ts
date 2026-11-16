@@ -7,7 +7,7 @@ import { parseArgs } from "node:util";
 import kleur from "kleur";
 import prompts, { type PromptObject } from "prompts";
 
-import { initRepo } from "./git";
+import { initRepo, initRepoWithCommit } from "./git";
 import { pinFastDeps } from "./manifest";
 import {
   fastHome,
@@ -23,6 +23,9 @@ import {
 import {
   deploySection,
   scaffoldBlank,
+  scaffoldStudioApp,
+  STUDIO_BASE,
+  STUDIO_BASE_COMMIT,
   typesSection,
   upgradeSection,
   writeDeploy,
@@ -43,6 +46,8 @@ const { values, positionals } = parseArgs({
     yes: { type: "boolean", short: "y" },
     tutorial: { type: "boolean" },
     template: { type: "string" },
+    studio: { type: "boolean" },
+    terminal: { type: "boolean" },
   },
   strict: false,
 });
@@ -145,6 +150,98 @@ if (!inRepo && release === null) {
     ),
   );
   process.exit(1);
+}
+
+// ---------------------------------------------------------------------------
+// PRD-154 FR5: build in Fast Studio, or in the terminal as before (flag > prompt > terminal)
+// ---------------------------------------------------------------------------
+
+// Answers that only the terminal path asks for, so passing one means the terminal.
+const TERMINAL_CHOICES = ["tailwind", "db", "auth", "seo", "deploy"];
+
+async function resolveWhere(): Promise<"studio" | "terminal"> {
+  const terminalFlags = [
+    ...TERMINAL_CHOICES.filter((key) => flag(key) !== undefined).map((key) => `--${key}`),
+    ...(values.tutorial === true ? ["--tutorial"] : []),
+    ...(values.template !== undefined ? ["--template"] : []),
+    ...(yes ? ["--yes"] : []),
+  ];
+  if (values.studio === true && values.terminal === true) {
+    fail("--studio and --terminal cannot be used together.");
+  }
+  if (values.studio === true) {
+    const first = terminalFlags[0] ?? (flag("git") === false ? "--no-git" : undefined);
+    if (first !== undefined) {
+      fail(
+        first === "--no-git"
+          ? "--no-git does not apply with --studio: Studio keeps its checkpoints in git."
+          : `${first} is a terminal choice; with --studio you describe the app in Studio instead.`,
+      );
+    }
+    return "studio";
+  }
+  if (values.terminal === true || terminalFlags.length > 0) return "terminal";
+  // Piped input, CI or a script: the terminal path, exactly as before this question existed.
+  if (process.stdin.isTTY !== true || process.stdout.isTTY !== true) return "terminal";
+  const where = await ask({
+    type: "select",
+    message: "Build in Studio or in the terminal?",
+    choices: [
+      {
+        title: "In Fast Studio",
+        description: "Describe the app; your Claude Code plans and builds it with you",
+        value: "studio",
+      },
+      { title: "In the terminal", description: "Pick features here, then code", value: "terminal" },
+    ],
+    initial: 0,
+  });
+  if (where === undefined) abort();
+  return where as "studio" | "terminal";
+}
+
+/** The Studio path: the base app Studio builds on, installed and committed, and how to open it. */
+async function createForStudio(): Promise<void> {
+  const doInstall = flag("install") !== false;
+  console.log(
+    kleur.blue(`\n⚡ Creating a new Fast app for Studio in ${kleur.bold(targetDir)}...\n`),
+  );
+  try {
+    await mkdir(targetDir, { recursive: true });
+    await scaffoldStudioApp({ targetDir, name, ...STUDIO_BASE, release });
+    if (doInstall) {
+      console.log(kleur.dim("Installing dependencies...\n"));
+      await Bun.spawn(["bun", "install"], { cwd: targetDir, stdout: "inherit", stderr: "inherit" })
+        .exited;
+      await Bun.spawn(["bun", "run", "types"], {
+        cwd: targetDir,
+        stdout: "inherit",
+        stderr: "inherit",
+      }).exited;
+    }
+    await initRepoWithCommit(targetDir, STUDIO_BASE_COMMIT);
+  } catch (err) {
+    console.error(kleur.red("\nFailed to create project:"), err);
+    process.exit(1);
+  }
+  console.log(kleur.green("\n✨ Project created!\n"));
+  console.log(kleur.dim("  Included: ") + summary({ ...STUDIO_BASE, useGit: true }));
+  console.log();
+  console.log(kleur.cyan("Open it in Fast Studio:\n"));
+  console.log(kleur.cyan(`  cd ${name}`));
+  if (!doInstall) console.log(kleur.cyan("  bun install"));
+  console.log(kleur.cyan("  bunx fast studio --open\n"));
+  console.log(
+    kleur.dim(
+      "  Studio asks what to build. Your own Claude Code plans it with you and builds it on a\n" +
+        "  git branch; nothing reaches main until you keep it. Without --open it prints the URL.\n",
+    ),
+  );
+}
+
+if ((await resolveWhere()) === "studio") {
+  await createForStudio();
+  process.exit(0);
 }
 
 // ---------------------------------------------------------------------------

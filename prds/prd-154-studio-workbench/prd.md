@@ -158,3 +158,4 @@ sends the description anywhere except the local `claude` process.
 | 2026-11-07 | "I liked that AI conversation can be a part of floating bar. I would still want to have it as sidebar or full screen" | One thread, three sizes; full redesign of every area in one shell | Decisions, canvas |
 | 2026-11-07 | "Let's develop it now on a worktree" | Design approved; build order above | Header, Build order |
 | 2026-11-07 | "Is it just for feeding config or actually building the application powered by fast? I wanted AI native development using fast" | Claude is the primary builder; Fast's generators become MCP tools Claude calls; forms are shortcuts over the same tools (user: A) | Decisions, FR7 |
+| 2026-11-16 | Step 5: build the entry, Project settings re-describe, docs and PRODUCT.md | Shipped; PM decisions not asked are in the solution note, step 5 | FR5, FR8, solution note |

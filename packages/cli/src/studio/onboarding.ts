@@ -184,6 +184,8 @@ export interface Onboarding {
   rename(name: string): Answer<object>;
   build(): Promise<BuildAnswer>;
   reopen(): Answer<object>;
+  /** Project settings puts a proposal into the plan, or puts the plan back (PRD-154 step 5). */
+  replace(next: PlanDoc): Answer<object>;
   retry(): Answer<object>;
   reset(): Answer<object>;
   attach(input: {
@@ -663,6 +665,16 @@ export function createOnboarding(options: OnboardingOptions): Onboarding {
       if (doc.status !== "handoff") return fail(409, "The plan is open already.");
       doc.status = doc.revision > 0 ? "planned" : "manual";
       doc.handoff = null;
+      persist();
+      return OK;
+    },
+
+    replace(next): Answer<object> {
+      if (doc.working || current !== null) return fail(409, UPDATING);
+      const checked = validatePlanDoc(structuredClone(next) as unknown);
+      if (checked === null) return fail(400, "That plan is not valid.");
+      doc = checked;
+      lastTurnFailed = false;
       persist();
       return OK;
     },

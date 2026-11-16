@@ -47,6 +47,6 @@
       "Step 2: Implement, document",
       "Step 3: Run every suite"
     ],
-    "passes": false
+    "passes": true
   }
 ]

@@ -12,6 +12,7 @@ import type { PlanDoc } from "../onboarding/plan";
 import { receivePlan } from "../onboarding/state";
 import { type Trace, traces } from "../shared";
 import { type BuildState, receiveBuild } from "./build-state";
+import { receiveSettings, type SettingsView } from "./settings-state";
 
 export type { ClaudeAvailability, CheckpointEntry, GitInfo, Thread, ThreadSummary };
 
@@ -102,7 +103,13 @@ export function cycleSize(): void {
 // The supervised app and its dev server
 // ---------------------------------------------------------------------------
 export interface StudioStatus {
-  app: { state: "no-app" | "no-routes" | "ready"; name: string | null; routeFiles: number };
+  app: {
+    state: "no-app" | "no-routes" | "ready";
+    name: string | null;
+    routeFiles: number;
+    /** The untouched base `bun create fast --studio` wrote: onboarding, not the workbench. */
+    fresh?: boolean;
+  };
   /** PRD-159: advisories affecting the app's @fast/* and patch drift, one line each. */
   security?: { warnings: string[] };
   devServer: {
@@ -318,6 +325,7 @@ type SocketMessage =
   | { type: "git"; git: GitInfo }
   | { type: "plan"; plan: PlanDoc; issues: string[] }
   | { type: "build"; build: BuildState | null }
+  | { type: "settings"; settings: SettingsView }
   | { type: "preview"; preview: PreviewStatus | null };
 
 export interface PreviewStatus {
@@ -360,6 +368,8 @@ function onMessage(message: SocketMessage): void {
     receiveBuild(message.build);
     // A build makes the repository, branches and keeps: what the banner and History read.
     if (message.build === null || message.build.phase === "review") void loadGit();
+  } else if (message.type === "settings") {
+    receiveSettings(message.settings);
   } else if (message.type === "preview") {
     preview.value = message.preview;
   }

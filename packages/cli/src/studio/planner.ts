@@ -19,6 +19,8 @@ export interface PlanningTurnOptions {
   prompt: string;
   /** 2 for the first turn; later turns may have no questions left. */
   minQuestions: number;
+  /** Entities the app has already, for a re-describe that returns only new ones. */
+  knownEntities?: readonly string[];
   timeoutMs?: number;
   env?: Record<string, string | undefined>;
 }
@@ -60,7 +62,7 @@ function lastJson(stdout: string): Json | null {
 
 export function parsePlanningOutput(
   stdout: string,
-  options: { minQuestions: number },
+  options: { minQuestions: number; knownEntities?: readonly string[] },
 ): PlanningOutcome {
   const result = lastJson(stdout);
   if (result === null) return { ok: false, error: "claude printed no JSON result" };
@@ -76,7 +78,10 @@ export function parsePlanningOutput(
       return { ok: false, error: "claude's answer was not a JSON plan" };
     }
   }
-  const validated = validatePlan(candidate, { minQuestions: options.minQuestions });
+  const validated = validatePlan(candidate, {
+    minQuestions: options.minQuestions,
+    knownEntities: options.knownEntities,
+  });
   if (!validated.ok) {
     const shown = validated.errors.slice(0, ERRORS_SHOWN).join("; ");
     const more =
@@ -163,7 +168,10 @@ export function runPlanningTurn(options: PlanningTurnOptions): RunningPlanningTu
     if (stdout.trim() === "") {
       return { ok: false, error: stderr || `claude exited with code ${code} and no result` };
     }
-    return parsePlanningOutput(stdout, { minQuestions: options.minQuestions });
+    return parsePlanningOutput(stdout, {
+      minQuestions: options.minQuestions,
+      knownEntities: options.knownEntities,
+    });
   })();
 
   return { stop, done };

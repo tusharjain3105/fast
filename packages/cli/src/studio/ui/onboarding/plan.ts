@@ -402,6 +402,11 @@ export interface PlanValidationOptions {
   /** 2 on the first turn; later turns may have no questions left. */
   minQuestions?: number;
   maxQuestions?: number;
+  /**
+   * Entities the app has already, which a new entity may relate to: Project settings'
+   * re-describe returns only what is new (PRD-154 step 5).
+   */
+  knownEntities?: readonly string[];
 }
 
 const PLAN_KEYS = PLAN_JSON_SCHEMA.required;
@@ -430,9 +435,10 @@ export function validatePlan(
     (i) => `entities[${i}].name`,
   );
   // Names from every entity, a partial one too, so its gaps are not reported twice.
-  const names = rawEntities.map((e) =>
-    isObject(e) && typeof e.name === "string" ? e.name.trim() : "",
-  );
+  const names = [
+    ...rawEntities.map((e) => (isObject(e) && typeof e.name === "string" ? e.name.trim() : "")),
+    ...(options.knownEntities ?? []),
+  ];
   parsed.forEach((entity, i) => {
     if (entity !== null) checkRelations(w, [entity], names, `entities[${i}]`, false);
   });

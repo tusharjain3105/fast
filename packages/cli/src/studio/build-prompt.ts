@@ -108,3 +108,77 @@ function planData(spec: BuildSpec): Record<string, unknown> {
     assumptions: spec.assumptions,
   };
 }
+
+// ---------------------------------------------------------------------------
+// PRD-154 step 5: Project settings' re-describe, built on the app as it is
+// ---------------------------------------------------------------------------
+
+/** What the app and its plan had before the person added to the description. */
+export interface Extension {
+  added: string;
+  baseline: { entities: string[]; routes: string[]; flows: string[]; capabilities: string[] };
+  /** Studio's dev sign-in and users table were there already, so its rules hold. */
+  signInReady: boolean;
+}
+
+export const EXTEND_SYSTEM_PROMPT = [
+  STUDIO_SYSTEM_PROMPT,
+  "This turn adds to an app that already exists and works, on a git branch Studio made for it.",
+  "Build only what the prompt lists as new, on top of the app as it is. Never remove, rename or",
+  "rewrite an existing page, entity, flow, test or behaviour; change existing code only where the",
+  "new part has to hook in (a link, a relation, a guard). The whole plan is there as context.",
+  "Use Fast's tools for the standard parts: create_entity for every new entity (a singular",
+  "camelCase name; snake_case field names; a relation is an integer <entity>_id field), add_route",
+  "for every new page and API route, add_socket for realtime, add_flow for multi-step flows. Then",
+  "write the new part's own code yourself. Add bun tests for its domain rules under tests/.",
+  "After each schema change run `bun run db:migrate`. Before you finish, run `bun run check`,",
+  "`bun test` and `bun run build`, and fix what fails until all three pass.",
+  "Never add a dependency.",
+  "When you finish, reply with two or three sentences on what you added, then a line",
+  '"Left for you:" followed by one line per placeholder or decision the person still has to make.',
+].join(" ");
+
+/** The new part: what the plan has now that the baseline did not. */
+export function newPart(spec: BuildSpec, extension: Extension): Record<string, unknown> {
+  const had = extension.baseline;
+  return {
+    entities: spec.entities.filter((e) => !had.entities.includes(e.name)),
+    routes: spec.routes.filter((r) => !had.routes.includes(r.path)),
+    flows: spec.flows.filter((f) => !had.flows.includes(f.name)),
+    capabilitiesTurnedOn: spec.capabilities.filter((c) => !had.capabilities.includes(c)),
+  };
+}
+
+/** The prompt of an extension's first turn. */
+export function extendBuildPrompt(spec: BuildSpec, extension: Extension): string {
+  const turnedOnAuth = spec.auth && !extension.baseline.capabilities.includes("auth");
+  return [
+    `"${spec.appName}" exists. The person added this to its description:`,
+    "",
+    "```text",
+    extension.added.trim(),
+    "```",
+    "",
+    "Build only this new part, as JSON:",
+    "",
+    "```json",
+    JSON.stringify(newPart(spec, extension), null, 2),
+    "```",
+    "",
+    "The whole plan, for context (everything not listed above exists already, or is not yours to",
+    "build now):",
+    "",
+    "```json",
+    JSON.stringify(planData(spec), null, 2),
+    "```",
+    "",
+    ...(extension.signInReady ? authRules(spec) : []),
+    ...(turnedOnAuth && !extension.signInReady
+      ? ["Sign-in is new to this app: add it with Fast's add_auth tool.", ""]
+      : []),
+    "## Done means",
+    "Every new route exists and renders without an error, the new flows work end to end, every",
+    "existing page still renders, `bun run db:migrate` has applied every migration, and",
+    "`bun run check`, `bun test` and `bun run build` pass.",
+  ].join("\n");
+}

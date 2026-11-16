@@ -4,7 +4,7 @@
 // any routes.
 
 import { existsSync, readFileSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 import type { Server, ServerWebSocket } from "bun";
 
@@ -28,10 +28,12 @@ import { type ClaudeService, createClaudeService } from "./claude-service";
 import { createDevChild, type DevChild, type DevChildStatus } from "./dev-child";
 import { describeDevCli, type DevCli, resolveDevCli } from "./dev-cli";
 import { DEV_SIGN_IN_ENV, SIGN_IN_KEY_ENV, signInKey } from "./dev-users";
+import { isStudioBase } from "./fresh-app";
 import { allowedHostnames, checkStudioRequest, newStudioToken } from "./guard";
 import { createMcpHandler, handleRaw, type McpHandler } from "./mcp";
 import { createStudioTools, type DevServerView, type ToolContext } from "./mcp-tools";
 import { attachmentLimit, createOnboarding, type EditInput, type Onboarding } from "./onboarding";
+import { createProjectSettings, type ProjectSettings } from "./settings";
 import { statePath, studioHome, writeStateFile } from "./state-dir";
 import { planIssues } from "./ui/onboarding/plan";
 import { CORE_PREFIX, createWorkbenchAssets, UI_PREFIX } from "./workbench-assets";
@@ -262,11 +264,21 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
   void refreshSecurity().catch(() => undefined);
   setInterval(() => void refreshSecurity().catch(() => undefined), 30_000).unref();
 
+  // PRD-154 step 5: the untouched base `bun create fast --studio` wrote gets onboarding too.
+  let studioBase = false;
+  async function refreshBase(): Promise<void> {
+    const next = await isStudioBase(root).catch(() => false);
+    if (next === studioBase) return;
+    studioBase = next;
+    broadcast();
+  }
+
   function status(): Record<string, unknown> {
     const app = readAppStatus(root);
     return {
       security: { warnings: securityWarnings },
       app: {
+        fresh: studioBase,
         state: app.state,
         name: app.name,
         root,
@@ -295,14 +307,19 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
   const assets = createWorkbenchAssets();
   // Set once the tools exist, below; Build it only runs after startup.
   let build: BuildService | null = null;
+  let settings: ProjectSettings | null = null;
   const onboarding: Onboarding = createOnboarding({
     root,
     broadcast: send,
     findBin: () => findClaude(),
     availability: () => claude.availability(),
     handOff: async (doc) => {
-      if (build === null) return { ok: false, status: 503, error: "Studio is starting." };
-      const started = await build.start(doc);
+      if (build === null || settings === null) {
+        return { ok: false, status: 503, error: "Studio is starting." };
+      }
+      const extension = settings.extension();
+      const started = await build.start(doc, null, extension);
+      if (started.ok && extension !== null) settings.extensionStarted();
       return started.ok ? { ok: true, message: BUILD_STARTED } : started;
     },
   });
@@ -325,7 +342,11 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
     root,
     claude,
     tools,
-    broadcast: send,
+    broadcast: (message) => {
+      send(message);
+      // A build scaffolds, branches, keeps and discards: whether the app is still the base.
+      void refreshBase();
+    },
     holdDev: (hold) => {
       devHold = hold;
       if (!hold) tick();
@@ -343,6 +364,19 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
     },
   });
   const builder: BuildService = build;
+  const projectSettings: ProjectSettings = createProjectSettings({
+    root,
+    appName: () => readAppStatus(root).name ?? basename(root),
+    onboarding,
+    broadcast: send,
+    findBin: () => findClaude(),
+    availability: () => claude.availability(),
+    buildBusy: () => {
+      if (builder.busy()) return "A build is running.";
+      return builder.state() === null ? null : "Keep or discard the current build first.";
+    },
+  });
+  settings = projectSettings;
 
   // History's "Preview here": one commit at a time in a worktree, on a dev server of its own.
   let preview: { sha: string; dir: string; child: DevChild; box: DevSandbox } | null = null;
@@ -502,6 +536,16 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
       }
       return answerOf(await claude.undo(body.threadId, body.turn as number));
     }
+    if (route.startsWith("GET /api/settings") || route.startsWith("POST /api/settings/")) {
+      const answer = await settingsRoute(projectSettings, route, body);
+      if (answer !== null) return answer;
+    }
+    if (Object.is(route, "POST /api/plan/reset") && projectSettings.extension() !== null) {
+      return json(
+        { ok: false, error: "The plan holds a proposal from Settings: go back to Settings first." },
+        { status: 409 },
+      );
+    }
     if (route.startsWith("GET /api/plan") || route.startsWith("POST /api/plan/")) {
       const answer = planRoute(onboarding, route, body);
       if (answer !== null) return answer instanceof Promise ? await answer : answer;
@@ -580,7 +624,7 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
         appName: app.name ?? "app",
         root,
         port,
-        appState: app.state,
+        appState: studioBase ? "no-app" : app.state,
       });
       return new Response(page.html, {
         headers: { ...page.headers, ...extra },
@@ -715,6 +759,7 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
   }
 
   cleanStaleSession(root, [options.cliEntry, resolveDevCli(root, studioCli).entry]);
+  await refreshBase();
   await cleanPreviews(root).catch(() => undefined);
   tick();
   const poll = setInterval(tick, APP_POLL_MS);
@@ -725,6 +770,7 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
     url,
     async stop(): Promise<void> {
       clearInterval(poll);
+      projectSettings.shutdown();
       await Promise.all([claude.shutdown(), onboarding.shutdown(), stopPreview()]);
       for (const socket of sockets) socket.close();
       await child?.stop();
@@ -736,6 +782,7 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
       clearInterval(poll);
       claude.stopNow();
       onboarding.stopNow();
+      projectSettings.shutdown();
       const pid = child?.status().pid ?? null;
       if (pid !== null) killQuietly(pid, "SIGTERM");
       const previewPid = preview?.child.status().pid ?? null;
@@ -778,6 +825,37 @@ async function buildRoute(
         return answerOf({ ok: false, status: 400, error: "role is a role name or null" });
       }
       return answerOf(build.signIn(body.role as string | null));
+    default:
+      return null;
+  }
+}
+
+/** Project settings' API (PRD-154 step 5). Null for an unknown path. */
+async function settingsRoute(
+  settings: ProjectSettings,
+  route: string,
+  body: JsonBody,
+): Promise<Response | null> {
+  const json = (data: unknown): Response =>
+    Response.json(data, { headers: { "cache-control": "no-store" } });
+  switch (route) {
+    case "GET /api/settings":
+      return json({ settings: settings.view(), capabilities: settings.capabilities() });
+    case "POST /api/settings/propose":
+      return answerOf(await settings.propose(textOf(body.text)));
+    case "POST /api/settings/discard":
+      return answerOf(settings.discard());
+    case "POST /api/settings/plan":
+      return answerOf(settings.planIt());
+    case "POST /api/settings/back":
+      return answerOf(settings.back());
+    case "POST /api/settings/stop":
+      return json({ ok: true, stopped: settings.stop() });
+    case "POST /api/settings/capability":
+      if (typeof body.on !== "boolean") {
+        return answerOf({ ok: false, status: 400, error: "on is true or false" });
+      }
+      return answerOf(settings.setCapability(textOf(body.id), body.on));
     default:
       return null;
   }
