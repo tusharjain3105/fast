@@ -304,8 +304,17 @@ export function isExpired(feed: AdvisoryFeed, now: number): boolean {
   return Date.parse(feed.expiresAt) <= now;
 }
 
+const UTC_TIMESTAMP = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d{1,3})?Z$/;
+
+/** ISO 8601 in UTC only, `YYYY-MM-DDTHH:MM:SS(.sss)Z`, and a real date. */
 function isTimestamp(value: unknown): value is string {
-  return typeof value === "string" && !Number.isNaN(Date.parse(value));
+  if (typeof value !== "string") return false;
+  const parts = UTC_TIMESTAMP.exec(value);
+  if (parts === null) return false;
+  const time = Date.parse(value);
+  if (Number.isNaN(time)) return false;
+  // Date.parse rolls 2026-02-31 over to March: the fields must survive the round trip.
+  return new Date(time).toISOString().slice(0, 19) === value.slice(0, 19);
 }
 
 /** Throws naming the first field that does not fit the feed's schema. */
@@ -403,13 +412,15 @@ export async function verifyFeed(
 
   const payload = new TextEncoder().encode(signed.payload);
   const signers = new Set<string>();
+  let badSigner: string | null = null;
   for (const { keyId, signature } of signed.signatures) {
+    // Own keys only: a keyId of "constructor" must not find Object.prototype's.
+    if (!Object.hasOwn(keySet.keys, keyId) || signers.has(keyId)) continue;
     const publicKey = keySet.keys[keyId];
-    if (publicKey === undefined || signers.has(keyId)) continue;
-    if (!(await verifySignature(publicKey, signature, payload))) {
-      return fail("bad-signature", `the signature of key ${keyId} does not match the feed`);
-    }
-    signers.add(keyId);
+    if (typeof publicKey !== "string") continue;
+    // An invalid signature is skipped, not fatal: anyone can append one to a good feed.
+    if (await verifySignature(publicKey, signature, payload)) signers.add(keyId);
+    else badSigner ??= keyId;
   }
 
   let parsed: unknown;
@@ -430,6 +441,9 @@ export async function verifyFeed(
   const revoked = new Set([...(keySet.revoked ?? []), ...highWater.revoked, ...feed.revokedKeys]);
   const trusted = [...signers].filter((keyId) => !revoked.has(keyId));
   if (trusted.length < keySet.threshold) {
+    if (badSigner !== null) {
+      return fail("bad-signature", `the signature of key ${badSigner} does not match the feed`);
+    }
     const revokedSigner = [...signers].find((keyId) => revoked.has(keyId));
     if (revokedSigner !== undefined) return fail("revoked-key", `key ${revokedSigner} is revoked`);
     return fail(

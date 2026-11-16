@@ -109,6 +109,38 @@ describe("verifyFeed(): signatures", () => {
     expect(result).toMatchObject({ ok: false, reason: "under-threshold" });
   });
 
+  it("an extra signature named after an Object.prototype member is ignored", async () => {
+    const signed = await signFeed(feedOf(), [keyA]);
+    for (const keyId of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
+      const extra = { ...signed, signatures: [{ keyId, signature: "AAAA" }, ...signed.signatures] };
+      const result = await verifyFeed(extra, {
+        highWater: HW0,
+        keySet: keySetOf([keyA]),
+        now: Date.now(),
+      });
+      expect(result.ok).toBe(true);
+    }
+  });
+
+  it("an invalid signature is skipped; only valid ones count towards the threshold", async () => {
+    const signed = await signFeed(feedOf(), [keyA]);
+    const garbage = { keyId: "key-b", signature: Buffer.alloc(64).toString("base64") };
+    const withGarbage = { ...signed, signatures: [garbage, ...signed.signatures] };
+    const one = await verifyFeed(withGarbage, {
+      highWater: HW0,
+      keySet: keySetOf([keyA, keyB]),
+      now: Date.now(),
+    });
+    expect(one.ok).toBe(true);
+    if (one.ok) expect(one.signedBy).toEqual(["key-a"]);
+    const two = await verifyFeed(withGarbage, {
+      highWater: HW0,
+      keySet: keySetOf([keyA, keyB], 2),
+      now: Date.now(),
+    });
+    expect(two).toMatchObject({ ok: false, reason: "bad-signature" });
+  });
+
   it("no pinned keys: nothing is trusted", async () => {
     const result = await verifyFeed(await signFeed(feedOf(), [keyA]), {
       highWater: HW0,
@@ -300,6 +332,17 @@ describe("checkFeedSchema(): advisories", () => {
     expect(() => checkFeedSchema({ ...feedOf(), expiresAt: "soon" })).toThrow("expiresAt");
     expect(() => checkFeedSchema({ ...feedOf(), schema: 2 })).toThrow("schema");
     expect(() => checkFeedSchema({ ...feedOf(), issuedAt: "later" })).toThrow("issuedAt");
+    for (const notUtcIso of [
+      "2026-11-16",
+      "2026-11-16T10:00:00+05:30",
+      "2026-11-16 10:00:00Z",
+      "Mon, 16 Nov 2026 10:00:00 GMT",
+      "2026-13-01T00:00:00Z",
+      "1700000000000",
+    ]) {
+      expect(() => checkFeedSchema({ ...feedOf(), issuedAt: notUtcIso })).toThrow("issuedAt");
+    }
+    expect(() => checkFeedSchema({ ...feedOf(), issuedAt: "2026-11-16T10:00:00Z" })).not.toThrow();
     const feed = feedOf();
     expect(() => checkFeedSchema({ ...feed, expiresAt: feed.issuedAt })).toThrow(
       "expiresAt must be after feed.issuedAt",

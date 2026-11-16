@@ -1,6 +1,16 @@
 // scripts/sign-advisories.ts: keys stay in their file; the signed feed verifies.
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
@@ -85,6 +95,37 @@ describe("sign-advisories: keygen and sign", () => {
       now: Date.now(),
     });
     expect(verified.ok).toBe(true);
+  });
+
+  it("keygen resolves symlinks before the git check", () => {
+    mkdirSync(join(dir, "repo", ".git"), { recursive: true });
+    symlinkSync(join(dir, "repo"), join(dir, "link"));
+    const result = run(["keygen", join(dir, "link", "key.json")]);
+    expect(result.code).toBe(1);
+    expect(result.err).toContain("git work tree");
+    expect(existsSync(join(dir, "repo", "key.json"))).toBe(false);
+  });
+
+  it("sign refuses a key file inside a git work tree", () => {
+    copyFileSync(join(dir, "key.json"), join(dir, "repo", "key.json"));
+    const result = run(["sign", "feed.json", "--key", join(dir, "link", "key.json")]);
+    expect(result.code).toBe(1);
+    expect(result.err).toContain("git work tree");
+    rmSync(join(dir, "repo", "key.json"));
+  });
+
+  it("sign refuses a key file whose keyId is not its public key's", () => {
+    const file = JSON.parse(readFileSync(join(dir, "key.json"), "utf8")) as { keyId: string };
+    writeFileSync(
+      join(dir, "forged.json"),
+      JSON.stringify({ ...file, keyId: "0000000000000000" }),
+      {
+        mode: 0o600,
+      },
+    );
+    const result = run(["sign", "feed.json", "--key", "forged.json"]);
+    expect(result.code).toBe(1);
+    expect(result.err).toContain("does not match");
   });
 
   it("sign refuses a feed that does not fit the schema", () => {

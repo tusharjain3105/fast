@@ -10,7 +10,14 @@
 //     threshold above 1). Checks the payload against the feed schema, then writes the signed
 //     feed to --out, or stdout.
 
-import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 import {
@@ -37,8 +44,9 @@ export async function keyIdFor(rawPublicKey: Uint8Array<ArrayBuffer>): Promise<s
   return Buffer.from(digest).toString("hex").slice(0, 16);
 }
 
+// Resolved through symlinks first: a link into a repository is that repository.
 function insideGitWorkTree(dir: string): boolean {
-  let current = resolve(dir);
+  let current = realpathSync(resolve(dir));
   for (;;) {
     if (existsSync(join(current, ".git"))) return true;
     const parent = dirname(current);
@@ -55,6 +63,7 @@ function fail(message: string): never {
 async function keygen(keyPath: string): Promise<void> {
   const target = resolve(keyPath);
   if (existsSync(target)) fail(`${target} exists; not overwriting a key`);
+  if (!existsSync(dirname(target))) fail(`${dirname(target)} does not exist`);
   if (insideGitWorkTree(dirname(target))) {
     fail(`${target} is inside a git work tree; keep keys out of any repository`);
   }
@@ -88,6 +97,19 @@ function readKeyFile(keyPath: string): KeyFile {
     fail(`${target} is not a key file`);
   }
   return file as KeyFile;
+}
+
+/** Refuses a key kept in a repository, or whose keyId is not its own public key's. */
+async function checkKeyFile(keyPath: string, key: KeyFile): Promise<void> {
+  if (insideGitWorkTree(dirname(realpathSync(resolve(keyPath))))) {
+    fail(`${resolve(keyPath)} is inside a git work tree; keep keys out of any repository`);
+  }
+  const x = key.jwk.x;
+  if (typeof x !== "string") fail("the key file has no public key");
+  const raw = Uint8Array.from(Buffer.from(x, "base64url"));
+  if (raw.length !== 32 || (await keyIdFor(raw)) !== key.keyId) {
+    fail(`the key file's keyId ${key.keyId} does not match its public key`);
+  }
 }
 
 /** Signs `payload` (a feed as a JSON string) with the key file's key. */
@@ -124,6 +146,7 @@ async function sign(feedPath: string, keyPath: string, outPath: string | undefin
     fail(`the feed does not fit the schema: ${e instanceof Error ? e.message : String(e)}`);
   }
   const key = readKeyFile(keyPath);
+  await checkKeyFile(keyPath, key);
   const signature = await signPayload(envelope.payload, key);
   const signed: SignedFeed = {
     payload: envelope.payload,

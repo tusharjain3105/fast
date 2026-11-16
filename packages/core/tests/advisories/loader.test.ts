@@ -4,6 +4,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -324,6 +325,105 @@ describe("createAdvisoryLoader(): the high-water mark", () => {
     await loader.refresh();
     const cached = JSON.parse(readFileSync(join(dir, "cache", "advisories.json"), "utf8"));
     expect(cached.highWater).toEqual({ sequence: 6, revoked: ["old-key"] });
+  });
+});
+
+describe("createAdvisoryLoader(): the cache is not trusted", () => {
+  it("a cache whose revocation list was cut still revokes what its verified feed revoked", async () => {
+    const keyB = await makeKey("key-b");
+    const keySet = keySetOf([key, keyB]);
+    writeCache(await signFeed(feedOf({ sequence: 5, revokedKeys: ["test-key"] }), [keyB]), 5, []);
+    const byRevoked = await signFeed(feedOf({ sequence: 6 }), [key]);
+    const loader = loaderWith({ keySet, fetch: servedFrom(() => byRevoked).fetch });
+    loader.start();
+    await loader.settled();
+    loader.stop();
+    expect(loader.current()?.sequence).toBe(5);
+    expect(loader.status().revokedKeys).toEqual(["test-key"]);
+    expect(loader.status().lastError).toBe("rejected: revoked-key");
+  });
+
+  it("the cache's own revocation list only adds", async () => {
+    writeCache(await signFeed(feedOf({ sequence: 5 }), [key]), 5, ["other-key"]);
+    const loader = loaderWith({
+      keySet: keySetOf([key], 1, ["pinned-key"]),
+      fetch: servedFrom(() => new Error("offline")).fetch,
+    });
+    loader.start();
+    await loader.settled();
+    loader.stop();
+    expect(loader.status().revokedKeys.sort()).toEqual(["other-key", "pinned-key"]);
+  });
+
+  it("refuses a cached feed below the cache's stored high-water sequence", async () => {
+    writeCache(await signFeed(feedOf({ sequence: 5 }), [key]), 9);
+    const loader = loaderWith({ fetch: servedFrom(() => new Error("offline")).fetch });
+    loader.start();
+    await loader.settled();
+    loader.stop();
+    expect(loader.current()).toBeNull();
+    expect(loader.status().highWater).toBe(9);
+  });
+
+  it("an oversized cache file is not read", async () => {
+    mkdirSync(join(dir, "cache"), { recursive: true });
+    const signed = await signFeed(feedOf({ sequence: 5 }), [key]);
+    writeFileSync(
+      join(dir, "cache", "advisories.json"),
+      JSON.stringify({
+        version: 1,
+        feed: signed,
+        highWater: { sequence: 5, revoked: [] },
+        padding: "x".repeat(3 * 1024 * 1024),
+      }),
+    );
+    const loader = loaderWith({ fetch: servedFrom(() => new Error("offline")).fetch });
+    loader.start();
+    await loader.settled();
+    loader.stop();
+    expect(loader.current()).toBeNull();
+  });
+
+  it("writes the cache through a temp file and leaves none behind", async () => {
+    const signed = await signFeed(feedOf({ sequence: 2 }), [key]);
+    const loader = loaderWith({ fetch: servedFrom(() => signed).fetch });
+    await loader.refresh();
+    expect(readdirSync(join(dir, "cache"))).toEqual(["advisories.json"]);
+  });
+});
+
+describe("createAdvisoryLoader(): response size", () => {
+  it("a body with no content-length is cut off past 1 MiB while streaming", async () => {
+    let sent = 0;
+    const chunk = new Uint8Array(64 * 1024).fill(32);
+    const loader = loaderWith({
+      fetch: async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            pull(controller): void {
+              if (sent > 8 * 1024 * 1024) {
+                controller.close();
+                return;
+              }
+              sent += chunk.length;
+              controller.enqueue(chunk);
+            },
+          }),
+        ),
+    });
+    expect(await loader.refresh()).toMatchObject({
+      status: "failed",
+      detail: "the feed is larger than 1 MiB",
+    });
+    expect(sent).toBeLessThan(2 * 1024 * 1024);
+  });
+
+  it("a declared content-length past 1 MiB is refused before reading", async () => {
+    const loader = loaderWith({
+      fetch: async () =>
+        new Response("{}", { headers: { "content-length": String(2 * 1024 * 1024) } }),
+    });
+    expect(await loader.refresh()).toMatchObject({ status: "failed" });
   });
 });
 

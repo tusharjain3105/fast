@@ -2,7 +2,8 @@
 // request's path and never before the server listens. A plain GET of a static file: nothing
 // about the app is sent. Any failure keeps the last good feed in force.
 
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -109,9 +110,13 @@ function sourceLabel(source: FeedSource): string {
   return source.kind === "url" ? source.url : source.path;
 }
 
+/** A cached feed plus its high-water mark: the feed's cap and room for the mark. */
+const MAX_CACHE_BYTES = 2 * MAX_FEED_BYTES;
+
 function readCacheFile(file: string): CacheFile | null {
   let value: unknown;
   try {
+    if (statSync(file).size > MAX_CACHE_BYTES) return null;
     value = JSON.parse(readFileSync(file, "utf8"));
   } catch {
     return null;
@@ -134,6 +139,25 @@ function readCacheFile(file: string): CacheFile | null {
         : [],
     },
   };
+}
+
+// Counts bytes as they arrive, so a body with no or a false content-length stops at the cap.
+async function readCapped(response: Response): Promise<string> {
+  if (response.body === null) return "";
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_FEED_BYTES) {
+      await reader.cancel();
+      throw new Error("the feed is larger than 1 MiB");
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
 }
 
 export function createAdvisoryLoader(options: AdvisoryLoaderOptions): AdvisoryLoader {
@@ -189,9 +213,10 @@ export function createAdvisoryLoader(options: AdvisoryLoaderOptions): AdvisoryLo
     if (cacheMode === "memory") return;
     try {
       mkdirSync(dirname(options.cacheFile), { recursive: true });
-      const temp = `${options.cacheFile}.${process.pid}.tmp`;
+      // Unguessable and created exclusively: nothing planted at the name is written through.
+      const temp = `${options.cacheFile}.${randomUUID()}.tmp`;
       const cache: CacheFile = { version: 1, feed: currentSigned, highWater };
-      writeFileSync(temp, JSON.stringify(cache));
+      writeFileSync(temp, JSON.stringify(cache), { flag: "wx", mode: 0o600 });
       renameSync(temp, options.cacheFile);
     } catch (e) {
       cacheMode = "memory";
@@ -246,9 +271,7 @@ export function createAdvisoryLoader(options: AdvisoryLoaderOptions): AdvisoryLo
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const length = Number(response.headers.get("content-length") ?? "0");
     if (length > MAX_FEED_BYTES) throw new Error("the feed is larger than 1 MiB");
-    const text = await response.text();
-    if (text.length > MAX_FEED_BYTES) throw new Error("the feed is larger than 1 MiB");
-    return text;
+    return await readCapped(response);
   }
 
   async function check(): Promise<RefreshOutcome> {
