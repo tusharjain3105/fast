@@ -19,6 +19,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 
 import { parseSync } from "../../../compiler/src/oxc";
 import { refuse } from "./mcp";
+import { statePath, writeStateFile } from "./state-dir";
 
 export type FileAction = "created" | "edited" | "overwritten" | "removed";
 
@@ -33,7 +34,10 @@ export interface WrittenFile {
   action: FileAction;
 }
 
-export const PROVENANCE_FILE = ".fast/studio/provenance.json";
+/** The provenance ledger, in Studio's state folder outside the app. */
+export function provenanceFile(root: string): string {
+  return statePath(root, "provenance.json");
+}
 
 interface ProvenanceEntry {
   tool: string;
@@ -120,7 +124,7 @@ function sha256(content: string | Uint8Array): string {
 
 function readProvenance(root: string): Provenance {
   try {
-    const parsed = JSON.parse(readFileSync(join(root, PROVENANCE_FILE), "utf8")) as Provenance;
+    const parsed = JSON.parse(readFileSync(provenanceFile(root), "utf8")) as Provenance;
     if (parsed.version === 1 && typeof parsed.files === "object") return parsed;
   } catch {
     // Missing or unreadable: start a new ledger.
@@ -231,15 +235,13 @@ export function applyChanges(
     ledger.files[change.path] = { tool: o.tool, at, sha256: sha256(change.content) };
   }
   try {
-    appPath(root, PROVENANCE_FILE);
-    mkdirSync(join(root, dirname(PROVENANCE_FILE)), { recursive: true });
-    writeInsideApp(root, join(root, PROVENANCE_FILE), `${JSON.stringify(ledger, null, 2)}\n`);
+    writeStateFile(provenanceFile(root), `${JSON.stringify(ledger, null, 2)}\n`);
   } catch (error) {
     // The batch is already on disk: say so rather than claim a rollback.
     const paths = written.map((file) => file.path).join(", ");
     const why = error instanceof Error ? error.message : String(error);
     throw refuse(
-      `${paths} ${written.length === 1 ? "was" : "were"} written, but ${PROVENANCE_FILE} could not be updated: ${why}`,
+      `${paths} ${written.length === 1 ? "was" : "were"} written, but the provenance ledger could not be updated: ${why}`,
     );
   }
   return written;

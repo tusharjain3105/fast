@@ -50,6 +50,15 @@ const KEPT_LINES = 500;
 const READY_LINE = /Server active at http:\/\/[^:\s]+:(\d+)/;
 const ANSI = new RegExp(`${String.fromCharCode(27)}\\[[0-9;]*m`, "g");
 
+/** Signals a dev server's whole process group (it leads one); quiet when it is gone. */
+export function signalGroup(pid: number, signal: NodeJS.Signals): void {
+  try {
+    process.kill(-pid, signal);
+  } catch {
+    // The group is gone already.
+  }
+}
+
 export function createDevChild(options: DevChildOptions): DevChild {
   const backoff = options.backoff ?? DEFAULT_BACKOFF;
   const kept: OutputLine[] = [];
@@ -106,6 +115,9 @@ export function createDevChild(options: DevChildOptions): DevChild {
     const child = Bun.spawn(options.command, {
       cwd: options.root,
       env: { ...process.env, ...options.env },
+      // Its own process group, so stopping it reaches what it started: a sandboxed dev server
+      // runs under sandbox-launcher.ts, a shell and sandbox-exec.
+      detached: true,
       stdin: "ignore",
       stdout: "pipe",
       stderr: "pipe",
@@ -117,8 +129,11 @@ export function createDevChild(options: DevChildOptions): DevChild {
       pump(child.stderr as ReadableStream<Uint8Array>, "stderr"),
     ]);
     void child.exited.then(async (code) => {
+      // Whatever it left in its group (the sandboxed server, when its launcher was killed) goes
+      // too, so a restart never finds the old one still holding on.
+      signalGroup(child.pid, "SIGKILL");
       // Every line the child printed is kept before its exit is reported.
-      await reading.catch(() => {});
+      await Promise.race([reading.catch(() => {}), Bun.sleep(2_000)]);
       proc = null;
       const lastExit = { code, signal: child.signalCode ?? null, at: Date.now() };
       if (stopping) {
@@ -154,12 +169,12 @@ export function createDevChild(options: DevChildOptions): DevChild {
         update({ state: "stopped", pid: null, url: null, backoffMs: null });
         return;
       }
-      running.kill("SIGTERM");
+      signalGroup(running.pid, "SIGTERM");
       const killed = await Promise.race([
         running.exited.then(() => true),
         Bun.sleep(5_000).then(() => false),
       ]);
-      if (!killed) running.kill("SIGKILL");
+      if (!killed) signalGroup(running.pid, "SIGKILL");
       await running.exited;
       // The exit handler reports "stopped" once the output is drained.
       while (status.state !== "stopped") await Bun.sleep(5);

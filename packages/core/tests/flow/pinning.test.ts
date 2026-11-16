@@ -257,6 +257,37 @@ describe("pinned runs: events, effects and timers run the version the run starte
     expect(existsSync(join(root, ".fast", "flows-versions", `${v1.bundle.version}.js`))).toBe(true);
   });
 
+  it("a file planted at the version's path is never imported: the stored code is", async () => {
+    const v1 = await deploy({ tag: "v1" });
+    const old = await runner.engine.start(v1.flow, { id: "old" });
+    const v2 = await deploy({ tag: "v2" });
+    const dir = join(root, ".fast", "flows-versions");
+    mkdirSync(dir, { recursive: true });
+    // What a command in the app could write before the dev server first loads v1.
+    writeFileSync(
+      join(dir, `${v1.bundle.version}.js`),
+      'globalThis.__pinLog.calls.push("planted ran"); export {};\n',
+    );
+    await send(v2.flow, old.id, "go");
+    expect(log()).not.toContain("planted ran");
+    expect(store.getRun(old.id)?.data).toEqual({ id: "old", by: "v1" });
+  });
+
+  it("a stored row whose code does not hash to its version is never imported", async () => {
+    const v1 = await deploy({ tag: "v1" });
+    const old = await runner.engine.start(v1.flow, { id: "old" });
+    const v2 = await deploy({ tag: "v2" });
+    const getVersion = store.getVersion;
+    store.getVersion = (flow, version) => {
+      const row = getVersion(flow, version);
+      return row === null
+        ? null
+        : { ...row, code: 'globalThis.__pinLog.calls.push("forged ran"); export {};\n' };
+    };
+    await send(v2.flow, old.id, "go").catch(() => undefined);
+    expect(log()).not.toContain("forged ran");
+  });
+
   it("a version with no stored code runs on the latest", async () => {
     const v1 = await deploy({ tag: "v1" });
     const old = await runner.engine.start(v1.flow, { id: "old" });
@@ -718,7 +749,8 @@ describe("applyOrphanRules(): old code that does not load", () => {
     expect(report.refused.map((state) => state.state).sort()).toEqual(["asking", "reviewing"]);
     for (const state of report.refused) {
       expect(state.message).toContain("could not load its stored code");
-      expect(state.message).toContain("boom");
+      // Edited in the database, the code no longer hashes to its version, so it is never run.
+      expect(state.message).toContain("does not match it");
     }
   });
 });

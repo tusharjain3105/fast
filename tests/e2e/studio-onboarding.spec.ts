@@ -61,9 +61,19 @@ function pathWith(fake: boolean): string {
 }
 
 async function startStudio(fakeClaude: boolean, root = emptyFolder()): Promise<Studio> {
+  // No local Fast release here, so Build it stops before it writes anything: this spec is about
+  // the plan; tests/e2e/studio-build.spec.ts builds one.
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "fast-onboarding-home-")));
+  cleanup.push(home);
   const proc = spawn(BUN, [CLI, "studio", root, "--port", "0"], {
     cwd: root,
-    env: { ...process.env, PATH: pathWith(fakeClaude), FORCE_COLOR: "0", FAST_NO_OPEN: "1" },
+    env: {
+      ...process.env,
+      PATH: pathWith(fakeClaude),
+      FAST_HOME: home,
+      FORCE_COLOR: "0",
+      FAST_NO_OPEN: "1",
+    },
   });
   let out = "";
   proc.stdout.on("data", (chunk: Buffer) => (out += chunk.toString()));
@@ -246,10 +256,15 @@ test.describe("Studio onboarding with Claude", () => {
     ).toBeVisible();
     await expect(page.getByText("Grader above $500, please.")).toBeVisible();
 
-    // Build it: complete, so it is handed to the next step; nothing of the app is written.
+    // Build it: complete, so the build starts; with no release to install from it stops before
+    // writing anything, says why, and goes back to the plan.
     await page.getByRole("button", { name: "Build it" }).click();
-    await expect(page.getByRole("heading", { name: "Your plan is ready" })).toBeVisible();
-    await expect(page.getByText(/Building comes in the next step/)).toBeVisible();
+    await expect(page.getByRole("heading", { name: "The build stopped" })).toBeVisible({
+      timeout: 20_000,
+    });
+    await expect(
+      page.getByRole("alert").filter({ hasText: "No local Fast release" }),
+    ).toBeVisible();
     await shot(page, "handoff-1440");
     expect(readdirSync(studio.root).sort()).toEqual([".fast"]);
     await page.getByRole("button", { name: "Back to the plan" }).click();
@@ -316,9 +331,9 @@ test.describe("Studio onboarding without Claude", () => {
     await auth.click();
     await expect(auth).toHaveAttribute("aria-pressed", "true");
     await expect(form.getByText("How do people sign in?")).toBeVisible();
+    // Claude builds the app, so without Claude Code nothing is built and Studio says why.
     await page.getByRole("button", { name: "Build it" }).click();
-    await expect(page.getByRole("heading", { name: "Your plan is ready" })).toBeVisible();
-    await page.getByRole("button", { name: "Back to the plan" }).click();
+    await expect(page.getByText("Claude Code is not installed.")).toBeVisible();
 
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(form).toBeVisible();

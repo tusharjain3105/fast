@@ -31,17 +31,17 @@
   },
   {
     "category": "functional",
-    "description": "AI-native build: Claude plans and builds with the MCP tools on a branch from a checkpoint; check, build and tests; running app with a role switcher; keep merges; files labelled tool or Claude; settings re-runnable (FR3, FR4, FR8)",
+    "description": "AI-native build: Claude plans and builds with the MCP tools on a branch from a checkpoint; check, build and tests; running app with a role switcher; keep merges; files labelled tool or Claude (FR3, FR4, FR8). Project settings re-describe moved to task 5 on 2026-11-16",
     "steps": [
       "Step 1: Generator tests over every verify:scaffold combination through the onboarding path; see them fail",
       "Step 2: Share the generators, write the diff review and checkpoint",
       "Step 3: Run every suite and verify:scaffold"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
-    "description": "bun create fast asks Build in Studio or in the terminal, --studio and --terminal; docs and PRODUCT.md (FR5)",
+    "description": "bun create fast asks Build in Studio or in the terminal, --studio and --terminal; docs and PRODUCT.md ; Project settings re-describe proposes only what changed (FR5, FR8 settings part)",
     "steps": [
       "Step 1: create-fast tests and an e2e of onboarding end to end; see them fail",
       "Step 2: Implement, document",

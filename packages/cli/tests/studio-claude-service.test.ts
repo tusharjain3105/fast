@@ -13,7 +13,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { type ClaudeService, createClaudeService } from "../src/studio/claude-service";
-import type { Thread } from "../src/studio/threads";
+import { mcpConfigFile } from "../src/studio/supervisor";
+import { type Thread, threadsDir } from "../src/studio/threads";
 
 const BASE = process.env.FAST_STUDIO_GIT_TMP ?? tmpdir();
 const FAKE = join(import.meta.dir, "fixtures", "claude-stream", "fake-claude.ts");
@@ -50,8 +51,7 @@ function app(withGit: boolean): string {
   mkdirSync(join(root, "routes"));
   writeFileSync(join(root, "routes", "index.tsx"), "export default () => <h1>home</h1>;\n");
   // What the supervisor writes for Claude Code; the fake never reads it.
-  mkdirSync(join(root, ".fast", "studio"), { recursive: true });
-  writeFileSync(join(root, ".fast", "studio", "mcp.json"), '{ "mcpServers": {} }\n');
+  writeFileSync(mcpConfigFile(root), '{ "mcpServers": {} }\n');
   if (withGit) {
     const git = (args: string[]): void => {
       // Without GIT_*: a git hook running this suite would aim git at the repo being committed.
@@ -102,7 +102,7 @@ function start(
   const sent: unknown[] = [];
   const svc = createClaudeService({
     root,
-    mcpConfig: join(root, ".fast", "studio", "mcp.json"),
+    mcpConfig: mcpConfigFile(root),
     broadcast: (message) => sent.push(message),
     findBin: () => bin,
     turnTimeoutMs,
@@ -189,6 +189,25 @@ describe("claude-service: a turn", () => {
     expect(call?.argv).toContain(thread.sessionId);
     expect(sent.some((m) => (m as { type: string }).type === "thread")).toBe(true);
     expect(svc.listThreads()).toHaveLength(1);
+  });
+
+  it("a value from the app's .env never reaches the UI or the saved thread", async () => {
+    const root = app(true);
+    // A phrase of the recorded turn's text stands in for a secret a command printed.
+    const secret = "Post entity with Fast";
+    writeFileSync(join(root, ".env"), `SOME_SECRET="${secret}"\nSHORT=yes\n`);
+    const { bin } = fakeClaude();
+    const { svc, sent } = start(root, bin);
+    const answer = (await svc.send({ threadId: null, prompt: "Add posts", context: null })) as {
+      threadId: string;
+    };
+    const thread = await settled(svc, answer.threadId);
+    expect(JSON.stringify(thread)).toContain("[redacted]");
+    expect(JSON.stringify(thread)).not.toContain(secret);
+    expect(JSON.stringify(sent)).not.toContain(secret);
+    const saved = readFileSync(join(threadsDir(root), `${answer.threadId}.json`));
+    expect(saved.toString()).toContain("[redacted]");
+    expect(saved.toString()).not.toContain(secret);
   });
 
   it("a second turn resumes the thread's session and carries the context first", async () => {

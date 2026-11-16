@@ -6,13 +6,16 @@
 // it was, so an undo can itself be undone.
 
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { readProvenanceFiles } from "./app-files";
+import { envSecretValues } from "./redact";
 import type { ChangedFile, FileStatus } from "./threads";
 
 export const CHECKPOINT_PREFIX = "fast studio: checkpoint";
+/** In the body of every commit Studio makes, so History tells them from the user's own. */
+export const STUDIO_TRAILER = "Made-by: Fast Studio";
 
 export interface GitInfo {
   repo: boolean;
@@ -34,7 +37,7 @@ export interface CheckpointEntry {
 }
 
 // The app's folder, never Studio's own state or installed packages.
-const APP_PATHS = [".", ":(exclude).fast", ":(exclude)node_modules"];
+export const APP_PATHS = [".", ":(exclude).fast", ":(exclude)node_modules"];
 const DEFAULT_GITIGNORE = [
   "node_modules",
   ".fast",
@@ -45,7 +48,11 @@ const DEFAULT_GITIGNORE = [
   "*.pem",
   "*.key",
   "*.p12",
+  "*.pfx",
   "id_*",
+  "credentials.json",
+  "service-account*.json",
+  ".netrc",
   "*.db",
   "*.db-*",
   "*.sqlite*",
@@ -62,21 +69,43 @@ const GIT_TIMEOUT_MS = 30_000;
  * and certificates, local databases, npm credentials. Matched on the file name.
  */
 const SECRET_NAME =
-  /^(\.env(\..*)?|.*\.(pem|key|p12)|id_.*|.*\.db|.*\.db-.*|.*\.sqlite.*|\.npmrc)$/;
+  /^(\.env(\..*)?|.*\.(pem|key|p12|pfx)|id_.*|.*\.db|.*\.db-.*|.*\.sqlite.*|\.npmrc|\.netrc|credentials\.json|service-account.*\.json)$/;
 
 export function isSecretPath(path: string): boolean {
   const name = path.slice(path.lastIndexOf("/") + 1);
   return name !== ".env.example" && SECRET_NAME.test(name);
 }
 
-function keep(path: string): boolean {
+const SCAN_MAX_BYTES = 2 * 1024 * 1024;
+
+/** The staged files whose content holds a secret value from the app's .env files. */
+function filesHoldingEnvSecrets(root: string, paths: readonly string[]): string[] {
+  const secrets = envSecretValues(root);
+  if (secrets.length === 0) return [];
+  return paths.filter((path) => {
+    const full = join(root, path);
+    try {
+      const stat = lstatSync(full);
+      if (!stat.isFile() || stat.size > SCAN_MAX_BYTES) return false;
+      const text = readFileSync(full, "utf8");
+      return secrets.some((value) => text.includes(value));
+    } catch {
+      return false;
+    }
+  });
+}
+
+export function keep(path: string): boolean {
   return path !== "" && !/^(\.fast|node_modules)(\/|$)/.test(path) && !isSecretPath(path);
 }
 
 // Settings that make git run a program of the repository's choosing. Studio will not run git in
 // a repository whose own config sets any of them.
 const RUNS_PROGRAMS: RegExp[] = [
-  /^core\.(fsmonitor|hookspath|sshcommand|pager|editor|askpass|gitproxy)$/,
+  /^core\.(fsmonitor|hookspath|sshcommand|pager|editor|askpass|gitproxy|alternaterefscommand)$/,
+  /^merge\..+\.driver$/,
+  /^uploadpack\.packobjectshook$/,
+  /^remote\..+\.vcs$/,
   /^sequence\.editor$/,
   /^credential\.(.+\.)?helper$/,
   /^diff\.(external|.+\.(textconv|command))$/,
@@ -84,25 +113,31 @@ const RUNS_PROGRAMS: RegExp[] = [
   /^pager\./,
   /\.(uploadpack|receivepack)$/,
 ];
-// Whole sections that do: filter drivers and includes of other config files.
+// Whole sections that do: filter drivers, includes of other config files, and aliases (a `!`
+// alias is a shell command).
 const RISKY_SECTION = /^(filter|include|includeif)$/;
+const RISKY_ANY_KEY = /^alias\./;
 
 /** The first setting in a git config file that can run a program, or null. */
 export function riskyGitSetting(text: string): string | null {
   let section = "";
   for (const raw of text.split("\n")) {
     const line = raw.replace(/[;#].*$/, "").trim();
+    let rest = line;
     const header = /^\[\s*([A-Za-z0-9.-]+)(?:\s+"([^"]*)")?\s*\]/.exec(line);
     if (header !== null) {
       const name = (header[1] ?? "").toLowerCase();
       if (RISKY_SECTION.test(name.split(".")[0] ?? "")) return name.split(".")[0] ?? name;
       section = header[2] === undefined ? name : `${name}.${header[2].toLowerCase()}`;
-      continue;
+      // Git reads a key on the header's own line too: `[core] sshCommand = x`.
+      rest = line.slice(header[0].length).trim();
     }
-    const key = /^([A-Za-z][A-Za-z0-9-]*)\s*(=|$)/.exec(line)?.[1];
+    const key = /^([A-Za-z][A-Za-z0-9-]*)\s*(=|$)/.exec(rest)?.[1];
     if (key === undefined || section === "") continue;
     const full = `${section}.${key.toLowerCase()}`;
-    if (RUNS_PROGRAMS.some((pattern) => pattern.test(full))) return full;
+    if (RISKY_ANY_KEY.test(full) || RUNS_PROGRAMS.some((pattern) => pattern.test(full))) {
+      return full;
+    }
   }
   return null;
 }
@@ -119,7 +154,7 @@ const SAFE_CONFIG = [
   "diff.external=",
 ];
 
-interface GitResult {
+export interface GitResult {
   ok: boolean;
   out: string;
   err: string;
@@ -144,7 +179,7 @@ function gitEnv(extra: Record<string, string>): Record<string, string | undefine
   };
 }
 
-async function git(
+export async function git(
   root: string,
   args: string[],
   env: Record<string, string> = {},
@@ -168,7 +203,11 @@ async function git(
   return { ok: code === 0, out, err: err.trim() };
 }
 
-async function must(root: string, args: string[], env?: Record<string, string>): Promise<string> {
+export async function must(
+  root: string,
+  args: string[],
+  env?: Record<string, string>,
+): Promise<string> {
   const result = await git(root, args, env);
   if (!result.ok) throw new Error(`git ${args[0]} failed: ${result.err}`);
   return result.out;
@@ -186,7 +225,7 @@ export async function gitInfo(root: string): Promise<GitInfo> {
 }
 
 /** Refuses a repository whose own config would make git run a program. */
-async function assertSafeRepo(root: string): Promise<void> {
+export async function assertSafeRepo(root: string): Promise<void> {
   const dirs = await git(root, ["rev-parse", "--git-common-dir", "--absolute-git-dir"]);
   if (!dirs.ok) throw new Error(`git rev-parse failed: ${dirs.err}`);
   const [common = "", own = ""] = dirs.out.trim().split("\n");
@@ -204,7 +243,7 @@ async function assertSafeRepo(root: string): Promise<void> {
 }
 
 /** The user's own name, email and global excludes file, read without running anything. */
-async function userArgs(root: string, env: Record<string, string>): Promise<string[]> {
+export async function userArgs(root: string, env: Record<string, string>): Promise<string[]> {
   const read = async (key: string): Promise<string> => {
     const run = Bun.spawn(["git", "config", "--global", "--get", key], {
       cwd: root,
@@ -231,20 +270,21 @@ async function userArgs(root: string, env: Record<string, string>): Promise<stri
   return args;
 }
 
-async function headSha(root: string): Promise<string | null> {
+export async function headSha(root: string): Promise<string | null> {
   const head = await git(root, ["rev-parse", "--verify", "-q", "HEAD"]);
   return head.ok ? head.out.trim() : null;
 }
 
-function nulList(paths: string[]): Uint8Array {
+export function nulList(paths: string[]): Uint8Array {
   return new TextEncoder().encode(paths.join("\0"));
 }
 
 /** Commits every change under the app but Studio's state, packages and secrets. */
-async function commitAll(
+export async function commitAll(
   root: string,
   subject: string,
   env: Record<string, string>,
+  body: string = STUDIO_TRAILER,
 ): Promise<Checkpoint> {
   await assertSafeRepo(root);
   const user = await userArgs(root, env);
@@ -269,9 +309,10 @@ async function commitAll(
     .split("\0")
     .filter(keep);
   if (changed.length > 0) {
+    // Literal: a file named `*` is that file, not every file, .env included.
     const add = await git(
       root,
-      ["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"],
+      ["--literal-pathspecs", "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"],
       env,
       nulList(changed),
     );
@@ -289,9 +330,22 @@ async function commitAll(
     .filter(keep);
   const head = await headSha(root);
   if (staged.length === 0 && head !== null) return { sha: head, created: false };
+  const leaking = filesHoldingEnvSecrets(root, staged);
+  if (leaking.length > 0) {
+    await git(
+      root,
+      ["--literal-pathspecs", "reset", "-q", "--pathspec-from-file=-", "--pathspec-file-nul"],
+      env,
+      nulList(staged),
+    );
+    throw new Error(
+      `Studio will not commit ${leaking.join(", ")}: ${leaking.length === 1 ? "it holds" : "they hold"} a secret value from the app's .env. Move it back to env.ts and .env, then try again.`,
+    );
+  }
   const commit = await git(
     root,
     [
+      "--literal-pathspecs",
       ...user,
       "commit",
       "-q",
@@ -299,6 +353,8 @@ async function commitAll(
       "--allow-empty",
       "-m",
       subject,
+      "-m",
+      body,
       ...(staged.length > 0 ? ["--pathspec-from-file=-", "--pathspec-file-nul"] : []),
     ],
     env,
@@ -324,12 +380,15 @@ export async function createCheckpoint(
 }
 
 /** `git init` with a .gitignore when there is none, and the first checkpoint. */
-export async function initRepo(root: string): Promise<string> {
+export async function initRepo(
+  root: string,
+  o: { subject?: string; branch?: string } = {},
+): Promise<string> {
   if ((await gitInfo(root)).repo) throw new Error("The app is already in a git repository.");
-  await must(root, ["init", "-q"]);
+  await must(root, ["init", "-q", ...(o.branch === undefined ? [] : ["-b", o.branch])]);
   const ignore = join(root, ".gitignore");
   if (!existsSync(ignore)) writeFileSync(ignore, DEFAULT_GITIGNORE);
-  return (await commitAll(root, `${CHECKPOINT_PREFIX} initial checkpoint`, {})).sha;
+  return (await commitAll(root, o.subject ?? `${CHECKPOINT_PREFIX} initial checkpoint`, {})).sha;
 }
 
 function statusOf(letter: string): FileStatus {
@@ -383,7 +442,11 @@ export interface UndoResult {
 }
 
 /** Puts the app's folder back as it was at `sha`, after checkpointing the current state. */
-export async function restoreCheckpoint(root: string, sha: string): Promise<UndoResult> {
+export async function restoreCheckpoint(
+  root: string,
+  sha: string,
+  verb: "undo" | "rewind" = "undo",
+): Promise<UndoResult> {
   if (!SHA.test(sha)) throw new Error("A checkpoint is a full commit id.");
   if (!(await git(root, ["cat-file", "-e", `${sha}^{commit}`])).ok) {
     throw new Error(`No such checkpoint: ${sha}`);
@@ -391,11 +454,12 @@ export async function restoreCheckpoint(root: string, sha: string): Promise<Undo
   const files = await changedSince(root, sha);
   if (files.length === 0) return { saved: null, files };
   const short = sha.slice(0, 7);
-  const saved = await commitAll(root, `${CHECKPOINT_PREFIX} before undo to ${short}`, {});
+  const saved = await commitAll(root, `${CHECKPOINT_PREFIX} before ${verb} to ${short}`, {});
   // By name, so no secret is ever restored over; a file the checkpoint lacks is removed.
   const restore = await git(
     root,
     [
+      "--literal-pathspecs",
       "restore",
       `--source=${sha}`,
       "--staged",
@@ -407,7 +471,7 @@ export async function restoreCheckpoint(root: string, sha: string): Promise<Undo
     nulList(files.map((file) => file.path)),
   );
   if (!restore.ok) throw new Error(`git restore failed: ${restore.err}`);
-  await commitAll(root, `${CHECKPOINT_PREFIX} undo to ${short}`, {});
+  await commitAll(root, `${CHECKPOINT_PREFIX} ${verb} to ${short}`, {});
   return { saved: saved.created ? saved.sha : null, files };
 }
 

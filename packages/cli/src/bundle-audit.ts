@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { type Dirent, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 
 /**
@@ -121,19 +121,25 @@ export function auditClientBundle(input: AuditInput): AuditFinding[] {
 
 function walk(dir: string, match: (file: string) => boolean): string[] {
   const found: string[] = [];
-  let entries: string[];
+  let entries: Dirent[];
   try {
-    entries = readdirSync(dir);
+    entries = readdirSync(dir, { withFileTypes: true });
   } catch {
     return found;
   }
   for (const entry of entries) {
-    const full = join(dir, entry);
-    // A dangling symlink (a workspace link whose package was deleted) has nothing to audit.
-    const stats = statSync(full, { throwIfNoEntry: false });
-    if (!stats) continue;
-    if (stats.isDirectory()) found.push(...walk(full, match));
-    else if (match(entry)) found.push(full);
+    const full = join(dir, entry.name);
+    // The listing's own types, so a file the audit skips (a .env that a sandbox will not let
+    // the build read) is never stat'd. Only a symlink needs a stat, to follow it.
+    let isDirectory = entry.isDirectory();
+    if (entry.isSymbolicLink()) {
+      // A dangling symlink (a workspace link whose package was deleted) has nothing to audit.
+      const stats = statSync(full, { throwIfNoEntry: false });
+      if (!stats) continue;
+      isDirectory = stats.isDirectory();
+    }
+    if (isDirectory) found.push(...walk(full, match));
+    else if (match(entry.name)) found.push(full);
   }
   return found;
 }

@@ -7,6 +7,8 @@
 # in .spec.ts, and bun's runner claims them, which fails with "Playwright Test
 # needs to be invoked via 'npx playwright test'".
 root = "."
+# Studio state goes to a temporary FAST_STUDIO_HOME per test process, not ~/.fast/studio.
+preload = ["./packages/cli/tests/helpers/studio-home-preload.ts"]
 
 # The auth suite hashes with argon2, which is deliberately expensive. Under
 # ten-way parallelism that regularly passes bun's 5s default and fails as a

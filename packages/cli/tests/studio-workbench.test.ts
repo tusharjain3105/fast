@@ -138,11 +138,13 @@ describe("fast studio: trace proxy", () => {
     expect(post.status).toBe(404);
   });
 
-  it("says the dev server is not running instead of hanging", async () => {
+  it("without a dev server: no traces yet, and a trace's details say it is not running", async () => {
     const dir = writeApp("studio-wb-empty", {});
     dirs.push(dir);
     running = await startStudio(dir);
-    expect((await running.get("/dev/__studio/api/traces")).status).toBe(503);
+    const list = await running.get("/dev/__studio/api/traces");
+    expect([list.status, await list.json()]).toEqual([200, []]);
+    expect((await running.get("/dev/__studio/api/traces/abc/details")).status).toBe(503);
   });
 });
 

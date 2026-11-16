@@ -12,7 +12,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import type { ClaudeAvailability } from "../src/studio/claude-bridge";
 import {
@@ -20,7 +20,7 @@ import {
   createOnboarding,
   loadPlan,
   type Onboarding,
-  PLAN_FILE,
+  planFile,
   savePlan,
 } from "../src/studio/onboarding";
 import { blueprintOf, emptyPlanDoc, type PlanDoc } from "../src/studio/ui/onboarding/plan";
@@ -99,7 +99,7 @@ async function planned(h: Harness, description = COLLECTIBLES): Promise<PlanDoc>
 }
 
 // ---------------------------------------------------------------------------
-// PRD-154 step 3: the plan persists under .fast/studio/plan.json
+// PRD-154 step 3: the plan persists in Studio's state folder, outside the app
 // ---------------------------------------------------------------------------
 
 describe("onboarding: loadPlan and savePlan", () => {
@@ -113,18 +113,18 @@ describe("onboarding: loadPlan and savePlan", () => {
     const root = temp("fast-onboard-");
     const doc = { ...emptyPlanDoc(), description: "x", status: "manual" as const };
     savePlan(root, doc);
-    const file = join(root, PLAN_FILE);
+    const file = planFile(root);
+    expect(file.startsWith(root)).toBe(false);
     expect(statSync(file).mode & 0o777).toBe(0o600);
-    expect(statSync(join(root, ".fast", "studio")).mode & 0o777).toBe(0o700);
+    expect(statSync(dirname(file)).mode & 0o777).toBe(0o700);
     expect(loadPlan(root)).toEqual(doc);
   });
 
   it("a corrupt or foreign file reads as an empty plan", () => {
     const root = temp("fast-onboard-");
-    mkdirSync(join(root, ".fast", "studio"), { recursive: true });
-    writeFileSync(join(root, PLAN_FILE), "{not json");
+    writeFileSync(planFile(root), "{not json");
     expect(loadPlan(root).status).toBe("start");
-    writeFileSync(join(root, PLAN_FILE), JSON.stringify({ version: 99 }));
+    writeFileSync(planFile(root), JSON.stringify({ version: 99 }));
     expect(loadPlan(root).status).toBe("start");
   });
 
@@ -160,8 +160,8 @@ describe("onboarding: describe first", () => {
     expect(doc.thread[0]?.text).toBe(COLLECTIBLES);
     expect(doc.revision).toBe(1);
     expect(doc.working).toBe(false);
-    // Nothing of the app is written: only Studio's own folder.
-    expect(readdirSync(h.root)).toEqual([".fast"]);
+    // Nothing is written in the app: Studio keeps its own state outside it.
+    expect(readdirSync(h.root)).toEqual([]);
     expect(h.messages.some((m) => m.type === "plan")).toBe(true);
   });
 
@@ -343,14 +343,14 @@ describe("onboarding: a restart resumes", () => {
 // ---------------------------------------------------------------------------
 
 describe("onboarding: forms and edits", () => {
-  it("Prefer forms from the start screen opens the graph with every default", () => {
+  it("Prefer forms from the start screen opens the graph with every default", async () => {
     const h = harness();
     expect(h.onboarding.setMode("forms")).toEqual({ ok: true });
     const doc = h.onboarding.plan();
     expect(doc.status).toBe("manual");
     expect(doc.mode).toBe("forms");
     expect(doc.note).toBeNull();
-    expect(h.onboarding.build()).toMatchObject({ ok: true, ready: true });
+    expect(await h.onboarding.build()).toMatchObject({ ok: true, ready: true });
   });
 
   it("a graph answer is validated, stored as the user's own, and can be reset", () => {
@@ -461,11 +461,11 @@ describe("onboarding: forms and edits", () => {
 });
 
 describe("onboarding: Build it", () => {
-  it("an incomplete plan lists what is missing and stays as it is", () => {
+  it("an incomplete plan lists what is missing and stays as it is", async () => {
     const h = harness();
     h.onboarding.setMode("forms");
     h.onboarding.setAnswer("capabilities", ["search"]);
-    const result = h.onboarding.build();
+    const result = await h.onboarding.build();
     expect(result).toEqual({
       ok: true,
       ready: false,
@@ -475,17 +475,17 @@ describe("onboarding: Build it", () => {
     expect(h.onboarding.plan().status).toBe("manual");
   });
 
-  it("a complete plan is handed to the build step, which comes next, and nothing is written", async () => {
+  it("a complete plan with no build step attached is only saved, and nothing is written", async () => {
     const h = harness();
     await planned(h);
-    const result = h.onboarding.build();
+    const result = await h.onboarding.build();
     expect(result).toMatchObject({ ok: true, ready: true, issues: [] });
     if (!result.ok) return;
-    expect(result.message).toContain("Building comes in the next step");
+    expect(result.message).toContain("No build step is attached");
     const doc = h.onboarding.plan();
     expect(doc.status).toBe("handoff");
-    expect(doc.handoff?.message).toContain("Building comes in the next step");
-    expect(readdirSync(h.root)).toEqual([".fast"]);
+    expect(doc.handoff?.message).toContain("No build step is attached");
+    expect(readdirSync(h.root)).toEqual([]);
     expect(h.onboarding.reopen()).toEqual({ ok: true });
     expect(h.onboarding.plan().status).toBe("planned");
   });
@@ -500,7 +500,7 @@ describe("onboarding: Build it", () => {
     await planned(h);
     expect(h.onboarding.reset()).toEqual({ ok: true });
     expect(h.onboarding.plan().status).toBe("start");
-    expect(existsSync(join(h.root, PLAN_FILE))).toBe(false);
+    expect(existsSync(planFile(h.root))).toBe(false);
     expect(existsSync(join(h.root, ATTACHMENTS_DIR))).toBe(false);
   });
 });
@@ -665,7 +665,7 @@ describe("onboarding: plan.json is revalidated on load", () => {
     for (const [i, change] of tamper.entries()) {
       const { root, doc } = await saved();
       change(doc);
-      writeFileSync(join(root, PLAN_FILE), JSON.stringify(doc));
+      writeFileSync(planFile(root), JSON.stringify(doc));
       const loaded = loadPlan(root);
       expect({ i, status: loaded.status, lists: loaded.lists }).toEqual({
         i,

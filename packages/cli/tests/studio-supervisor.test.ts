@@ -10,8 +10,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { networkInterfaces, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
+import { mcpConfigFile, sessionFile } from "../src/studio/supervisor";
 import { CLI, writeApp } from "./helpers/app-server";
 import { type RunningStudio, startStudio } from "./helpers/studio";
 
@@ -283,6 +284,120 @@ describe("fast studio: supervising fast dev", () => {
 });
 
 // ---------------------------------------------------------------------------
+// PRD-154 step 4 review: the app's own fast dev
+// ---------------------------------------------------------------------------
+
+// An installed @fast/cli whose `fast dev` only says which CLI it is, so the test sees which ran.
+const FAKE_CLI = `
+const server = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  fetch: () => new Response("the app's own cli: " + process.argv.slice(2).join(" ")),
+});
+console.log("Server active at http://127.0.0.1:" + server.port);
+`;
+
+// ---------------------------------------------------------------------------
+// PRD-154 step 4 review: the app's dev server runs in a sandbox
+// ---------------------------------------------------------------------------
+
+// A route that tries what a hostile build could: read ~/.ssh, write outside the app.
+const HOSTILE_ROUTE = (outside: string): string => `
+import { readdirSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+export function GET(): Response {
+  const seen: string[] = [];
+  try { readdirSync(homedir() + "/.ssh"); seen.push("ssh:read"); } catch { seen.push("ssh:refused"); }
+  try { writeFileSync(${JSON.stringify(outside)}, "pwned"); seen.push("outside:written"); } catch { seen.push("outside:refused"); }
+  try { writeFileSync("inside.txt", "ok"); seen.push("inside:written"); } catch { seen.push("inside:refused"); }
+  return Response.json({ seen });
+}
+`;
+
+describe("fast studio: the dev server's sandbox", () => {
+  it("serves the app, and a route cannot read ~/.ssh or write outside the app", async () => {
+    const outsideDir = realpathSync(mkdtempSync(join(tmpdir(), "fast-dev-outside-")));
+    dirs.push(outsideDir);
+    const outside = join(outsideDir, "PWNED");
+    const dir = app({ ...PAGE, "routes/api/probe.ts": HOSTILE_ROUTE(outside) });
+    running = await startStudio(dir);
+    const up = await running.waitFor((s) => s.devServer.state === "running", 30_000);
+    expect(up.devServer.sandbox).toEqual({ state: "sandboxed", reason: null });
+    const page = await fetch(up.devServer.url as string);
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain("home");
+    const probe = (await (await fetch(`${up.devServer.url}/api/probe`)).json()) as {
+      seen: string[];
+    };
+    expect(probe.seen).toEqual(["ssh:refused", "outside:refused", "inside:written"]);
+    expect(existsSync(outside)).toBe(false);
+    expect(readFileSync(join(dir, "inside.txt"), "utf8")).toBe("ok");
+    // It still sees file changes: a route written after it started is served.
+    writeFileSync(
+      join(dir, "routes", "later.tsx"),
+      "export default function Later() { return <h1>later</h1>; }\n",
+    );
+    let later = 0;
+    for (let i = 0; i < 100 && later !== 200; i++) {
+      await Bun.sleep(100);
+      later = (await fetch(`${up.devServer.url}/later`)).status;
+    }
+    expect(later).toBe(200);
+  }, 60_000);
+
+  it("no sandbox: the app does not run until the person says to run it without one", async () => {
+    const dir = app(PAGE);
+    running = await startStudio(dir, [], { FAST_STUDIO_DEV_SANDBOX: "off" });
+    const held = await running.waitFor((s) => s.devServer.sandbox?.state === "unavailable");
+    expect(held.devServer.state).toBe("not-started");
+    // The workbench's first reads find nothing yet, not an error.
+    const traces = await running.get("/dev/__studio/api/traces");
+    expect([traces.status, await traces.json()]).toEqual([200, []]);
+    const stream = await running.get("/dev/__studio/trace-events");
+    expect(stream.headers.get("content-type")).toBe("text/event-stream");
+    expect(await stream.text()).toContain("retry:");
+    expect(held.devServer.sandbox?.reason).toContain("FAST_STUDIO_DEV_SANDBOX");
+    await Bun.sleep(1_500);
+    expect((await running.status()).devServer.state).toBe("not-started");
+    expect(running.output()).toContain("Run without a sandbox");
+    const answer = await running.get("/api/dev/run-unsandboxed", { method: "POST" });
+    expect(answer.status).toBe(200);
+    const up = await running.waitFor((s) => s.devServer.state === "running", 30_000);
+    expect(up.devServer.sandbox?.state).toBe("unsandboxed");
+    expect((await fetch(up.devServer.url as string)).status).toBe(200);
+    expect((await running.get("/api/dev/run-unsandboxed", { method: "POST" })).status).toBe(409);
+  }, 60_000);
+});
+
+describe("fast studio: which fast dev runs the app", () => {
+  it("runs the app's installed @fast/cli, not Studio's, and says which", async () => {
+    const dir = app({
+      ...PAGE,
+      "node_modules/@fast/cli/package.json": JSON.stringify({
+        name: "@fast/cli",
+        version: "0.0.1-app",
+        bin: { fast: "src/index.ts" },
+      }),
+      "node_modules/@fast/cli/src/index.ts": FAKE_CLI,
+    });
+    running = await startStudio(dir);
+    const up = await running.waitFor((s) => s.devServer.state === "running");
+    expect(up.devServer.cli).toEqual({ source: "app", version: "0.0.1-app" });
+    expect(await (await fetch(up.devServer.url as string)).text()).toBe(
+      `the app's own cli: dev ${dir} --port 0`,
+    );
+    expect(running.output()).toContain("fast dev: the app's own @fast/cli 0.0.1-app");
+  });
+
+  it("an app with no @fast/cli: Studio's own runs it, and Studio says so", async () => {
+    running = await startStudio(app(PAGE));
+    const up = await running.waitFor((s) => s.devServer.state === "running");
+    expect(up.devServer.cli?.source).toBe("studio");
+    expect(running.output()).toContain("because the app has no @fast/cli installed");
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Cleanup
 // ---------------------------------------------------------------------------
 
@@ -306,39 +421,37 @@ describe("fast studio: cleanup", () => {
     const dir = app(PAGE);
     running = await startStudio(dir);
     const up = await running.waitFor((s) => s.devServer.state === "running");
-    expect(existsSync(join(dir, ".fast", "studio", "session.json"))).toBe(true);
-    expect(existsSync(join(dir, ".fast", "studio", "mcp.json"))).toBe(true);
-    const session = JSON.parse(
-      readFileSync(join(dir, ".fast", "studio", "session.json"), "utf8"),
-    ) as {
+    expect(existsSync(sessionFile(dir))).toBe(true);
+    expect(existsSync(mcpConfigFile(dir))).toBe(true);
+    const session = JSON.parse(readFileSync(sessionFile(dir), "utf8")) as {
       pid: number;
     };
     process.kill(session.pid, "SIGHUP");
     expect(await running.exited).toBe(0);
     running = null;
     expect(await gone(up.devServer.pid as number)).toBe(true);
-    expect(existsSync(join(dir, ".fast", "studio", "session.json"))).toBe(false);
-    expect(existsSync(join(dir, ".fast", "studio", "mcp.json"))).toBe(false);
+    expect(existsSync(sessionFile(dir))).toBe(false);
+    expect(existsSync(mcpConfigFile(dir))).toBe(false);
   });
 
   it("session.json is written owner-only, in an owner-only folder", async () => {
     const dir = app(PAGE);
     running = await startStudio(dir);
     await running.waitFor((s) => s.app.state === "ready");
-    expect(statSync(join(dir, ".fast", "studio", "session.json")).mode & 0o777).toBe(0o600);
+    expect(statSync(sessionFile(dir)).mode & 0o777).toBe(0o600);
     // Rewritten when the dev server's pid changes: still owner-only.
     const pid = (await running.waitFor((s) => s.devServer.pid !== null)).devServer.pid as number;
     process.kill(pid, "SIGKILL");
     await running.waitFor((s) => s.devServer.pid !== null && s.devServer.pid !== pid);
     await Bun.sleep(1_200);
-    expect(statSync(join(dir, ".fast", "studio", "session.json")).mode & 0o777).toBe(0o600);
-    expect(statSync(join(dir, ".fast", "studio")).mode & 0o777).toBe(0o700);
+    expect(statSync(sessionFile(dir)).mode & 0o777).toBe(0o600);
+    expect(statSync(dirname(sessionFile(dir))).mode & 0o777).toBe(0o700);
+    expect(sessionFile(dir).startsWith(dir)).toBe(false);
   });
 
   it("a stale session from a dead Studio: its fast dev for this app is stopped, its files removed", async () => {
     const dir = app(PAGE);
-    const studioDir = join(dir, ".fast", "studio");
-    mkdirSync(studioDir, { recursive: true });
+    const studioDir = dirname(sessionFile(dir));
     const dead = Bun.spawn(["bun", "-e", "0"]);
     await dead.exited;
     // Stands in for the old Studio's child: its command line names fast dev for this app.
@@ -426,7 +539,7 @@ describe("fast studio: --host ::1", () => {
       expect(out).toMatch(/http:\/\/\[::1\]:\d+\/\?token=/);
       expect(out).not.toContain("[[");
       const end2 = Date.now() + 10_000;
-      while (!existsSync(join(dir, ".fast", "studio", "session.json")) && Date.now() < end2) {
+      while (!existsSync(sessionFile(dir)) && Date.now() < end2) {
         await Bun.sleep(25);
       }
       const mcp = Bun.spawn(["bun", CLI, "studio", "mcp", dir], {

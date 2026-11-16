@@ -22,6 +22,7 @@ import {
   withSeoBlock,
   withTitles,
 } from "../../create-fast/generators";
+import { provenanceFile } from "../src/studio/app-files";
 import { createMcpHandler } from "../src/studio/mcp";
 import { createStudioTools, type ToolContext } from "../src/studio/mcp-tools";
 import { CLI, serveApp, writeApp } from "./helpers/app-server";
@@ -95,7 +96,7 @@ function read(dir: string, rel: string): string {
 
 function provenance(dir: string): Record<string, { tool: string }> {
   return (
-    JSON.parse(read(dir, ".fast/studio/provenance.json")) as {
+    JSON.parse(readFileSync(provenanceFile(dir), "utf8")) as {
       files: Record<string, { tool: string }>;
     }
   ).files;

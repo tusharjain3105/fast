@@ -173,6 +173,39 @@ describe("claude-stream: limits", () => {
     expect(result?.type === "result" && result.text.length <= TEXT_MAX + 1).toBe(true);
   });
 
+  it("redact: hides a value in text, a command, a tool result and the result, before any cap", () => {
+    const secret = "dummy-secret-value-4242";
+    const redact = (text: string): string => text.split(secret).join("[redacted]");
+    const options = { root: ROOT, redact };
+    const lines = [
+      { type: "assistant", message: { content: [{ type: "text", text: `It is ${secret}.` }] } },
+      {
+        type: "assistant",
+        message: {
+          content: [
+            { type: "tool_use", id: "t", name: "Bash", input: { command: `echo ${secret}` } },
+          ],
+        },
+      },
+      {
+        type: "user",
+        message: {
+          content: [
+            // The value straddles the 300-character summary cap: a cut first would leak its start.
+            { type: "tool_result", tool_use_id: "t", content: `${"x".repeat(290)}${secret}` },
+          ],
+        },
+      },
+      { type: "result", subtype: "success", result: `Done: ${secret}` },
+    ];
+    const events = lines.flatMap((line) => parseStreamLine(JSON.stringify(line), options));
+    const shown = JSON.stringify(events);
+    expect(shown).not.toContain(secret);
+    expect(shown).not.toContain("dummy-secret");
+    expect(events.map((event) => event.type)).toEqual(["text", "tool", "tool-result", "result"]);
+    expect(shown.match(/\[redacted\]/g)?.length).toBe(4);
+  });
+
   it("drops a line longer than the cap and keeps reading the next ones", () => {
     const lines: string[] = [];
     let dropped = 0;

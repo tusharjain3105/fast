@@ -1,18 +1,22 @@
-// PRD-154 step 3: where Build it hands a complete plan. Step 4 (FR3, FR8) replaces this with
-// the build on a branch from a checkpoint; until then nothing is written and the plan stays in
-// .fast/studio/plan.json for that step to pick up.
+// PRD-154 step 4: where Build it hands a complete plan. The build service validates it again at
+// the build boundary and builds it on a branch; without one attached (a unit test of onboarding
+// alone), the plan only stays saved.
 
+import type { Answer } from "./claude-service";
 import type { PlanDoc } from "./ui/onboarding/plan";
 
 export interface Handoff {
-  started: boolean;
   message: string;
 }
 
-export function handOffPlan(_plan: PlanDoc): Handoff {
-  return {
-    started: false,
-    message:
-      "Building comes in the next step of Studio. Your plan is complete and saved in .fast/studio/plan.json; nothing was written to the app.",
-  };
+export type HandOff = (plan: PlanDoc) => Promise<Answer<Handoff>>;
+
+export const NO_BUILD_STEP =
+  "No build step is attached here. Your plan is complete and saved; nothing was written to the app.";
+
+export const BUILD_STARTED =
+  "Studio is building your app on its own branch. Try it when it is done; nothing reaches your main branch until you keep it.";
+
+export async function savedOnly(_plan: PlanDoc): Promise<Answer<Handoff>> {
+  return { ok: true, message: NO_BUILD_STEP };
 }

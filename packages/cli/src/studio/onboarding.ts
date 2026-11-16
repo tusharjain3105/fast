@@ -11,11 +11,12 @@ import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync }
 import { basename, dirname, join } from "node:path";
 
 import { appPath } from "./app-files";
-import { handOffPlan } from "./build-handoff";
+import { type HandOff, savedOnly } from "./build-handoff";
 import type { ClaudeAvailability } from "./claude-bridge";
 import type { Answer } from "./claude-service";
 import { type FirstTurnInput, firstTurnPrompt, laterTurnPrompt } from "./plan-prompt";
 import { type RunningPlanningTurn, runPlanningTurn } from "./planner";
+import { statePath, writeStateFile } from "./state-dir";
 import { normalizeAnswer, questionById, type Surface } from "./ui/onboarding/graph";
 import {
   type Blueprint,
@@ -33,7 +34,10 @@ import {
   validateRoute,
 } from "./ui/onboarding/plan";
 
-export const PLAN_FILE = ".fast/studio/plan.json";
+/** The plan, in Studio's state folder outside the app. */
+export function planFile(root: string): string {
+  return statePath(root, "plan.json");
+}
 /** Outside .fast/studio, which a planning turn may not read. */
 export const ATTACHMENTS_DIR = ".fast/attachments";
 
@@ -58,14 +62,13 @@ const UPDATING = "Claude is updating the plan; change it once that is done.";
 // The file
 // ---------------------------------------------------------------------------
 
-const UNREADABLE =
-  "The saved plan in .fast/studio/plan.json could not be read, so onboarding starts fresh.";
+const UNREADABLE = "The saved plan could not be read, so onboarding starts fresh.";
 
 /** The saved plan, or an empty one. A plan saved mid-turn reads back idle. */
 export function loadPlan(root: string): PlanDoc {
   let text: string;
   try {
-    text = readFileSync(join(root, PLAN_FILE), "utf8");
+    text = readFileSync(planFile(root), "utf8");
   } catch {
     return emptyPlanDoc();
   }
@@ -86,14 +89,7 @@ export function loadPlan(root: string): PlanDoc {
 }
 
 export function savePlan(root: string, doc: PlanDoc): void {
-  const dir = join(root, ".fast", "studio");
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  chmodSync(dir, 0o700);
-  const file = join(root, PLAN_FILE);
-  const temp = `${file}.${process.pid}.tmp`;
-  rmSync(temp, { force: true });
-  writeFileSync(temp, `${JSON.stringify(doc, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-  renameSync(temp, file);
+  writeStateFile(planFile(root), `${JSON.stringify(doc, null, 2)}\n`);
 }
 
 // ---------------------------------------------------------------------------
@@ -161,6 +157,8 @@ export interface OnboardingOptions {
   availability(): Promise<ClaudeAvailability>;
   /** A planning turn is stopped after this long: FAST_STUDIO_PLAN_TIMEOUT_MS, or 10 minutes. */
   timeoutMs?: number;
+  /** Where Build it sends a complete plan: Studio's build service. */
+  handOff?: HandOff;
 }
 
 export type BuildAnswer =
@@ -184,7 +182,7 @@ export interface Onboarding {
   setAnswer(id: string, value: unknown): Answer<object>;
   edit(input: EditInput): Answer<object>;
   rename(name: string): Answer<object>;
-  build(): BuildAnswer;
+  build(): Promise<BuildAnswer>;
   reopen(): Answer<object>;
   retry(): Answer<object>;
   reset(): Answer<object>;
@@ -647,13 +645,14 @@ export function createOnboarding(options: OnboardingOptions): Onboarding {
       return OK;
     },
 
-    build(): BuildAnswer {
+    async build(): Promise<BuildAnswer> {
       if (doc.status === "start" || doc.status === "planning") {
         return fail(409, "There is no plan to build yet.");
       }
       const issues = planIssues(doc);
       if (issues.length > 0) return { ok: true, ready: false, issues, message: null };
-      const handoff = handOffPlan(doc);
+      const handoff = await (options.handOff ?? savedOnly)(doc);
+      if (!handoff.ok) return handoff;
       doc.status = "handoff";
       doc.handoff = { at: now(), message: handoff.message };
       persist();
@@ -681,7 +680,7 @@ export function createOnboarding(options: OnboardingOptions): Onboarding {
       current = null;
       doc = emptyPlanDoc();
       lastTurnFailed = false;
-      rmSync(join(root, PLAN_FILE), { force: true });
+      rmSync(planFile(root), { force: true });
       rmSync(join(root, ATTACHMENTS_DIR), { recursive: true, force: true });
       options.broadcast({ type: "plan", plan: doc, issues: planIssues(doc) });
       return OK;

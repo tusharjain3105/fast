@@ -171,6 +171,8 @@ test.describe("Studio workbench without Claude", () => {
       "true",
     );
     await expect(page.locator(".wb-bubble")).toContainText("Claude Code is not installed");
+    // This app installs no @fast/cli, so Studio's own runs it and the App area says so.
+    await expect(page.locator(".wb-cli-note")).toContainText("The app has no @fast/cli installed");
     await shot(page, "bar-1440");
 
     for (const [name, heading] of [
@@ -184,7 +186,10 @@ test.describe("Studio workbench without Claude", () => {
       await expect(page).toHaveURL(new RegExp(`#/${name.toLowerCase()}$`));
       await expect(page.getByRole("heading", { level: 1, name: heading })).toBeVisible();
     }
-    await expect(page.getByText("No checkpoints yet.")).toBeVisible();
+    // History lists the app's own commit as the person's ("you"), not Studio's.
+    await expect(
+      page.getByRole("region", { name: "Checkpoints" }).getByRole("button", { name: /first.*you/ }),
+    ).toBeVisible();
     await nav.getByRole("link", { name: "Inspect", exact: true }).click();
     await expect(page.getByRole("button", { name: /GET \// }).first()).toBeVisible({
       timeout: 10_000,
@@ -400,7 +405,7 @@ test.describe("Studio workbench with a fake claude", () => {
     expect(existsSync(join(studio.root, "routes", "hello.tsx"))).toBe(false);
 
     await page.getByRole("link", { name: "History", exact: true }).click();
-    await expect(page.getByRole("list", { name: "Checkpoints" })).toContainText("before undo to");
+    await expect(page.getByRole("region", { name: "Checkpoints" })).toContainText("before undo to");
     expect(errors).toEqual([]);
   });
 

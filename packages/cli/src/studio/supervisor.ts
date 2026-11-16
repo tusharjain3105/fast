@@ -3,33 +3,49 @@
 // `fast dev` as a supervised child, so Studio stays up when the app crashes and before it has
 // any routes.
 
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 import type { Server, ServerWebSocket } from "bun";
 
 import { readAppStatus } from "./app-state";
+import {
+  addPreviewWorktree,
+  cleanPreviews,
+  commitFiles,
+  listBuildBranches,
+  listHistory,
+  removePreviewWorktree,
+  rewindTo,
+  undoOnly,
+} from "./build-git";
+import { BUILD_STARTED } from "./build-handoff";
+import { type BuildService, createBuildService } from "./build-service";
+import { type DevSandbox, devSandbox } from "./check-sandbox";
+import { changedSince, headSha } from "./checkpoint";
 import { findClaude } from "./claude-bridge";
 import { type ClaudeService, createClaudeService } from "./claude-service";
 import { createDevChild, type DevChild, type DevChildStatus } from "./dev-child";
+import { describeDevCli, type DevCli, resolveDevCli } from "./dev-cli";
+import { DEV_SIGN_IN_ENV, SIGN_IN_KEY_ENV, signInKey } from "./dev-users";
 import { allowedHostnames, checkStudioRequest, newStudioToken } from "./guard";
 import { createMcpHandler, handleRaw, type McpHandler } from "./mcp";
 import { createStudioTools, type DevServerView, type ToolContext } from "./mcp-tools";
 import { attachmentLimit, createOnboarding, type EditInput, type Onboarding } from "./onboarding";
+import { statePath, studioHome, writeStateFile } from "./state-dir";
 import { planIssues } from "./ui/onboarding/plan";
 import { CORE_PREFIX, createWorkbenchAssets, UI_PREFIX } from "./workbench-assets";
 import { renderWorkbenchPage } from "./workbench-page";
 
-export const SESSION_FILE = ".fast/studio/session.json";
-export const MCP_CONFIG_FILE = ".fast/studio/mcp.json";
+/** Studio's session (port, token, pids) for the app, in its state folder outside the app. */
+export function sessionFile(root: string): string {
+  return statePath(root, "session.json");
+}
+
+/** The Claude Code config for Fast's MCP server, beside the session. */
+export function mcpConfigFile(root: string): string {
+  return statePath(root, "mcp.json");
+}
 
 export interface SupervisorOptions {
   root: string;
@@ -40,6 +56,8 @@ export interface SupervisorOptions {
   version: string;
   /** Echo the dev server's output. */
   onDevLine?: (line: string, stream: "stdout" | "stderr") => void;
+  /** Studio's own notes for the terminal, such as which CLI runs `fast dev`. */
+  onNote?: (line: string, level: "info" | "warn") => void;
 }
 
 export interface Supervisor {
@@ -87,9 +105,29 @@ function urlHost(host: string): string {
 }
 const APP_POLL_MS = 1_000;
 
-function devView(status: DevChildStatus | null): DevServerView & Record<string, unknown> {
+/** Whether the dev server runs sandboxed: checking first, then one of the other three. */
+export interface DevSandboxView {
+  state: "checking" | "sandboxed" | "unavailable" | "unsandboxed";
+  /** Why there is no sandbox, when there is none. */
+  reason: string | null;
+}
+
+function devView(
+  status: DevChildStatus | null,
+  cli: DevCli | null = null,
+  sandbox: DevSandboxView | null = null,
+): DevServerView & Record<string, unknown> {
+  const cliView = cli === null ? null : { source: cli.source, version: cli.version };
   if (status === null) {
-    return { state: "not-started", url: null, pid: null, restarts: 0, lastExit: null };
+    return {
+      state: "not-started",
+      url: null,
+      pid: null,
+      restarts: 0,
+      lastExit: null,
+      cli: cliView,
+      sandbox,
+    };
   }
   return {
     state: status.state,
@@ -98,6 +136,8 @@ function devView(status: DevChildStatus | null): DevServerView & Record<string, 
     restarts: status.restarts,
     lastExit: status.lastExit,
     backoffMs: status.backoffMs,
+    cli: cliView,
+    sandbox,
   };
 }
 
@@ -111,6 +151,14 @@ async function proxyDevStudio(
   req: Request,
 ): Promise<Response> {
   if (devUrl === null) {
+    // Before the dev server is up (its sandbox takes a moment), the workbench's first reads
+    // find nothing yet rather than an error: no traces, and a stream that asks to come back.
+    if (Object.is(rest, "/api/traces")) return Response.json([]);
+    if (Object.is(rest, "/trace-events")) {
+      return new Response("retry: 1000\n\n", {
+        headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
+      });
+    }
     return Response.json({ error: "The app's dev server is not running." }, { status: 503 });
   }
   try {
@@ -185,6 +233,15 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
   const { root } = options;
   const token = newStudioToken();
   let child: DevChild | null = null;
+  // Which CLI runs the app's `fast dev`, resolved each time the dev server is created.
+  let devCli: DevCli | null = null;
+  // The dev server's sandbox, found once before its first start. Without one, the dev server
+  // waits until the person says to run it unsandboxed (POST /api/dev/run-unsandboxed).
+  let devBox: DevSandbox | null = null;
+  let devBoxView: DevSandboxView = { state: "checking", reason: null };
+  let devBoxPending = false;
+  let unsandboxedOk = false;
+  const studioCli = { entry: options.cliEntry, version: options.version };
   const sockets = new Set<ServerWebSocket<undefined>>();
 
   function status(): Record<string, unknown> {
@@ -197,7 +254,7 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
         routesDir: app.routesDir,
         routeFiles: app.routeFiles,
       },
-      devServer: devView(child?.status() ?? null),
+      devServer: devView(child?.status() ?? null, devCli, devBoxView),
     };
   }
 
@@ -213,15 +270,22 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
 
   const claude: ClaudeService = createClaudeService({
     root,
-    mcpConfig: join(root, MCP_CONFIG_FILE),
+    mcpConfig: mcpConfigFile(root),
     broadcast: send,
   });
   const assets = createWorkbenchAssets();
+  // Set once the tools exist, below; Build it only runs after startup.
+  let build: BuildService | null = null;
   const onboarding: Onboarding = createOnboarding({
     root,
     broadcast: send,
     findBin: () => findClaude(),
     availability: () => claude.availability(),
+    handOff: async (doc) => {
+      if (build === null) return { ok: false, status: 503, error: "Studio is starting." };
+      const started = await build.start(doc);
+      return started.ok ? { ok: true, message: BUILD_STARTED } : started;
+    },
   });
 
   const ctx: ToolContext = {
@@ -233,6 +297,81 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
   const tools = createStudioTools(ctx);
   const mcp: McpHandler = createMcpHandler({ tools, version: options.version });
   const listRoutes = tools.find((tool) => Object.is(tool.name, "list_routes"));
+  // PRD-154 step 4: the dev server signs Studio's frame in as a dev user with tickets this key
+  // signs; it is derived from the token, so the token itself never reaches the app's process.
+  const ticketKey = signInKey(token);
+  // Held off while a build scaffolds and installs the app, so it does not start half-written.
+  let devHold = false;
+  build = createBuildService({
+    root,
+    claude,
+    tools,
+    broadcast: send,
+    holdDev: (hold) => {
+      devHold = hold;
+      if (!hold) tick();
+    },
+    devUrl: () => child?.status().url ?? null,
+    ensureSession: () => {
+      if (!existsSync(join(root, "package.json"))) return;
+      writeSession();
+      sessionWritten = true;
+      recordedChildPid = child?.status().pid ?? null;
+    },
+    signInKey: ticketKey,
+    reopenPlan: () => {
+      onboarding.reopen();
+    },
+  });
+  const builder: BuildService = build;
+
+  // History's "Preview here": one commit at a time in a worktree, on a dev server of its own.
+  let preview: { sha: string; dir: string; child: DevChild; box: DevSandbox } | null = null;
+  function previewView(): Record<string, unknown> | null {
+    if (preview === null) return null;
+    const previewStatus = preview.child.status();
+    return { sha: preview.sha, state: previewStatus.state, url: previewStatus.url };
+  }
+  async function stopPreview(): Promise<void> {
+    if (preview === null) return;
+    const { dir, child: previewChild, box } = preview;
+    preview = null;
+    await previewChild.stop();
+    box.cleanup();
+    await removePreviewWorktree(root, dir).catch(() => undefined);
+    send({ type: "preview", preview: null });
+  }
+  async function startPreview(sha: string): Promise<Record<string, unknown>> {
+    await stopPreview();
+    const dir = await addPreviewWorktree(root, sha);
+    // The preview lives in Studio's state folder, which the sandbox otherwise keeps unreadable.
+    const box = await devSandbox(dir, { name: "preview", stateRoot: root, readable: [dir] });
+    if (box.kind === "none" && !unsandboxedOk) {
+      await removePreviewWorktree(root, dir).catch(() => undefined);
+      throw new Error(`There is no sandbox for the preview's dev server: ${box.reason}`);
+    }
+    const previewChild = createDevChild({
+      root: dir,
+      command: box.command([
+        process.execPath,
+        resolveDevCli(dir, studioCli).entry,
+        "dev",
+        dir,
+        "--port",
+        "0",
+      ]),
+      env: {
+        FORCE_COLOR: "0",
+        FAST_STUDIO_ORIGINS: studioOrigins().join(" "),
+        [DEV_SIGN_IN_ENV]: "1",
+        ...box.env,
+      },
+      onChange: () => send({ type: "preview", preview: previewView() }),
+    });
+    preview = { sha, dir, child: previewChild, box };
+    previewChild.start();
+    return previewView() ?? {};
+  }
 
   let port = 0;
   let hostnames: string[] = allowedHostnames(options.host);
@@ -348,10 +487,73 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
       const answer = planRoute(onboarding, route, body);
       if (answer !== null) return answer instanceof Promise ? await answer : answer;
     }
+    if (route.startsWith("GET /api/build") || route.startsWith("POST /api/build/")) {
+      const answer = await buildRoute(builder, route, body, new URL(req.url));
+      if (answer !== null) return answer;
+    }
+    if (route.startsWith("POST /api/history/") || Object.is(route, "GET /api/history/files")) {
+      const writing = route.startsWith("POST /api/history/") && !route.endsWith("/stop");
+      if (writing && (builder.busy() || claude.running() !== null)) {
+        return json(
+          { ok: false, error: "Wait for Claude and the build to finish." },
+          { status: 409 },
+        );
+      }
+      const sha =
+        typeof body.sha === "string" ? body.sha : (new URL(req.url).searchParams.get("sha") ?? "");
+      try {
+        if (Object.is(route, "GET /api/history/files")) {
+          return json({ ok: true, files: await commitFiles(root, sha) });
+        }
+        if (Object.is(route, "POST /api/history/undo")) {
+          return json({ ok: true, ...(await undoOnly(root, sha)) });
+        }
+        if (Object.is(route, "POST /api/history/rewind")) {
+          const result = await rewindTo(root, sha);
+          return json({ ok: true, saved: result.saved, files: result.files.length });
+        }
+        if (Object.is(route, "POST /api/history/preview")) {
+          return json({ ok: true, preview: await startPreview(sha) });
+        }
+        if (Object.is(route, "POST /api/history/preview/stop")) {
+          await stopPreview();
+          return json({ ok: true });
+        }
+      } catch (error) {
+        return json(
+          { ok: false, error: error instanceof Error ? error.message : String(error) },
+          { status: 409 },
+        );
+      }
+    }
     if (Object.is(route, "GET /api/git")) return json(await claude.git());
     if (Object.is(route, "POST /api/git/init")) return answerOf(await claude.initGit());
+    if (Object.is(route, "POST /api/dev/run-unsandboxed")) {
+      if (devBoxView.state !== "unavailable") {
+        return answerOf({
+          ok: false,
+          status: 409,
+          error: "The dev server is not waiting for that.",
+        });
+      }
+      // The person's word, for this Studio run: the app's dev server and its previews.
+      unsandboxedOk = true;
+      devBoxView = { state: "unsandboxed", reason: devBoxView.reason };
+      broadcast();
+      tick();
+      return answerOf({ ok: true });
+    }
     if (Object.is(route, "GET /api/history")) {
-      return json({ checkpoints: await claude.history() });
+      const head = await headSha(root).catch(() => null);
+      const pending = head === null ? 0 : (await changedSince(root, head).catch(() => [])).length;
+      return json({
+        checkpoints: await claude.history(),
+        entries: await listHistory(root),
+        branches: await listBuildBranches(root),
+        git: await claude.git(),
+        pending,
+        preview: previewView(),
+      });
     }
     if (Object.is(pathname, "/") && req.method === "GET") {
       const app = readAppStatus(root);
@@ -402,32 +604,29 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
   hostnames = allowedHostnames(options.host);
   const url = `http://${urlHost(options.host)}:${port}/?token=${token}`;
 
-  // The token sits on disk only under .fast (gitignored), owner-readable, so `fast studio mcp`
-  // started by Claude Code finds this Studio without the token on its command line.
+  // The token sits on disk only in Studio's state folder outside the app, owner-readable, so
+  // `fast studio mcp` started by Claude Code finds this Studio without the token on its
+  // command line, and nothing a turn runs inside the app can read or replace it.
   function writeSession(): void {
     if (!existsSync(join(root, "package.json"))) return;
-    const dir = join(root, ".fast", "studio");
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    // mkdir's mode applies only to a folder it creates; an existing one is tightened here.
-    chmodSync(dir, 0o700);
-    const sessionPath = join(root, SESSION_FILE);
     const childPid = child?.status().pid ?? null;
     // Created 0600 under a new name and renamed into place: never readable by others, not even
     // for the moment between a write and a chmod.
-    const temp = `${sessionPath}.${process.pid}.tmp`;
-    rmSync(temp, { force: true });
-    writeFileSync(
-      temp,
+    writeStateFile(
+      sessionFile(root),
       JSON.stringify({ port, host: options.host, token, pid: process.pid, childPid }),
-      { mode: 0o600, flag: "wx" },
     );
-    renameSync(temp, sessionPath);
     const mcpConfig = {
       mcpServers: {
-        fast: { command: process.execPath, args: [options.cliEntry, "studio", "mcp", root] },
+        fast: {
+          command: process.execPath,
+          args: [options.cliEntry, "studio", "mcp", root],
+          // So `fast studio mcp` finds this session wherever Studio keeps its state.
+          env: { FAST_STUDIO_HOME: studioHome() },
+        },
       },
     };
-    writeFileSync(join(root, MCP_CONFIG_FILE), `${JSON.stringify(mcpConfig, null, 2)}\n`);
+    writeStateFile(mcpConfigFile(root), `${JSON.stringify(mcpConfig, null, 2)}\n`);
   }
 
   let sessionWritten = false;
@@ -440,14 +639,48 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
       sessionWritten = true;
       recordedChildPid = childPid;
     }
-    if (child !== null) return;
+    if (child !== null || devHold) return;
     if (readAppStatus(root).state !== "ready") return;
+    if (devBox === null) {
+      if (devBoxPending) return;
+      devBoxPending = true;
+      void devSandbox(root, { name: "dev" }).then((box) => {
+        devBox = box;
+        devBoxPending = false;
+        devBoxView =
+          box.kind === "srt"
+            ? { state: "sandboxed", reason: null }
+            : { state: "unavailable", reason: box.reason };
+        if (box.kind === "none") {
+          options.onNote?.(
+            `The app's dev server has no sandbox here (${box.reason}); Studio waits for "Run without a sandbox".`,
+            "warn",
+          );
+        }
+        broadcast();
+        tick();
+      });
+      return;
+    }
+    if (devBox.kind === "none" && !unsandboxedOk) return;
+    const box = devBox;
+    const cli = resolveDevCli(root, studioCli);
+    if (devCli === null || !Object.is(cli.entry, devCli.entry)) {
+      options.onNote?.(describeDevCli(cli), cli.source === "app" ? "info" : "warn");
+    }
+    devCli = cli;
     child = createDevChild({
       root,
       // The app path in argv names whose dev server this is, for stale-session cleanup.
-      command: [process.execPath, options.cliEntry, "dev", root, "--port", "0"],
+      command: box.command([process.execPath, cli.entry, "dev", root, "--port", "0"]),
       // The app's pages may be framed by this Studio only, and report Alt-clicks to it.
-      env: { FORCE_COLOR: "0", FAST_STUDIO_ORIGINS: studioOrigins().join(" ") },
+      env: {
+        FORCE_COLOR: "0",
+        FAST_STUDIO_ORIGINS: studioOrigins().join(" "),
+        [SIGN_IN_KEY_ENV]: ticketKey,
+        [DEV_SIGN_IN_ENV]: "1",
+        ...box.env,
+      },
       onLine: options.onDevLine,
       onChange: (devStatus) => {
         broadcast();
@@ -462,7 +695,8 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
     return hosts.map((host) => `http://${host}:${port}`);
   }
 
-  cleanStaleSession(root, options.cliEntry);
+  cleanStaleSession(root, [options.cliEntry, resolveDevCli(root, studioCli).entry]);
+  await cleanPreviews(root).catch(() => undefined);
   tick();
   const poll = setInterval(tick, APP_POLL_MS);
 
@@ -472,9 +706,10 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
     url,
     async stop(): Promise<void> {
       clearInterval(poll);
-      await Promise.all([claude.shutdown(), onboarding.shutdown()]);
+      await Promise.all([claude.shutdown(), onboarding.shutdown(), stopPreview()]);
       for (const socket of sockets) socket.close();
       await child?.stop();
+      devBox?.cleanup();
       server?.stop(true);
       removeSessionFiles(root);
     },
@@ -484,9 +719,49 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
       onboarding.stopNow();
       const pid = child?.status().pid ?? null;
       if (pid !== null) killQuietly(pid, "SIGTERM");
+      const previewPid = preview?.child.status().pid ?? null;
+      if (previewPid !== null) killQuietly(previewPid, "SIGTERM");
       removeSessionFiles(root);
     },
   };
+}
+
+/** The build API: its state, and each thing the person does to it. Null for an unknown path. */
+async function buildRoute(
+  build: BuildService,
+  route: string,
+  body: JsonBody,
+  url: URL,
+): Promise<Response | null> {
+  const json = (data: unknown): Response =>
+    Response.json(data, { headers: { "cache-control": "no-store" } });
+  switch (route) {
+    case "GET /api/build":
+      return json({ build: build.state() });
+    case "GET /api/build/diff":
+      return answerOf(await build.diff());
+    case "GET /api/build/patch":
+      return answerOf(await build.patch(url.searchParams.get("path") ?? ""));
+    case "POST /api/build/stop":
+      return json({ ok: true, stopped: build.stop() });
+    case "POST /api/build/keep":
+      return answerOf(await build.keep());
+    case "POST /api/build/discard":
+      return answerOf(await build.discard());
+    case "POST /api/build/changes":
+      return answerOf(build.askForChanges());
+    case "POST /api/build/back":
+      return answerOf(build.back());
+    case "POST /api/build/run-checks":
+      return answerOf(build.runChecksUnsandboxed());
+    case "POST /api/build/sign-in":
+      if (body.role !== null && typeof body.role !== "string") {
+        return answerOf({ ok: false, status: 400, error: "role is a role name or null" });
+      }
+      return answerOf(build.signIn(body.role as string | null));
+    default:
+      return null;
+  }
 }
 
 const EDIT_KINDS = new Set(["route", "entity", "flow"]);
@@ -548,7 +823,7 @@ function planRoute(
     case "POST /api/plan/name":
       return answerOf(onboarding.rename(textOf(body.name)));
     case "POST /api/plan/build":
-      return answerOf(onboarding.build());
+      return onboarding.build().then(answerOf);
     case "POST /api/plan/reopen":
       return answerOf(onboarding.reopen());
     case "POST /api/plan/retry":
@@ -564,11 +839,19 @@ function planRoute(
   }
 }
 
+/**
+ * A dev server leads its own process group (dev-child.ts), so the whole group is signalled; one
+ * an older Studio started may not, so then the process alone.
+ */
 function killQuietly(pid: number, signal: NodeJS.Signals): void {
   try {
-    process.kill(pid, signal);
+    process.kill(-pid, signal);
   } catch {
-    // Already gone.
+    try {
+      process.kill(pid, signal);
+    } catch {
+      // Already gone.
+    }
   }
 }
 
@@ -582,8 +865,8 @@ function isAlive(pid: number): boolean {
 }
 
 function removeSessionFiles(root: string): void {
-  rmSync(join(root, SESSION_FILE), { force: true });
-  rmSync(join(root, MCP_CONFIG_FILE), { force: true });
+  rmSync(sessionFile(root), { force: true });
+  rmSync(mcpConfigFile(root), { force: true });
 }
 
 /**
@@ -591,8 +874,8 @@ function removeSessionFiles(root: string): void {
  * It is stopped only when its command line is still `fast dev` for this app, so a recycled pid
  * is never killed, and the old files are removed. A live Studio's session is left alone.
  */
-export function cleanStaleSession(root: string, cliEntry: string): void {
-  const path = join(root, SESSION_FILE);
+export function cleanStaleSession(root: string, cliEntries: readonly string[]): void {
+  const path = sessionFile(root);
   if (!existsSync(path)) return;
   let session: { pid?: unknown; childPid?: unknown };
   try {
@@ -605,7 +888,9 @@ export function cleanStaleSession(root: string, cliEntry: string): void {
   if (typeof session.childPid === "number" && isAlive(session.childPid)) {
     const ps = Bun.spawnSync(["ps", "-o", "command=", "-p", String(session.childPid)]);
     const command = ps.stdout.toString();
-    if (command.includes(`${cliEntry} dev ${root}`)) killQuietly(session.childPid, "SIGTERM");
+    if (cliEntries.some((entry) => command.includes(`${entry} dev ${root}`))) {
+      killQuietly(session.childPid, "SIGTERM");
+    }
   }
   removeSessionFiles(root);
 }
@@ -690,7 +975,7 @@ export async function serveMcpStdio(o: {
 }
 
 async function findRunningStudio(root: string): Promise<{ base: string; token: string } | null> {
-  const file = Bun.file(join(root, SESSION_FILE));
+  const file = Bun.file(sessionFile(root));
   if (!(await file.exists())) return null;
   try {
     const session = (await file.json()) as { port: number; token: string; host: string };

@@ -120,3 +120,46 @@ export function parseRoutePath(path: string, options: RoutePathOptions = {}): Ro
   }
   return { segments, params };
 }
+
+// ---------------------------------------------------------------------------
+// PRD-154 step 4: what a build turns a plan's name and roles into. A role is stored by the app
+// and is the local part of its dev user's address, so it stays lowercase and plain.
+// ---------------------------------------------------------------------------
+
+export const ROLE_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+const PACKAGE_NAME = /^[a-z][a-z0-9-]{0,49}$/;
+const CONTROL = /[\u0000-\u001f\u007f\u2028\u2029]/;
+
+/** A plan's role ("Seller", "support agent") as the app stores it, or null when it cannot be one. */
+export function roleName(raw: string): string | null {
+  const name = raw
+    .trim()
+    .toLowerCase()
+    .replace(/[\s_]+/g, "-");
+  if (!ROLE_NAME.test(name) || RESERVED_WORDS.has(name) || PROTOTYPE_KEYS.has(name)) return null;
+  return name;
+}
+
+/** The app's display name, or why it cannot be written into config and pages. */
+export function appTitleProblem(title: string): string | null {
+  const text = title.trim();
+  if (text === "") return "The app has no name.";
+  if (text.length > 60) return "The app's name is longer than 60 characters.";
+  if (CONTROL.test(text)) return "The app's name has a control character.";
+  return null;
+}
+
+/** The package name for a display name ("Gavel & Relic" is gavel-relic), or null. */
+export function packageName(title: string): string | null {
+  const slug = title
+    .normalize("NFKD")
+    .replace(/[̀-ͯ]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 50)
+    .replace(/-+$/, "");
+  if (slug === "") return null;
+  const name = /^[a-z]/.test(slug) ? slug : `app-${slug}`;
+  return PACKAGE_NAME.test(name) && name !== "node-modules" ? name : null;
+}

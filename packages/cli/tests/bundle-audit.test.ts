@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -143,6 +143,24 @@ describe("collectAuditInput", () => {
       const input = collectAuditInput(project, join(project, "client"));
       expect(input.clientFiles.map((f) => f.file)).toEqual(["page.js"]);
     } finally {
+      rmSync(project, { recursive: true, force: true });
+    }
+  });
+
+  it("never stats a file it does not audit, such as a .env file a sandbox will not let it read", () => {
+    const project = mkdtempSync(join(tmpdir(), "fast-audit-"));
+    const locked = join(project, "locked");
+    try {
+      mkdirSync(join(project, "client"), { recursive: true });
+      writeFileSync(join(project, "client", "page.js"), "export const a = 1;");
+      mkdirSync(locked);
+      writeFileSync(join(locked, ".env.example"), "SECRET=1\n");
+      // Listable but not searchable: its names can be read, a stat of anything in it fails.
+      chmodSync(locked, 0o444);
+      const input = collectAuditInput(project, join(project, "client"));
+      expect(input.clientFiles.map((f) => f.file)).toEqual(["page.js"]);
+    } finally {
+      chmodSync(locked, 0o755);
       rmSync(project, { recursive: true, force: true });
     }
   });

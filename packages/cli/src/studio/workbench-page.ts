@@ -5,6 +5,7 @@
 
 import { randomBytes } from "node:crypto";
 
+import { BUILD_CSS } from "./build-styles";
 import { ONBOARDING_CSS } from "./onboarding-styles";
 import { STUDIO_CSS } from "./shell-styles";
 import { UI_PREFIX, WORKBENCH_IMPORT_MAP } from "./workbench-assets";
@@ -46,7 +47,8 @@ export function renderWorkbenchPage(options: WorkbenchPageOptions): {
     "frame-src http://127.0.0.1:* http://localhost:*",
     "frame-ancestors 'none'",
     "base-uri 'none'",
-    "form-action 'self'",
+    // The build screen signs the app frame in as a dev user with a form posted into it.
+    "form-action 'self' http://127.0.0.1:* http://localhost:*",
     "object-src 'none'",
   ].join("; ");
   const html = `<!DOCTYPE html>
@@ -58,7 +60,7 @@ export function renderWorkbenchPage(options: WorkbenchPageOptions): {
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" />
-  <style nonce="${nonce}">${STUDIO_CSS}${WORKBENCH_CSS}${ONBOARDING_CSS}</style>
+  <style nonce="${nonce}">${STUDIO_CSS}${WORKBENCH_CSS}${ONBOARDING_CSS}${BUILD_CSS}</style>
   <script type="importmap" nonce="${nonce}">${JSON.stringify(WORKBENCH_IMPORT_MAP)}</script>
 </head>
 <body>
@@ -73,7 +75,10 @@ export function renderWorkbenchPage(options: WorkbenchPageOptions): {
       "cache-control": "no-store",
       "content-security-policy": csp,
       "x-content-type-options": "nosniff",
-      "referrer-policy": "no-referrer",
+      // The origin only, never a path or query. Not no-referrer: under it a browser sends
+      // "Origin: null" with the form that signs the app frame in, so the dev server could not tell
+      // Studio's sign-in from any other page's (PRD-154 step 4).
+      "referrer-policy": "strict-origin",
     },
   };
 }
@@ -140,6 +145,7 @@ body { font-size: 14px; color: var(--wb-ink); }
 .wb-route input { font-family: "Geist Mono", monospace; font-size: 12.5px; color: var(--wb-ink); border: 1px solid transparent; background: transparent; border-radius: 6px; padding: 4px 6px; min-width: 0; flex: 1; }
 .wb-route input:hover { border-color: var(--wb-line-2); background: var(--wb-panel); }
 .wb-viewing strong { font-weight: 500; color: var(--wb-ink); }
+.wb-cli-note { margin: 0 0 10px; padding: 8px 12px; border-radius: 10px; background: var(--wb-warn-soft); color: var(--wb-warn); font-size: 12.5px; }
 .wb-frame { flex: 1; min-height: 480px; background: var(--wb-panel); border: 1px solid var(--wb-line); border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; }
 .wb-frame iframe { flex: 1; width: 100%; border: 0; background: #FFFFFF; }
 .wb-frame-empty { margin: auto; max-width: 520px; padding: 32px 24px; text-align: center; display: flex; flex-direction: column; gap: 10px; align-items: center; color: var(--wb-muted); }

@@ -1,3 +1,7 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { defineConfig } from "@playwright/test";
 
 import { e2ePort, e2eReuse } from "./tests/e2e/e2e-port";
@@ -11,6 +15,9 @@ requireFreePort(PORT, "playwright.config.ts");
 // globalSetup, and a dev server that boots before the links exist caches the
 // failed @fast/core lookup, so every page 500s on a fresh checkout.
 linkFixturePackages(__dirname);
+
+// A Studio a spec starts keeps its state here, never in the person's ~/.fast/studio.
+process.env.FAST_STUDIO_HOME ??= mkdtempSync(join(tmpdir(), "fast-e2e-studio-home-"));
 
 export default defineConfig({
   testDir: "./tests/e2e",

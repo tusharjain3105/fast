@@ -6,6 +6,7 @@
 import { compute, state } from "@fast/core";
 
 import { view } from "../shared";
+import { backToBuild, build } from "../workbench/build-state";
 import { LogoIcon, SendIcon } from "../workbench/icons";
 import { availability } from "../workbench/state";
 import { BlueprintPane, BlueprintPending, summaryOf } from "./blueprint";
@@ -769,6 +770,29 @@ function Handoff({ doc }: { doc: PlanDoc }): Node {
 }
 
 // ---------------------------------------------------------------------------
+// Asking a build for changes: the plan again, the build's branch still checked out
+// ---------------------------------------------------------------------------
+
+function ChangesBanner(): Node {
+  return view(
+    () => [build.value?.phase ?? null, build.value?.branch?.branch ?? null] as const,
+    ([phase, branch]) => {
+      if (phase !== "changes") return null;
+      return (
+        <div className="wb-banner" role="region" aria-label="Changes to the build">
+          <p>
+            {`Changing the build on ${branch ?? "its branch"}. Answer, edit the blueprint or tell Claude what to change, then Build it: the next turn continues on that branch.`}
+          </p>
+          <button type="button" className="wb-btn" onClick={() => void backToBuild()}>
+            Back to the build
+          </button>
+        </div>
+      ) as Node;
+    },
+  ) as unknown as Node;
+}
+
+// ---------------------------------------------------------------------------
 // The screen for the plan's state
 // ---------------------------------------------------------------------------
 
@@ -791,6 +815,7 @@ export function Onboarding(): Node {
             () => [planNow()?.appName, planNow()?.revision] as const,
             () => PlanHeader({ doc: planNow() ?? doc }),
           )}
+          <ChangesBanner />
           <BuildIssues />
           <ErrorLine />
           {status === "handoff" ? (

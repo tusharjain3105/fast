@@ -6,12 +6,16 @@
 import { STUDIO_TOOL_NAMES } from "./mcp-tools";
 import { PLAN_JSON_SCHEMA } from "./ui/onboarding/plan";
 
-/** The only shell commands a Studio turn may run: the app's checks, tests, build and types. */
+/**
+ * The only shell commands a Studio turn may run: the app's checks, tests, build, migrations and
+ * types. Each runs a package.json script the turn cannot edit.
+ */
 export const STUDIO_BASH_COMMANDS = [
   "bun run check",
   "bun run test",
   "bun test",
   "bun run build",
+  "bun run db:migrate",
   "bunx tsc --noEmit",
   "bun run types",
 ] as const;
@@ -27,9 +31,14 @@ export const STUDIO_SYSTEM_PROMPT = [
   "domain rules, UI) yourself with Edit and Write.",
   "After a change, run the checks: `bun run check` when package.json defines it, otherwise",
   "`bun run types` then `bunx tsc --noEmit`, and `bun test` when the app has tests. Fix what fails.",
-  "Only those commands can run here; there is no git and no other shell. You cannot edit",
-  "package.json, lockfiles, bunfig.toml, .env files, .git, .claude or .fast: when the app needs",
-  "a dependency, say which and ask the user to add it. Studio makes a git",
+  "`bun run db:migrate` applies the migrations in db/migrations (create_entity writes one) to",
+  "the dev database, and `bun run build` makes the production build, which also checks that no",
+  "server-only module reaches the browser bundle.",
+  "Only those commands can run here, exactly as written; there is no git and no other shell.",
+  "You cannot edit package.json, lockfiles, bunfig.toml, .env files, .gitignore, CLAUDE.md,",
+  ".git, .claude or Studio's and the dev server's state under .fast: when the app needs a",
+  "dependency, say which and ask the user to add it.",
+  "Studio makes a git",
   "checkpoint before each turn, so the user can undo it.",
   "Keep replies short: say what changed and what to look at in the running app.",
 ].join(" ");
@@ -48,27 +57,54 @@ export function studioAllowedTools(): string[] {
   ];
 }
 
+// At the app's root and in any folder below it.
+const ENV_FILES = [".env*", "**/.env*"];
+
 /**
  * Paths Claude may not edit inside the app, because a change there runs code outside the turn
  * (git config and hooks, Claude's own settings, packages and their scripts) or holds secrets;
- * and Studio's own state, which it may not read either. A deny wins over any allow.
+ * and Studio's own state, which it may not read either. A deny wins over any allow. The rest of
+ * .fast is the app's generated output (the build in .fast/dist, route and icon types), which
+ * `bun run build` must write; the dev server runs the app's own code anyway.
  */
 const NO_EDIT = [
   ".git/**",
   ".claude/**",
-  ".fast/**",
+  ".fast/studio/**",
   "node_modules/**",
   "package.json",
   "bun.lock",
   "bunfig.toml",
   ".npmrc",
   ".gitattributes",
-  ".env*",
+  ...ENV_FILES,
+  // What a later Claude session reads as instructions, and what decides what git ignores.
+  "CLAUDE.md",
+  "**/CLAUDE.md",
+  ".gitignore",
+  "**/.gitignore",
+  // State the dev server loads and trusts: pinned flow versions, flow runs, caught mail.
+  ".fast/flows-versions/**",
+  ".fast/flows.db*",
+  ".fast/dev-mail*",
+  ".fast/dev-mail*/**",
 ];
-const NO_READ = [".fast/studio/**", ".env*"];
+const NO_READ = [".fast/studio/**", ...ENV_FILES];
 
+/** Rules for Claude's own tools: --disallowedTools. */
 export function studioDeniedTools(): string[] {
   return [...NO_EDIT.map((path) => `Edit(${path})`), ...NO_READ.map((path) => `Read(${path})`)];
+}
+
+/**
+ * The settings' deny list. Claude Code also turns these Read and Edit rules into the sandbox's
+ * read and write denies, so the .env reads stay out of it: Bun loads .env into every command it
+ * runs, and the build reads it for client keys. Claude's Read, Grep and Bash path checks still
+ * refuse .env through --disallowedTools, and nothing, sandboxed or not, may write it.
+ */
+export function studioSettingsDenies(): string[] {
+  const envReads = new Set(ENV_FILES.map((path) => `Read(${path})`));
+  return studioDeniedTools().filter((rule) => !envReads.has(rule));
 }
 
 /**
@@ -93,7 +129,7 @@ export function studioSettings(readable: readonly string[] = []): Record<string,
     },
     permissions: {
       defaultMode: "dontAsk",
-      deny: studioDeniedTools(),
+      deny: studioSettingsDenies(),
       blockReadsOutsideWorkingDirectories: true,
       blockWritesOutsideWorkingDirectories: true,
       disableBypassPermissionsMode: "disable",
@@ -111,6 +147,8 @@ export interface ClaudeArgvOptions {
   resume: boolean;
   /** Folders outside the app that sandboxed commands may read: the bun install. */
   readable?: readonly string[];
+  /** Appended to Claude Code's own; STUDIO_SYSTEM_PROMPT by default. A build adds its rules. */
+  systemPrompt?: string;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -146,7 +184,7 @@ export function buildClaudeArgv(options: ClaudeArgvOptions): string[] {
     "--disallowedTools",
     ...studioDeniedTools(),
     "--append-system-prompt",
-    STUDIO_SYSTEM_PROMPT,
+    options.systemPrompt ?? STUDIO_SYSTEM_PROMPT,
   ];
 }
 

@@ -4,6 +4,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -13,7 +14,13 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { applyChanges, appPath, writeInsideApp } from "../src/studio/app-files";
+import {
+  applyChanges,
+  appPath,
+  provenanceFile,
+  readProvenanceFiles,
+  writeInsideApp,
+} from "../src/studio/app-files";
 
 const dirs: string[] = [];
 function tempDir(): string {
@@ -139,30 +146,28 @@ describe("applyChanges(): every .ts and .tsx file parses before it is kept", () 
 // ---------------------------------------------------------------------------
 
 describe("applyChanges(): provenance", () => {
-  it("is written without following a link, and a failure says the files were written", () => {
+  it("is written outside the app, without following a link at its place", () => {
     const root = app();
-    mkdirSync(join(root, ".fast", "studio"), { recursive: true });
+    const ledger = provenanceFile(root);
+    expect(ledger.startsWith(root)).toBe(false);
     const outside = join(tempDir(), "ledger.json");
     writeFileSync(outside, "untouched");
-    symlinkSync(outside, join(root, ".fast", "studio", "provenance.json"));
-    expect(() =>
-      applyChanges(root, [{ kind: "create", path: "routes/a.ts", content: "export {};\n" }], {
-        tool: "t",
-      }),
-    ).toThrow(/routes\/a\.ts was written/);
+    symlinkSync(outside, ledger);
+    applyChanges(root, [{ kind: "create", path: "routes/a.ts", content: "export {};\n" }], {
+      tool: "t",
+    });
     expect(readFileSync(outside, "utf8")).toBe("untouched");
-    expect(readFileSync(join(root, "routes", "a.ts"), "utf8")).toBe("export {};\n");
+    expect(lstatSync(ledger).isSymbolicLink()).toBe(false);
+    expect(Object.keys(readProvenanceFiles(root))).toEqual(["routes/a.ts"]);
   });
 
   it("a linked .fast folder gets nothing created through it", () => {
     const root = app();
     const outside = tempDir();
     symlinkSync(outside, join(root, ".fast"));
-    expect(() =>
-      applyChanges(root, [{ kind: "create", path: "routes/b.ts", content: "export {};\n" }], {
-        tool: "t",
-      }),
-    ).toThrow(/was written/);
-    expect(existsSync(join(outside, "studio"))).toBe(false);
+    applyChanges(root, [{ kind: "create", path: "routes/b.ts", content: "export {};\n" }], {
+      tool: "t",
+    });
+    expect(readdirSync(outside)).toEqual([]);
   });
 });

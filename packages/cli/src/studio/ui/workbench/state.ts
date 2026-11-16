@@ -11,6 +11,7 @@ import { loadDetails } from "../exchange";
 import type { PlanDoc } from "../onboarding/plan";
 import { receivePlan } from "../onboarding/state";
 import { type Trace, traces } from "../shared";
+import { type BuildState, receiveBuild } from "./build-state";
 
 export type { ClaudeAvailability, CheckpointEntry, GitInfo, Thread, ThreadSummary };
 
@@ -108,6 +109,13 @@ export interface StudioStatus {
     restarts: number;
     lastExit: { code: number | null; signal: string | null } | null;
     backoffMs?: number | null;
+    /** Which @fast/cli runs `fast dev`: the app's own, or Studio's when the app has none. */
+    cli?: { source: "app" | "studio"; version: string | null } | null;
+    /** Whether the dev server runs in a sandbox; "unavailable" waits for the person's word. */
+    sandbox?: {
+      state: "checking" | "sandboxed" | "unavailable" | "unsandboxed";
+      reason: string | null;
+    } | null;
   };
 }
 
@@ -306,7 +314,18 @@ type SocketMessage =
   | { type: "thread"; thread: Thread; running: string | null }
   | { type: "claude"; availability: ClaudeAvailability }
   | { type: "git"; git: GitInfo }
-  | { type: "plan"; plan: PlanDoc; issues: string[] };
+  | { type: "plan"; plan: PlanDoc; issues: string[] }
+  | { type: "build"; build: BuildState | null }
+  | { type: "preview"; preview: PreviewStatus | null };
+
+export interface PreviewStatus {
+  sha: string;
+  state: string;
+  url: string | null;
+}
+
+/** History's "Preview here": the dev server running one commit, as the socket reports it. */
+export const preview = state<PreviewStatus | null>(null);
 
 function upsertSummary(thread: Thread): void {
   const summary: ThreadSummary = {
@@ -335,6 +354,12 @@ function onMessage(message: SocketMessage): void {
     git.value = message.git;
   } else if (message.type === "plan") {
     receivePlan(message.plan, message.issues);
+  } else if (message.type === "build") {
+    receiveBuild(message.build);
+    // A build makes the repository, branches and keeps: what the banner and History read.
+    if (message.build === null || message.build.phase === "review") void loadGit();
+  } else if (message.type === "preview") {
+    preview.value = message.preview;
   }
 }
 
