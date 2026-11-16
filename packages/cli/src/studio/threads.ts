@@ -16,8 +16,12 @@ import {
 import { join } from "node:path";
 
 import type { ToolSource } from "./claude-stream";
+import { statePath } from "./state-dir";
 
-export const THREADS_DIR = ".fast/studio/threads";
+/** The app's threads, in Studio's state folder outside the app. */
+export function threadsDir(root: string): string {
+  return statePath(root, "threads");
+}
 
 export type TurnStatus = "running" | "done" | "error" | "stopped";
 export type FileStatus = "added" | "modified" | "deleted";
@@ -122,7 +126,7 @@ function isThread(value: unknown): value is Thread {
 }
 
 export function createThreadStore(root: string): ThreadStore {
-  const dir = join(root, THREADS_DIR);
+  const dir = threadsDir(root);
 
   function read(id: string): Thread | null {
     if (!UUID.test(id)) return null;

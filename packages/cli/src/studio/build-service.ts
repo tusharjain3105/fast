@@ -5,18 +5,10 @@
 // user per role in the dev database and smoke-tests every route on the running dev server. The
 // person tries the app as each role, then keeps it (a merge), discards it, or asks for changes
 // (back to the plan, the branch still checked out, the next turn continuing on it). The whole
-// state lives in .fast/studio/build.json, so a refresh or a restart shows the same build.
+// state lives in Studio's state folder (build.json), so a refresh or a restart shows the same build.
 
 import { randomBytes } from "node:crypto";
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 
 import type * as Releases from "../../../create-fast/releases";
@@ -54,10 +46,14 @@ import type { Answer, ClaudeService } from "./claude-service";
 import type { BridgeEvent } from "./claude-stream";
 import { mintTicket } from "./dev-users";
 import type { McpTool } from "./mcp";
+import { statePath, writeStateFile } from "./state-dir";
 import type { Turn } from "./threads";
 import type { PlanDoc } from "./ui/onboarding/plan";
 
-export const BUILD_FILE = ".fast/studio/build.json";
+/** The build's state, in Studio's state folder outside the app. */
+export function buildFile(root: string): string {
+  return statePath(root, "build.json");
+}
 const CREATE_FAST_DIRS = [
   resolve(import.meta.dir, "..", "..", "..", "create-fast"),
   resolve(import.meta.dir, "..", "..", "..", "..", "create-fast"),
@@ -129,7 +125,7 @@ export interface BuildServiceOptions {
   /** Holds the dev server off while the app is scaffolded and installed. */
   holdDev(hold: boolean): void;
   devUrl(): string | null;
-  /** Writes .fast/studio/mcp.json, which a turn needs, once the app exists. */
+  /** Writes the session's mcp.json, which a turn needs, once the app exists. */
   ensureSession(): void;
   signInKey: string;
   /** Puts the plan back in the conversation, for "Ask for changes". */
@@ -176,14 +172,46 @@ function envNumber(name: string, fallback: number): number {
 
 const RUNNING: readonly BuildPhase[] = ["scaffolding", "building", "checking"];
 
+const BUILD_BRANCH = /^studio\/build-[0-9a-f]{6,12}$/;
+const FULL_SHA = /^[0-9a-f]{40}$/;
+
+/** A branch name git itself accepts, read without a repository or any config. */
+function isBranchName(name: unknown): boolean {
+  if (typeof name !== "string" || name === "" || name.startsWith("-") || name.length > 200) {
+    return false;
+  }
+  const run = Bun.spawnSync(["git", "check-ref-format", "--branch", name], {
+    env: { PATH: process.env.PATH ?? "", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" },
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  return run.exitCode === 0;
+}
+
+/** The build's branch as Studio writes it: its own name, a real base branch, a full sha. */
+export function validBuildBranch(value: unknown): value is BuildBranch {
+  if (typeof value !== "object" || value === null) return false;
+  const b = value as Partial<Record<keyof BuildBranch, unknown>>;
+  return (
+    typeof b.branch === "string" &&
+    BUILD_BRANCH.test(b.branch) &&
+    typeof b.baseSha === "string" &&
+    FULL_SHA.test(b.baseSha) &&
+    isBranchName(b.base) &&
+    !String(b.base).startsWith("studio/build-")
+  );
+}
+
 export function loadBuild(root: string): BuildState | null {
   let state: BuildState;
   try {
-    state = JSON.parse(readFileSync(join(root, BUILD_FILE), "utf8")) as BuildState;
+    state = JSON.parse(readFileSync(buildFile(root), "utf8")) as BuildState;
   } catch {
     return null;
   }
   if (state === null || typeof state !== "object" || state.version !== 1) return null;
+  // Its branch names reach git: a file that is not one Studio wrote is dropped whole.
+  if (state.branch !== null && !validBuildBranch(state.branch)) return null;
   if (RUNNING.includes(state.phase)) {
     state.phase = state.branch === null ? "failed" : "review";
     state.error = "Studio stopped while it was building. This is what was built until then.";
@@ -193,18 +221,12 @@ export function loadBuild(root: string): BuildState | null {
 }
 
 function saveBuild(root: string, state: BuildState | null): void {
-  const file = join(root, BUILD_FILE);
+  const file = buildFile(root);
   if (state === null) {
     rmSync(file, { force: true });
     return;
   }
-  const dir = join(root, ".fast", "studio");
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  chmodSync(dir, 0o700);
-  const temp = `${file}.${process.pid}.tmp`;
-  rmSync(temp, { force: true });
-  writeFileSync(temp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600, flag: "wx" });
-  renameSync(temp, file);
+  writeStateFile(file, `${JSON.stringify(state, null, 2)}\n`);
 }
 
 // ---------------------------------------------------------------------------

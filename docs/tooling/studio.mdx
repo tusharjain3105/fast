@@ -42,7 +42,7 @@ It prints `http://127.0.0.1:<port>/?token=<token>`. Its HTTP surface, every path
 | `POST /api/claude/undo` | `{ threadId, turn }` puts the app back to that turn's checkpoint |
 | `GET /api/git`, `POST /api/git/init` | Whether the app is in a git repo; set one up with a `.gitignore` |
 | `GET /api/history` | Studio's checkpoint commits, newest first |
-| `GET /api/plan` | Onboarding's plan (`.fast/studio/plan.json`) and what still keeps it from being built |
+| `GET /api/plan` | Onboarding's plan (`plan.json` in Studio's state folder) and what still keeps it from being built |
 | `POST /api/plan/start` | `{ description, likeSite? }` runs the first planning turn; without Claude Code it opens the forms |
 | `POST /api/plan/attachments?name=` | A raw upload, up to 6 MB: a text spec (200 KB) or a PNG, JPEG, GIF or WebP sketch (5 MB), kept in `.fast/attachments` |
 | `POST /api/plan/answer`, `/reply`, `/setting`, `/edit`, `/name`, `/mode` | Answer a question (`{ question, option }` or `{ later: true }`), reply in words, set a graph answer (`{ id, value }`, `null` resets), add, change or remove a page, entity or flow (`{ kind, key, value }`), rename the app, switch between the conversation and the forms |
@@ -51,9 +51,14 @@ It prints `http://127.0.0.1:<port>/?token=<token>`. Its HTTP surface, every path
 
 `/mcp` and `/api` refuse a request body over 1 MB with 413.
 
-While it runs, Studio writes `.fast/studio/session.json` (port, token and pids, created 0600 in
-a 0700 folder) and `.fast/studio/mcp.json` (a Claude Code config for the stdio server). Both live
-under `.fast`, which create-fast's `.gitignore` already ignores. They are removed however Studio
+Studio keeps its own state outside the app, in `~/.fast/studio/<hash of the app's real path>/`
+(0700; `FAST_STUDIO_HOME` moves it): the session, the MCP config, the plan, the build, threads,
+the provenance ledger and History's previews. Inside the app, a command Claude runs could move
+`.fast` aside and write files Studio trusts; out here it cannot. An app's older `.fast/studio` is
+moved in once, plain files only, and removed.
+
+While it runs, Studio writes `session.json` (port, token and pids, created 0600) and `mcp.json`
+(a Claude Code config for the stdio server) in that folder. They are removed however Studio
 ends: Ctrl+C, SIGTERM, a closed terminal (SIGHUP), or a crash, which also stops the dev server. A
 Studio that starts beside the files of one that died stops that old dev server, only if its
 command line is still `fast dev` for this app, and removes them.
@@ -95,7 +100,7 @@ The prompt goes on stdin. A thread's first message creates its session, later on
 
 ```bash
 claude -p --output-format stream-json --verbose \
-  --mcp-config <app>/.fast/studio/mcp.json --strict-mcp-config \
+  --mcp-config ~/.fast/studio/<hash>/mcp.json --strict-mcp-config \
   --permission-mode dontAsk --permission-prompts none \
   --setting-sources "" --settings '<Studio settings JSON>' \
   --session-id <uuid>            # or --resume <uuid> on later messages
@@ -120,7 +125,7 @@ claude -p --output-format stream-json --verbose \
 | No git | A one-time banner offers to set git up (`git init`, a `.gitignore` listing the secrets above when there is none, an initial checkpoint). Until then messages run without a checkpoint and cannot be undone |
 | After a message | The files changed since the checkpoint, each labelled Fast tool (the provenance ledger has it from this turn and it is unchanged), Fast tool then Claude, or Claude |
 | Undo | Commits the current state as a checkpoint, then restores the folder to the message's checkpoint and commits that, so an undo can be undone |
-| Threads | `.fast/studio/threads/<id>.json` (0600): title, Claude session id, and each message's prompt, text, tool calls, files and checkpoint |
+| Threads | `threads/<id>.json` in Studio's state folder (0600): title, Claude session id, and each message's prompt, text, tool calls, files and checkpoint |
 | Environment | `claude` gets only `PATH` (the real bun first, then the system's folders), `HOME`, `USER`, `LOGNAME`, `SHELL`, `LANG`, `LC_ALL`, `LC_CTYPE`, `TERM`, `TMPDIR`, `CLAUDE_CONFIG_DIR`, its own auth (`ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`) when set, and proxy settings (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `NODE_EXTRA_CA_CERTS`). No `AWS_*`, `GITHUB_*`, `GIT_*`, `NPM_*` or app secrets. `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB=1` keeps Claude's own credentials out of the commands it runs. Claude Code on Bedrock or Vertex, which needs cloud credentials, is not supported in Studio yet |
 | One at a time | A second message while one runs is refused. `claude` runs in its own process group: Stop, a turn's timeout (15 minutes; `FAST_STUDIO_TURN_TIMEOUT_MS` to change it) and Studio exiting end the whole group, its MCP server and any command it started included, and whatever a finished turn left running is ended too |
 
@@ -155,7 +160,7 @@ one at a time, while you keep answering; what a turn added is marked new. Every 
 blueprint can be changed or removed. "Prefer forms?" shows the same question graph as a form:
 surfaces, one of 14 categories, capabilities ticked by the category, and follow-ups only for what
 is ticked, each with a default, so skipping always works. The plan lives in
-`.fast/studio/plan.json` (0600), so a refresh or a restart resumes. Nothing of the app is written
+`plan.json` in Studio's state folder (0600), so a refresh or a restart resumes. Nothing of the app is written
 during onboarding.
 
 ### Build it
@@ -202,7 +207,7 @@ placeholders (payments, the dev sign-in), Claude's own list, and every failing c
 - **See the diff** lists every file the branch changed, committed or not, with who wrote it
   (Fast tool, Claude, or a Fast tool then Claude) and its diff. Secrets are never listed.
 
-The state lives in `.fast/studio/build.json`, so a refresh shows the same build; a Studio stopped
+The state lives in `build.json` in Studio's state folder, so a refresh shows the same build. Its branch names are checked on load (`studio/build-<hex>`, a base git accepts as a branch, a full sha) and a file that fails is dropped; a Studio stopped
 mid-build shows what was built until then.
 
 **How "Viewing as" signs in.** A sign-in through the app's own login would need the app's cookies,
@@ -221,7 +226,7 @@ keeps its own cookies. Safari refuses third-party cookies in the frame; use Chro
 Every commit of the app's branch, Studio's (each carries a `Made-by: Fast Studio` trailer) and
 your own ("you"), with the files each changed and who wrote them, and the build branches.
 
-- **Preview here** checks the commit out in a temporary worktree under `.fast/studio/preview/`,
+- **Preview here** checks the commit out in a temporary worktree in Studio's state folder,
   sharing the app's `node_modules`, and runs its own dev server beside the app. Stop removes it.
 - **Undo only this** saves a checkpoint, then reverts that one commit as a new commit. A revert that
   conflicts with later changes is abandoned and nothing changes; a kept build's merge is rewound,
@@ -258,7 +263,7 @@ tool:
 - puts user text into code only as a string literal (a page title is `{"..."}`, never raw JSX),
   refuses JavaScript reserved words as names, and parses every `.ts` and `.tsx` file it wrote,
   rolling back on a parse error or a broken route table;
-- records each file in `.fast/studio/provenance.json`, so Studio can label it as written by a Fast
+- records each file in `provenance.json` in Studio's state folder, so Studio can label it as written by a Fast
   tool.
 
 **Known limitations of the security model:**
@@ -312,7 +317,7 @@ You can also connect Claude Code to the running Studio yourself, with the config
 command line; the stdio server forwards to the running Studio, or runs on its own when none is):
 
 ```bash
-claude --mcp-config .fast/studio/mcp.json
+claude --mcp-config ~/.fast/studio/<hash>/mcp.json   # fast studio prints the path
 ```
 
 Or over HTTP with the printed token:

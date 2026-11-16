@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { createThreadStore, THREADS_DIR, titleFrom } from "../src/studio/threads";
+import { createThreadStore, threadsDir, titleFrom } from "../src/studio/threads";
 
 const dirs: string[] = [];
 
@@ -19,7 +19,7 @@ afterAll(() => {
 });
 
 // ---------------------------------------------------------------------------
-// Task 3: threads persist under .fast/studio/threads
+// Task 3: threads persist in Studio's state folder, outside the app
 // ---------------------------------------------------------------------------
 
 describe("threads: createThreadStore", () => {
@@ -31,10 +31,10 @@ describe("threads: createThreadStore", () => {
     expect(thread.sessionId).toMatch(/^[0-9a-f-]{36}$/);
     expect(thread.sessionId).not.toBe(thread.id);
     expect(thread.started).toBe(false);
-    const file = join(root, THREADS_DIR, `${thread.id}.json`);
+    const file = join(threadsDir(root), `${thread.id}.json`);
     expect(existsSync(file)).toBe(true);
     expect(statSync(file).mode & 0o777).toBe(0o600);
-    expect(statSync(join(root, THREADS_DIR)).mode & 0o777).toBe(0o700);
+    expect(statSync(threadsDir(root)).mode & 0o777).toBe(0o700);
   });
 
   it("a saved thread reads back the same, from a new store", () => {
@@ -79,7 +79,7 @@ describe("threads: createThreadStore", () => {
     older.updatedAt = "2026-11-01T00:00:00.000Z";
     store.save(older, { touch: false });
     const newer = store.create("Newer");
-    writeFileSync(join(root, THREADS_DIR, "not-a-thread.json"), "{broken");
+    writeFileSync(join(threadsDir(root), "not-a-thread.json"), "{broken");
     const list = store.list();
     expect(list.map((t) => t.title)).toEqual(["Newer", "Older"]);
     expect(list[0]).toEqual({
@@ -101,13 +101,13 @@ describe("threads: createThreadStore", () => {
   it("an empty app has no threads and creates no folder by listing", () => {
     const root = appDir();
     expect(createThreadStore(root).list()).toEqual([]);
-    expect(existsSync(join(root, THREADS_DIR))).toBe(false);
+    expect(existsSync(threadsDir(root))).toBe(false);
   });
 
   it("keeps the file JSON and readable by Claude Code's user only", () => {
     const root = appDir();
     const thread = createThreadStore(root).create("x");
-    const raw = readFileSync(join(root, THREADS_DIR, `${thread.id}.json`), "utf8");
+    const raw = readFileSync(join(threadsDir(root), `${thread.id}.json`), "utf8");
     expect(JSON.parse(raw)).toMatchObject({ version: 1, id: thread.id, title: "x" });
   });
 });

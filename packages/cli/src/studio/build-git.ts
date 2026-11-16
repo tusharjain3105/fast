@@ -26,10 +26,14 @@ import {
   type UndoResult,
   userArgs,
 } from "./checkpoint";
+import { LEGACY_STATE_DIR, statePath } from "./state-dir";
 import type { FileAuthor, FileStatus } from "./threads";
 
 export const BUILD_BRANCH_PREFIX = "studio/build-";
-export const PREVIEW_DIR = ".fast/studio/preview";
+/** Preview worktrees, in Studio's state folder outside the app. */
+export function previewDir(root: string): string {
+  return statePath(root, "preview");
+}
 const STUDIO_PREFIX = "fast studio:";
 const SHA = /^[0-9a-f]{40}$/;
 const BUILD_ID = /^[0-9a-f]{6,12}$/;
@@ -114,9 +118,9 @@ export async function keepBuild(
 ): Promise<{ how: "fast-forward" | "merge"; sha: string }> {
   await onBranch(root, b);
   await commitAll(root, `${CHECKPOINT_PREFIX} before keeping ${b.branch}`, {});
-  await must(root, ["switch", "-q", b.base]);
+  await must(root, ["switch", "-q", "--", b.base]);
   let how: "fast-forward" | "merge" = "fast-forward";
-  const ff = await git(root, ["merge", "--ff-only", "-q", b.branch]);
+  const ff = await git(root, ["merge", "--ff-only", "-q", `refs/heads/${b.branch}`]);
   if (!ff.ok) {
     how = "merge";
     const user = await userArgs(root, {});
@@ -130,17 +134,17 @@ export async function keepBuild(
       `${STUDIO_PREFIX} keep ${b.branch}`,
       "-m",
       STUDIO_TRAILER,
-      b.branch,
+      `refs/heads/${b.branch}`,
     ]);
     if (!merge.ok) {
       await git(root, ["merge", "--abort"]);
-      await git(root, ["switch", "-q", b.branch]);
+      await git(root, ["switch", "-q", "--", b.branch]);
       throw new Error(
         `Keeping the build would conflict with changes made on ${b.base} since it started; nothing was merged. ${merge.err}`.trim(),
       );
     }
   }
-  await must(root, ["branch", "-d", b.branch]);
+  await must(root, ["branch", "-d", "--", b.branch]);
   return { how, sha: (await must(root, ["rev-parse", "HEAD"])).trim() };
 }
 
@@ -149,8 +153,8 @@ export async function discardBuild(root: string, b: BuildBranch): Promise<void> 
   await onBranch(root, b);
   // Saved on the branch first, so the switch neither carries it over nor refuses.
   await commitAll(root, `${CHECKPOINT_PREFIX} before discarding ${b.branch}`, {});
-  await must(root, ["switch", "-q", b.base]);
-  await must(root, ["branch", "-D", b.branch]);
+  await must(root, ["switch", "-q", "--", b.base]);
+  await must(root, ["branch", "-D", "--", b.branch]);
 }
 
 export interface DiffFile {
@@ -162,7 +166,7 @@ export interface DiffFile {
 }
 
 async function forkPoint(root: string, b: BuildBranch): Promise<string> {
-  const base = await git(root, ["merge-base", b.base, "HEAD"]);
+  const base = await git(root, ["merge-base", `refs/heads/${b.base}`, "HEAD"]);
   return base.ok ? base.out.trim() : b.baseSha;
 }
 
@@ -348,11 +352,11 @@ export async function rewindTo(root: string, sha: string): Promise<UndoResult> {
 // Preview: a commit checked out in a temporary worktree, for a second dev server
 // ---------------------------------------------------------------------------
 
-/** Checks out `sha` detached under .fast/studio/preview, sharing the app's installed packages. */
+/** Checks out `sha` detached in Studio's state folder, sharing the app's installed packages. */
 export async function addPreviewWorktree(root: string, sha: string): Promise<string> {
   await requireCommit(root, sha);
   await assertSafeRepo(root);
-  const dir = join(root, PREVIEW_DIR, sha.slice(0, 12));
+  const dir = join(previewDir(root), sha.slice(0, 12));
   if (existsSync(dir)) await removePreviewWorktree(root, dir);
   await must(root, ["worktree", "add", "-q", "--detach", dir, sha]);
   const modules = join(root, "node_modules");
@@ -363,8 +367,8 @@ export async function addPreviewWorktree(root: string, sha: string): Promise<str
 }
 
 export async function removePreviewWorktree(root: string, dir: string): Promise<void> {
-  const base = join(root, PREVIEW_DIR);
-  if (!dir.startsWith(`${base}/`)) throw new Error("Not a preview worktree.");
+  const bases = [previewDir(root), join(root, LEGACY_STATE_DIR, "preview")];
+  if (!bases.some((base) => dir.startsWith(`${base}/`))) throw new Error("Not a preview worktree.");
   // The link first, so removing the worktree never walks into the app's packages.
   rmSync(join(dir, "node_modules"), { force: true });
   await git(root, ["worktree", "remove", "--force", dir]);
@@ -372,15 +376,19 @@ export async function removePreviewWorktree(root: string, dir: string): Promise<
   await git(root, ["worktree", "prune"]);
 }
 
-/** Removes every preview a previous Studio left behind. */
+/** Removes every preview a previous Studio left behind, and the old in-app state folder. */
 export async function cleanPreviews(root: string): Promise<void> {
-  const base = join(root, PREVIEW_DIR);
-  if (!existsSync(base)) return;
-  if (!(await gitInfo(root)).repo) {
-    rmSync(base, { recursive: true, force: true });
-    return;
+  const legacy = join(root, LEGACY_STATE_DIR);
+  for (const base of [previewDir(root), join(legacy, "preview")]) {
+    if (!existsSync(base)) continue;
+    if (!(await gitInfo(root)).repo) {
+      rmSync(base, { recursive: true, force: true });
+      continue;
+    }
+    for (const name of readdirSync(base)) await removePreviewWorktree(root, join(base, name));
   }
-  for (const name of readdirSync(base)) await removePreviewWorktree(root, join(base, name));
+  // ensureStateDir moved what was worth keeping; only previews were left for here.
+  rmSync(legacy, { recursive: true, force: true });
 }
 
 export interface CommitFile {

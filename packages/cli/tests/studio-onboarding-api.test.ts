@@ -99,7 +99,7 @@ describe("fast studio: onboarding API", () => {
     }
     expect(state.phase).toBe("failed");
     expect(state.error).toContain("No local Fast release");
-    expect(readdirSync(dir)).toEqual([".fast"]);
+    expect(readdirSync(dir)).toEqual([]);
   });
 
   it("Prefer forms, a graph answer and an edit, each validated", async () => {

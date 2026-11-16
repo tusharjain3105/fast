@@ -10,8 +10,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { networkInterfaces, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
+import { mcpConfigFile, sessionFile } from "../src/studio/supervisor";
 import { CLI, writeApp } from "./helpers/app-server";
 import { type RunningStudio, startStudio } from "./helpers/studio";
 
@@ -348,39 +349,37 @@ describe("fast studio: cleanup", () => {
     const dir = app(PAGE);
     running = await startStudio(dir);
     const up = await running.waitFor((s) => s.devServer.state === "running");
-    expect(existsSync(join(dir, ".fast", "studio", "session.json"))).toBe(true);
-    expect(existsSync(join(dir, ".fast", "studio", "mcp.json"))).toBe(true);
-    const session = JSON.parse(
-      readFileSync(join(dir, ".fast", "studio", "session.json"), "utf8"),
-    ) as {
+    expect(existsSync(sessionFile(dir))).toBe(true);
+    expect(existsSync(mcpConfigFile(dir))).toBe(true);
+    const session = JSON.parse(readFileSync(sessionFile(dir), "utf8")) as {
       pid: number;
     };
     process.kill(session.pid, "SIGHUP");
     expect(await running.exited).toBe(0);
     running = null;
     expect(await gone(up.devServer.pid as number)).toBe(true);
-    expect(existsSync(join(dir, ".fast", "studio", "session.json"))).toBe(false);
-    expect(existsSync(join(dir, ".fast", "studio", "mcp.json"))).toBe(false);
+    expect(existsSync(sessionFile(dir))).toBe(false);
+    expect(existsSync(mcpConfigFile(dir))).toBe(false);
   });
 
   it("session.json is written owner-only, in an owner-only folder", async () => {
     const dir = app(PAGE);
     running = await startStudio(dir);
     await running.waitFor((s) => s.app.state === "ready");
-    expect(statSync(join(dir, ".fast", "studio", "session.json")).mode & 0o777).toBe(0o600);
+    expect(statSync(sessionFile(dir)).mode & 0o777).toBe(0o600);
     // Rewritten when the dev server's pid changes: still owner-only.
     const pid = (await running.waitFor((s) => s.devServer.pid !== null)).devServer.pid as number;
     process.kill(pid, "SIGKILL");
     await running.waitFor((s) => s.devServer.pid !== null && s.devServer.pid !== pid);
     await Bun.sleep(1_200);
-    expect(statSync(join(dir, ".fast", "studio", "session.json")).mode & 0o777).toBe(0o600);
-    expect(statSync(join(dir, ".fast", "studio")).mode & 0o777).toBe(0o700);
+    expect(statSync(sessionFile(dir)).mode & 0o777).toBe(0o600);
+    expect(statSync(dirname(sessionFile(dir))).mode & 0o777).toBe(0o700);
+    expect(sessionFile(dir).startsWith(dir)).toBe(false);
   });
 
   it("a stale session from a dead Studio: its fast dev for this app is stopped, its files removed", async () => {
     const dir = app(PAGE);
-    const studioDir = join(dir, ".fast", "studio");
-    mkdirSync(studioDir, { recursive: true });
+    const studioDir = dirname(sessionFile(dir));
     const dead = Bun.spawn(["bun", "-e", "0"]);
     await dead.exited;
     // Stands in for the old Studio's child: its command line names fast dev for this app.
@@ -468,7 +467,7 @@ describe("fast studio: --host ::1", () => {
       expect(out).toMatch(/http:\/\/\[::1\]:\d+\/\?token=/);
       expect(out).not.toContain("[[");
       const end2 = Date.now() + 10_000;
-      while (!existsSync(join(dir, ".fast", "studio", "session.json")) && Date.now() < end2) {
+      while (!existsSync(sessionFile(dir)) && Date.now() < end2) {
         await Bun.sleep(25);
       }
       const mcp = Bun.spawn(["bun", CLI, "studio", "mcp", dir], {

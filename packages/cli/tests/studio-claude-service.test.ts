@@ -13,7 +13,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { type ClaudeService, createClaudeService } from "../src/studio/claude-service";
-import type { Thread } from "../src/studio/threads";
+import { mcpConfigFile } from "../src/studio/supervisor";
+import { type Thread, threadsDir } from "../src/studio/threads";
 
 const BASE = process.env.FAST_STUDIO_GIT_TMP ?? tmpdir();
 const FAKE = join(import.meta.dir, "fixtures", "claude-stream", "fake-claude.ts");
@@ -50,8 +51,7 @@ function app(withGit: boolean): string {
   mkdirSync(join(root, "routes"));
   writeFileSync(join(root, "routes", "index.tsx"), "export default () => <h1>home</h1>;\n");
   // What the supervisor writes for Claude Code; the fake never reads it.
-  mkdirSync(join(root, ".fast", "studio"), { recursive: true });
-  writeFileSync(join(root, ".fast", "studio", "mcp.json"), '{ "mcpServers": {} }\n');
+  writeFileSync(mcpConfigFile(root), '{ "mcpServers": {} }\n');
   if (withGit) {
     const git = (args: string[]): void => {
       // Without GIT_*: a git hook running this suite would aim git at the repo being committed.
@@ -102,7 +102,7 @@ function start(
   const sent: unknown[] = [];
   const svc = createClaudeService({
     root,
-    mcpConfig: join(root, ".fast", "studio", "mcp.json"),
+    mcpConfig: mcpConfigFile(root),
     broadcast: (message) => sent.push(message),
     findBin: () => bin,
     turnTimeoutMs,
@@ -205,7 +205,7 @@ describe("claude-service: a turn", () => {
     expect(JSON.stringify(thread)).toContain("[redacted]");
     expect(JSON.stringify(thread)).not.toContain(secret);
     expect(JSON.stringify(sent)).not.toContain(secret);
-    const saved = readFileSync(join(root, ".fast", "studio", "threads", `${answer.threadId}.json`));
+    const saved = readFileSync(join(threadsDir(root), `${answer.threadId}.json`));
     expect(saved.toString()).toContain("[redacted]");
     expect(saved.toString()).not.toContain(secret);
   });

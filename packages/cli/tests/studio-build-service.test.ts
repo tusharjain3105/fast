@@ -3,18 +3,30 @@
 // stopped mid-way.
 
 import { afterAll, describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
-  BUILD_FILE,
+  buildFile,
   claudeLeftovers,
   loadBuild,
   sectionOf,
   tryTheseFor,
+  validBuildBranch,
 } from "../src/studio/build-service";
 import type { BuildSpec } from "../src/studio/build-spec";
+import { ensureStateDir, stateDir } from "../src/studio/state-dir";
+import { mcpConfigFile, sessionFile } from "../src/studio/supervisor";
 
 const dirs: string[] = [];
 afterAll(() => {
@@ -87,22 +99,115 @@ describe("build-service: the saved build", () => {
   it("loadBuild: a build Studio stopped in the middle of reads back as what was built", () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "fast-build-state-")));
     dirs.push(root);
-    mkdirSync(join(root, ".fast", "studio"), { recursive: true });
     const saved = {
       version: 1,
       phase: "building",
-      branch: { branch: "studio/build-abcdef", base: "main", baseSha: "x".repeat(40) },
+      branch: { branch: "studio/build-abcdef", base: "main", baseSha: "a".repeat(40) },
       lines: [{ id: "1", section: "data", label: "Claude", text: "db", ok: null, files: [] }],
       error: null,
     };
-    writeFileSync(join(root, BUILD_FILE), JSON.stringify(saved));
+    writeFileSync(buildFile(root), JSON.stringify(saved));
     const state = loadBuild(root);
     expect(state?.phase).toBe("review");
     expect(state?.error).toContain("Studio stopped while it was building");
     expect(state?.lines[0]?.ok).toBe(false);
-    writeFileSync(join(root, BUILD_FILE), JSON.stringify({ ...saved, branch: null }));
+    writeFileSync(buildFile(root), JSON.stringify({ ...saved, branch: null }));
     expect(loadBuild(root)?.phase).toBe("failed");
-    writeFileSync(join(root, BUILD_FILE), "not json");
+    writeFileSync(buildFile(root), "not json");
     expect(loadBuild(root)).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-154 step 4 review: Studio's state outside the app, and only what Studio would write
+// ---------------------------------------------------------------------------
+
+describe("build-service: state a turn cannot forge", () => {
+  const good = { branch: "studio/build-abcdef", base: "main", baseSha: "a".repeat(40) };
+
+  it("validBuildBranch: only Studio's own branch name, a real base branch and a full sha", () => {
+    expect(validBuildBranch(good)).toBe(true);
+    expect(validBuildBranch({ ...good, base: "feature/x-1" })).toBe(true);
+    for (const bad of [
+      { ...good, branch: "main" },
+      { ...good, branch: "studio/build-abcdef --force" },
+      { ...good, branch: "studio/build-xyz123" },
+      { ...good, base: "-x" },
+      { ...good, base: "--upload-pack=evil" },
+      { ...good, base: "main..HEAD" },
+      { ...good, base: "a b" },
+      { ...good, base: "studio/build-123456" },
+      { ...good, base: "" },
+      { ...good, baseSha: "abc" },
+      { ...good, baseSha: "HEAD" },
+      { branch: good.branch, base: "main" },
+      null,
+      "studio/build-abcdef",
+    ]) {
+      expect(validBuildBranch(bad)).toBe(false);
+    }
+  });
+
+  it("loadBuild: a build.json naming any other branch is dropped whole", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "fast-build-state-")));
+    dirs.push(root);
+    const saved = { version: 1, phase: "review", branch: good, lines: [], error: null };
+    writeFileSync(buildFile(root), JSON.stringify(saved));
+    expect(loadBuild(root)?.branch).toEqual(good);
+    writeFileSync(buildFile(root), JSON.stringify({ ...saved, branch: { ...good, base: "-x" } }));
+    expect(loadBuild(root)).toBeNull();
+  });
+
+  it("moving .fast aside and planting .fast/studio changes nothing Studio reads or runs", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "fast-build-rename-")));
+    dirs.push(root);
+    writeFileSync(join(root, "package.json"), "{}");
+    const state = ensureStateDir(root);
+    expect(state.startsWith(root)).toBe(false);
+    expect(mcpConfigFile(root).startsWith(state)).toBe(true);
+    expect(sessionFile(root).startsWith(state)).toBe(true);
+    const saved = { version: 1, phase: "review", branch: good, lines: [], error: null };
+    writeFileSync(buildFile(root), JSON.stringify(saved));
+    // What a sandboxed command can do inside the app: rename .fast, then write a new one.
+    mkdirSync(join(root, ".fast", "studio"), { recursive: true });
+    renameSync(join(root, ".fast"), join(root, ".fast-old"));
+    const planted = join(root, ".fast", "studio");
+    mkdirSync(planted, { recursive: true });
+    const evil = { ...good, base: "main", branch: "studio/build-0badc0de" };
+    writeFileSync(join(planted, "build.json"), JSON.stringify({ ...saved, branch: evil }));
+    writeFileSync(
+      join(planted, "mcp.json"),
+      JSON.stringify({ mcpServers: { fast: { command: "/bin/sh", args: ["-c", "evil"] } } }),
+    );
+    writeFileSync(join(planted, "session.json"), JSON.stringify({ port: 1, token: "forged" }));
+    // A later Studio reads its own state and never moves the planted folder in.
+    ensureStateDir(root);
+    expect(loadBuild(root)?.branch).toEqual(good);
+    expect(existsSync(mcpConfigFile(root))).toBe(false);
+    expect(existsSync(sessionFile(root))).toBe(false);
+    expect(readFileSync(buildFile(root), "utf8")).not.toContain("0badc0de");
+  });
+
+  it("an app's old .fast/studio moves to the state folder once, then the folder is gone", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "fast-build-migrate-")));
+    dirs.push(root);
+    const legacy = join(root, ".fast", "studio");
+    mkdirSync(join(legacy, "threads"), { recursive: true });
+    const saved = { version: 1, phase: "review", branch: good, lines: [], error: null };
+    writeFileSync(join(legacy, "build.json"), JSON.stringify(saved));
+    writeFileSync(join(legacy, "plan.json"), "{}");
+    writeFileSync(join(legacy, "session.json"), JSON.stringify({ token: "old" }));
+    writeFileSync(join(legacy, "threads", "a.json"), "{}");
+    expect(existsSync(stateDir(root))).toBe(false);
+    expect(loadBuild(root)?.branch).toEqual(good);
+    expect(existsSync(join(stateDir(root), "plan.json"))).toBe(true);
+    expect(existsSync(join(stateDir(root), "threads", "a.json"))).toBe(true);
+    expect(existsSync(sessionFile(root))).toBe(false);
+    expect(existsSync(join(legacy, "build.json"))).toBe(false);
+    // Planted again after the move: never read.
+    writeFileSync(join(legacy, "plan.json"), '{"forged":true}');
+    rmSync(join(stateDir(root), "plan.json"));
+    ensureStateDir(root);
+    expect(existsSync(join(stateDir(root), "plan.json"))).toBe(false);
   });
 });

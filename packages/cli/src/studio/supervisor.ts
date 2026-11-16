@@ -3,15 +3,7 @@
 // `fast dev` as a supervised child, so Studio stays up when the app crashes and before it has
 // any routes.
 
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
 import type { Server, ServerWebSocket } from "bun";
@@ -39,12 +31,20 @@ import { allowedHostnames, checkStudioRequest, newStudioToken } from "./guard";
 import { createMcpHandler, handleRaw, type McpHandler } from "./mcp";
 import { createStudioTools, type DevServerView, type ToolContext } from "./mcp-tools";
 import { attachmentLimit, createOnboarding, type EditInput, type Onboarding } from "./onboarding";
+import { statePath, studioHome, writeStateFile } from "./state-dir";
 import { planIssues } from "./ui/onboarding/plan";
 import { CORE_PREFIX, createWorkbenchAssets, UI_PREFIX } from "./workbench-assets";
 import { renderWorkbenchPage } from "./workbench-page";
 
-export const SESSION_FILE = ".fast/studio/session.json";
-export const MCP_CONFIG_FILE = ".fast/studio/mcp.json";
+/** Studio's session (port, token, pids) for the app, in its state folder outside the app. */
+export function sessionFile(root: string): string {
+  return statePath(root, "session.json");
+}
+
+/** The Claude Code config for Fast's MCP server, beside the session. */
+export function mcpConfigFile(root: string): string {
+  return statePath(root, "mcp.json");
+}
 
 export interface SupervisorOptions {
   root: string;
@@ -245,7 +245,7 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
 
   const claude: ClaudeService = createClaudeService({
     root,
-    mcpConfig: join(root, MCP_CONFIG_FILE),
+    mcpConfig: mcpConfigFile(root),
     broadcast: send,
   });
   const assets = createWorkbenchAssets();
@@ -545,32 +545,29 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
   hostnames = allowedHostnames(options.host);
   const url = `http://${urlHost(options.host)}:${port}/?token=${token}`;
 
-  // The token sits on disk only under .fast (gitignored), owner-readable, so `fast studio mcp`
-  // started by Claude Code finds this Studio without the token on its command line.
+  // The token sits on disk only in Studio's state folder outside the app, owner-readable, so
+  // `fast studio mcp` started by Claude Code finds this Studio without the token on its
+  // command line, and nothing a turn runs inside the app can read or replace it.
   function writeSession(): void {
     if (!existsSync(join(root, "package.json"))) return;
-    const dir = join(root, ".fast", "studio");
-    mkdirSync(dir, { recursive: true, mode: 0o700 });
-    // mkdir's mode applies only to a folder it creates; an existing one is tightened here.
-    chmodSync(dir, 0o700);
-    const sessionPath = join(root, SESSION_FILE);
     const childPid = child?.status().pid ?? null;
     // Created 0600 under a new name and renamed into place: never readable by others, not even
     // for the moment between a write and a chmod.
-    const temp = `${sessionPath}.${process.pid}.tmp`;
-    rmSync(temp, { force: true });
-    writeFileSync(
-      temp,
+    writeStateFile(
+      sessionFile(root),
       JSON.stringify({ port, host: options.host, token, pid: process.pid, childPid }),
-      { mode: 0o600, flag: "wx" },
     );
-    renameSync(temp, sessionPath);
     const mcpConfig = {
       mcpServers: {
-        fast: { command: process.execPath, args: [options.cliEntry, "studio", "mcp", root] },
+        fast: {
+          command: process.execPath,
+          args: [options.cliEntry, "studio", "mcp", root],
+          // So `fast studio mcp` finds this session wherever Studio keeps its state.
+          env: { FAST_STUDIO_HOME: studioHome() },
+        },
       },
     };
-    writeFileSync(join(root, MCP_CONFIG_FILE), `${JSON.stringify(mcpConfig, null, 2)}\n`);
+    writeStateFile(mcpConfigFile(root), `${JSON.stringify(mcpConfig, null, 2)}\n`);
   }
 
   let sessionWritten = false;
@@ -773,8 +770,8 @@ function isAlive(pid: number): boolean {
 }
 
 function removeSessionFiles(root: string): void {
-  rmSync(join(root, SESSION_FILE), { force: true });
-  rmSync(join(root, MCP_CONFIG_FILE), { force: true });
+  rmSync(sessionFile(root), { force: true });
+  rmSync(mcpConfigFile(root), { force: true });
 }
 
 /**
@@ -783,7 +780,7 @@ function removeSessionFiles(root: string): void {
  * is never killed, and the old files are removed. A live Studio's session is left alone.
  */
 export function cleanStaleSession(root: string, cliEntries: readonly string[]): void {
-  const path = join(root, SESSION_FILE);
+  const path = sessionFile(root);
   if (!existsSync(path)) return;
   let session: { pid?: unknown; childPid?: unknown };
   try {
@@ -883,7 +880,7 @@ export async function serveMcpStdio(o: {
 }
 
 async function findRunningStudio(root: string): Promise<{ base: string; token: string } | null> {
-  const file = Bun.file(join(root, SESSION_FILE));
+  const file = Bun.file(sessionFile(root));
   if (!(await file.exists())) return null;
   try {
     const session = (await file.json()) as { port: number; token: string; host: string };

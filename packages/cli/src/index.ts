@@ -6897,7 +6897,8 @@ ${embeddedAppSource({
     });
     console.log(kleur.cyan(`\n🎨 Fast Studio: ${studio.url}`));
     console.log(kleur.dim(`   ${root}`));
-    console.log(kleur.dim("   Claude Code: claude --mcp-config .fast/studio/mcp.json"));
+    const { mcpConfigFile } = await import("./studio/supervisor");
+    console.log(kleur.dim(`   Claude Code: claude --mcp-config ${mcpConfigFile(root)}`));
     const wantsOpen = studioValues.open === true && studioValues["no-open"] !== true;
     if (
       shouldOpenBrowser({ open: wantsOpen, isTTY: process.stdout.isTTY === true, env: process.env })

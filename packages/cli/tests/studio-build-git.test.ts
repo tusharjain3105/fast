@@ -25,6 +25,7 @@ import {
   keepBuild,
   listBuildBranches,
   listHistory,
+  previewDir,
   removePreviewWorktree,
   rewindTo,
   startBuildBranch,
@@ -328,7 +329,7 @@ describe("build-git: History", () => {
     );
   });
 
-  it("preview: a detached worktree under .fast/studio/preview, removed after, the app untouched", async () => {
+  it("preview: a detached worktree in Studio's state folder, removed after, the app untouched", async () => {
     const root = await newApp();
     const first = git(root, ["rev-parse", "HEAD"]);
     write(root, { "routes/one.tsx": "one\n" });
@@ -337,7 +338,8 @@ describe("build-git: History", () => {
     mkdirSync(join(root, "node_modules"), { recursive: true });
     const head = git(root, ["rev-parse", "HEAD"]);
     const dir = await addPreviewWorktree(root, first);
-    expect(dir.startsWith(join(root, ".fast", "studio", "preview"))).toBe(true);
+    expect(dir.startsWith(previewDir(root))).toBe(true);
+    expect(dir.startsWith(root)).toBe(false);
     expect(existsSync(join(dir, "routes/index.tsx"))).toBe(true);
     expect(existsSync(join(dir, "routes/one.tsx"))).toBe(false);
     expect(existsSync(join(dir, "node_modules"))).toBe(true);

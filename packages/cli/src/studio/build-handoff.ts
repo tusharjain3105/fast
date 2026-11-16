@@ -12,7 +12,7 @@ export interface Handoff {
 export type HandOff = (plan: PlanDoc) => Promise<Answer<Handoff>>;
 
 export const NO_BUILD_STEP =
-  "No build step is attached here. Your plan is complete and saved in .fast/studio/plan.json; nothing was written to the app.";
+  "No build step is attached here. Your plan is complete and saved; nothing was written to the app.";
 
 export const BUILD_STARTED =
   "Studio is building your app on its own branch. Try it when it is done; nothing reaches your main branch until you keep it.";

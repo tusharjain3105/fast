@@ -35,7 +35,7 @@ import {
 
 export interface ClaudeServiceOptions {
   root: string;
-  /** Absolute path of `.fast/studio/mcp.json`. */
+  /** Absolute path of the session's mcp.json, in Studio's state folder. */
   mcpConfig: string;
   broadcast(message: Record<string, unknown>): void;
   /** Where `claude` is; PATH by default. */

@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { PROVENANCE_FILE } from "../src/studio/app-files";
+import { provenanceFile } from "../src/studio/app-files";
 import {
   changedSince,
   CHECKPOINT_PREFIX,
@@ -397,8 +397,9 @@ describe("checkpoint: labelChanges", () => {
     write(root, { "server/a.ts": tool, "server/b.ts": "edited after the tool\n" });
     const hash = new Bun.CryptoHasher("sha256").update(tool).digest("hex");
     const at = new Date().toISOString();
-    write(root, {
-      [PROVENANCE_FILE]: JSON.stringify({
+    writeFileSync(
+      provenanceFile(root),
+      JSON.stringify({
         version: 1,
         files: {
           "server/a.ts": { tool: "create_entity", at, sha256: hash },
@@ -406,7 +407,7 @@ describe("checkpoint: labelChanges", () => {
           "routes/index.tsx": { tool: "add_route", at: "2020-01-01T00:00:00.000Z", sha256: "x" },
         },
       }),
-    });
+    );
     const labelled = labelChanges(
       root,
       [

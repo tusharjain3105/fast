@@ -93,7 +93,8 @@ async function perform(block: Block): Promise<void> {
   }
   if (block.id === undefined || !block.name?.startsWith("mcp__fast__")) return;
   const session = JSON.parse(
-    readFileSync(join(process.cwd(), ".fast/studio/session.json"), "utf8"),
+    // The session sits beside the MCP config Studio passed, in its state folder.
+    readFileSync(join(dirname(at("--mcp-config") ?? ""), "session.json"), "utf8"),
   ) as {
     port: number;
     token: string;
