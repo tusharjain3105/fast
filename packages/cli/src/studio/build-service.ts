@@ -38,7 +38,14 @@ import {
   keepBuild,
   startBuildBranch,
 } from "./build-git";
-import { BUILD_SYSTEM_PROMPT, changeBuildPrompt, firstBuildPrompt } from "./build-prompt";
+import {
+  BUILD_SYSTEM_PROMPT,
+  changeBuildPrompt,
+  EXTEND_SYSTEM_PROMPT,
+  extendBuildPrompt,
+  type Extension,
+  firstBuildPrompt,
+} from "./build-prompt";
 import { type BuildSpec, buildSpecOf, plannedLeftovers } from "./build-spec";
 import { type CheckSandbox, checkSandbox, noSandbox } from "./check-sandbox";
 import { commitAll, gitInfo, initRepo } from "./checkpoint";
@@ -46,6 +53,7 @@ import { STUDIO_BASH_COMMANDS } from "./claude-argv";
 import type { Answer, ClaudeService } from "./claude-service";
 import type { BridgeEvent } from "./claude-stream";
 import { mintTicket } from "./dev-users";
+import { clearStudioBase, isStudioBase } from "./fresh-app";
 import type { McpTool } from "./mcp";
 import { createValueRedactor, envFileValues, redactInPlace } from "./redact";
 import { signInFiles } from "./sign-in-scaffold";
@@ -145,7 +153,8 @@ export interface BuildServiceOptions {
 
 export interface BuildService {
   state(): BuildState | null;
-  start(doc: PlanDoc, request?: string | null): Promise<Answer<object>>;
+  /** `extend`: Project settings' re-describe, built on the app as it is (PRD-154 step 5). */
+  start(doc: PlanDoc, request?: string | null, extend?: Extension | null): Promise<Answer<object>>;
   stop(): boolean;
   keep(): Promise<Answer<{ how: string; sha: string }>>;
   discard(): Promise<Answer<object>>;
@@ -459,7 +468,8 @@ export function createBuildService(options: BuildServiceOptions): BuildService {
       "Fast tool",
       "Base app: config, env, layout and security defaults",
       async () => {
-        await scaffold.scaffoldBlank({
+        // The same base `bun create fast --studio` writes, with the check every build step runs.
+        await scaffold.scaffoldStudioApp({
           targetDir: root,
           name: spec.packageName,
           title: spec.appName,
@@ -470,13 +480,6 @@ export function createBuildService(options: BuildServiceOptions): BuildService {
           useDeploy: spec.deploy,
           release,
         });
-        // The check every build step runs: route types, then the type checker.
-        const pkgPath = join(root, "package.json");
-        const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as {
-          scripts?: Record<string, string>;
-        };
-        pkg.scripts = { ...pkg.scripts, check: "fast types && tsc --noEmit" };
-        writeFileSync(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
         const files = [
           "package.json",
           "fast.config.ts",
@@ -599,14 +602,14 @@ export function createBuildService(options: BuildServiceOptions): BuildService {
     }
   }
 
-  async function runTurn(spec: BuildSpec, prompt: string): Promise<Turn> {
+  async function runTurn(spec: BuildSpec, prompt: string, systemPrompt: string): Promise<Turn> {
     options.ensureSession();
     return new Promise<Turn>((resolveTurn, rejectTurn) => {
       void options.claude
         .send(
           { threadId: state?.threadId ?? null, prompt, context: null },
           {
-            systemPrompt: BUILD_SYSTEM_PROMPT,
+            systemPrompt,
             timeoutMs: turnTimeoutMs,
             title: `Build ${spec.appName}`,
             onEvent,
@@ -813,14 +816,22 @@ export function createBuildService(options: BuildServiceOptions): BuildService {
     publish(true);
   }
 
-  async function run(spec: BuildSpec, request: string | null): Promise<void> {
+  async function run(
+    spec: BuildSpec,
+    request: string | null,
+    extend: Extension | null,
+  ): Promise<void> {
     rereadSecrets();
     const continuing = state?.branch !== null && state?.branch !== undefined;
     try {
       if (!continuing) {
-        if (!existsSync(join(root, "package.json"))) {
+        // No app yet, or the untouched base `bun create fast --studio` wrote: write it with the
+        // plan's choices. An extension builds on the app as it is.
+        const base = extend === null && (await isStudioBase(root));
+        if (extend === null && (base || !existsSync(join(root, "package.json")))) {
           options.holdDev(true);
           try {
+            if (base) await clearStudioBase(root);
             await scaffoldApp(spec);
             if (state !== null) state.scaffolded = true;
           } finally {
@@ -845,8 +856,13 @@ export function createBuildService(options: BuildServiceOptions): BuildService {
       if (state === null) return;
       state.phase = "building";
       publish(true);
-      const prompt = continuing ? changeBuildPrompt(spec, request) : firstBuildPrompt(spec);
-      const turn = await runTurn(spec, prompt);
+      const prompt = continuing
+        ? changeBuildPrompt(spec, request)
+        : extend !== null
+          ? extendBuildPrompt(spec, extend)
+          : firstBuildPrompt(spec);
+      const system = extend !== null && !continuing ? EXTEND_SYSTEM_PROMPT : BUILD_SYSTEM_PROMPT;
+      const turn = await runTurn(spec, prompt, system);
       await afterTurn(spec, turn);
     } catch (error) {
       if (state !== null) {
@@ -897,7 +913,7 @@ export function createBuildService(options: BuildServiceOptions): BuildService {
     state: () => state,
     busy,
 
-    async start(doc, request = null): Promise<Answer<object>> {
+    async start(doc, request = null, extend = null): Promise<Answer<object>> {
       if (busy()) return fail(409, "A build is running already.");
       if (state !== null && state.phase !== "changes" && state.phase !== "failed") {
         return fail(409, "Keep or discard the current build first.");
@@ -947,7 +963,7 @@ export function createBuildService(options: BuildServiceOptions): BuildService {
       const asked = request ?? (said.length === 0 ? null : said.join("\n"));
       running = true;
       publish(true);
-      task = run(spec, asked).finally(() => {
+      task = run(spec, asked, extend).finally(() => {
         running = false;
         publish(true);
       });

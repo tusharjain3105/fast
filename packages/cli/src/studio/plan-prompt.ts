@@ -93,3 +93,50 @@ export function laterTurnPrompt(doc: PlanDoc, input: FirstTurnInput): string {
     "Return the whole revised plan. In questions, return only the open ones (same ids) and any new one these answers raise, at most 7, possibly none. In message, say what changed in 1 or 2 sentences.",
   ].join("\n\n");
 }
+
+// ---------------------------------------------------------------------------
+// PRD-154 step 5: Project settings' re-describe
+// ---------------------------------------------------------------------------
+
+/** The app as Studio sees it: its plan, and what its files hold. */
+export interface CurrentApp {
+  appName: string;
+  category: string | null;
+  surfaces: string[];
+  capabilities: string[];
+  entities: { name: string; fields: string[] }[];
+  routes: string[];
+  flows: string[];
+}
+
+export interface RedescribeInput {
+  original: string;
+  earlier: readonly string[];
+  added: string;
+  current: CurrentApp;
+}
+
+export const REDESCRIBE_MARKER = "This is a re-describe planning turn.";
+
+export function redescribePrompt(input: RedescribeInput): string {
+  return [
+    `Propose what to add to an app that already exists. ${REDESCRIBE_MARKER}`,
+    "The app's original description:",
+    fenced(input.original === "" ? "(none: the app was made without Studio)" : input.original),
+    ...(input.earlier.length === 0
+      ? []
+      : ["Added to it since:", fenced(input.earlier.map((e) => `- ${e}`).join("\n"))]),
+    "What the user adds now:",
+    fenced(input.added),
+    "The app as it is now, from its plan and its files (you may Read, Glob and Grep the app's files to check):",
+    fenced(JSON.stringify(input.current, null, 2)),
+    [
+      "Return the plan schema holding only what is new: entities, routes and flows the app does",
+      "not have yet. Never repeat, change or remove an existing one; a new entity may relate to an",
+      "existing entity by its name. surfaces, category and capabilities describe the whole app",
+      "after this change, existing ones included. appName is the app's current name. Ask 0 to 7",
+      "questions, only about the new part, each with a recommended option. In message, say what",
+      "you propose to add in 1 or 2 sentences. Assumptions are only about the new part.",
+    ].join(" "),
+  ].join("\n\n");
+}

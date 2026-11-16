@@ -17,6 +17,8 @@
 // With --json-schema it is a planning turn: it prints one --output-format json result.
 //   FAKE_CLAUDE_PLAN=<file>        the result for a first turn (default ../claude-plan/collectibles.json)
 //   FAKE_CLAUDE_PLAN_UPDATE=<file> the result for a later turn (default collectibles-update.json)
+//   FAKE_CLAUDE_PLAN_REDESCRIBE=<file> the result for Project settings' re-describe turn
+//                                  (default todos-redescribe.json)
 //   FAKE_CLAUDE_PLAN_FAIL=1        prints nothing, says why on stderr, exits 1
 //   FAKE_CLAUDE_HANG=1             never finishes
 
@@ -49,9 +51,12 @@ if (args.includes("--json-schema")) {
   }
   const plans = join(import.meta.dir, "..", "claude-plan");
   const later = stdin.includes("This is a later planning turn.");
-  const file = later
-    ? (process.env.FAKE_CLAUDE_PLAN_UPDATE ?? join(plans, "collectibles-update.json"))
-    : (process.env.FAKE_CLAUDE_PLAN ?? join(plans, "collectibles.json"));
+  const redescribe = stdin.includes("This is a re-describe planning turn.");
+  const file = redescribe
+    ? (process.env.FAKE_CLAUDE_PLAN_REDESCRIBE ?? join(plans, "todos-redescribe.json"))
+    : later
+      ? (process.env.FAKE_CLAUDE_PLAN_UPDATE ?? join(plans, "collectibles-update.json"))
+      : (process.env.FAKE_CLAUDE_PLAN ?? join(plans, "collectibles.json"));
   process.stdout.write(readFileSync(file, "utf8"));
   process.exit(0);
 }

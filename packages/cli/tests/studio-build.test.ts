@@ -18,6 +18,8 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
+import { initRepoWithCommit } from "../../create-fast/git";
+import { scaffoldStudioApp, STUDIO_BASE, STUDIO_BASE_COMMIT } from "../../create-fast/scaffold";
 import { buildFile } from "../src/studio/build-service";
 import { mintTicket } from "../src/studio/dev-users";
 import { SIGN_IN_PATH } from "../src/studio/ui/sign-in-path";
@@ -50,11 +52,12 @@ function git(cwd: string, args: string[]): string {
   return run.stdout.toString().trim();
 }
 
-function studioEnv(extra: Record<string, string> = {}): Record<string, string> {
+function studioEnv(extra: Record<string, string> = {}, log?: string): Record<string, string> {
   const bin = temp("fast-build-bin-");
+  const logLine = log === undefined ? "" : `export FAKE_CLAUDE_LOG="${log}"\n`;
   writeFileSync(
     join(bin, "claude"),
-    `#!/bin/sh\nexport FAKE_CLAUDE_DELAY_MS=5\nexport FAKE_CLAUDE_EXECUTE=1\nexport FAKE_CLAUDE_FIXTURE="${join(FIXTURES, "claude-stream", "build-turn.jsonl")}"\nexport FAKE_CLAUDE_PLAN="${join(FIXTURES, "claude-plan", "todos.json")}"\nexport FAKE_CLAUDE_PLAN_UPDATE="${join(FIXTURES, "claude-plan", "todos-update.json")}"\nexec "${process.execPath}" "${FAKE}" "$@"\n`,
+    `#!/bin/sh\n${logLine}export FAKE_CLAUDE_DELAY_MS=5\nexport FAKE_CLAUDE_EXECUTE=1\nexport FAKE_CLAUDE_FIXTURE="${join(FIXTURES, "claude-stream", "build-turn.jsonl")}"\nexport FAKE_CLAUDE_PLAN="${join(FIXTURES, "claude-plan", "todos.json")}"\nexport FAKE_CLAUDE_PLAN_UPDATE="${join(FIXTURES, "claude-plan", "todos-update.json")}"\nexec "${process.execPath}" "${FAKE}" "$@"\n`,
   );
   chmodSync(join(bin, "claude"), 0o755);
   return {
@@ -127,8 +130,12 @@ async function waitFor(
   }
 }
 
-async function planAndBuild(dir: string, env: Record<string, string> = {}): Promise<void> {
-  running = await startStudio(dir, [], studioEnv(env));
+async function planAndBuild(
+  dir: string,
+  env: Record<string, string> = {},
+  log?: string,
+): Promise<void> {
+  running = await startStudio(dir, [], studioEnv(env, log));
   expect(
     (await post("/api/plan/start", { description: "A todo list for a small team." })).status,
   ).toBe(200);
@@ -340,4 +347,92 @@ describe("fast studio: Build it", () => {
     expect(readFileSync(buildFile(dir), "utf8")).not.toContain(secret);
     expect((await post("/api/build/run-checks")).status).toBe(409);
   }, 300_000);
+
+  // -------------------------------------------------------------------------
+  // PRD-154 step 5: the base `bun create fast --studio` wrote, and Settings' re-describe
+  // -------------------------------------------------------------------------
+
+  it("the base bun create fast --studio wrote shows onboarding and is written again with the plan's choices", async () => {
+    const dir = temp("fast-build-base-");
+    await scaffoldStudioApp({ targetDir: dir, name: "my-app", ...STUDIO_BASE, release: null });
+    linkAppModules(dir, REPO);
+    await initRepoWithCommit(dir, STUDIO_BASE_COMMIT);
+    expect(existsSync(join(dir, "routes", "global.css"))).toBe(true);
+
+    running = await startStudio(dir, [], studioEnv());
+    const status = (await (await studio().get("/api/status")).json()) as {
+      app: { fresh: boolean; state: string };
+    };
+    expect(status.app).toMatchObject({ fresh: true, state: "ready" });
+    const page = await (await studio().get("/")).text();
+    expect(page).toContain('data-app-state="no-app"');
+    await running.stop();
+    running = null;
+
+    await planAndBuild(dir);
+    await waitFor("review");
+    // The base, written again with the plan's choices (plain CSS), then the build on a branch.
+    expect(git(dir, ["log", "--format=%s", "main"]).split("\n")).toEqual([
+      "New Fast app",
+      STUDIO_BASE_COMMIT,
+    ]);
+    expect(existsSync(join(dir, "routes", "global.css"))).toBe(false);
+    expect(JSON.parse(readFileSync(join(dir, "package.json"), "utf8")).name).toBe("team-todos");
+    const after = (await (await studio().get("/api/status")).json()) as { app: { fresh: boolean } };
+    expect(after.app.fresh).toBe(false);
+  }, 300_000);
+
+  it("Settings: a re-describe after keep builds only the new part on a new branch", async () => {
+    const dir = temp("fast-build-app-");
+    linkAppModules(dir, REPO);
+    const log = join(temp("fast-build-log-"), "claude.log");
+    await planAndBuild(dir, {}, log);
+    await waitFor("review");
+    expect((await post("/api/build/keep")).status).toBe(200);
+    const mainBefore = git(dir, ["rev-parse", "main"]);
+
+    expect(
+      (await post("/api/settings/propose", { text: "We now also want comments on todos." })).status,
+    ).toBe(200);
+    const deadline = Date.now() + 30_000;
+    let settings: {
+      status: string;
+      proposal: { plan: { entities: { name: string }[] }; skipped: string[] } | null;
+    };
+    for (;;) {
+      const body = (await (await studio().get("/api/settings")).json()) as {
+        settings: typeof settings;
+      };
+      settings = body.settings;
+      if (settings.status === "proposed" || Date.now() > deadline) break;
+      await Bun.sleep(100);
+    }
+    expect(settings.status).toBe("proposed");
+    expect(settings.proposal?.plan.entities.map((e) => e.name)).toEqual(["Comment"]);
+    expect(settings.proposal?.skipped).toContain("entity Todo");
+    // Studio reads the app it built: the plan's /team is not proposed again.
+    expect(readFileSync(log, "utf8")).toContain("This is a re-describe planning turn.");
+
+    expect((await post("/api/settings/plan")).status).toBe(200);
+    // Start over would forget the plan the proposal is in.
+    expect((await post("/api/plan/reset")).status).toBe(409);
+    const answer = (await (await post("/api/plan/build")).json()) as { ok: boolean };
+    expect(answer.ok).toBe(true);
+    const built = await waitFor("review");
+    expect(built.branch?.base).toBe("main");
+    const prompts = readFileSync(log, "utf8").trim().split("\n");
+    const last = JSON.parse(prompts.at(-1) ?? "{}") as { stdin: string; argv: string[] };
+    expect(last.stdin).toContain("Build only this new part");
+    expect(last.stdin).toContain('"Comment"');
+    expect(last.argv.join(" ")).toContain("adds to an app that already exists");
+    // Nothing reached main yet, and the addition is kept.
+    expect(git(dir, ["rev-parse", "main"])).toBe(mainBefore);
+    const final = (await (await studio().get("/api/settings")).json()) as {
+      settings: { additions: { text: string }[]; extending: unknown };
+    };
+    expect(final.settings.additions.map((a) => a.text)).toEqual([
+      "We now also want comments on todos.",
+    ]);
+    expect(final.settings.extending).toBeNull();
+  }, 400_000);
 });
