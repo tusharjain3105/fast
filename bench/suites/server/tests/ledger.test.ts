@@ -23,7 +23,14 @@ import {
 } from "../ledger/cpu";
 import { renderItems } from "../ledger/floor";
 import { pathOf } from "../ledger/floor-batteries";
-import { ablationFor, buildIdFor, LEDGER_ROUTES, ledgerTable, summarize } from "../ledger/ledger";
+import {
+  ablationFor,
+  BEFORE_ID,
+  buildIdFor,
+  LEDGER_ROUTES,
+  ledgerTable,
+  summarize,
+} from "../ledger/ledger";
 import { hotFunctions, parseDuration, perRequest } from "../ledger/profile";
 import {
   BARE_PROFILE,
@@ -206,6 +213,14 @@ describe("ledger routes", () => {
     expect(ablationFor("all-batteries").removes).toContain("direct-chain");
     expect(() => ablationFor("nope")).toThrow("Unknown ablation");
   });
+
+  it("names the before build by its ref, for both apps, and needs one", () => {
+    const before = ablationFor("before", "main");
+    expect(before.ref).toBe("main");
+    expect(before.apps).toEqual(["bare", "batteries"]);
+    expect(before.edits).toBeUndefined();
+    expect(() => ablationFor("before")).toThrow("--before");
+  });
 });
 
 describe("ledger summary", () => {
@@ -234,6 +249,14 @@ describe("ledger summary", () => {
     expect(row?.sumOfStages).toBeCloseTo(0.7, 10);
     expect(row?.savings.all).toBeCloseTo(0.7, 10);
     expect(row?.spread).toBeCloseTo(0.4, 10);
+  });
+
+  it("gives the before build its paired column, outside the sum of stages", () => {
+    const [row] = summarize({
+      json: { ...samples.json, [`fast@${BEFORE_ID}`]: [16, 16.2, 16.4] },
+    });
+    expect(row?.savings[BEFORE_ID]).toBeCloseTo(-1, 10);
+    expect(row?.sumOfStages).toBeCloseTo(0.7, 10);
   });
 
   it("prints one row per route with a column per ablation", () => {

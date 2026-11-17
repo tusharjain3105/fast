@@ -2,7 +2,11 @@
 // and one scratch build of Fast per ablated stage, on every server bench route, interleaved.
 //
 //   bun bench/suites/server/ledger/ledger.ts [--rounds 5] [--requests 100000] [--warmup 30000]
-//     [--routes json,params,...] [--skip-build] [--out file.json]
+//     [--routes json,params,...] [--variants aa,...] [--before <git ref>] [--skip-build]
+//     [--out file.json]
+//
+// `--before main` adds a build of the same apps on that ref's packages to every route: its
+// column is this tree's saving against it, paired by round (negative is a regression).
 //
 // A route's stage cost is the paired saving of its ablation against the base build (cpu.ts).
 // The `aa` build is an identical copy: its saving is the method's noise on that route.
@@ -90,7 +94,14 @@ export function buildIdFor(variant: string, app: AppKind): string {
   return variant === "all" ? `all-${app}` : variant;
 }
 
-export function ablationFor(buildId: string): Ablation {
+/** The `--before` build: the same apps on an earlier commit's packages. */
+export const BEFORE_ID = "before";
+
+export function ablationFor(buildId: string, before?: string): Ablation {
+  if (buildId === BEFORE_ID) {
+    if (before === undefined) throw new Error("The before build needs --before <ref>");
+    return { id: BEFORE_ID, stage: "", removes: "", apps: ["bare", "batteries"], ref: before };
+  }
   if (buildId === "base")
     return { id: "base", stage: "", removes: "", apps: ["bare", "batteries"] };
   if (buildId === "all-bare") return { ...combinedAblation("bare"), id: buildId };
@@ -129,7 +140,7 @@ export function summarize(samples: Samples): LedgerRow[] {
       const variant = id.slice("fast@".length);
       const saving = pairedSaving(base, values);
       savings[variant] = saving;
-      if (!["aa", "all", "pipeline", "pipeline-body", "defaults"].includes(variant))
+      if (!["aa", "all", "pipeline", "pipeline-body", "defaults", BEFORE_ID].includes(variant))
         sumOfStages += saving;
     }
     const fast = median(base);
@@ -289,25 +300,33 @@ async function main(): Promise<void> {
       out: { type: "string", default: "" },
       // Replaces every route's own list, keeping those that apply to the route's app.
       variants: { type: "string", default: "" },
+      before: { type: "string" },
     },
   });
+  const before = values.before;
   const rounds = Number(values.rounds);
   const requests = Number(values.requests);
   const warmup = Number(values.warmup);
   const only = values.routes.split(",").filter((name) => name !== "");
-  const chosen = values.variants.split(",").filter((id) => id !== "");
+  // `none`: the base build, the floor and Elysia only (with --before, that build too).
+  const noVariants = values.variants === "none";
+  const chosen = noVariants ? [] : values.variants.split(",").filter((id) => id !== "");
   const routes = LEDGER_ROUTES.filter(
     (route) => only.length === 0 || only.includes(route.name),
-  ).map((route) =>
-    chosen.length === 0
-      ? route
-      : {
-          ...route,
-          variants: chosen.filter((id) =>
-            ablationFor(buildIdFor(id, route.app)).apps.includes(route.app),
-          ),
-        },
-  );
+  )
+    .map((route) =>
+      chosen.length === 0
+        ? { ...route, variants: noVariants ? [] : route.variants }
+        : {
+            ...route,
+            variants: chosen.filter((id) =>
+              ablationFor(buildIdFor(id, route.app), before).apps.includes(route.app),
+            ),
+          },
+    )
+    .map((route) =>
+      before === undefined ? route : { ...route, variants: [...route.variants, BEFORE_ID] },
+    );
   const unknown = only.filter((name) => !LEDGER_ROUTES.some((route) => route.name === name));
   if (unknown.length > 0) throw new Error(`Unknown routes: ${unknown.join(", ")}`);
 
@@ -326,7 +345,7 @@ async function main(): Promise<void> {
     const root = join(values.scratch, id);
     if (!values["skip-build"]) {
       console.log(`build ${id}`);
-      await buildScratch(repo, values.scratch, { ...ablationFor(id), apps: [...apps] });
+      await buildScratch(repo, values.scratch, { ...ablationFor(id, before), apps: [...apps] });
     }
     for (const app of apps)
       targets.push(fastTarget(id === "base" ? "fast" : `fast@${id}`, root, app));

@@ -4696,6 +4696,8 @@ export default undefined;
       }
 
       type PageComponent = (props: Record<string, unknown>) => Node;
+      // sealedPage's init for an ssr page; Bun copies it into each response.
+      const CHAINED_PAGE_INIT: ResponseInit = { headers: { "Content-Type": "text/html" } };
 
       /** `planned` for every routed method, but those `answers` covers. */
       function byMethod(planned: AppRoute, answers: MethodRoutes): MethodRoutes {
@@ -4727,15 +4729,17 @@ export default undefined;
 
       /**
        * A server-rendered page answered without renderPage's general pipeline,
-       * for a page with nothing to load or await and no middleware, socket or
-       * handler that could claim the request. Its document shell is built
-       * once, and a synchronous render answers synchronously. A navigation
-       * fetch and every method but GET still take the planned route.
+       * for a page with nothing to load or await and no socket or handler that
+       * could claim the request. Its document shell is built once, and a
+       * synchronous render answers synchronously. A navigation fetch and every
+       * method but GET still take the planned route. Under middleware the chain
+       * runs around the render, and the page is answered as renderPage answers
+       * it: no headers until the chain is done, its nonce attached (PRD-153).
        */
       function ssrPage(path: string, plan: ProdPlan): MethodRoutes | null {
         if (plan.page === null || plan.clientFile !== null || plan.staticHtml !== null) return null;
         if (logRenders || manifest === undefined) return null;
-        if (middlewareEntries.length > 0 || middlewareLoadError !== null) return null;
+        if (middlewareLoadError !== null) return null;
         if (plan.entry?.methods.GET !== undefined || plan.entry?.methods.HEAD !== undefined) {
           return null;
         }
@@ -4785,9 +4789,41 @@ export default undefined;
             ? { head: _splitAtMarks(head), tail: _splitAtMarks(tail) }
             : null;
 
+        const chained = middlewareEntries.length > 0;
+        const plainShell =
+          shell === null ? null : { head: shell.head.join(""), tail: shell.tail.join("") };
+
+        // Under middleware: the page as sealedPage makes it, its sources attached for the
+        // headers the server adds once the chain has answered.
+        function respondChained(
+          content: string,
+          marked: boolean,
+          parts: { head: string[]; tail: string[] },
+          plain: { head: string; tail: string },
+        ): Response {
+          if (security.csp === false) {
+            const unmarked = marked ? _unmarkInline(content) : content;
+            return new Response(plain.head + unmarked + plain.tail, CHAINED_PAGE_INIT);
+          }
+          const nonce = _newNonce();
+          const attribute = ` nonce="${nonce}"`;
+          const html =
+            parts.head.join(attribute) +
+            (marked ? _fillMarks(content, attribute) : content) +
+            parts.tail.join(attribute);
+          const source = `'nonce-${nonce}'`;
+          return _attachInlineSources(new Response(html, CHAINED_PAGE_INIT), {
+            scriptSrc: [source],
+            styleSrc: [source],
+          });
+        }
+
         // `marksBefore`: the script marks count when the render began. Unchanged, the
         // content has no mark of its own and is not searched for one.
         function respond(content: string, request: Request, marksBefore: number): Response {
+          if (shell !== null && plainShell !== null && chained) {
+            return respondChained(content, _scriptTrustMarks() !== marksBefore, shell, plainShell);
+          }
           if (shell !== null) {
             if (security.csp === false) {
               const unmarked =
@@ -4836,12 +4872,17 @@ export default undefined;
             return renderFailed(err);
           }
         }
+        function answer(req: Request): Response | Promise<Response> {
+          const url = new URL(req.url);
+          const scope = _openPageScope(req, route.path, url);
+          return serverStorage.run(scope, () => render(url, scope));
+        }
         return byMethod(planned, {
           GET: (req, server) => {
             if (isNavigationFetch(req)) return planned(req, server);
-            const url = new URL(req.url);
-            const scope = _openPageScope(req, route.path, url);
-            return serverStorage.run(scope, () => render(url, scope));
+            if (!chained) return answer(req);
+            // After the chain: a middleware may have set a cookie on the page.
+            return afterChain(withMiddleware(req, () => answer(req)));
           },
         });
       }
