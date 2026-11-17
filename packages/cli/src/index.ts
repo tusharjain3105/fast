@@ -939,7 +939,7 @@ export default function Page() {
       validationOverlayScript,
     } = await import("./validation-check");
     type EndpointProblem = import("./validation-check").EndpointProblem;
-    const { bunMaxRequestBodySize, limitBody } = await import("./body-limit");
+    const { bunMaxRequestBodySize, limitBody, passesUnread } = await import("./body-limit");
     const { parseRequestBody } = await import("./request-body");
     // Imported once here, not per request: an import() of a loaded module still
     // resolves the specifier and awaits a promise on every call.
@@ -2722,7 +2722,7 @@ export default function Page() {
       }
     }
 
-    async function callApiWithBody(
+    function callApiWithBody(
       req: Request,
       url: URL,
       params: RouteParams,
@@ -2731,14 +2731,20 @@ export default function Page() {
       handler: ApiHandler,
     ): Promise<Response> {
       const at = url;
+      const failed = (e: unknown): Response => apiFailure(at, e, handler);
+      let parsing: Promise<Awaited<ReturnType<typeof parseRequestBody>>>;
       try {
-        const parsed = await parseRequestBody(req);
-        if ("refused" in parsed) return parsed.refused;
-        const ctx = urlContext(req, url, params, parsed.body);
-        return await settleApi(at, invokeApi(handler, ctx, method, handlerFile), handler);
+        parsing = parseRequestBody(req);
       } catch (e) {
-        return apiFailure(at, e, handler);
+        return Promise.resolve(failed(e));
       }
+      return parsing
+        .then((parsed) => {
+          if ("refused" in parsed) return parsed.refused;
+          const ctx = urlContext(req, url, params, parsed.body);
+          return settleApi(at, invokeApi(handler, ctx, method, handlerFile), handler);
+        })
+        .then(undefined, failed);
     }
 
     /**
@@ -2772,24 +2778,25 @@ export default function Page() {
       return plain ? { request: req, params: {}, body, locals: {} } : lazyContext(req, {}, body);
     }
 
-    // As callApiWithBody with no tracing and no URL. settleApi already
-    // catches, so its result is returned rather than awaited.
-    async function answerDirectWithBody(
+    // As callApiWithBody with no tracing and no URL, on one step after the body is read.
+    // settleApi already catches, so its result is returned rather than awaited.
+    function answerDirectWithBody(
       req: Request,
       handler: ApiHandler,
       plain: boolean,
     ): Promise<Response> {
-      const parsed = await parseRequestBody(req);
-      if ("refused" in parsed) return parsed.refused;
-      try {
-        return settleApi(
-          req,
-          inRequestScope(req, () => handler(directContext(req, parsed.body, plain))),
-          handler,
-        );
-      } catch (e) {
-        return apiFailure(req, e, handler);
-      }
+      return parseRequestBody(req).then((parsed) => {
+        if ("refused" in parsed) return parsed.refused;
+        try {
+          return settleApi(
+            req,
+            inRequestScope(req, () => handler(directContext(req, parsed.body, plain))),
+            handler,
+          );
+        } catch (e) {
+          return apiFailure(req, e, handler);
+        }
+      });
     }
 
     /** Whether `method`'s handler on `entry` may read `body`; unknown is yes (PRD-88 FR4). */
@@ -5215,19 +5222,24 @@ export default undefined;
     }
 
     /**
-     * A GET or HEAD in one closure (PRD-153). Bun reads no body for either and neither is
-     * checked for CSRF, so of the wrapping only the declared-length cap, the response
-     * scope, the headers and compression apply: the steps the general path takes for them,
-     * without a closure per layer. Anything else, a declared length included, takes the
-     * general path.
+     * A route's request in one closure (PRD-153): the CSRF check, the body cap, the response
+     * scope, the headers and compression, as the general path applies them, without a
+     * closure per layer. A GET or HEAD is never checked for CSRF and Bun reads no body for
+     * it. A request the CSRF check applies to, or one whose body the cap must refuse or
+     * count, takes the general path, which answers it as before.
      */
-    function safeMethodRoute(answer: AppRoute, general: AppRoute): AppRoute {
+    function directRoute(answer: AppRoute, general: AppRoute): AppRoute {
       const encoder = compressor;
+      const limit = bodyLimit;
       return (req, server) => {
         const method = req.method;
-        if (!Object.is(method, "GET") && !Object.is(method, "HEAD")) return general(req, server);
-        if (bodyLimit !== false && req.headers.get("content-length") !== null) {
-          return general(req, server);
+        if (Object.is(method, "GET") || Object.is(method, "HEAD")) {
+          if (limit !== false && req.headers.get("content-length") !== null) {
+            return general(req, server);
+          }
+        } else {
+          if (csrf && _needsCsrfCheck(req)) return general(req, server);
+          if (limit !== false && !passesUnread(req, limit)) return general(req, server);
         }
         const collected: InlineSources[] = [];
         const cookies: ResponseCookies = { request: req, jar: undefined };
@@ -5248,7 +5260,7 @@ export default undefined;
     function secureRoute<R extends AppRoute | Response>(route: R): R {
       if (route instanceof Response) return secured(route, [], null) as R;
       const general = compressedAnswer(secureAnswer(limited(csrfChecked(route as AppRoute))));
-      return safeMethodRoute(route as AppRoute, general) as R;
+      return directRoute(route as AppRoute, general) as R;
     }
 
     /** Bun's static Responses, each compressed once now and answered per encoding. */
