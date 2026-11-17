@@ -959,6 +959,7 @@ export default function Page() {
       isThenable,
       listFiles,
       patternsOverlap,
+      plainPathname,
       planPath,
     } = await import("./dispatch-plan");
 
@@ -4969,10 +4970,39 @@ export default undefined;
         if (get !== undefined && entry.methods.HEAD === undefined) handlers.set("HEAD", get);
         if (handlers.size === 0) return null;
         const planned = routeFor(null, null);
+        // A request with no body to read, its pathname read straight from the URL where the
+        // parser would give the same one: the context parses the URL only if the handler
+        // reads it, as a static path's does (PRD-153).
+        function answerUnparsed(
+          req: Request,
+          pathname: string,
+          handler: ApiHandler,
+        ): Response | Promise<Response> | null {
+          if (isFrameworkPath(pathname)) return null;
+          const segments = pathSegments(pathname);
+          const params = segments === null ? null : matchSegments(entry.path, segments);
+          if (params === null) return null;
+          const run = (): Response | Promise<Response> => {
+            try {
+              return settleApi(
+                req,
+                inRequestScope(req, () => handler(lazyContext(req, params, undefined))),
+                handler,
+              );
+            } catch (e) {
+              return apiFailure(req, e, handler);
+            }
+          };
+          return middlewareEntries.length === 0 ? run() : withMiddleware(req, run);
+        }
         return (req, server) => {
           const direct = handlers.get(req.method);
           // A flows reload replaces the page list this was proven against.
           if (direct === undefined || routes !== pages) return planned(req, server);
+          const bodiless =
+            !direct[3] || Object.is(req.method, "GET") || Object.is(req.method, "HEAD");
+          const plain = bodiless ? plainPathname(req.url) : null;
+          if (plain !== null) return answerUnparsed(req, plain, direct[2]) ?? planned(req, server);
           const url = new URL(req.url);
           if (isFrameworkPath(url.pathname)) return planned(req, server);
           const segments = pathSegments(url.pathname);

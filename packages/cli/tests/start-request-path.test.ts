@@ -388,6 +388,31 @@ for (const kind of ["bare", "batteries", "sockets"] as const) {
       );
     });
 
+    it("GET /users/:id: paths the URL parser rewrites match as the parser reads them", async () => {
+      const cases: [string, number, string | null][] = [
+        ["/users/./7", 200, '{"id":"7!"}'],
+        ["/users/7/.", 200, '{"id":"7!"}'],
+        ["/users/%2e/7", 200, '{"id":"7!"}'],
+        ["/users/x/..", 404, null],
+        ["/users/%2E%2e", 404, null],
+        ['/users/a"b', 200, '{"id":"a\\"b!"}'],
+        ["/users/a{b}", 200, '{"id":"a{b}!"}'],
+        ["/users/a|b", 200, '{"id":"a|b!"}'],
+        ["/users/a\\b", 404, null],
+        ["/users/7/", 200, '{"id":"7!"}'],
+        ["/users/%41b", 200, '{"id":"Ab!"}'],
+        ["/users/a;b=c", 200, '{"id":"a;b=c!"}'],
+        ["/users/a@b:c", 200, '{"id":"a@b:c!"}'],
+      ];
+      for (const [path, status, body] of cases) {
+        const res = await raw(server.port, "GET", path);
+        expect([path, res.status]).toEqual([path, status]);
+        if (body !== null) expect(res.body).toBe(body);
+      }
+      const odd = await raw(server.port, "GET", "/q/a%20b?z=1", { Host: "LocalHost:80" });
+      expect(odd.body).toBe('{"id":"a b","query":{"z":"1"},"path":"/q/a%20b"}');
+    });
+
     it("GET /shop/*: of two patterns matching one path, the table's first answers", async () => {
       expect((await raw(server.port, "GET", "/shop/x")).body).toBe('{"item":"x"}');
       expect((await raw(server.port, "GET", "/shop/x/y")).body).toBe('{"rest":["x","y"]}');

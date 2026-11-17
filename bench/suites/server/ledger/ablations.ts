@@ -75,10 +75,9 @@ const NO_RESPONSE_SCOPE: SourceEdit[] = [
 const PATTERN_FROM_BUN: SourceEdit[] = [
   {
     file: INDEX,
-    find: `        const planned = routeFor(null, null);
-        return (req, server) => {`,
-    replace: `        const planned = routeFor(null, null);
-        const ledgerNames = entry.path
+    find: `        return (req, server) => {
+          const direct = handlers.get(req.method);`,
+    replace: `        const ledgerNames = entry.path
           .split("/")
           .filter(Boolean)
           .flatMap((segment, index) =>
@@ -107,7 +106,8 @@ const PATTERN_FROM_BUN: SourceEdit[] = [
               }
             };
             return middlewareEntries.length === 0 ? run() : withMiddleware(req, run);
-          }`,
+          }
+          const direct = handlers.get(req.method);`,
   },
 ];
 

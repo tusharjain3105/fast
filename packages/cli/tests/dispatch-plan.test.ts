@@ -11,6 +11,7 @@ import {
   isThenable,
   listFiles,
   patternsOverlap,
+  plainPathname,
   planPath,
 } from "../src/dispatch-plan";
 import type { RouteEntry } from "../src/route-table";
@@ -340,5 +341,88 @@ describe("patternsOverlap(): whether one pathname could match both patterns", ()
           expect(`${left} ${right} ${patternsOverlap(left, right)}`).toBe(`${left} ${right} true`);
       }
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-153 task 4: a pattern route's pathname without a URL parse
+// ---------------------------------------------------------------------------
+
+describe("plainPathname(): the URL parser's pathname, or null when it could differ", () => {
+  const SAME = [
+    "http://localhost/users/7",
+    "http://localhost:3000/users/a%20b",
+    "http://127.0.0.1:42100/users/7?x=1&y=2",
+    "http://localhost/users/a;b=c",
+    "http://localhost/users/a@b:c",
+    "http://localhost/users/7/",
+    "http://localhost/users/%E0%A4%A",
+    "http://localhost/users/a.b",
+    "http://localhost/users/a..b",
+    "http://10.0.0.1:80/q/7?a=1#x",
+    "http://Example.COM:65535/users/7",
+    "https://example.com/",
+    "http://localhost/shop/x/y",
+    "http://localhost/users//7",
+  ];
+  for (const url of SAME) {
+    it(`agrees with new URL(): ${url}`, () => {
+      expect(plainPathname(url)).toBe(new URL(url).pathname);
+    });
+  }
+
+  // Each of these the parser rewrites (dot segments, encodes, a backslash) or reads past.
+  const REFUSED = [
+    "http://localhost/users/./7",
+    "http://localhost/users/7/.",
+    "http://localhost/users/x/..",
+    "http://localhost/users/%2e/7",
+    "http://localhost/users/%2E%2e",
+    'http://localhost/users/a"b',
+    "http://localhost/users/a{b}",
+    "http://localhost/users/a`b",
+    "http://localhost/users/a\\b",
+    "http://localhost/users/a|b",
+    "http://localhost/users/a^b",
+    "http://localhost/users/caf\u00e9",
+    "http://localhost/users/a b",
+    "http://localhost/users/a\tb",
+    "http://localhost/users/a<b>",
+    "http://localhost/users/a#b",
+    "http://a?b/users/7",
+    "http://a#b/users/7",
+    "http://a\\b/users/7",
+    "http://user@host/users/7",
+    "http://[::1]:8080/users/7",
+    "http://1.2.3.999/users/7",
+    "http://0x7f.1/users/7",
+    "http://a..b/users/7",
+    "http://xn--zz/users/7",
+    "http://localhost:99999/users/7",
+    "ws://localhost/users/7",
+    "http://localhost",
+    "localhost/users/7",
+  ];
+  for (const url of REFUSED) {
+    it(`refuses: ${JSON.stringify(url)}`, () => {
+      expect(plainPathname(url)).toBeNull();
+    });
+  }
+
+  it("never disagrees with new URL() over generated paths", () => {
+    const pieces = ["a", "7", ".", "..", "%2e", "%41", "%", ";", "@", ":", "!", "~", "-", "_", "*"];
+    let checked = 0;
+    for (const one of pieces) {
+      for (const two of pieces) {
+        for (const tail of ["", "/", "?q=1"]) {
+          const url = `http://localhost:9/users/${one}${two}/${two}${tail}`;
+          const plain = plainPathname(url);
+          if (plain === null) continue;
+          expect(plain).toBe(new URL(url).pathname);
+          checked++;
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(300);
   });
 });
