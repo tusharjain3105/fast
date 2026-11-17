@@ -23,7 +23,12 @@ import {
 import type { MiddlewareEntry } from "../../core/src/middleware/types";
 import { layoutChain } from "../../core/src/router/layout-chain";
 import { LOADER_STATE_KEY, pageProps } from "../../core/src/router/loader";
-import { matchPath, type RouteParams } from "../../core/src/router/match-path";
+import {
+  matchPath,
+  matchSegments,
+  pathSegments,
+  type RouteParams,
+} from "../../core/src/router/match-path";
 import { canonicalUrl, type PageSeo, resolveSeo, seoHeadHtml } from "../../core/src/router/seo";
 import {
   assertTitleTemplate,
@@ -934,7 +939,7 @@ export default function Page() {
       validationOverlayScript,
     } = await import("./validation-check");
     type EndpointProblem = import("./validation-check").EndpointProblem;
-    const { bunMaxRequestBodySize, limitBody } = await import("./body-limit");
+    const { bunMaxRequestBodySize, limitBody, passesUnread } = await import("./body-limit");
     const { parseRequestBody } = await import("./request-body");
     // Imported once here, not per request: an import() of a loaded module still
     // resolves the specifier and awaits a promise on every call.
@@ -953,6 +958,7 @@ export default function Page() {
       isStaticPattern,
       isThenable,
       listFiles,
+      patternsOverlap,
       planPath,
     } = await import("./dispatch-plan");
 
@@ -2123,7 +2129,14 @@ export default function Page() {
       // No chain can cover any path, so the dispatch would only call the handler,
       // and a synchronous answer stays synchronous.
       if (middlewareEntries.length === 0) return handler();
-      return dispatchMiddleware(req, async () => handler());
+      return dispatchMiddleware(req, () => {
+        // A promise either way, as an async wrapper made it, without a frame of its own.
+        try {
+          return Promise.resolve(handler());
+        } catch (error: unknown) {
+          return Promise.reject(error);
+        }
+      });
     }
 
     const { devLoader, fromManifest, loadExport, manifestLoader, readExport, tableFromEntries } =
@@ -2709,7 +2722,7 @@ export default function Page() {
       }
     }
 
-    async function callApiWithBody(
+    function callApiWithBody(
       req: Request,
       url: URL,
       params: RouteParams,
@@ -2718,20 +2731,26 @@ export default function Page() {
       handler: ApiHandler,
     ): Promise<Response> {
       const at = url;
+      const failed = (e: unknown): Response => apiFailure(at, e, handler);
+      let parsing: Promise<Awaited<ReturnType<typeof parseRequestBody>>>;
       try {
-        const parsed = await parseRequestBody(req);
-        if ("refused" in parsed) return parsed.refused;
-        const ctx = urlContext(req, url, params, parsed.body);
-        return await settleApi(at, invokeApi(handler, ctx, method, handlerFile), handler);
+        parsing = parseRequestBody(req);
       } catch (e) {
-        return apiFailure(at, e, handler);
+        return Promise.resolve(failed(e));
       }
+      return parsing
+        .then((parsed) => {
+          if ("refused" in parsed) return parsed.refused;
+          const ctx = urlContext(req, url, params, parsed.body);
+          return settleApi(at, invokeApi(handler, ctx, method, handlerFile), handler);
+        })
+        .then(undefined, failed);
     }
 
     /**
      * A handler `fast start` resolved at startup, for a static path with no
-     * middleware and no page competing for the method: nothing is matched,
-     * parsed or wrapped before it runs. `plain` says the handler was proven to
+     * page competing for the method: nothing is matched or parsed before it
+     * runs, and any middleware chain runs around it (answerDirectChained). `plain` says the handler was proven to
      * read no url or query, so its context needs no lazy accessors.
      */
     function answerDirect(
@@ -2755,28 +2774,42 @@ export default function Page() {
       }
     }
 
+    /** answerDirect inside the chain covering the request, as the planned route runs it. */
+    function answerDirectChained(
+      req: Request,
+      method: string,
+      handler: ApiHandler,
+      plain: boolean,
+      readsBody: boolean,
+    ): Response | Promise<Response> {
+      if (middlewareEntries.length === 0)
+        return answerDirect(req, method, handler, plain, readsBody);
+      return withMiddleware(req, () => answerDirect(req, method, handler, plain, readsBody));
+    }
+
     function directContext(req: Request, body: unknown, plain: boolean): unknown {
       return plain ? { request: req, params: {}, body, locals: {} } : lazyContext(req, {}, body);
     }
 
-    // As callApiWithBody with no tracing and no URL. settleApi already
-    // catches, so its result is returned rather than awaited.
-    async function answerDirectWithBody(
+    // As callApiWithBody with no tracing and no URL, on one step after the body is read.
+    // settleApi already catches, so its result is returned rather than awaited.
+    function answerDirectWithBody(
       req: Request,
       handler: ApiHandler,
       plain: boolean,
     ): Promise<Response> {
-      const parsed = await parseRequestBody(req);
-      if ("refused" in parsed) return parsed.refused;
-      try {
-        return settleApi(
-          req,
-          inRequestScope(req, () => handler(directContext(req, parsed.body, plain))),
-          handler,
-        );
-      } catch (e) {
-        return apiFailure(req, e, handler);
-      }
+      return parseRequestBody(req).then((parsed) => {
+        if ("refused" in parsed) return parsed.refused;
+        try {
+          return settleApi(
+            req,
+            inRequestScope(req, () => handler(directContext(req, parsed.body, plain))),
+            handler,
+          );
+        } catch (e) {
+          return apiFailure(req, e, handler);
+        }
+      });
     }
 
     /** Whether `method`'s handler on `entry` may read `body`; unknown is yes (PRD-88 FR4). */
@@ -4577,12 +4610,13 @@ export default undefined;
       if (prodTable === null || prodApiHook || tracing) return null;
       const hasSockets = prodTable.some((entry) => entry.socketFile !== undefined);
       // Methods a static path answers straight from its handler. Unknown when a
-      // middleware could cover it, or a page could claim a GET by request type.
+      // page could claim a GET by request type. With middleware, the chain runs around the
+      // handler as the planned route runs it (PRD-153).
       // Per method: the handler, and whether a plain context serves it.
       function directHandlers(plan: ProdPlan | null): Map<string, [ApiHandler, boolean, boolean]> {
         const direct = new Map<string, [ApiHandler, boolean, boolean]>();
         if (plan === null || plan.entry === undefined) return direct;
-        if (middlewareEntries.length > 0 || middlewareLoadError !== null) return direct;
+        if (middlewareLoadError !== null) return direct;
         for (const [method, file] of Object.entries(plan.entry.methods)) {
           if (file === undefined || (Object.is(method, "GET") && plan.hasPage)) continue;
           const handler = prodModules.get(file)?.[method];
@@ -4599,16 +4633,31 @@ export default undefined;
         }
         return direct;
       }
-      function routeFor(plan: ProdPlan | null): (req: Request, server: AppServer) => AppAnswer {
+      // Whether a socket route could ask for an upgrade on a path this pattern matches.
+      function socketCouldMatch(pattern: string): boolean {
+        return (prodTable ?? []).some(
+          (entry) => entry.socketFile !== undefined && patternsOverlap(entry.path, pattern),
+        );
+      }
+      /**
+       * `path` is the static path a plan was made for. With one, only a socket that could
+       * match it sends an upgrade to the fetch: for any other, the fetch would find no socket
+       * and answer as this route does, so the Upgrade header is not read (PRD-153).
+       */
+      function routeFor(
+        plan: ProdPlan | null,
+        path: string | null,
+      ): (req: Request, server: AppServer) => AppAnswer {
         const direct = directHandlers(plan);
+        const upgrades = path === null ? hasSockets : socketCouldMatch(path);
         return (req, server) => {
           // Only the fetch upgrades a socket.
-          if (hasSockets && Object.is(req.headers.get("upgrade")?.toLowerCase(), "websocket")) {
+          if (upgrades && Object.is(req.headers.get("upgrade")?.toLowerCase(), "websocket")) {
             return fetchApp(req, server);
           }
           const handler = direct.get(req.method);
           if (handler !== undefined) {
-            return answerDirect(req, req.method, handler[0], handler[1], handler[2]);
+            return answerDirectChained(req, req.method, handler[0], handler[1], handler[2]);
           }
           const url = new URL(req.url);
           if (plan !== null) return answerPlanned(req, url, plan);
@@ -4643,7 +4692,7 @@ export default undefined;
           return null;
         }
         const page = prerenderedResponse(readFileSync(plan.staticHtml), plan.staticHtml);
-        return byMethod(routeFor(plan), { GET: page, HEAD: page });
+        return byMethod(routeFor(plan, path), { GET: page, HEAD: page });
       }
 
       type PageComponent = (props: Record<string, unknown>) => Node;
@@ -4727,7 +4776,7 @@ export default undefined;
           pageModule.hydrate === false ? "" : prodBootScript(route),
           { hydrate: pageModule.hydrate !== false, title, seoTags },
         );
-        const planned = routeFor(plan);
+        const planned = routeFor(plan, path);
 
         // With no preferences the shell is the same on every request: split at its marks
         // once, it is sealed by joining the parts with the response's nonce (PRD-153).
@@ -4827,7 +4876,7 @@ export default undefined;
           ),
         );
         if (response === null) return null;
-        const others = methodRoutes(plan) ?? byMethod(routeFor(plan), {});
+        const others = methodRoutes(path, plan) ?? byMethod(routeFor(plan, path), {});
         return { ...others, GET: response, HEAD: response };
       }
 
@@ -4837,17 +4886,66 @@ export default undefined;
        * up first. The other methods take the planned route. Not used where a
        * socket could ask for an upgrade, which only the fetch performs.
        */
-      function methodRoutes(plan: ProdPlan): MethodRoutes | null {
-        if (hasSockets) return null;
+      function methodRoutes(path: string, plan: ProdPlan): MethodRoutes | null {
+        if (socketCouldMatch(path)) return null;
         const direct = directHandlers(plan);
         if (direct.size === 0) return null;
         const answers: MethodRoutes = {};
         for (const [method, [handler, plain, readsBody]] of direct) {
           if (!(ROUTED_METHODS as readonly string[]).includes(method)) continue;
           answers[method as (typeof ROUTED_METHODS)[number]] = (req) =>
-            answerDirect(req, method, handler, plain, readsBody);
+            answerDirectChained(req, method, handler, plain, readsBody);
         }
-        return byMethod(routeFor(plan), answers);
+        return byMethod(routeFor(plan, path), answers);
+      }
+
+      /**
+       * A pattern's handlers answered from Bun's match (PRD-153): where no other route, page
+       * or socket could claim a path the pattern matches, every such path plans to this
+       * entry, so its params come from this pattern alone instead of the whole table. A
+       * middleware chain runs around the handler as the planned route runs it. A path its matcher refuses (an empty segment, a bad escape), a method it
+       * does not answer and a framework path take the planned route, as before.
+       */
+      function patternRoute(entry: RouteEntry): AppRoute | null {
+        if (entry.hasPage || middlewareLoadError !== null) return null;
+        const table = prodTable ?? [];
+        if (table.some((other) => other !== entry && patternsOverlap(other.path, entry.path))) {
+          return null;
+        }
+        if (entry.socketFile !== undefined) return null;
+        const pages = routes;
+        if (pages.some((page) => patternsOverlap(page.path, entry.path))) return null;
+        // Per method: the export that answers it, its file, the handler, and whether it
+        // may read the body.
+        const handlers = new Map<string, [string, string, ApiHandler, boolean]>();
+        for (const [method, file] of Object.entries(entry.methods)) {
+          const handler = file === undefined ? undefined : prodModules.get(file)?.[method];
+          if (file === undefined || typeof handler !== "function") continue;
+          handlers.set(method, [method, file, handler as ApiHandler, readsBodyOf(entry, method)]);
+        }
+        // HEAD with no export of its own and no page runs GET, as decideApi says.
+        const get = handlers.get("GET");
+        if (get !== undefined && entry.methods.HEAD === undefined) handlers.set("HEAD", get);
+        if (handlers.size === 0) return null;
+        const planned = routeFor(null, null);
+        return (req, server) => {
+          const direct = handlers.get(req.method);
+          // A flows reload replaces the page list this was proven against.
+          if (direct === undefined || routes !== pages) return planned(req, server);
+          const url = new URL(req.url);
+          if (isFrameworkPath(url.pathname)) return planned(req, server);
+          const segments = pathSegments(url.pathname);
+          const params = segments === null ? null : matchSegments(entry.path, segments);
+          if (params === null) return planned(req, server);
+          const [method, file, handler, readsBody] = direct;
+          if (middlewareEntries.length === 0) {
+            return callApi(req, url, params, method, file, handler, readsBody);
+          }
+          // The chain runs around the handler as the planned route runs it.
+          return withMiddleware(req, () =>
+            callApi(req, url, params, method, file, handler, readsBody),
+          );
+        };
       }
 
       const table: Record<string, AppRoute | MethodRoutes> = {};
@@ -4855,7 +4953,7 @@ export default undefined;
         const key = bunRoutePattern(entry.path);
         if (key === null || key in table) continue;
         if (!isStaticPattern(entry.path)) {
-          table[key] = routeFor(null);
+          table[key] = patternRoute(entry) ?? routeFor(null, null);
           continue;
         }
         const plan = prodPlans.get(entry.path);
@@ -4866,8 +4964,8 @@ export default undefined;
           prebuiltPage(key, plan) ??
           ssrPage(key, plan) ??
           constantRoute(key, plan) ??
-          methodRoutes(plan) ??
-          routeFor(plan);
+          methodRoutes(key, plan) ??
+          routeFor(plan, key);
       }
       return table;
     }
@@ -5142,19 +5240,24 @@ export default undefined;
     }
 
     /**
-     * A GET or HEAD in one closure (PRD-153). Bun reads no body for either and neither is
-     * checked for CSRF, so of the wrapping only the declared-length cap, the response
-     * scope, the headers and compression apply: the steps the general path takes for them,
-     * without a closure per layer. Anything else, a declared length included, takes the
-     * general path.
+     * A route's request in one closure (PRD-153): the CSRF check, the body cap, the response
+     * scope, the headers and compression, as the general path applies them, without a
+     * closure per layer. A GET or HEAD is never checked for CSRF and Bun reads no body for
+     * it. A request the CSRF check applies to, or one whose body the cap must refuse or
+     * count, takes the general path, which answers it as before.
      */
-    function safeMethodRoute(answer: AppRoute, general: AppRoute): AppRoute {
+    function directRoute(answer: AppRoute, general: AppRoute): AppRoute {
       const encoder = compressor;
+      const limit = bodyLimit;
       return (req, server) => {
         const method = req.method;
-        if (!Object.is(method, "GET") && !Object.is(method, "HEAD")) return general(req, server);
-        if (bodyLimit !== false && req.headers.get("content-length") !== null) {
-          return general(req, server);
+        if (Object.is(method, "GET") || Object.is(method, "HEAD")) {
+          if (limit !== false && req.headers.get("content-length") !== null) {
+            return general(req, server);
+          }
+        } else {
+          if (csrf && _needsCsrfCheck(req)) return general(req, server);
+          if (limit !== false && !passesUnread(req, limit)) return general(req, server);
         }
         const collected: InlineSources[] = [];
         const cookies: ResponseCookies = { request: req, jar: undefined };
@@ -5175,7 +5278,7 @@ export default undefined;
     function secureRoute<R extends AppRoute | Response>(route: R): R {
       if (route instanceof Response) return secured(route, [], null) as R;
       const general = compressedAnswer(secureAnswer(limited(csrfChecked(route as AppRoute))));
-      return safeMethodRoute(route as AppRoute, general) as R;
+      return directRoute(route as AppRoute, general) as R;
     }
 
     /** Bun's static Responses, each compressed once now and answered per encoding. */

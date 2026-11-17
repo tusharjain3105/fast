@@ -199,3 +199,95 @@ describe("runChain(): one context for the whole chain", () => {
     expect(seen).toEqual({ userId: 7 });
   });
 });
+
+// ---------------------------------------------------------------------------
+// PRD-153 round 2: the chain's answers, pinned before it stops awaiting per layer
+// ---------------------------------------------------------------------------
+
+describe("runChain(): synchronous and asynchronous middleware alike", () => {
+  it("a synchronous middleware's own Response, or next()'s promise, is the answer", async () => {
+    const own = await runChain(
+      [entry("", () => new Response("own", { status: 202 }))],
+      contextFor(),
+      handlerOk,
+    );
+    expect(own.status).toBe(202);
+    const passed = await runChain([entry("", (_ctx, next) => next())], contextFor(), handlerOk);
+    expect(await passed.text()).toBe("handler");
+  });
+
+  it("a middleware that awaits next() and returns nothing answers with the downstream", async () => {
+    const chain = [
+      entry("", async (_ctx, next) => {
+        const response = await next();
+        response.headers.set("x-seen", "1");
+      }),
+      entry("/admin", (_ctx, next) => next()),
+    ];
+    const response = await runChain(chain, contextFor(), handlerOk);
+    expect(await response.text()).toBe("handler");
+    expect(response.headers.get("x-seen")).toBe("1");
+  });
+
+  it("a handler that throws or rejects is answered 500 and logged", async () => {
+    const logged: string[] = [];
+    const onError = (describe: string): void => {
+      logged.push(describe);
+    };
+    const chain = [entry("", (_ctx, next) => next())];
+    const thrown = await runChain(
+      chain,
+      contextFor(),
+      () => {
+        throw new Error("sync boom");
+      },
+      { onError, hideErrors: false },
+    );
+    expect(thrown.status).toBe(500);
+    expect(await thrown.json()).toEqual({ ok: false, error: "sync boom" });
+    const rejected = await runChain(
+      chain,
+      contextFor(),
+      () => Promise.reject(new Error("async boom")),
+      { onError, hideErrors: true },
+    );
+    expect(rejected.status).toBe(500);
+    expect((await rejected.json()).error).toBe("Internal Server Error");
+    expect(logged).toEqual(["sync boom", "async boom"]);
+  });
+
+  it("a rejection after next() is answered 500, with the handler run once", async () => {
+    let calls = 0;
+    const chain = [
+      entry("", async (_ctx, next) => {
+        await next();
+        throw new Error("after");
+      }),
+    ];
+    const response = await runChain(chain, contextFor(), async () => {
+      calls += 1;
+      return new Response("handler");
+    });
+    expect(response.status).toBe(500);
+    expect(calls).toBe(1);
+  });
+
+  it("the outermost middleware sees what the inner one returned", async () => {
+    const order: string[] = [];
+    const chain = [
+      entry("", async (_ctx, next) => {
+        order.push("outer in");
+        const response = await next();
+        order.push(`outer out ${response.status}`);
+        return response;
+      }),
+      entry("/admin", (_ctx, next) => {
+        order.push("inner in");
+        return next().then((response) => new Response("wrapped", { status: response.status + 1 }));
+      }),
+    ];
+    const response = await runChain(chain, contextFor(), handlerOk);
+    expect(await response.text()).toBe("wrapped");
+    expect(order).toEqual(["outer in", "inner in", "outer out 201"]);
+  });
+});

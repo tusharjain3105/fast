@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
-import { limitBody } from "../src/body-limit";
+import { limitBody, passesUnread } from "../src/body-limit";
 
 // PRD-78 FR1's cap as limitBody applies it, pinned for PRD-153's GET and HEAD shortcut:
 // a bodyless GET is passed through without its Transfer-Encoding being read, and every
@@ -50,5 +50,52 @@ describe("limitBody(): the request to answer, or the 413", () => {
     expect(under).toBeInstanceOf(Request);
     expect(await (under as Request).text()).toBe("short");
     expect((under as Request).headers.get("content-length")).toBe("5");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-153 round 2: the cap decided without reading, for a request's one closure
+// ---------------------------------------------------------------------------
+
+describe("passesUnread(): limitBody hands the request back without reading it", () => {
+  const cases: [string, Record<string, string>, string | undefined][] = [
+    ["GET", {}, undefined],
+    ["GET", { "content-length": "10" }, undefined],
+    ["GET", { "content-length": "11" }, undefined],
+    ["GET", { "transfer-encoding": "chunked" }, undefined],
+    ["POST", {}, undefined],
+    ["POST", { "content-length": "5" }, "short"],
+    ["POST", { "content-length": "10" }, "x".repeat(10)],
+    ["POST", { "content-length": "11" }, "x".repeat(11)],
+    ["POST", { "content-length": "1, 1" }, "x"],
+    ["POST", { "content-length": " 5" }, "short"],
+    ["POST", { "transfer-encoding": "chunked" }, "x"],
+    ["DELETE", {}, undefined],
+    ["PUT", { "content-length": "2" }, "{}"],
+  ];
+
+  it("is true only where limitBody returns the request itself", () => {
+    for (const [method, headers, body] of cases) {
+      const req = request(method, headers, body);
+      if (passesUnread(req, LIMIT)) expect(limitBody(req, LIMIT)).toBe(req);
+    }
+  });
+
+  it("is true for a declared length within the cap and for no body at all", () => {
+    expect(passesUnread(request("POST", { "content-length": "10" }, "x".repeat(10)), LIMIT)).toBe(
+      true,
+    );
+    expect(passesUnread(request("POST", {}), LIMIT)).toBe(true);
+    expect(passesUnread(request("GET", {}), LIMIT)).toBe(true);
+  });
+
+  it("is false for anything limitBody refuses or has to count", () => {
+    expect(passesUnread(request("POST", { "content-length": "11" }, "x".repeat(11)), LIMIT)).toBe(
+      false,
+    );
+    expect(passesUnread(request("POST", { "transfer-encoding": "chunked" }, "x"), LIMIT)).toBe(
+      false,
+    );
+    expect(passesUnread(request("POST", { "content-length": "1, 1" }, "x"), LIMIT)).toBe(false);
   });
 });

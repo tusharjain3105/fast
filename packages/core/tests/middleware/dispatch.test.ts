@@ -236,3 +236,46 @@ describe("createMiddlewareDispatch() - the context a middleware writes is the on
     expect(seen).toBe("/search?q=fast");
   });
 });
+
+// ---------------------------------------------------------------------------
+// PRD-153 round 2: a path's chain, resolved once per set of entries
+// ---------------------------------------------------------------------------
+
+describe("createMiddlewareDispatch() - a rescan's entries take effect on a path seen before", () => {
+  it("runs the new chain once entries() returns a new list", async () => {
+    let entries: MiddlewareEntry[] = [
+      entry("", async (_ctx, next) => {
+        const response = await next();
+        response.headers.set("x-first", "1");
+        return response;
+      }),
+    ];
+    const withMiddleware = createMiddlewareDispatch({
+      entries: () => entries,
+      reservedPrefixes: RESERVED,
+    });
+    const handler = page("home");
+    const first = await withMiddleware(new Request("http://localhost/"), handler);
+    expect(first.headers.get("x-first")).toBe("1");
+
+    entries = [entry("", () => new Response("refused", { status: 403 }))];
+    const second = await withMiddleware(new Request("http://localhost/"), handler);
+    expect(second.status).toBe(403);
+
+    entries = [];
+    const third = await withMiddleware(new Request("http://localhost/"), handler);
+    expect(await third.text()).toBe("home");
+  });
+
+  it("a handler's synchronous throw is a rejection, not a throw from the dispatch", async () => {
+    const withMiddleware = createMiddlewareDispatch({
+      entries: () => [],
+      reservedPrefixes: RESERVED,
+    });
+    const answered = withMiddleware(new Request("http://localhost/"), () => {
+      throw new Error("sync");
+    });
+    expect(answered).toBeInstanceOf(Promise);
+    await expect(answered).rejects.toThrow("sync");
+  });
+});

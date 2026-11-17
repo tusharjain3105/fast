@@ -95,6 +95,25 @@ export function decideApi(
   return { kind: Object.is(method, "OPTIONS") ? "options" : "not-allowed", allow: plan.allow };
 }
 
+/**
+ * Whether some pathname could match both route patterns. Exact on params and literals; a
+ * catch-all is taken to meet anything at or past its position that has a segment there.
+ */
+export function patternsOverlap(left: string, right: string): boolean {
+  const a = left.split("/").filter(Boolean);
+  const b = right.split("/").filter(Boolean);
+  for (let index = 0; ; index += 1) {
+    const x = a[index];
+    const y = b[index];
+    // One ran out: they meet only if both did. A catch-all left on the other side still
+    // needs a segment of its own, which this pathname would not have.
+    if (x === undefined || y === undefined) return x === undefined && y === undefined;
+    if (x.startsWith("*") || y.startsWith("*")) return true;
+    if (x.startsWith(":") || y.startsWith(":")) continue;
+    if (x !== y) return false;
+  }
+}
+
 export function isStaticPattern(path: string): boolean {
   return !path.split("/").some((segment) => segment.startsWith(":") || segment.startsWith("*"));
 }

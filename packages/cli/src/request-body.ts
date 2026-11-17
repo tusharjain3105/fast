@@ -50,11 +50,13 @@ for (const name of BODY_GETTERS) {
 }
 
 /** The request body's bytes, read once and kept, so `request` can read them again. */
-async function keepBytes(request: Request): Promise<Uint8Array<ArrayBuffer>> {
-  const bytes = await request.bytes();
-  kept.set(request, { bytes, replay: undefined });
-  Object.setPrototypeOf(request, REPLAYING);
-  return bytes;
+function keepBytes(request: Request): Promise<Uint8Array<ArrayBuffer>> {
+  // A promise chain rather than an async function: one less frame to resolve per post.
+  return request.bytes().then((bytes) => {
+    kept.set(request, { bytes, replay: undefined });
+    Object.setPrototypeOf(request, REPLAYING);
+    return bytes;
+  });
 }
 
 /**
@@ -95,28 +97,37 @@ function guarded(value: unknown): BodyRead {
  * the request itself; a form is parsed from them once, never decoded as text. A body the
  * guard refuses (PRD-145 FR4) is a 400; a malformed one stays undefined, as before.
  */
-export async function parseRequestBody(req: Request): Promise<BodyRead> {
-  if (req.body === null) return { body: undefined };
+export function parseRequestBody(req: Request): Promise<BodyRead> {
+  if (req.body === null) return Promise.resolve({ body: undefined });
   const type = req.headers.get("content-type");
   const essence = type === null ? "" : (type.split(";")[0]?.trim().toLowerCase() ?? "");
   const json = isJsonType(type);
   const form = FORM_TYPES.has(essence);
-  if (!json && !form && !essence.startsWith("text/")) return { body: undefined };
-  let bytes: Uint8Array<ArrayBuffer>;
+  if (!json && !form && !essence.startsWith("text/")) return Promise.resolve({ body: undefined });
+  let reading: Promise<Uint8Array<ArrayBuffer>>;
   try {
-    bytes = await keepBytes(req);
+    reading = keepBytes(req);
+  } catch {
+    return Promise.resolve({ body: undefined });
+  }
+  // One step after the read for JSON and text (PRD-153); a form parses on a second.
+  return reading.then(
+    (bytes) => (form ? formBody(bytes, type) : textBody(bytes, json)),
+    () => ({ body: undefined }),
+  );
+}
+
+async function formBody(bytes: Uint8Array<ArrayBuffer>, type: string | null): Promise<BodyRead> {
+  let fields: FormData;
+  try {
+    fields = await new Response(bytes, { headers: { "content-type": type ?? "" } }).formData();
   } catch {
     return { body: undefined };
   }
-  if (form) {
-    let fields: FormData;
-    try {
-      fields = await new Response(bytes, { headers: { "content-type": type ?? "" } }).formData();
-    } catch {
-      return { body: undefined };
-    }
-    return guarded(formObject(fields));
-  }
+  return guarded(formObject(fields));
+}
+
+function textBody(bytes: Uint8Array<ArrayBuffer>, json: boolean): BodyRead {
   const text = DECODER.decode(bytes);
   if (!json) return guarded(text);
   const read = parseJsonBody(text);

@@ -1,6 +1,8 @@
 export type RouteParams = Record<string, string | string[]>;
 
 function decodeSegment(segment: string): string | null {
+  // Only an escape changes a segment or can be malformed (PRD-153): most have none.
+  if (!segment.includes("%")) return segment;
   try {
     return decodeURIComponent(segment);
   } catch {

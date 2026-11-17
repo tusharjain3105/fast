@@ -34,6 +34,17 @@ describe("matchPath() - params", () => {
   it("treats a malformed escape as no match rather than throwing", () => {
     expect(matchPath("/u/:name", "/u/%E0%A4%A")).toBeNull();
   });
+
+  it("a param with no escape is decodeURIComponent's own result", () => {
+    for (const segment of ["42", "a+b", "a;b", "café", "x=1&y", "~.-_!*'()", "%41", "a%2Fb"]) {
+      expect(matchPath("/u/:name", `/u/${segment}`)).toEqual({
+        name: decodeURIComponent(segment),
+      });
+      expect(matchPath("/f/*rest", `/f/${segment}/z`)).toEqual({
+        rest: [decodeURIComponent(segment), "z"],
+      });
+    }
+  });
 });
 
 describe("matchRoute() - client matching agrees with matchPath", () => {

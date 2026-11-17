@@ -56,6 +56,20 @@ export function limitBody(
 }
 
 /**
+ * True when `limitBody` would hand `req` back as it is without reading its body: no body
+ * announced, or a plain declared length within the cap. Anything else is for `limitBody`.
+ */
+export function passesUnread(req: Request, limit: number): boolean {
+  const declared = req.headers.get("content-length");
+  if (declared === null) {
+    const method = req.method;
+    if (Object.is(method, "GET") || Object.is(method, "HEAD")) return true;
+    return !req.headers.has("transfer-encoding");
+  }
+  return DECIMAL.test(declared) && Number(declared) <= limit;
+}
+
+/**
  * Bun's `maxRequestBodySize`: raised past its default when the app takes more, so the
  * config is the cap that holds. Off, it is lifted entirely.
  */

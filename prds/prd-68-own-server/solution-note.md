@@ -30,6 +30,10 @@ Task 1 ("Fast wins every scenario") is done. Tasks 2 to 4 (soak and spike, Elysi
 
 Merged `ecf0010` (rounds 1 to 4).
 
+Later work (PRD-77 CSP and nonces, PRD-78 request boundary) put Fast behind Elysia again on
+several routes; the regression, its attribution and the fixes are in
+`prds/prd-153-server-speed-regression/solution-note.md`.
+
 **Throughput (FR5):** oha, Fast and Elysia 1.4.30 interleaved, 3 runs of 10 s each, median,
 load guard below 7 (macOS background load), Fast / Elysia:
 
