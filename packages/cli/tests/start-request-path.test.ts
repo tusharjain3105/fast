@@ -21,7 +21,17 @@ const BARE: Record<string, string> = {
   "routes/big.ts": `export function GET() { return { items: Array.from({ length: 200 }, (_, i) => ({ id: i, name: "item " + i })), on: Date.now() > 0 }; }\n`,
   "routes/users/[id].ts": `export function GET({ params }) { params.id += "!"; return { id: params.id }; }\n`,
   "routes/users/[id]/posts/[post].ts": `export function GET({ params }) { return params; }\n`,
+  // A pattern handler reading its URL and query, and two patterns one path can match.
+  "routes/q/[id].ts": `export function GET({ params, query, url }) { return { id: params.id, query, path: url.pathname }; }\n`,
+  "routes/shop/[item].ts": `export function GET({ params }) { return { item: params.item }; }\n`,
+  "routes/shop/[...rest].ts": `export function GET({ params }) { return { rest: params.rest }; }\n`,
   "routes/echo.ts": `export function POST({ body }) { return body ?? { none: true }; }\n`,
+  // Every unsafe method on one handler, and a pattern handler taking a body.
+  "routes/item.ts":
+    `export function PUT({ body }) { return { put: body ?? null }; }\n` +
+    `export function PATCH({ body }) { return { patch: body ?? null }; }\n` +
+    `export function DELETE({ body }) { return { deleted: body ?? null }; }\n`,
+  "routes/notes/[id].ts": `export function POST({ params, body }) { return { id: params.id, body: body ?? null }; }\n`,
   "routes/reread.ts":
     `export async function POST({ request, body }) {\n` +
     `  const before = request.bodyUsed;\n` +
@@ -75,6 +85,13 @@ const MIDDLEWARE: Record<string, string> = {
     `export function GET() { const user = Fast.server?.user; if (user == null) throw error(401, "Unauthorized"); return user; }\n`,
 };
 
+// As the bare bench app: a socket route elsewhere, so `fast start` has sockets to upgrade.
+const SOCKET: Record<string, string> = {
+  "routes/live.ts":
+    `import { defineSocket } from "@fast/core";\n` +
+    `export const socket = defineSocket({ message(ws, message) { ws.send(message); } });\n`,
+};
+
 const OPTIONAL = `export default { validation: "optional" };\n`;
 const NO_CSP = `export default { validation: "optional", security: { csp: false } };\n`;
 
@@ -94,7 +111,12 @@ const POLICY =
   "form-action 'self'; frame-ancestors 'none'; object-src 'none'";
 
 let root = "";
-const apps: Record<"bare" | "batteries" | "nocsp", string> = { bare: "", batteries: "", nocsp: "" };
+const apps: Record<"bare" | "batteries" | "sockets" | "nocsp", string> = {
+  bare: "",
+  batteries: "",
+  sockets: "",
+  nocsp: "",
+};
 
 function writeApp(name: string, files: Record<string, string>, config: string): string {
   const dir = join(root, name);
@@ -126,6 +148,7 @@ beforeAll(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "fast-request-path-")));
   apps.bare = writeApp("bare", BARE, OPTIONAL);
   apps.batteries = writeApp("batteries", { ...BARE, ...MIDDLEWARE }, OPTIONAL);
+  apps.sockets = writeApp("sockets", { ...BARE, ...SOCKET }, OPTIONAL);
   apps.nocsp = writeApp("nocsp", BARE, NO_CSP);
 });
 afterAll(() => {
@@ -266,7 +289,7 @@ function nonceOf(policy: string | undefined): string {
 // Task 2 and 3: the bench routes and the security around them, with and without middleware
 // ---------------------------------------------------------------------------
 
-for (const kind of ["bare", "batteries"] as const) {
+for (const kind of ["bare", "batteries", "sockets"] as const) {
   describe(`fast start (${kind}): the request path, pinned on the wire`, () => {
     let server: Server;
     // The batteries middleware adds one header to every response it covers.
@@ -282,9 +305,9 @@ for (const kind of ["bare", "batteries"] as const) {
       const res = await raw(server.port, "GET", "/plaintext");
       expect(res.status).toBe(200);
       expect(res.body).toBe("Hello, World!");
-      // Bare, the handler is constant: Bun serves it from memory with an ETag.
+      // With no middleware the handler is constant: Bun serves it from memory with an ETag.
       const etag: Record<string, string> =
-        kind === "bare" ? { etag: res.headers.etag ?? "missing" } : {};
+        kind === "batteries" ? {} : { etag: res.headers.etag ?? "missing" };
       expect(res.headers).toEqual({
         "content-type": "text/plain",
         ...COMMON,
@@ -320,6 +343,38 @@ for (const kind of ["bare", "batteries"] as const) {
       );
     });
 
+    it("HEAD /users/:id: the GET handler's headers, no body", async () => {
+      const res = await raw(server.port, "HEAD", "/users/7");
+      expect(res.status).toBe(200);
+      expect(res.body).toBe("");
+      expect(res.headers).toEqual(json("application/json", 11, added));
+    });
+
+    it("GET /q/:id: the handler's url and query are the request's", async () => {
+      const res = await raw(server.port, "GET", "/q/7?a=1&b=x%20y");
+      expect(res.body).toBe('{"id":"7","query":{"a":"1","b":"x y"},"path":"/q/7"}');
+      expect(res.headers).toEqual(json("application/json", res.body.length, added));
+      expect((await raw(server.port, "GET", "/q/7")).body).toBe(
+        '{"id":"7","query":{},"path":"/q/7"}',
+      );
+    });
+
+    it("GET /shop/*: of two patterns matching one path, the table's first answers", async () => {
+      expect((await raw(server.port, "GET", "/shop/x")).body).toBe('{"item":"x"}');
+      expect((await raw(server.port, "GET", "/shop/x/y")).body).toBe('{"rest":["x","y"]}');
+    });
+
+    it("an Upgrade header on a path with no socket is answered as a plain request", async () => {
+      const upgrade = { Upgrade: "websocket" };
+      const plain = await raw(server.port, "GET", "/json");
+      for (const path of ["/json", "/users/7"]) {
+        const res = await raw(server.port, "GET", path, upgrade);
+        expect(res.status).toBe(200);
+        expect(res.headers).toEqual(json("application/json", res.body.length, added));
+      }
+      expect((await raw(server.port, "GET", "/json", upgrade)).body).toBe(plain.body);
+    });
+
     it("GET /users/:id: a path no route matches is a 404; a bad escape is not decoded", async () => {
       expect((await raw(server.port, "GET", "/users/7/8")).status).toBe(404);
       expect((await raw(server.port, "GET", "/users/%E0%A4%A")).status).toBe(404);
@@ -339,6 +394,47 @@ for (const kind of ["bare", "batteries"] as const) {
       // text/plain is a CSRF-checked form type: refused before the handler runs.
       const plain = { "content-type": "text/plain" };
       expect((await raw(server.port, "POST", "/echo", plain, '{"id":1}')).status).toBe(403);
+    });
+
+    it("POST /echo: an empty or untyped body, and a text/* one", async () => {
+      const type = { "content-type": "application/json" };
+      const empty = await raw(server.port, "POST", "/echo", type, "");
+      expect(empty.status).toBe(200);
+      expect(empty.body).toBe('{"none":true}');
+      expect(empty.headers).toEqual(json("application/json", empty.body.length, added));
+      expect((await raw(server.port, "POST", "/echo", type)).body).toBe('{"none":true}');
+      // An untyped post is checked for CSRF like a form.
+      expect((await raw(server.port, "POST", "/echo", {}, '{"id":1}')).status).toBe(403);
+      const csv = await raw(server.port, "POST", "/echo", { "content-type": "text/csv" }, "a,b");
+      expect(csv.body).toBe('"a,b"');
+      const binary = { "content-type": "application/octet-stream" };
+      expect((await raw(server.port, "POST", "/echo", binary, "xyz")).body).toBe('{"none":true}');
+    });
+
+    it("PUT, PATCH and DELETE: JSON bodies parsed, a bodiless DELETE is answered", async () => {
+      const type = { "content-type": "application/json" };
+      const put = await raw(server.port, "PUT", "/item", type, '{"a":1}');
+      expect(put.body).toBe('{"put":{"a":1}}');
+      expect(put.headers).toEqual(json("application/json", put.body.length, added));
+      expect((await raw(server.port, "PATCH", "/item", type, '{"b":2}')).body).toBe(
+        '{"patch":{"b":2}}',
+      );
+      const removed = await raw(server.port, "DELETE", "/item");
+      expect(removed.status).toBe(200);
+      expect(removed.body).toBe('{"deleted":null}');
+      // A form-typed body on DELETE is checked for CSRF.
+      const form = { "content-type": "application/x-www-form-urlencoded" };
+      expect((await raw(server.port, "DELETE", "/item", form, "a=1")).status).toBe(403);
+      expect((await raw(server.port, "POST", "/item", type, "{}")).status).toBe(405);
+    });
+
+    it("POST /notes/:id: a pattern handler gets its params and the parsed body", async () => {
+      const type = { "content-type": "application/json" };
+      const res = await raw(server.port, "POST", "/notes/a%20b", type, '{"t":"x"}');
+      expect(res.body).toBe('{"id":"a b","body":{"t":"x"}}');
+      expect(res.headers).toEqual(json("application/json", res.body.length, added));
+      const bad = await raw(server.port, "POST", "/notes/7", type, '{"constructor":1}');
+      expect(bad.status).toBe(400);
     });
 
     it("POST /echo: a prototype key is refused 400 as problem+json before the handler", async () => {
@@ -363,6 +459,8 @@ for (const kind of ["bare", "batteries"] as const) {
         before: false,
         after: true,
       });
+      const empty = await raw(server.port, "POST", "/reread", type);
+      expect(JSON.parse(empty.body)).toEqual({ body: null, text: "", before: false, after: false });
     });
 
     it("POST /checked: a schema's 422 in problem+json", async () => {

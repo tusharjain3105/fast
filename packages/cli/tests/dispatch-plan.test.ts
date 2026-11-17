@@ -10,6 +10,7 @@ import {
   isStaticPattern,
   isThenable,
   listFiles,
+  patternsOverlap,
   planPath,
 } from "../src/dispatch-plan";
 import type { RouteEntry } from "../src/route-table";
@@ -277,5 +278,67 @@ describe("planPath(): the same plan as matching each entry on its own", () => {
   it("a page at a handler's pattern adds GET and HEAD to its Allow list", () => {
     expect(planPath(table, pages, "/shared/7").allow).toEqual(["GET", "HEAD", "POST"]);
     expect(planPath(table, [], "/shared/7").allow).toEqual(["POST"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-153 round 2: whether two route patterns can match one pathname
+// ---------------------------------------------------------------------------
+
+describe("patternsOverlap(): whether one pathname could match both patterns", () => {
+  it("disjoint statics, lengths or literal segments do not overlap", () => {
+    expect(patternsOverlap("/users/:id", "/json")).toBe(false);
+    expect(patternsOverlap("/users/:id", "/users/:id/posts/:post")).toBe(false);
+    expect(patternsOverlap("/users/:id", "/items/:id")).toBe(false);
+    expect(patternsOverlap("/users/:id/a", "/users/:id/b")).toBe(false);
+  });
+
+  it("a param meets any segment, a catch-all any rest of at least one", () => {
+    expect(patternsOverlap("/users/:id", "/users/me")).toBe(true);
+    expect(patternsOverlap("/users/:id", "/users/:slug")).toBe(true);
+    expect(patternsOverlap("/:a/:b", "/users/:id")).toBe(true);
+    expect(patternsOverlap("/users/:id", "/users/*rest")).toBe(true);
+    expect(patternsOverlap("/users/:id", "/*")).toBe(true);
+    expect(patternsOverlap("/users/:id/x", "/users/*rest")).toBe(true);
+    // A catch-all needs a segment, so it never matches its own parent.
+    expect(patternsOverlap("/users", "/users/*rest")).toBe(false);
+    expect(patternsOverlap("/docs/*a", "/users/*b")).toBe(false);
+  });
+
+  it("never says no where some pathname matches both", () => {
+    const patterns = [
+      "/",
+      "/json",
+      "/users/:id",
+      "/users/me",
+      "/users/:id/posts/:post",
+      "/users/*rest",
+      "/:a/:b",
+      "/*all",
+      "/docs/:section/:page",
+      "/docs/*rest",
+    ];
+    const paths = [
+      "/",
+      "/json",
+      "/users",
+      "/users/me",
+      "/users/7",
+      "/users/7/posts/1",
+      "/users/7/x",
+      "/a/b",
+      "/docs/a/b",
+      "/docs/a",
+      "/docs/a/b/c",
+    ];
+    for (const left of patterns) {
+      for (const right of patterns) {
+        const both = paths.some(
+          (path) => matchPath(left, path) !== null && matchPath(right, path) !== null,
+        );
+        if (both)
+          expect(`${left} ${right} ${patternsOverlap(left, right)}`).toBe(`${left} ${right} true`);
+      }
+    }
   });
 });

@@ -23,7 +23,12 @@ import {
 import type { MiddlewareEntry } from "../../core/src/middleware/types";
 import { layoutChain } from "../../core/src/router/layout-chain";
 import { LOADER_STATE_KEY, pageProps } from "../../core/src/router/loader";
-import { matchPath, type RouteParams } from "../../core/src/router/match-path";
+import {
+  matchPath,
+  matchSegments,
+  pathSegments,
+  type RouteParams,
+} from "../../core/src/router/match-path";
 import { canonicalUrl, type PageSeo, resolveSeo, seoHeadHtml } from "../../core/src/router/seo";
 import {
   assertTitleTemplate,
@@ -953,6 +958,7 @@ export default function Page() {
       isStaticPattern,
       isThenable,
       listFiles,
+      patternsOverlap,
       planPath,
     } = await import("./dispatch-plan");
 
@@ -4599,11 +4605,26 @@ export default undefined;
         }
         return direct;
       }
-      function routeFor(plan: ProdPlan | null): (req: Request, server: AppServer) => AppAnswer {
+      // Whether a socket route could ask for an upgrade on a path this pattern matches.
+      function socketCouldMatch(pattern: string): boolean {
+        return (prodTable ?? []).some(
+          (entry) => entry.socketFile !== undefined && patternsOverlap(entry.path, pattern),
+        );
+      }
+      /**
+       * `path` is the static path a plan was made for. With one, only a socket that could
+       * match it sends an upgrade to the fetch: for any other, the fetch would find no socket
+       * and answer as this route does, so the Upgrade header is not read (PRD-153).
+       */
+      function routeFor(
+        plan: ProdPlan | null,
+        path: string | null,
+      ): (req: Request, server: AppServer) => AppAnswer {
         const direct = directHandlers(plan);
+        const upgrades = path === null ? hasSockets : socketCouldMatch(path);
         return (req, server) => {
           // Only the fetch upgrades a socket.
-          if (hasSockets && Object.is(req.headers.get("upgrade")?.toLowerCase(), "websocket")) {
+          if (upgrades && Object.is(req.headers.get("upgrade")?.toLowerCase(), "websocket")) {
             return fetchApp(req, server);
           }
           const handler = direct.get(req.method);
@@ -4643,7 +4664,7 @@ export default undefined;
           return null;
         }
         const page = prerenderedResponse(readFileSync(plan.staticHtml), plan.staticHtml);
-        return byMethod(routeFor(plan), { GET: page, HEAD: page });
+        return byMethod(routeFor(plan, path), { GET: page, HEAD: page });
       }
 
       type PageComponent = (props: Record<string, unknown>) => Node;
@@ -4727,7 +4748,7 @@ export default undefined;
           pageModule.hydrate === false ? "" : prodBootScript(route),
           { hydrate: pageModule.hydrate !== false, title, seoTags },
         );
-        const planned = routeFor(plan);
+        const planned = routeFor(plan, path);
 
         // With no preferences the shell is the same on every request: split at its marks
         // once, it is sealed by joining the parts with the response's nonce (PRD-153).
@@ -4827,7 +4848,7 @@ export default undefined;
           ),
         );
         if (response === null) return null;
-        const others = methodRoutes(plan) ?? byMethod(routeFor(plan), {});
+        const others = methodRoutes(path, plan) ?? byMethod(routeFor(plan, path), {});
         return { ...others, GET: response, HEAD: response };
       }
 
@@ -4837,8 +4858,8 @@ export default undefined;
        * up first. The other methods take the planned route. Not used where a
        * socket could ask for an upgrade, which only the fetch performs.
        */
-      function methodRoutes(plan: ProdPlan): MethodRoutes | null {
-        if (hasSockets) return null;
+      function methodRoutes(path: string, plan: ProdPlan): MethodRoutes | null {
+        if (socketCouldMatch(path)) return null;
         const direct = directHandlers(plan);
         if (direct.size === 0) return null;
         const answers: MethodRoutes = {};
@@ -4847,7 +4868,52 @@ export default undefined;
           answers[method as (typeof ROUTED_METHODS)[number]] = (req) =>
             answerDirect(req, method, handler, plain, readsBody);
         }
-        return byMethod(routeFor(plan), answers);
+        return byMethod(routeFor(plan, path), answers);
+      }
+
+      /**
+       * A pattern's handlers answered from Bun's match (PRD-153): where no other route, page
+       * or socket could claim a path the pattern matches and no middleware runs, every such
+       * path plans to this entry, so its params come from this pattern alone instead of the
+       * whole table. A path its matcher refuses (an empty segment, a bad escape), a method it
+       * does not answer and a framework path take the planned route, as before.
+       */
+      function patternRoute(entry: RouteEntry): AppRoute | null {
+        if (entry.hasPage || middlewareEntries.length > 0 || middlewareLoadError !== null) {
+          return null;
+        }
+        const table = prodTable ?? [];
+        if (table.some((other) => other !== entry && patternsOverlap(other.path, entry.path))) {
+          return null;
+        }
+        if (entry.socketFile !== undefined) return null;
+        const pages = routes;
+        if (pages.some((page) => patternsOverlap(page.path, entry.path))) return null;
+        // Per method: the export that answers it, its file, the handler, and whether it
+        // may read the body.
+        const handlers = new Map<string, [string, string, ApiHandler, boolean]>();
+        for (const [method, file] of Object.entries(entry.methods)) {
+          const handler = file === undefined ? undefined : prodModules.get(file)?.[method];
+          if (file === undefined || typeof handler !== "function") continue;
+          handlers.set(method, [method, file, handler as ApiHandler, readsBodyOf(entry, method)]);
+        }
+        // HEAD with no export of its own and no page runs GET, as decideApi says.
+        const get = handlers.get("GET");
+        if (get !== undefined && entry.methods.HEAD === undefined) handlers.set("HEAD", get);
+        if (handlers.size === 0) return null;
+        const planned = routeFor(null, null);
+        return (req, server) => {
+          const direct = handlers.get(req.method);
+          // A flows reload replaces the page list this was proven against.
+          if (direct === undefined || routes !== pages) return planned(req, server);
+          const url = new URL(req.url);
+          if (isFrameworkPath(url.pathname)) return planned(req, server);
+          const segments = pathSegments(url.pathname);
+          const params = segments === null ? null : matchSegments(entry.path, segments);
+          if (params === null) return planned(req, server);
+          const [method, file, handler, readsBody] = direct;
+          return callApi(req, url, params, method, file, handler, readsBody);
+        };
       }
 
       const table: Record<string, AppRoute | MethodRoutes> = {};
@@ -4855,7 +4921,7 @@ export default undefined;
         const key = bunRoutePattern(entry.path);
         if (key === null || key in table) continue;
         if (!isStaticPattern(entry.path)) {
-          table[key] = routeFor(null);
+          table[key] = patternRoute(entry) ?? routeFor(null, null);
           continue;
         }
         const plan = prodPlans.get(entry.path);
@@ -4866,8 +4932,8 @@ export default undefined;
           prebuiltPage(key, plan) ??
           ssrPage(key, plan) ??
           constantRoute(key, plan) ??
-          methodRoutes(plan) ??
-          routeFor(plan);
+          methodRoutes(key, plan) ??
+          routeFor(plan, key);
       }
       return table;
     }
