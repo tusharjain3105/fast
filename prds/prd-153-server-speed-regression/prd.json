@@ -11,31 +11,41 @@
   },
   {
     "category": "non-functional",
-    "description": "Bare routes: Fast at least matches Elysia on every bare HTTP route at 50 and 200 connections, p99 within 5%, with security headers, nonces, the request boundary and validation unchanged; nonces only when CSP is on (FR2)",
+    "description": "Cost ledger: server CPU per request for raw Bun.serve, Elysia and Fast on every bench route (bare and batteries), Fast broken down by stage; a per-route budget and the stages whose removal reaches parity, or a report that parity needs a weaker default",
     "steps": [
-      "Step 1: Tests that pin today's behaviour on each path to be optimised (headers, nonce per response, nonce absent with csp: false, CSRF, body limits, validation errors); see the csp: false one fail if it is a bug",
-      "Step 2: Fix the attributed costs, one commit per cause, with --against elysia --quick after each",
+      "Step 1: A stage-timing harness (instrumented build or per-stage microbenchmarks) that runs interleaved with Elysia and raw Bun",
+      "Step 2: The ledger table per route in the solution note, with the parity gap and its candidate stages",
+      "Step 3: Go or stop decision recorded"
+    ],
+    "passes": true
+  },
+  {
+    "category": "non-functional",
+    "description": "Compiled route pipeline: each route gets one specialised handler built at start from what it provably uses; bare routes reach Elysia on server CPU per request with security behaviour unchanged (FR2)",
+    "steps": [
+      "Step 1: Tests pinning behaviour per stage and a test that each generated handler holds only its route's stages",
+      "Step 2: Build the pipeline generator and the cheap-stage changes, one commit per stage with ledger numbers",
       "Step 3: Run every suite"
     ],
     "passes": false
   },
   {
     "category": "non-functional",
-    "description": "Batteries routes: Fast-batteries at least matches Elysia-batteries on every batteries route at 50 and 200 connections, same security behaviour (FR3)",
+    "description": "Batteries and SSR: middleware chained into one function, lazy context and cookies, SSR from fixed parts; batteries routes and ssr reach Elysia (FR3)",
     "steps": [
-      "Step 1: Tests pinning session, auth and batteries middleware behaviour on the paths to be optimised",
-      "Step 2: Fix the attributed costs, one commit per cause, with --against elysia --quick after each",
+      "Step 1: Tests pinning session, auth, middleware and SSR behaviour",
+      "Step 2: Implement with ledger numbers per commit",
       "Step 3: Run every suite"
     ],
     "passes": false
   },
   {
     "category": "non-functional",
-    "description": "Proof and guard: a full saved server run on a quiet machine shows FR2 and FR3 met; bench/README documents --against and --quick; PRD-68's solution note points here",
+    "description": "Guard and proof: CPU-per-request check against Elysia with a per-route budget file, failing on a 5% regression; a final full requests-per-second run on a quiet machine; docs (FR4)",
     "steps": [
-      "Step 1: Full bun run bench server for fast and elysia (bare and batteries), load guard passing, saved as a baseline",
-      "Step 2: Write the results and the attribution table into the solution note; update bench/README.md and PRD-68's solution note",
-      "Step 3: Run every suite"
+      "Step 1: Add the CPU-per-request mode and budget file to bench, with tests",
+      "Step 2: Final saved run on a quiet machine, numbers in the solution note",
+      "Step 3: bench/README.md and PRD template testing section updated"
     ],
     "passes": false
   }

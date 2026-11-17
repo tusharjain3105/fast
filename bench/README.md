@@ -106,6 +106,21 @@ previous median; byte counts have no tolerance. Each line says which one set it.
 Update and hydration run on happy-dom, not a real browser, so they include
 happy-dom's own cost. Its version is recorded in each result's `environment`.
 
+### The cost ledger (PRD-153)
+
+```bash
+bun bench/suites/server/ledger/ledger.ts [--rounds 5] [--requests 100000] [--routes json,params]
+  [--variants aa,pipeline,defaults,all] [--skip-build] [--out file.json]
+bun bench/suites/server/ledger/profile.ts <scratch build> <bare|batteries> <path> [--post]
+```
+
+Server CPU per request (process CPU from `ps` over N requests at 50 connections, oha with no
+compression, targets interleaved, median of the rounds) for raw `Bun.serve` (`floor.ts`,
+`floor-batteries.ts`), Elysia, Fast and one scratch build of Fast per ablated stage
+(`ablations.ts`). The scratch builds are copies under the temp directory; the repository and the
+bench apps are never edited. It needs no quiet machine, which the throughput suite does, but it
+is a proxy for throughput, not a result. Output is saved to `bench/results/ledger-*.json`.
+
 ## The load guard
 
 `client` and `server` read the 1-minute load average before and after each
