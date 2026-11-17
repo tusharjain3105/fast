@@ -2129,7 +2129,14 @@ export default function Page() {
       // No chain can cover any path, so the dispatch would only call the handler,
       // and a synchronous answer stays synchronous.
       if (middlewareEntries.length === 0) return handler();
-      return dispatchMiddleware(req, async () => handler());
+      return dispatchMiddleware(req, () => {
+        // A promise either way, as an async wrapper made it, without a frame of its own.
+        try {
+          return Promise.resolve(handler());
+        } catch (error: unknown) {
+          return Promise.reject(error);
+        }
+      });
     }
 
     const { devLoader, fromManifest, loadExport, manifestLoader, readExport, tableFromEntries } =

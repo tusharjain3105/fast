@@ -56,52 +56,79 @@ function serverError(error: unknown): Response {
   return Response.json({ ok: false, error: message }, { status: 500 });
 }
 
-export async function runChain(
+function answerFailure(error: unknown, options: RunChainOptions): Response {
+  const describe = error instanceof Error ? error.message : String(error);
+  if (!isHttpError(error) && (options.hideErrors ?? hideErrorsByDefault())) {
+    const requestId = newRequestId();
+    options.onError?.(describe, error, requestId);
+    return Response.json({ ok: false, error: GENERIC_ERROR_MESSAGE, requestId }, { status: 500 });
+  }
+  options.onError?.(describe, error);
+  return serverError(error);
+}
+
+function dropped(entry: MiddlewareEntry): MiddlewareError {
+  return new MiddlewareError(
+    `${entry.filePath} returned no response and never called next(), so the request ` +
+      `was dropped. Return a Response to refuse it, or return next() to continue.`,
+  );
+}
+
+/**
+ * Promises are passed through rather than awaited per layer (PRD-153), as compose() does:
+ * an await per layer cost more than the middleware it wraps on a fast route. What a
+ * middleware returning nothing is answered with is unchanged: the downstream response
+ * once next() has resolved, otherwise a dropped request.
+ */
+export function runChain(
   chain: readonly MiddlewareEntry[],
   ctx: MiddlewareContext,
   handler: () => Promise<Response>,
   options: RunChainOptions = {},
 ): Promise<Response> {
-  async function dispatch(index: number): Promise<Response> {
+  function dispatch(index: number): Promise<Response> {
     const entry = chain[index];
     if (entry === undefined) return handler();
 
     let nextCalls = 0;
     let downstream: Response | undefined;
 
-    const next = async (): Promise<Response> => {
+    const next = (): Promise<Response> => {
       nextCalls += 1;
       if (nextCalls > 1) {
-        throw new MiddlewareError(
-          `${entry.filePath} called next() more than once. Everything below it would ` +
-            `run again, so the second call is refused rather than duplicated.`,
+        return Promise.reject(
+          new MiddlewareError(
+            `${entry.filePath} called next() more than once. Everything below it would ` +
+              `run again, so the second call is refused rather than duplicated.`,
+          ),
         );
       }
-      downstream = await dispatch(index + 1);
-      return downstream;
+      let below: Promise<Response>;
+      try {
+        below = dispatch(index + 1);
+      } catch (error: unknown) {
+        return Promise.reject(error);
+      }
+      return below.then((response) => {
+        downstream = response;
+        return response;
+      });
     };
 
-    const returned = await span(entry.filePath, "middleware", () => entry.middleware(ctx, next));
-    if (returned !== undefined) return returned;
-
-    if (downstream !== undefined) return downstream;
-
-    throw new MiddlewareError(
-      `${entry.filePath} returned no response and never called next(), so the request ` +
-        `was dropped. Return a Response to refuse it, or return next() to continue.`,
+    return span(entry.filePath, "middleware", () => entry.middleware(ctx, next)).then(
+      (returned) => {
+        if (returned !== undefined) return returned;
+        if (downstream !== undefined) return downstream;
+        throw dropped(entry);
+      },
     );
   }
 
+  let answered: Promise<Response>;
   try {
-    return await dispatch(0);
+    answered = dispatch(0);
   } catch (error: unknown) {
-    const describe = error instanceof Error ? error.message : String(error);
-    if (!isHttpError(error) && (options.hideErrors ?? hideErrorsByDefault())) {
-      const requestId = newRequestId();
-      options.onError?.(describe, error, requestId);
-      return Response.json({ ok: false, error: GENERIC_ERROR_MESSAGE, requestId }, { status: 500 });
-    }
-    options.onError?.(describe, error);
-    return serverError(error);
+    return Promise.resolve(answerFailure(error, options));
   }
+  return answered.then(undefined, (error: unknown) => answerFailure(error, options));
 }
