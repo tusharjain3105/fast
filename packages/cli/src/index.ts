@@ -2749,8 +2749,8 @@ export default function Page() {
 
     /**
      * A handler `fast start` resolved at startup, for a static path with no
-     * middleware and no page competing for the method: nothing is matched,
-     * parsed or wrapped before it runs. `plain` says the handler was proven to
+     * page competing for the method: nothing is matched or parsed before it
+     * runs, and any middleware chain runs around it (answerDirectChained). `plain` says the handler was proven to
      * read no url or query, so its context needs no lazy accessors.
      */
     function answerDirect(
@@ -2772,6 +2772,19 @@ export default function Page() {
       } catch (e) {
         return apiFailure(req, e, handler);
       }
+    }
+
+    /** answerDirect inside the chain covering the request, as the planned route runs it. */
+    function answerDirectChained(
+      req: Request,
+      method: string,
+      handler: ApiHandler,
+      plain: boolean,
+      readsBody: boolean,
+    ): Response | Promise<Response> {
+      if (middlewareEntries.length === 0)
+        return answerDirect(req, method, handler, plain, readsBody);
+      return withMiddleware(req, () => answerDirect(req, method, handler, plain, readsBody));
     }
 
     function directContext(req: Request, body: unknown, plain: boolean): unknown {
@@ -4597,12 +4610,13 @@ export default undefined;
       if (prodTable === null || prodApiHook || tracing) return null;
       const hasSockets = prodTable.some((entry) => entry.socketFile !== undefined);
       // Methods a static path answers straight from its handler. Unknown when a
-      // middleware could cover it, or a page could claim a GET by request type.
+      // page could claim a GET by request type. With middleware, the chain runs around the
+      // handler as the planned route runs it (PRD-153).
       // Per method: the handler, and whether a plain context serves it.
       function directHandlers(plan: ProdPlan | null): Map<string, [ApiHandler, boolean, boolean]> {
         const direct = new Map<string, [ApiHandler, boolean, boolean]>();
         if (plan === null || plan.entry === undefined) return direct;
-        if (middlewareEntries.length > 0 || middlewareLoadError !== null) return direct;
+        if (middlewareLoadError !== null) return direct;
         for (const [method, file] of Object.entries(plan.entry.methods)) {
           if (file === undefined || (Object.is(method, "GET") && plan.hasPage)) continue;
           const handler = prodModules.get(file)?.[method];
@@ -4643,7 +4657,7 @@ export default undefined;
           }
           const handler = direct.get(req.method);
           if (handler !== undefined) {
-            return answerDirect(req, req.method, handler[0], handler[1], handler[2]);
+            return answerDirectChained(req, req.method, handler[0], handler[1], handler[2]);
           }
           const url = new URL(req.url);
           if (plan !== null) return answerPlanned(req, url, plan);
@@ -4880,22 +4894,20 @@ export default undefined;
         for (const [method, [handler, plain, readsBody]] of direct) {
           if (!(ROUTED_METHODS as readonly string[]).includes(method)) continue;
           answers[method as (typeof ROUTED_METHODS)[number]] = (req) =>
-            answerDirect(req, method, handler, plain, readsBody);
+            answerDirectChained(req, method, handler, plain, readsBody);
         }
         return byMethod(routeFor(plan, path), answers);
       }
 
       /**
        * A pattern's handlers answered from Bun's match (PRD-153): where no other route, page
-       * or socket could claim a path the pattern matches and no middleware runs, every such
-       * path plans to this entry, so its params come from this pattern alone instead of the
-       * whole table. A path its matcher refuses (an empty segment, a bad escape), a method it
+       * or socket could claim a path the pattern matches, every such path plans to this
+       * entry, so its params come from this pattern alone instead of the whole table. A
+       * middleware chain runs around the handler as the planned route runs it. A path its matcher refuses (an empty segment, a bad escape), a method it
        * does not answer and a framework path take the planned route, as before.
        */
       function patternRoute(entry: RouteEntry): AppRoute | null {
-        if (entry.hasPage || middlewareEntries.length > 0 || middlewareLoadError !== null) {
-          return null;
-        }
+        if (entry.hasPage || middlewareLoadError !== null) return null;
         const table = prodTable ?? [];
         if (table.some((other) => other !== entry && patternsOverlap(other.path, entry.path))) {
           return null;
@@ -4926,7 +4938,13 @@ export default undefined;
           const params = segments === null ? null : matchSegments(entry.path, segments);
           if (params === null) return planned(req, server);
           const [method, file, handler, readsBody] = direct;
-          return callApi(req, url, params, method, file, handler, readsBody);
+          if (middlewareEntries.length === 0) {
+            return callApi(req, url, params, method, file, handler, readsBody);
+          }
+          // The chain runs around the handler as the planned route runs it.
+          return withMiddleware(req, () =>
+            callApi(req, url, params, method, file, handler, readsBody),
+          );
         };
       }
 
