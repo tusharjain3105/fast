@@ -52,6 +52,16 @@ Security behaviour is unchanged: the same headers, a fresh nonce per HTML respon
 
 Open for the user when reached: snapshotting request headers lazily changes what a middleware that edits `request.headers` sees through `Fast.server.headers` (saves about 0.3 to 1.2 us).
 
+### Re-plan after the ledger (2026-11-18, user: "A")
+
+The ledger said stop for the compiled pipeline. Work now follows the measured costs, in order:
+1. **SSR under middleware.** With any `_middleware.ts`, pages take the general render path: the HTML is scanned twice for nonce marks and paths are looked up per request (about 8 us of batteries-ssr's 11.6 us gap). Pages under middleware take the compiled page path bare ssr uses.
+2. **Cheaper default stages, kept on.** The compression check, CSRF and body-limit work on bodiless GET and HEAD, and headers built once: 0.4 to 0.8 us per route, with behaviour unchanged.
+3. **Pattern routes from Bun's match** where it is provably the same route (about 1.2 us on params), and the remaining middleware path cost investigated.
+4. **A like-for-like row in the bench.** Alongside the default comparison, Fast and Fast-batteries run with security defaults off (`security` off switches only, no app edits), labelled as such, so readers see the cost of Fast's defaults separately from its core speed.
+
+Success: batteries-ssr closes most of its gap; json and params reach parity within the method's spread; the remaining batteries gap is measured and reported. Every security default stays on by default.
+
 ## Decisions
 
 | Question | Decision | Alternatives considered |
