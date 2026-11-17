@@ -8,6 +8,7 @@ import {
   applyEdits,
   combinedAblation,
   configSource,
+  GROUPS,
   type SourceEdit,
 } from "../ledger/ablations";
 import {
@@ -23,6 +24,7 @@ import {
 import { renderItems } from "../ledger/floor";
 import { pathOf } from "../ledger/floor-batteries";
 import { ablationFor, buildIdFor, LEDGER_ROUTES, ledgerTable, summarize } from "../ledger/ledger";
+import { hotFunctions, parseDuration, perRequest } from "../ledger/profile";
 import {
   BARE_PROFILE,
   BATTERIES_PROFILE,
@@ -131,6 +133,21 @@ describe("ledger ablations: edits", () => {
       }
       expect(combined.removes).not.toContain("aa");
     }
+  });
+
+  it("applies each group's edits together, and splits all into pipeline and defaults", () => {
+    for (const group of GROUPS) {
+      const files = new Set((group.edits ?? []).map((each) => each.file));
+      for (const file of files) {
+        const edits = (group.edits ?? []).filter((each) => each.file === file);
+        expect(() => applyEdits(readFileSync(join(repo, file), "utf8"), edits)).not.toThrow();
+      }
+    }
+    expect(GROUPS.map((group) => group.id)).toEqual(["pipeline", "pipeline-body", "defaults"]);
+    expect(GROUPS[2]?.config).toEqual({
+      server: { compression: false },
+      security: { headers: false, csp: false, csrf: false, bodyLimit: false },
+    });
   });
 
   it("merges an ablation's config one level deep over the app's own", () => {
@@ -287,5 +304,46 @@ describe("ledger floor", () => {
     expect(
       await checkConformance(`http://127.0.0.1:${ports.batteries}`, BATTERIES_PROFILE),
     ).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 2: the profile pass
+// ---------------------------------------------------------------------------
+
+describe("ledger profile", () => {
+  it("reads the profile's durations as seconds", () => {
+    expect(parseDuration("2.78s")).toBeCloseTo(2.78, 10);
+    expect(parseDuration("384.8ms")).toBeCloseTo(0.3848, 10);
+    expect(parseDuration("56us")).toBeCloseTo(0.000056, 10);
+    expect(() => parseDuration("soon")).toThrow("Not a duration");
+  });
+
+  const markdown = [
+    "# CPU Profile",
+    "## Hot Functions (Self Time)",
+    "",
+    "| Self% | Self | Total% | Total | Function | Location |",
+    "|------:|-----:|-------:|------:|----------|----------|",
+    "| 30.1% | 2.78s | 30.1% | 2.78s | `Response` | `[native code]` |",
+    "| 4.1% | 384.8ms | 4.1% | 384.8ms | `ownJson` | `/x/index.ts:5184` |",
+    "| 0.1% | 10.0ms | 0.1% | 10.0ms | `tiny` | `/x/a.ts:1` |",
+    "",
+    "## Call Tree (Total Time)",
+    "| 50.0% | 9.00s | 9.00s | `notHot` | `/x/b.ts:2` |",
+  ].join("\n");
+
+  it("reads only the self-time table", () => {
+    expect(hotFunctions(markdown).map((each) => each.name)).toEqual([
+      "Response",
+      "ownJson",
+      "tiny",
+    ]);
+  });
+
+  it("keeps functions at or above the threshold per request, largest first", () => {
+    const rows = perRequest(hotFunctions(markdown), 1_000_000, 0.3);
+    expect(rows.map((row) => row.name)).toEqual(["Response", "ownJson"]);
+    expect(rows[1]?.micros).toBeCloseTo(0.3848, 10);
   });
 });

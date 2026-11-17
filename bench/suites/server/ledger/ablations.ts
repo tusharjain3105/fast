@@ -173,6 +173,30 @@ const NO_JSON_GUARD: SourceEdit[] = [
   },
 ];
 
+// A prototype for a handler that reads only ctx.body (the echo routes): the JSON body read
+// with Bun's own text(), guarded as before, without keeping the bytes for a replay or
+// swapping the request's prototype to replay them.
+const JSON_BODY_DIRECT: SourceEdit[] = [
+  {
+    file: REQUEST_BODY,
+    find: `  let reading: Promise<Uint8Array<ArrayBuffer>>;`,
+    replace: `  if (json) {
+    return req.text().then(
+      (text) => {
+        const direct = parseJsonBody(text);
+        if (direct.ok) return { body: direct.value };
+        if (direct.malformed) return { body: undefined };
+        return {
+          refused: validationProblem(400, [{ ...direct.issue, path: ["body", ...direct.issue.path] }]),
+        };
+      },
+      () => ({ body: undefined }),
+    );
+  }
+  let reading: Promise<Uint8Array<ArrayBuffer>>;`,
+  },
+];
+
 const BOTH: readonly AppKind[] = ["bare", "batteries"];
 
 export const ABLATIONS: readonly Ablation[] = [
@@ -239,6 +263,14 @@ export const ABLATIONS: readonly Ablation[] = [
     edits: NO_JSON_GUARD,
   },
   {
+    id: "json-body-direct",
+    stage: "body read",
+    removes:
+      "keeping a JSON body's bytes for a replay and the request's prototype swap (prototype)",
+    apps: BOTH,
+    edits: JSON_BODY_DIRECT,
+  },
+  {
     id: "ssr-render-once",
     stage: "SSR render",
     removes: "the page render: rendered on the first request and reused",
@@ -268,9 +300,12 @@ export const ABLATIONS: readonly Ablation[] = [
   },
 ];
 
-/** Every ablation at once, minus the A/A copy: the additivity check. */
-export function combinedAblation(app: AppKind): Ablation {
-  const parts = ABLATIONS.filter((each) => each.id !== "aa" && each.apps.includes(app));
+/** Several ablations as one build, their config merged and their edits in order. */
+export function groupAblation(
+  id: string,
+  parts: readonly Ablation[],
+  apps: readonly AppKind[],
+): Ablation {
   const config: Record<string, Record<string, unknown>> = {};
   for (const part of parts) {
     for (const [key, value] of Object.entries(part.config ?? {})) {
@@ -278,14 +313,59 @@ export function combinedAblation(app: AppKind): Ablation {
     }
   }
   return {
-    id: "all",
-    stage: "every ablated stage",
+    id,
+    stage: parts.map((part) => part.stage).join(", "),
     removes: parts.map((part) => part.id).join(", "),
-    apps: [app],
+    apps,
     config,
     edits: parts.flatMap((part) => part.edits ?? []),
   };
 }
+
+/** Every ablation at once, minus the A/A copy: the additivity check. */
+export function combinedAblation(app: AppKind): Ablation {
+  const parts = ABLATIONS.filter((each) => each.id !== "aa" && each.apps.includes(app));
+  return groupAblation("all", parts, [app]);
+}
+
+function byIds(ids: readonly string[]): Ablation[] {
+  return ids.map((id) => {
+    const found = ABLATIONS.find((each) => each.id === id);
+    if (found === undefined) throw new Error(`Unknown ablation: ${id}`);
+    return found;
+  });
+}
+
+/**
+ * The two halves of `all`, for the go/stop question. `pipeline`: what a compiled route
+ * pipeline could drop or replace without changing a default (the scopes, the pattern match,
+ * the chain's machinery; the prototypes stand in for their compiled form). `defaults`: what
+ * only an off switch removes. Neither holds the SSR render or the lazy middleware context.
+ */
+export const GROUPS: readonly Ablation[] = [
+  groupAblation(
+    "pipeline",
+    byIds(["no-request-scope", "no-response-scope", "pattern-from-bun", "no-span", "direct-chain"]),
+    ["bare", "batteries"],
+  ),
+  groupAblation(
+    "pipeline-body",
+    byIds([
+      "no-request-scope",
+      "no-response-scope",
+      "pattern-from-bun",
+      "no-span",
+      "direct-chain",
+      "json-body-direct",
+    ]),
+    ["bare", "batteries"],
+  ),
+  groupAblation(
+    "defaults",
+    byIds(["no-compression", "no-headers", "no-csp", "no-csrf-limit", "no-json-guard"]),
+    ["bare", "batteries"],
+  ),
+];
 
 /** `source` with each edit applied; throws unless each edit's text occurs exactly once. */
 export function applyEdits(source: string, edits: readonly SourceEdit[]): string {

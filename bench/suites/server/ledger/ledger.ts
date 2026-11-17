@@ -19,7 +19,7 @@ import {
   checkConformance,
   type ConformanceProfile,
 } from "../src/conformance";
-import { type Ablation, ABLATIONS, type AppKind, combinedAblation } from "./ablations";
+import { type Ablation, ABLATIONS, type AppKind, combinedAblation, GROUPS } from "./ablations";
 import { iqr, median, microsPerRequest, pairedSaving, readTreeCpuSeconds, roundOrder } from "./cpu";
 import { APP_DIRS, buildScratch } from "./scratch";
 
@@ -60,7 +60,7 @@ export const LEDGER_ROUTES: readonly LedgerRoute[] = [
     app: "bare",
     path: "/echo",
     post: true,
-    variants: [...COMMON, "no-json-guard", "all"],
+    variants: [...COMMON, "no-json-guard", "json-body-direct", "all"],
   },
   {
     name: "ssr",
@@ -73,7 +73,7 @@ export const LEDGER_ROUTES: readonly LedgerRoute[] = [
     { name: "plaintext", path: "/plaintext", post: false, extra: [] },
     { name: "json", path: "/json", post: false, extra: [] },
     { name: "params", path: "/users/42", post: false, extra: ["pattern-from-bun"] },
-    { name: "post-json", path: "/echo", post: true, extra: ["no-json-guard"] },
+    { name: "post-json", path: "/echo", post: true, extra: ["no-json-guard", "json-body-direct"] },
     { name: "ssr", path: "/ssr", post: false, extra: ["no-csp"] },
     { name: "me", path: "/me", post: false, extra: [] },
   ].map((route): LedgerRoute => ({
@@ -95,7 +95,7 @@ export function ablationFor(buildId: string): Ablation {
     return { id: "base", stage: "", removes: "", apps: ["bare", "batteries"] };
   if (buildId === "all-bare") return { ...combinedAblation("bare"), id: buildId };
   if (buildId === "all-batteries") return { ...combinedAblation("batteries"), id: buildId };
-  const found = ABLATIONS.find((each) => each.id === buildId);
+  const found = [...ABLATIONS, ...GROUPS].find((each) => each.id === buildId);
   if (found === undefined) throw new Error(`Unknown ablation: ${buildId}`);
   return found;
 }
@@ -129,7 +129,8 @@ export function summarize(samples: Samples): LedgerRow[] {
       const variant = id.slice("fast@".length);
       const saving = pairedSaving(base, values);
       savings[variant] = saving;
-      if (variant !== "aa" && variant !== "all") sumOfStages += saving;
+      if (!["aa", "all", "pipeline", "pipeline-body", "defaults"].includes(variant))
+        sumOfStages += saving;
     }
     const fast = median(base);
     const elysia = median(targets.elysia ?? []);
@@ -286,13 +287,27 @@ async function main(): Promise<void> {
       scratch: { type: "string", default: join(tmpdir(), "fast-ledger") },
       "skip-build": { type: "boolean", default: false },
       out: { type: "string", default: "" },
+      // Replaces every route's own list, keeping those that apply to the route's app.
+      variants: { type: "string", default: "" },
     },
   });
   const rounds = Number(values.rounds);
   const requests = Number(values.requests);
   const warmup = Number(values.warmup);
   const only = values.routes.split(",").filter((name) => name !== "");
-  const routes = LEDGER_ROUTES.filter((route) => only.length === 0 || only.includes(route.name));
+  const chosen = values.variants.split(",").filter((id) => id !== "");
+  const routes = LEDGER_ROUTES.filter(
+    (route) => only.length === 0 || only.includes(route.name),
+  ).map((route) =>
+    chosen.length === 0
+      ? route
+      : {
+          ...route,
+          variants: chosen.filter((id) =>
+            ablationFor(buildIdFor(id, route.app)).apps.includes(route.app),
+          ),
+        },
+  );
   const unknown = only.filter((name) => !LEDGER_ROUTES.some((route) => route.name === name));
   if (unknown.length > 0) throw new Error(`Unknown routes: ${unknown.join(", ")}`);
 
