@@ -3,7 +3,7 @@
 **Type:** performance fix
 **Services:** `@fast/core` (request path, SSR, security headers, request boundary, validation), `@fast/cli` (`fast start`, compression), `bench/`
 **Depends on:** PRD-68 (its "Fast wins every scenario" gate), PRD-79 (the `server` suite)
-**Approved:** 2026-11-06 (user: "a", write a performance PRD for the gaps against Elysia). Rows marked *PM* were decided by the PM on that answer and are open to review.
+**Approved:** 2026-11-06 (user: "a", write a performance PRD for the gaps against Elysia). Re-planned 2026-11-17 (user: "Improvement is negligible. What's proper improvement plan?", then "1": compiled route pipeline, cost ledger first, rewrite only if the ledger shows parity). Rows marked *PM* were decided by the PM and are open to review.
 
 ## Overview
 
@@ -38,6 +38,19 @@ load guard tripped once) has Fast behind again. All numbers are requests per sec
   Fast with Elysia after PRD-68.
 - **Where Fast still wins:** static files (2.4 to 3.5 times Elysia), WebSocket broadcast (+6%), and every route
   against SolidStart (3x on SSR) and Next.js (25x on SSR).
+
+## Plan from 2026-11-17: a compiled route pipeline
+
+Rounds 1 and 2 trimmed single steps (params 18.1 to 16.6 us of server CPU per request against Elysia's 13.3) and are exhausted: what is left is spread over many sub-microsecond steps that every request runs whether its route needs them or not. Elysia compiles each route ahead of time into a handler that only does what that route uses. Fast decides per request.
+
+1. **Cost ledger (decides the rest).** Server CPU per request for raw `Bun.serve`, Elysia and Fast on every bench route, and Fast broken down by stage (context, cookie jar, nonce and security headers, CSRF and body limit, middleware, validation, response building, SSR). Output: a per-route budget and the list of stages whose removal or reduction reaches parity. If the ledger shows parity is not reachable without weakening a default, stop and report.
+2. **Compiled route pipeline.** At start, each route gets one specialised handler built from what it provably uses (its middleware, whether it reads cookies, session or body, whether it can return HTML). A bare JSON route runs no context scope, cookie parse, nonce or CSRF step. A test asserts each generated handler holds only the stages its route needs.
+3. **Cheap stages when needed.** Header blocks precomputed; the CSP header joined from fixed parts plus the nonce; nonces only on HTML responses from a reused buffer; request context and cookies created on first read; middleware chained into one function with sync middleware skipping promises; validation compiled per route; SSR built from fixed template parts.
+4. **A guard that works on a loaded machine.** Server CPU per request, interleaved with Elysia in the same run (stable within 0.5 us at load 6 to 9, where the requests-per-second check cannot run), against a per-route budget file; a PR that regresses a route by more than 5% fails it.
+
+Security behaviour is unchanged: the same headers, a fresh nonce per HTML response, CSRF, body limits and validation. A stage is skipped only where it provably cannot apply.
+
+Open for the user when reached: snapshotting request headers lazily changes what a middleware that edits `request.headers` sees through `Fast.server.headers` (saves about 0.3 to 1.2 us).
 
 ## Decisions
 
