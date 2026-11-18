@@ -27,7 +27,7 @@
       "Step 2: Implement, ledger numbers in the commit",
       "Step 3: Run every suite"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "non-functional",

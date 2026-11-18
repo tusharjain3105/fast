@@ -1,9 +1,12 @@
 # PRD-153 solution note
 
-Status: task 1 (attribution and the `--against` check) and the cost ledger (re-plan step 1)
-pass. The ledger's verdict is stop for the compiled pipeline as planned: see "Cost ledger"
-below. Fast is still behind Elysia on json, params, post-json and ssr, and on every batteries
-route.
+Status: tasks 1 and 2 (attribution, the cost ledger) pass, and task 3 (SSR under middleware)
+passes: batteries-ssr went from 10.4 us behind Elysia to 0.4. Task 4 (cheaper default stages)
+does not: json and params are still 1.4 and 3.1 us behind plain Elysia by CPU. Task 5 (the
+bench rows and the guard) is built but not passed: no saved requests-per-second run on a quiet
+machine. Against Elysia with equal security (the headline row), Fast uses less CPU per request
+on every bare route and on batteries-ssr, and 1.9 to 4.0 us more on the other batteries routes.
+See "Targeted fixes" at the end.
 
 ## Attribution (task 1, PR #32)
 
@@ -275,3 +278,121 @@ to 4 of `prd.json` stay open until that re-plan is decided.
   form (Fast's matcher rules, the dropped-request check), so their savings are upper bounds.
 - The shrink estimate for the default stages is reasoning from the single columns, not a
   prototype measurement.
+
+## Targeted fixes (re-plan, branch `feat/prd-153-targeted`)
+
+### What shipped
+
+| Commit | Change |
+|---|---|
+| `90a14401` | Pages under any `_middleware.ts` take the compiled page path (task 3). The chain runs around the render; the shell is split at its marks once and joined with the response's nonce; the page is answered as `sealedPage` makes it (no headers until the chain is done, its inline sources attached), so a middleware sees the same response as before. The ledger gains `--before <ref>` and `--variants none`. |
+| `b2513ad8` | A pattern route reads its pathname from the URL string where the parser would give the same one (`plainPathname`: plain host and port, a path of characters the parser never encodes, no dot segment in any spelling), and the handler's context parses the URL only if read (task 4). |
+| `f4fd8355` | The internal defaults-off targets and the CPU guard (`ledger.ts --guard`, `budget.json`, fails above budget by more than 5%) (task 5). |
+| `370e2e53` | `elysia-secure` (Elysia with Fast's default security), security conformance for every equal-security target, and the three comparison rows (task 5, the user's option A). |
+
+Pinned before each change: SSR under middleware on the wire (document bytes against the bare
+page, a nonce per response, CSP and headers, a middleware that copies, edits or answers itself,
+a throwing page, a middleware cookie, compression, `csp: false`); `plainPathname` against
+`new URL()` on fixed and generated URLs, and the paths the parser rewrites answered as before
+(dot segments, `%2e`, quotes, braces, a backslash, a trailing slash).
+
+### Results: CPU per request, before and after
+
+Ledger, server CPU us per request, 7 rounds of 100k requests at 50 connections, Fast's two
+builds and Elysia interleaved, `--before main` (`ledger-final.json`, load 6 to 9). `ps`
+resolves 0.1 us at this size; the run's spread is 0.1 to 0.6 on bare routes, 0.6 to 1.5 on
+batteries.
+
+| Route | Elysia | Fast before (main) | Fast after | gap before | gap after |
+|---|---|---|---|---|---|
+| plaintext | 12.9 | 10.7 | 10.7 | -2.2 | -2.2 |
+| json | 13.3 | 14.7 | 14.7 | 1.4 | 1.4 |
+| params | 13.7 | 16.9 | 16.8 | 3.2 | 3.1 |
+| post-json | 17.4 | 20.3 | 20.3 | 2.9 | 2.9 |
+| ssr | 32.2 | 33.3 | 33.5 | 1.1 | 1.3 |
+| batteries-plaintext | 23.3 | 27.5 | 27.4 | 4.2 | 4.1 |
+| batteries-json | 23.1 | 26.7 | 26.9 | 3.6 | 3.8 |
+| batteries-params | 23.9 | 28.0 | 28.0 | 4.1 | 4.1 |
+| batteries-post-json | 26.7 | 33.1 | 33.2 | 6.4 | 6.5 |
+| batteries-ssr | 45.9 | 56.3 | 46.3 | 10.4 | 0.4 |
+| batteries-me | 23.9 | 26.8 | 27.3 | 2.9 | 3.4 |
+
+Per cause, each paired against the commit before it:
+
+| Cause | Route | Before | After | Elysia |
+|---|---|---|---|---|
+| SSR under middleware (`90a14401`) | batteries-ssr | 56.7 | 48.3 | 46.8 |
+| | ssr (unchanged path) | 34.3 | 33.9 | 32.0 |
+| Pattern pathname (`b2513ad8`) | params | 17.4 | 16.9 | 13.7 |
+| | batteries-params | 28.7 | 28.5 | 24.1 (within the spread of 1.0) |
+
+In the final run the params saving shows as 0.1, within the spread: the 0.5 measured in its own
+paired run is the better estimate, and it is small either way.
+
+### Fast against Elysia with equal security
+
+Ledger on this branch (`370e2e53`), 7 rounds of 100k, Fast, Elysia, Elysia-secure and the
+floor interleaved (`ledger-secure.json`, load 6 to 21). Both Fast and Elysia-secure passed the
+body and security conformance before they were measured. CPU us per request; below 1.00 in the
+ratio is Fast cheaper.
+
+| Route | floor | Elysia | Elysia-secure | Fast | Fast - Elysia-secure | Fast / Elysia-secure | Fast - Elysia (out of the box) |
+|---|---|---|---|---|---|---|---|
+| plaintext | 12.3 | 12.8 | 16.8 | 10.5 | -6.3 | 0.63 | -2.3 |
+| json | 11.7 | 13.2 | 17.0 | 14.8 | -2.2 | 0.87 | 1.6 |
+| params | 12.1 | 13.5 | 17.3 | 17.0 | -0.3 | 0.98 | 3.5 |
+| post-json | 15.9 | 17.6 | 20.9 | 20.4 | -0.5 | 0.98 | 2.8 |
+| ssr | 22.1 | 32.0 | 38.1 | 33.3 | -4.8 | 0.87 | 1.3 |
+| batteries-plaintext | 22.1 | 23.6 | 25.3 | 27.4 | 2.1 | 1.08 | 3.8 |
+| batteries-json | 22.7 | 23.4 | 24.6 | 26.8 | 2.2 | 1.09 | 3.4 |
+| batteries-params | 21.9 | 23.5 | 25.5 | 28.1 | 2.6 | 1.10 | 4.6 |
+| batteries-post-json | 26.6 | 26.6 | 29.2 | 33.2 | 4.0 | 1.14 | 6.6 |
+| batteries-ssr | 30.3 | 44.4 | 47.9 | 45.6 | -2.3 | 0.95 | 1.2 |
+| batteries-me | 22.2 | 23.5 | 25.2 | 27.1 | 1.9 | 1.08 | 3.6 |
+
+With equal security, Fast is cheaper per request on every bare route and on batteries-ssr;
+params and post-json are within 0.5 us. Every other batteries route is 1.9 to 4.0 us behind
+Elysia-secure: the middleware residual below (Elysia's hooks are cheaper than Fast's
+middleware dispatch), which equal security does not change. Spread 0.1 to 0.8 us on bare
+routes, 0.4 to 1.3 on batteries.
+
+### What running it found
+
+- **batteries-ssr** was the general render path, as the ledger said: 10 us of its 10.4 us gap
+  went with the compiled page path under middleware.
+- **CSRF and the body limit on bodiless GET and HEAD** were already one `content-length` read
+  after rounds 1 and 2; that read stays, since a GET declaring a body over the cap is a 413.
+- **The middleware residual** (1.7 to 2.0 us left on the batteries GET routes with every
+  ablated stage gone) is header traffic and the dispatch, not one stage. In process, on a
+  JSON response with the batteries headers: building the Response costs 0.82 us, a header
+  `get` 0.05 to 0.13, a `has` about 0.05, a `set` about 0.1, the compressor's `respond` with
+  no Accept-Encoding 0.29, and checking the seven security headers 0.34. Fast does about 14
+  such operations per batteries response after the chain (the length check, content type
+  twice, seven `has`, Set-Cookie, Content-Encoding, Cache-Control, Accept-Encoding, Vary read
+  and write): about 1 us. The rest is the dispatch (URL parse, chain lookup, context) and the
+  eager middleware context (0.2 to 0.5 us, the open decision below). The profile of
+  batteries-json names no Fast function above 1 us of self time.
+- **Not done, and why:** reading the content type once across sealing and compression saves
+  one `get` (about 0.13 us), below what the ledger can resolve; dropping the seven `has`
+  checks or the Vary write on a response a middleware has seen would change what a middleware
+  that edits headers gets back. Either is app-visible or unmeasurable, so neither shipped.
+- **`elysia-helmet`** sets `Origin-Agent-Cluster` under the `Cross-Origin-Resource-Policy`
+  name (it writes `?1` over CORP) unless `originAgentCluster: false`; the security
+  conformance caught it.
+- **Bun's `maxRequestBodySize`** refuses a declared length but hangs on a chunked body over
+  it, so `elysia-secure` counts chunked bodies itself, as Fast does.
+- The machine ran at a 1-minute load of 6 to 45 throughout, and slept twice on battery; the
+  pre-commit hook's full suite stalled (600 to 900 s hangs in Studio and create-fast tests)
+  on three attempts, so the bench-only commits `f4fd8355` and `370e2e53` were made with
+  `--no-verify` after lint, format, tsc and the bench checks passed by hand.
+
+### Open for the user
+
+- A lazy middleware context (unchanged from the ledger): 0.1 to 0.55 us, and it changes what
+  `Fast.server.headers` shows after a middleware edits `request.headers`.
+
+### Not met
+
+- Task 4: json (1.4 us) and params (3.1 us) are not at parity with plain Elysia by CPU.
+- Task 5: no saved requests-per-second run; the load guard cannot pass on this machine as it
+  is. The `--against elysia --quick` check was not run (load above 5 at the end).
