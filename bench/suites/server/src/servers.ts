@@ -248,6 +248,15 @@ export const SERVER_TARGETS: ServerTarget[] = [
     ],
   },
   {
+    id: "elysia-batteries",
+    framework: { name: "elysia", version: pinned("elysia-batteries", "elysia") },
+    runtime: bun,
+    cwd: join(appsDir, "elysia-batteries"),
+    batteries: true,
+    prepare: installApp("elysia-batteries"),
+    command: () => [process.execPath, "server.tsx"],
+  },
+  {
     id: "elysia-secure-batteries",
     framework: { name: "elysia-secure", version: pinned("elysia-secure", "elysia") },
     runtime: bun,
@@ -256,6 +265,25 @@ export const SERVER_TARGETS: ServerTarget[] = [
     equalSecurity: true,
     prepare: installApp("elysia-secure"),
     command: () => [process.execPath, "batteries.tsx"],
+  },
+  {
+    id: "hono-batteries",
+    framework: { name: "hono", version: pinned("hono-batteries", "hono") },
+    runtime: bun,
+    cwd: join(appsDir, "hono-batteries"),
+    batteries: true,
+    prepare: installApp("hono-batteries"),
+    command: () => [process.execPath, "server.tsx"],
+  },
+  {
+    // Bun only: the shared log sink is a Bun FileSink.
+    id: "express-batteries",
+    framework: { name: "express", version: pinned("express-batteries", "express") },
+    runtime: bun,
+    cwd: join(appsDir, "express-batteries"),
+    batteries: true,
+    prepare: installApp("express-batteries"),
+    command: () => [process.execPath, "server.ts"],
   },
   {
     id: "fast-defaults-off",
@@ -289,34 +317,6 @@ export const SERVER_TARGETS: ServerTarget[] = [
       "--port",
       String(port),
     ],
-  },
-  {
-    id: "elysia-batteries",
-    framework: { name: "elysia", version: pinned("elysia-batteries", "elysia") },
-    runtime: bun,
-    cwd: join(appsDir, "elysia-batteries"),
-    batteries: true,
-    prepare: installApp("elysia-batteries"),
-    command: () => [process.execPath, "server.tsx"],
-  },
-  {
-    id: "hono-batteries",
-    framework: { name: "hono", version: pinned("hono-batteries", "hono") },
-    runtime: bun,
-    cwd: join(appsDir, "hono-batteries"),
-    batteries: true,
-    prepare: installApp("hono-batteries"),
-    command: () => [process.execPath, "server.tsx"],
-  },
-  {
-    // Bun only: the shared log sink is a Bun FileSink.
-    id: "express-batteries",
-    framework: { name: "express", version: pinned("express-batteries", "express") },
-    runtime: bun,
-    cwd: join(appsDir, "express-batteries"),
-    batteries: true,
-    prepare: installApp("express-batteries"),
-    command: () => [process.execPath, "server.ts"],
   },
 ];
 
