@@ -35,6 +35,11 @@ export interface ServerTarget {
   env?: Record<string, string>;
   /** Run only when `--only` (or `--against ... --like-for-like`) names its framework. */
   optIn?: boolean;
+  /**
+   * In PRD-153's "equal security" comparison: must pass checkSecurityConformance (Fast's
+   * default headers, a nonce per page, CSRF, the body limit, the JSON guard) or is excluded.
+   */
+  equalSecurity?: boolean;
 }
 
 export interface RunningServer {
@@ -159,6 +164,7 @@ export const SERVER_TARGETS: ServerTarget[] = [
     prepare: () => run([process.execPath, fastCli, "build", fastApp], repoRoot, "fast build"),
     command: (port) => [process.execPath, fastCli, "start", fastApp, "--port", String(port)],
     sockets: true,
+    equalSecurity: true,
   },
   {
     id: "elysia",
@@ -168,6 +174,15 @@ export const SERVER_TARGETS: ServerTarget[] = [
     prepare: installApp("elysia"),
     command: () => [process.execPath, "server.tsx"],
     sockets: true,
+  },
+  {
+    id: "elysia-secure",
+    framework: { name: "elysia-secure", version: pinned("elysia-secure", "elysia") },
+    runtime: bun,
+    cwd: join(appsDir, "elysia-secure"),
+    equalSecurity: true,
+    prepare: installApp("elysia-secure"),
+    command: () => [process.execPath, "server.tsx"],
   },
   {
     id: "hono",
@@ -220,6 +235,7 @@ export const SERVER_TARGETS: ServerTarget[] = [
     runtime: bun,
     cwd: repoRoot,
     batteries: true,
+    equalSecurity: true,
     prepare: () =>
       run([process.execPath, fastCli, "build", fastBatteriesApp], repoRoot, "fast build"),
     command: (port) => [
@@ -230,6 +246,16 @@ export const SERVER_TARGETS: ServerTarget[] = [
       "--port",
       String(port),
     ],
+  },
+  {
+    id: "elysia-secure-batteries",
+    framework: { name: "elysia-secure", version: pinned("elysia-secure", "elysia") },
+    runtime: bun,
+    cwd: join(appsDir, "elysia-secure"),
+    batteries: true,
+    equalSecurity: true,
+    prepare: installApp("elysia-secure"),
+    command: () => [process.execPath, "batteries.tsx"],
   },
   {
     id: "fast-defaults-off",

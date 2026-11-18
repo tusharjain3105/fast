@@ -221,7 +221,7 @@ describe("against: the like-for-like row", () => {
       LIKE_FOR_LIKE,
     );
     const lines = formatLikeForLike(rows, "elysia");
-    expect(lines[0]).toContain("like-for-like, not in the verdict");
+    expect(lines[0]).toContain("internal, not in the verdict and never saved");
     expect(lines[0]).toContain("security headers, CSP, CSRF and body limit off in fast.config.ts");
     expect(lines).toHaveLength(2);
     expect(lines[1]).toMatch(/json\/c=50 +fast +120\.0k +elysia +100\.0k +1\.20/);

@@ -21,6 +21,7 @@ import {
 import type { LoadedRoute, SocketRoute } from "./conformance";
 import { runK6, runK6Socket } from "./k6";
 import type { LoadResult } from "./k6";
+import { checkSecurityConformance } from "./security-conformance";
 import { prepareTarget, SERVER_TARGETS, startServer } from "./servers";
 import type { RunningServer, ServerTarget } from "./servers";
 
@@ -195,6 +196,12 @@ async function conformingTargets(
       const server = await startServer(target);
       try {
         problems = await checkConformance(server.url, profileFor(target));
+        if (problems.length === 0 && target.equalSecurity === true) {
+          const security = await checkSecurityConformance(server.url, {
+            cookie: target.batteries === true ? SESSION_COOKIE : undefined,
+          });
+          problems = security.map((problem) => `security: ${problem}`);
+        }
         if (wantsSockets) socketProblems = await checkSocketConformance(server.url);
       } finally {
         await server.stop();

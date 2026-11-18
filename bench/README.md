@@ -30,7 +30,7 @@ bun run bench server --only fast,elysia --runtime bun
 bun run bench server --only fast,elysia,nextjs,solid-start
 bun run bench server --only fast,elysia --routes ssr,json --connections 50 --duration 60 --no-batteries
 bun run bench server --against elysia --quick   # PRD-153's ratio check, under 10 minutes
-bun run bench server --against elysia --quick --like-for-like   # plus the defaults-off row
+bun run bench server --against elysia --quick --like-for-like   # plus the internal row
 ```
 
 The server suite can be narrowed for a targeted run:
@@ -60,9 +60,11 @@ bun run bench server --against elysia --quick
 #     1 loss(es) beyond the spread, 0 missing, 0 failed: FAIL
 ```
 
-PRD-153: Fast's throughput must be at least Elysia's on every HTTP route. `--against <rival>`
-runs Fast and that one framework only, bare and batteries targets, interleaved as in every
-server run, and after the usual output prints one line per route: both medians in requests per
+PRD-153: Fast's throughput must be at least Elysia's on every HTTP route, with equal security.
+`--against <rival>` runs Fast, that framework and its equal-security variant (`<rival>-secure`,
+when the suite has one; see "The three comparison rows" below) only, bare and batteries
+targets, interleaved as in every server run. After the usual output it prints, for the
+headline (Fast against the variant, or the rival itself when it has none), one line per route: both medians in requests per
 second, Fast's over the rival's, and the ratio's spread: the ratio times the two runs'
 relative spreads (IQR over median) combined in quadrature, sqrt(a^2 + b^2). A single-sample
 run has an IQR of 0, so any ratio below 1.0 is then a `LOSS`.
@@ -75,7 +77,8 @@ run has an IQR of 0, so any ratio below 1.0 is then a `LOSS`.
 | `MISSING` | one side did not run the route, e.g. it failed conformance |
 | `FAILED` | one side ran the route but served 0 rps; the row names which |
 
-It exits 1 on any `LOSS`, `MISSING` or `FAILED` row. When the load guard trips, no verdict
+It exits 1 on any `LOSS`, `MISSING` or `FAILED` row of the headline; the out-of-the-box and
+internal rows never change the exit code. When the load guard trips, no verdict
 table is printed: one line says the comparison is void, and it exits 1. With no suite named,
 `--against` runs the server suite; naming any other suite is an error, as is a rival the
 server suite does not know. It runs the HTTP routes only; `--routes`
@@ -84,28 +87,58 @@ can name `ws-echo` or `ws-broadcast` to add them. It combines with `--routes`,
 takes under 10 minutes on a quiet machine. Run it before merging a PRD that touches the
 request path; it is not a CI gate, since machine noise would make one flaky (PRD-79).
 
-### The like-for-like row: `--like-for-like`
+### The three comparison rows (PRD-153)
+
+Fast ships security on by default; most frameworks ship none. `--against elysia` therefore
+prints three kinds of rows, each labelled:
+
+| Row | Fast | Against | Where |
+|---|---|---|---|
+| **equal security** (headline) | Fast with its defaults | `elysia-secure`: the same Elysia apps with Fast's default security added | the verdict and exit code; published |
+| **out of the box** | Fast with its defaults | plain `elysia`, as its apps come | printed beside it, not in the verdict; published |
+| internal | `fast-defaults-off`: Fast with its security switched off | plain `elysia` | only with `--like-for-like`; never in the verdict, never saved, never published |
 
 ```bash
-bun run bench server --against elysia --quick --like-for-like
-#   ...the default table and verdict, then:
-#   like-for-like, not in the verdict: fast-defaults-off (the same apps, security headers,
-#   CSP, CSRF and body limit off in fast.config.ts) against elysia:
-#     json/c=50  fast  74.0k  elysia  69.3k  1.07 ±0.02  ok
+bun run bench server --against elysia --quick
+#   equal security: fast against elysia-secure (rps, median of each run; ratio fast/elysia-secure):
+#     json/c=50  fast  57.7k  elysia-secure  52.1k  1.11 ±0.02  ok
+#     ...
+#   out of the box, not in the verdict: fast against elysia:
+#     json/c=50  fast  57.7k  elysia  69.3k  0.83 ±0.02  LOSS
+bun run bench server --against elysia --quick --like-for-like   # adds the internal rows
 ```
 
-Fast's defaults (security headers, a strict CSP with a nonce per page, CSRF on form posts, a
-body limit) are work Elysia's bench apps do not do. The like-for-like row shows Fast's core
-speed apart from them: the targets `fast-defaults-off` and `fast-batteries-defaults-off` are
-the same two Fast bench apps with `security.headers`, `security.csp`, `security.csrf` and
-`security.bodyLimit` set to `false` in their config, and nothing else changed. The suite
-generates each one per run as a gitignored copy next to its app
-(`apps/fast-defaults-off/`, `apps/fast-batteries-defaults-off/`) whose `fast.config.ts` imports
-the app's own config and turns the four switches off; the bench apps themselves are never
-edited. The row is printed after the default comparison and never counts toward its verdict
-or exit code: the check is Fast as users run it, defaults on. Both targets are opt-in, so a
-plain `bun run bench server` leaves them out; outside `--against`, name them with
-`--only fast-defaults-off`.
+**`elysia-secure`** (`apps/elysia-secure/`, `server.tsx` bare and `batteries.tsx` batteries) is
+the Elysia apps written the way an Elysia developer would add what Fast does by default:
+`elysia-helmet` 3.1.0 for the fixed headers (the maintained Elysia port of helmet, its other
+headers switched off so the set is Fast's), and by hand what no maintained Elysia plugin does:
+`Permissions-Policy`, a strict CSP with a fresh nonce per HTML response on the page's inline
+blocks, the double-submit CSRF check on what a cross-site page can send (form, multipart,
+text/plain or untyped bodies on POST, PUT, PATCH, DELETE), the 1 MiB body limit by
+Content-Length and counted when chunked (Bun's `maxRequestBodySize` does not refuse a chunked
+body), and the JSON guard (`__proto__`, `constructor`, `prototype`, depth 64, 1000 keys, 1 MiB
+strings). `security.ts` names the Fast source each piece matches.
+
+**Security conformance.** Every target in the equal-security comparison (`fast`,
+`fast-batteries`, `elysia-secure`, `elysia-secure-batteries`; `equalSecurity` in `servers.ts`)
+must pass `checkSecurityConformance` (`src/security-conformance.ts`) before it is measured, on
+top of the body conformance: the same security headers as Fast's defaults on `/json` and
+`/ssr` (values may differ only in a nonce; a header Fast does not send counts as a
+difference), a different nonce on each `/ssr` load that is the one every inline block
+carries, a cross-site form post to `/echo` refused with 403 (form-encoded and text/plain), a
+body over 1 MiB refused with 413 by Content-Length and chunked, and a `__proto__` or
+`constructor` key refused with 400. A target that fails is reported line by line and excluded,
+as a failed body check is. The ledger applies the same check to its `fast` and
+`elysia-secure` targets.
+
+**The internal row.** `fast-defaults-off` and `fast-batteries-defaults-off` are the two Fast
+bench apps with `security.headers`, `security.csp`, `security.csrf` and `security.bodyLimit`
+set to `false` in their config, nothing else changed. The suite generates each per run as a
+gitignored copy next to its app (`apps/fast-defaults-off/`, `apps/fast-batteries-defaults-off/`)
+whose `fast.config.ts` imports the app's own; the apps are never edited. Both are opt-in (a
+plain run leaves them out; `--only fast-defaults-off` names them), and their scenarios are
+dropped from the saved result, so no published run can carry them. They show the cost of
+Fast's defaults for Fast's own work.
 
 Each run is saved to `bench/results/` (gitignored) and compared with the latest
 earlier run of the same suite, machine and mode. The threshold is the larger of
@@ -142,7 +175,7 @@ bun bench/suites/server/ledger/profile.ts <scratch build> <bare|batteries> <path
 
 Server CPU per request (process CPU from `ps` over N requests at 50 connections, oha with no
 compression, targets interleaved, median of the rounds) for raw `Bun.serve` (`floor.ts`,
-`floor-batteries.ts`), Elysia, Fast and one scratch build of Fast per ablated stage
+`floor-batteries.ts`), Elysia, Elysia-secure (its gap to Fast is the `gap-secure` column), Fast and one scratch build of Fast per ablated stage
 (`ablations.ts`). The scratch builds are copies under the temp directory; the repository and the
 bench apps are never edited. It needs no quiet machine, which the throughput suite does, but it
 is a proxy for throughput, not a result. Output is saved to `bench/results/ledger-*.json`.

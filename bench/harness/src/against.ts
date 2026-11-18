@@ -16,10 +16,19 @@ export interface AgainstRow {
 const FAST = "fast";
 
 /**
- * PRD-153's like-for-like row: the Fast bench apps with Fast's security defaults turned off in
- * their config, nothing else changed. Reported beside the default comparison, never in its verdict.
+ * PRD-153's internal row: the Fast bench apps with Fast's security defaults turned off in
+ * their config, nothing else changed. Printed for Fast's own work, never in a verdict, and
+ * never saved, so it cannot reach published results.
  */
 export const LIKE_FOR_LIKE = "fast-defaults-off";
+
+/** Frameworks whose results are never saved. */
+export const INTERNAL_FRAMEWORKS: readonly string[] = [LIKE_FOR_LIKE];
+
+/** A rival's equal-security variant: the same app with Fast's default security added. */
+export function secureVariant(rival: string): string {
+  return `${rival}-secure`;
+}
 
 /**
  * Fast against one rival per scenario, on a higher-is-better metric (rps). The ratio's
@@ -100,9 +109,10 @@ function verdict(row: AgainstRow, rival: string): string {
   return `FAILED (${zero.join(" and ")} 0 rps)`;
 }
 
-export function formatAgainst(rows: AgainstRow[], rival: string): string[] {
+export function formatAgainst(rows: AgainstRow[], rival: string, title?: string): string[] {
   const width = Math.max(0, ...rows.map((row) => row.scenario.length));
-  const lines = [`fast against ${rival} (rps, median of each run; ratio fast/${rival}):`];
+  const heading = `fast against ${rival} (rps, median of each run; ratio fast/${rival}):`;
+  const lines = [title === undefined ? heading : `${title}: ${heading}`];
   lines.push(...rowLines(rows, rival, width));
   const losses = rows.filter((row) => row.status === "loss").length;
   const missing = rows.filter((row) => row.status === "missing").length;
@@ -120,11 +130,17 @@ function rowLines(rows: AgainstRow[], rival: string, width: number): string[] {
   });
 }
 
-/** The like-for-like rows, labelled as such and outside the verdict. */
+/** Rows printed for reference, outside the verdict, under their own label. */
+export function formatReference(rows: AgainstRow[], rival: string, label: string): string[] {
+  const width = Math.max(0, ...rows.map((row) => row.scenario.length));
+  return [`${label}, not in the verdict: fast against ${rival}:`, ...rowLines(rows, rival, width)];
+}
+
+/** The internal defaults-off rows, labelled as such and outside the verdict. */
 export function formatLikeForLike(rows: AgainstRow[], rival: string): string[] {
   const width = Math.max(0, ...rows.map((row) => row.scenario.length));
   return [
-    `like-for-like, not in the verdict: ${LIKE_FOR_LIKE} (the same apps, security headers, CSP, CSRF and body limit off in fast.config.ts) against ${rival}:`,
+    `internal, not in the verdict and never saved: ${LIKE_FOR_LIKE} (the same apps, security headers, CSP, CSRF and body limit off in fast.config.ts) against ${rival}:`,
     ...rowLines(rows, rival, width),
   ];
 }

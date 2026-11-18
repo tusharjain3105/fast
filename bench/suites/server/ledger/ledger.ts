@@ -27,6 +27,7 @@ import {
   checkConformance,
   type ConformanceProfile,
 } from "../src/conformance";
+import { checkSecurityConformance } from "../src/security-conformance";
 import { type Ablation, ABLATIONS, type AppKind, combinedAblation, GROUPS } from "./ablations";
 import { iqr, median, microsPerRequest, pairedSaving, readTreeCpuSeconds, roundOrder } from "./cpu";
 import { APP_DIRS, buildScratch } from "./scratch";
@@ -122,9 +123,13 @@ export interface LedgerRow {
   route: string;
   floor: number;
   elysia: number;
+  /** Elysia with Fast's default security added (apps/elysia-secure): the headline rival. */
+  elysiaSecure: number;
   fast: number;
   /** Fast minus Elysia: what parity has to remove. */
   gap: number;
+  /** Fast minus Elysia-secure: the equal-security gap. */
+  gapSecure: number;
   /** Paired saving per ablation id, `aa` included. */
   savings: Record<string, number>;
   /** Sum of the single-stage savings (not `aa`, not `all`), against `all`'s own saving. */
@@ -149,12 +154,15 @@ export function summarize(samples: Samples): LedgerRow[] {
     }
     const fast = median(base);
     const elysia = median(targets.elysia ?? []);
+    const elysiaSecure = median(targets["elysia-secure"] ?? []);
     rows.push({
       route,
       floor: median(targets.floor ?? []),
       elysia,
+      elysiaSecure,
       fast,
       gap: fast - elysia,
+      gapSecure: fast - elysiaSecure,
       savings,
       sumOfStages,
       spread: iqr(base),
@@ -170,15 +178,28 @@ function fixed(value: number | undefined): string {
 /** The ledger as a markdown table: one row per route, one column per ablation. */
 export function ledgerTable(rows: readonly LedgerRow[]): string {
   const variants = [...new Set(rows.flatMap((row) => Object.keys(row.savings)))];
-  const head = ["Route", "floor", "Elysia", "Fast", "gap", ...variants, "sum", "spread"];
+  const head = [
+    "Route",
+    "floor",
+    "Elysia",
+    "Elysia-secure",
+    "Fast",
+    "gap",
+    "gap-secure",
+    ...variants,
+    "sum",
+    "spread",
+  ];
   const lines = [`| ${head.join(" | ")} |`, `|${head.map(() => "---").join("|")}|`];
   for (const row of rows) {
     const cells = [
       row.route,
       fixed(row.floor),
       fixed(row.elysia),
+      fixed(row.elysiaSecure),
       fixed(row.fast),
       fixed(row.gap),
+      fixed(row.gapSecure),
       ...variants.map((variant) => fixed(row.savings[variant])),
       fixed(row.sumOfStages),
       fixed(row.spread),
@@ -336,6 +357,12 @@ function otherTargets(app: AppKind): Target[] {
       cwd: join(appsDir, elysia),
       command: () => [process.execPath, "server.tsx"],
     },
+    {
+      id: "elysia-secure",
+      app,
+      cwd: join(appsDir, "elysia-secure"),
+      command: () => [process.execPath, app === "bare" ? "server.tsx" : "batteries.tsx"],
+    },
   ];
 }
 
@@ -472,6 +499,13 @@ async function main(): Promise<void> {
         `http://127.0.0.1:${server.port}`,
         profileOf(server.target.app, routes),
       );
+      // The equal-security pair must both do Fast's security work (PRD-153).
+      if (problems.length === 0 && ["fast", "elysia-secure"].includes(server.target.id)) {
+        const security = await checkSecurityConformance(`http://127.0.0.1:${server.port}`, {
+          cookie: server.target.app === "batteries" ? SESSION_COOKIE : undefined,
+        });
+        problems.push(...security.map((problem) => `security: ${problem}`));
+      }
       if (problems.length === 0) continue;
       excluded.add(server);
       console.log(`EXCLUDED ${server.target.app}/${server.target.id}: ${problems.join("; ")}`);
@@ -484,6 +518,7 @@ async function main(): Promise<void> {
         "fast",
         "floor",
         "elysia",
+        "elysia-secure",
         ...route.variants.map((v) => `fast@${buildIdFor(v, route.app)}`),
       ]);
       const servers = running.filter(

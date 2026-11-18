@@ -234,6 +234,7 @@ describe("ledger summary", () => {
     json: {
       fast: [15, 15.2, 15.4],
       elysia: [13, 13.1, 13.2],
+      "elysia-secure": [14.7, 14.8, 14.9],
       floor: [10, 10, 10.1],
       "fast@aa": [15.1, 15.1, 15.3],
       "fast@no-headers": [14.5, 14.7, 14.9],
@@ -269,10 +270,10 @@ describe("ledger summary", () => {
     const table = ledgerTable(summarize(samples));
     const lines = table.split("\n");
     expect(lines[0]).toBe(
-      "| Route | floor | Elysia | Fast | gap | aa | no-headers | no-request-scope | all | sum | spread |",
+      "| Route | floor | Elysia | Elysia-secure | Fast | gap | gap-secure | aa | no-headers | no-request-scope | all | sum | spread |",
     );
     expect(lines[2]).toBe(
-      "| json | 10.00 | 13.10 | 15.20 | 2.10 | 0.10 | 0.50 | 0.20 | 0.70 | 0.70 | 0.40 |",
+      "| json | 10.00 | 13.10 | 14.80 | 15.20 | 2.10 | 0.40 | 0.10 | 0.50 | 0.20 | 0.70 | 0.70 | 0.40 |",
     );
   });
 });
@@ -386,8 +387,10 @@ function row(route: string, fast: number, elysia: number): LedgerRow {
     route,
     floor: 0,
     elysia,
+    elysiaSecure: elysia,
     fast,
     gap: fast - elysia,
+    gapSecure: fast - elysia,
     savings: {},
     sumOfStages: 0,
     spread: 0,

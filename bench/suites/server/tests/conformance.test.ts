@@ -36,6 +36,7 @@ import {
   withoutNonces,
 } from "../src/conformance";
 import type { RouteSpec } from "../src/conformance";
+import { checkSecurityConformance } from "../src/security-conformance";
 import { prepareTarget, SERVER_TARGETS, startServer } from "../src/servers";
 import type { RunningServer, ServerTarget } from "../src/servers";
 
@@ -64,6 +65,7 @@ describe("server conformance: the seven routes", () => {
     expect(defaults.map((target) => target.id)).toEqual([
       "fast",
       "elysia",
+      "elysia-secure",
       "hono",
       "express-node",
       "express-bun",
@@ -71,12 +73,23 @@ describe("server conformance: the seven routes", () => {
       "solid-start",
       "fast-batteries",
       "elysia-batteries",
+      "elysia-secure-batteries",
       "hono-batteries",
       "express-batteries",
     ]);
     expect(
       defaults.filter((target) => target.batteries === true).map((target) => target.id),
-    ).toEqual(["fast-batteries", "elysia-batteries", "hono-batteries", "express-batteries"]);
+    ).toEqual([
+      "fast-batteries",
+      "elysia-batteries",
+      "elysia-secure-batteries",
+      "hono-batteries",
+      "express-batteries",
+    ]);
+    // PRD-153's equal-security comparison: Fast with its defaults, Elysia with the same added.
+    expect(
+      SERVER_TARGETS.filter((target) => target.equalSecurity === true).map((target) => target.id),
+    ).toEqual(["fast", "elysia-secure", "fast-batteries", "elysia-secure-batteries"]);
   });
 });
 
@@ -268,7 +281,12 @@ describe("server conformance: every implementation", () => {
   const problems = new Map<string, string[]>();
   const echoes = new Map<string, string>();
   const socketProblems = new Map<string, string[]>();
+  const securityProblems = new Map<string, string[]>();
   const socketTargets = SERVER_TARGETS.filter((target) => target.sockets === true);
+  // The equal-security targets, and plain Elysia to show the checks tell the two apart.
+  const securityChecked = SERVER_TARGETS.filter(
+    (target) => target.equalSecurity === true || target.id === "elysia",
+  );
 
   beforeAll(async () => {
     for (const target of SERVER_TARGETS) {
@@ -279,6 +297,10 @@ describe("server conformance: every implementation", () => {
         bodies.set(target.id, await fetchRoutes(server.url, profile));
         headerNames.set(target.id, await fetchHeaderNames(server.url, profile));
         problems.set(target.id, await checkConformance(server.url, profile));
+        if (securityChecked.includes(target)) {
+          const cookie = target.batteries === true ? SESSION_COOKIE : undefined;
+          securityProblems.set(target.id, await checkSecurityConformance(server.url, { cookie }));
+        }
         if (target.sockets === true) {
           echoes.set(target.id, await fetchSocketEcho(server.url));
           socketProblems.set(target.id, await checkSocketConformance(server.url));
@@ -294,6 +316,26 @@ describe("server conformance: every implementation", () => {
       expect(problems.get(target.id)).toEqual([]);
     });
   }
+
+  for (const target of SERVER_TARGETS.filter((each) => each.equalSecurity === true)) {
+    it(`${target.id}: passes security conformance`, () => {
+      expect(securityProblems.get(target.id)).toEqual([]);
+    });
+  }
+
+  it("plain Elysia fails every security check: it is the out-of-the-box row", () => {
+    const found = securityProblems.get("elysia") ?? [];
+    for (const check of [
+      "GET /json",
+      "GET /ssr",
+      "cross-site",
+      "Content-Length",
+      "chunked",
+      "__proto__",
+    ]) {
+      expect(found.some((problem) => problem.includes(check))).toBe(true);
+    }
+  });
 
   it("only the bare Fast and Elysia apps serve the WebSocket routes", () => {
     expect(socketTargets.map((target) => target.id)).toEqual(["fast", "elysia"]);
