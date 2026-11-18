@@ -60,7 +60,8 @@ describe("server conformance: the seven routes", () => {
   });
 
   it("measures Fast, Elysia, Hono, Express on Node and on Bun, Next.js and SolidStart, bare and with batteries", () => {
-    expect(SERVER_TARGETS.map((target) => target.id)).toEqual([
+    const defaults = SERVER_TARGETS.filter((target) => target.optIn !== true);
+    expect(defaults.map((target) => target.id)).toEqual([
       "fast",
       "elysia",
       "hono",
@@ -74,7 +75,7 @@ describe("server conformance: the seven routes", () => {
       "express-batteries",
     ]);
     expect(
-      SERVER_TARGETS.filter((target) => target.batteries === true).map((target) => target.id),
+      defaults.filter((target) => target.batteries === true).map((target) => target.id),
     ).toEqual(["fast-batteries", "elysia-batteries", "hono-batteries", "express-batteries"]);
   });
 });

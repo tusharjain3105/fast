@@ -1,6 +1,12 @@
 import { parseArgs } from "node:util";
 
-import { againstFailed, compareAgainst, formatAgainst } from "./against";
+import {
+  againstFailed,
+  compareAgainst,
+  formatAgainst,
+  formatLikeForLike,
+  LIKE_FOR_LIKE,
+} from "./against";
 import { compareRuns, findBaseline, saveResult, scenarioKey } from "./compare";
 import type { Baseline, Change } from "./compare";
 import { captureMachine } from "./machine";
@@ -105,6 +111,8 @@ export interface BenchArgs {
   durationSeconds: number | null;
   batteries: boolean;
   against: string | null;
+  /** `--like-for-like`, with `--against`: also the Fast apps with security defaults off. */
+  likeForLike: boolean;
   quick: boolean;
 }
 
@@ -135,8 +143,14 @@ export function parseBenchArgs(argv: string[]): BenchArgs {
       "no-batteries": { type: "boolean" },
       against: { type: "string" },
       quick: { type: "boolean" },
+      "like-for-like": { type: "boolean" },
     },
   });
+  if (values["like-for-like"] === true && values.against === undefined) {
+    throw new Error(
+      `--like-for-like adds a row to --against; without it, name ${LIKE_FOR_LIKE} in --only`,
+    );
+  }
   const against = values.against?.trim() ?? null;
   if (against !== null && (against.length === 0 || against === "fast")) {
     throw new Error(`--against takes the one framework to compare Fast with, got "${against}"`);
@@ -166,6 +180,7 @@ export function parseBenchArgs(argv: string[]): BenchArgs {
     durationSeconds,
     batteries: values["no-batteries"] !== true,
     against,
+    likeForLike: values["like-for-like"] === true,
     quick: values.quick === true,
   };
 }
@@ -457,7 +472,7 @@ export async function runBench(options: RunBenchOptions): Promise<number> {
   // A bare `bun run bench` is the quick self-check: Fast only. Naming a suite runs every framework in it.
   const only =
     args.against !== null
-      ? ["fast", args.against]
+      ? ["fast", args.against, ...(args.likeForLike ? [LIKE_FOR_LIKE] : [])]
       : args.only.length === 0 && args.suites.length === 0
         ? ["fast"]
         : args.only;
@@ -488,6 +503,9 @@ export async function runBench(options: RunBenchOptions): Promise<number> {
     const rows = compareAgainst(outcome.results, args.against);
     for (const line of formatAgainst(rows, args.against)) log(line);
     lost ||= againstFailed(rows);
+    if (!args.likeForLike) continue;
+    const alike = compareAgainst(outcome.results, args.against, "rps", LIKE_FOR_LIKE);
+    for (const line of formatLikeForLike(alike, args.against)) log(line);
   }
   return allSaved && !lost && !anyExcluded ? 0 : 1;
 }

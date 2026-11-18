@@ -246,8 +246,14 @@ describe("runner: parseBenchArgs", () => {
       durationSeconds: null,
       batteries: true,
       against: null,
+      likeForLike: false,
       quick: false,
     });
+  });
+
+  it("--like-for-like goes with --against only", () => {
+    expect(parseBenchArgs(["--against", "elysia", "--like-for-like"]).likeForLike).toBe(true);
+    expect(() => parseBenchArgs(["server", "--like-for-like"])).toThrow("--only");
   });
 
   it("--against names the rival and --quick asks for the short run", () => {
@@ -777,6 +783,22 @@ describe("runner: runBench --against", () => {
     };
     expect(saved.scenarios.map((scenario) => scenario.framework.name)).toEqual(["fast", "elysia"]);
     expect(lines.join("\n")).toMatch(/json\/c=50 +fast +110 +elysia +100 +1\.10 ±0\.00 +ok/);
+  });
+
+  it("--like-for-like: also runs fast-defaults-off and prints its rows outside the verdict", async () => {
+    const seen: SuiteContext[] = [];
+    const code = await runBench({
+      argv: ["server", "--against", "elysia", "--like-for-like"],
+      suites: [rivalSuite({ fast: 110, elysia: 100, "fast-defaults-off": 90 }, seen)],
+      resultsDir: dir,
+      log,
+    });
+    // The like-for-like loss does not fail the check: only the default comparison decides.
+    expect(code).toBe(0);
+    expect(seen[0]?.only).toEqual(["fast", "elysia", "fast-defaults-off"]);
+    const output = lines.join("\n");
+    expect(output).toMatch(/like-for-like, not in the verdict: fast-defaults-off/);
+    expect(output).toMatch(/json\/c=50 +fast +90 +elysia +100 +0\.90 ±0\.00 +LOSS/);
   });
 
   it("Fast behind beyond the spread: prints LOSS and exits 1", async () => {

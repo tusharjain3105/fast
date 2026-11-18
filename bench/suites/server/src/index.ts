@@ -262,7 +262,9 @@ export function createServerSuite(options: ServerSuiteOptions = {}): Suite {
       overrides = seconds === defaultSeconds ? {} : { duration };
       const chosen = (options.targets ?? SERVER_TARGETS).filter(
         (target) =>
-          (context.only.length === 0 || context.only.includes(target.framework.name)) &&
+          (context.only.length === 0
+            ? target.optIn !== true
+            : context.only.includes(target.framework.name)) &&
           (context.runtime === null || target.runtime.name === context.runtime) &&
           (context.batteries !== false || target.batteries !== true),
       );

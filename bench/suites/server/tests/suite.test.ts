@@ -1,11 +1,19 @@
 import { describe, expect, it } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { LIKE_FOR_LIKE } from "../../../harness/src/against";
 import { createLoadGuard } from "../../../harness/src/load";
 import type { MeasuredScenario, Scenario } from "../../../harness/src/runner";
 import { ECHO_BODY, expectedSsrBody } from "../apps/shared/page";
 import { connectionLevels, createServerSuite, QUICK_SECONDS } from "../src/index";
-import type { ServerTarget } from "../src/servers";
+import {
+  DEFAULTS_OFF_SECURITY,
+  defaultsOffConfig,
+  SERVER_TARGETS,
+  type ServerTarget,
+} from "../src/servers";
 
 const fixtures = join(import.meta.dir, "fixtures");
 
@@ -98,6 +106,18 @@ describe("server suite: scenarios", () => {
     });
     const scenarios = await suite.scenarios({ only: ["one"], runtime: null, log: () => {} });
     expect(new Set(scenarios.map((scenario) => scenario.framework.name))).toEqual(new Set(["one"]));
+  }, 60_000);
+
+  it("an opt-in target runs only when --only names it", async () => {
+    const optIn: ServerTarget = { ...fixtureTarget("two", "good-server.ts"), optIn: true };
+    const targets = [fixtureTarget("one", "good-server.ts"), optIn];
+    const names = async (only: string[]): Promise<Set<string>> => {
+      const suite = createServerSuite({ quick: true, loadGuard: quietGuard(), targets });
+      const scenarios = await suite.scenarios({ only, runtime: null, log: () => {} });
+      return new Set(scenarios.map((scenario) => scenario.framework.name));
+    };
+    expect(await names([])).toEqual(new Set(["one"]));
+    expect(await names(["one", "two"])).toEqual(new Set(["one", "two"]));
   }, 60_000);
 
   it("--routes and --connections keep only the named routes and levels", async () => {
@@ -398,4 +418,46 @@ describe("server suite: --quick and --against", () => {
     });
     expect(named.map((scenario) => scenario.name)).toEqual(["ws-echo/c=50"]);
   }, 60_000);
+});
+
+// ---------------------------------------------------------------------------
+// PRD-153 task 5: the like-for-like targets
+// ---------------------------------------------------------------------------
+
+describe("server targets: the like-for-like row", () => {
+  it("the Fast apps with security defaults off, opt-in, under their own framework name", () => {
+    const alike = SERVER_TARGETS.filter((target) => target.framework.name === LIKE_FOR_LIKE);
+    expect(alike.map((target) => [target.id, target.batteries === true, target.optIn])).toEqual([
+      ["fast-defaults-off", false, true],
+      ["fast-batteries-defaults-off", true, true],
+    ]);
+    expect(DEFAULTS_OFF_SECURITY).toEqual({
+      headers: false,
+      csp: false,
+      csrf: false,
+      bodyLimit: false,
+    });
+  });
+
+  it("its config is the app's own with the security switches off, and nothing else", async () => {
+    const root = mkdtempSync(join(tmpdir(), "fast-defaults-off-"));
+    try {
+      mkdirSync(join(root, "app"));
+      mkdirSync(join(root, "app-defaults-off"));
+      writeFileSync(
+        join(root, "app", "fast.config.ts"),
+        `export default { validation: "optional", security: { hideErrors: false, csp: { scriptSrc: ["x"] } } };\n`,
+      );
+      writeFileSync(join(root, "app-defaults-off", "fast.config.ts"), defaultsOffConfig("app"));
+      const loaded = (await import(join(root, "app-defaults-off", "fast.config.ts"))) as {
+        default: unknown;
+      };
+      expect(loaded.default).toEqual({
+        validation: "optional",
+        security: { hideErrors: false, ...DEFAULTS_OFF_SECURITY },
+      });
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

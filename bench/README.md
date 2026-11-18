@@ -30,6 +30,7 @@ bun run bench server --only fast,elysia --runtime bun
 bun run bench server --only fast,elysia,nextjs,solid-start
 bun run bench server --only fast,elysia --routes ssr,json --connections 50 --duration 60 --no-batteries
 bun run bench server --against elysia --quick   # PRD-153's ratio check, under 10 minutes
+bun run bench server --against elysia --quick --like-for-like   # plus the defaults-off row
 ```
 
 The server suite can be narrowed for a targeted run:
@@ -83,6 +84,29 @@ can name `ws-echo` or `ws-broadcast` to add them. It combines with `--routes`,
 takes under 10 minutes on a quiet machine. Run it before merging a PRD that touches the
 request path; it is not a CI gate, since machine noise would make one flaky (PRD-79).
 
+### The like-for-like row: `--like-for-like`
+
+```bash
+bun run bench server --against elysia --quick --like-for-like
+#   ...the default table and verdict, then:
+#   like-for-like, not in the verdict: fast-defaults-off (the same apps, security headers,
+#   CSP, CSRF and body limit off in fast.config.ts) against elysia:
+#     json/c=50  fast  74.0k  elysia  69.3k  1.07 ±0.02  ok
+```
+
+Fast's defaults (security headers, a strict CSP with a nonce per page, CSRF on form posts, a
+body limit) are work Elysia's bench apps do not do. The like-for-like row shows Fast's core
+speed apart from them: the targets `fast-defaults-off` and `fast-batteries-defaults-off` are
+the same two Fast bench apps with `security.headers`, `security.csp`, `security.csrf` and
+`security.bodyLimit` set to `false` in their config, and nothing else changed. The suite
+generates each one per run as a gitignored copy next to its app
+(`apps/fast-defaults-off/`, `apps/fast-batteries-defaults-off/`) whose `fast.config.ts` imports
+the app's own config and turns the four switches off; the bench apps themselves are never
+edited. The row is printed after the default comparison and never counts toward its verdict
+or exit code: the check is Fast as users run it, defaults on. Both targets are opt-in, so a
+plain `bun run bench server` leaves them out; outside `--against`, name them with
+`--only fast-defaults-off`.
+
 Each run is saved to `bench/results/` (gitignored) and compared with the latest
 earlier run of the same suite, machine and mode. The threshold is the larger of
 the wider spread (IQR) of the two runs and, for timing metrics, 20% of the
@@ -110,7 +134,9 @@ happy-dom's own cost. Its version is recorded in each result's `environment`.
 
 ```bash
 bun bench/suites/server/ledger/ledger.ts [--rounds 5] [--requests 100000] [--routes json,params]
-  [--variants aa,pipeline,defaults,all] [--skip-build] [--out file.json]
+  [--variants aa,pipeline,defaults,all|none] [--before <git ref>] [--skip-build] [--out file.json]
+bun bench/suites/server/ledger/ledger.ts --guard [--budget file.json]
+bun bench/suites/server/ledger/ledger.ts --write-budget [--before <git ref>]
 bun bench/suites/server/ledger/profile.ts <scratch build> <bare|batteries> <path> [--post]
 ```
 
@@ -120,6 +146,31 @@ compression, targets interleaved, median of the rounds) for raw `Bun.serve` (`fl
 (`ablations.ts`). The scratch builds are copies under the temp directory; the repository and the
 bench apps are never edited. It needs no quiet machine, which the throughput suite does, but it
 is a proxy for throughput, not a result. Output is saved to `bench/results/ledger-*.json`.
+
+- `--variants none`: the base build, the floor and Elysia only.
+- `--before <ref>`: adds a build of the same two apps on that git ref's `packages/` (for
+  example `main`), measured next to this tree in every round. Its column is this tree's saving
+  against it, paired by round: positive is faster than the ref, negative a regression. A perf
+  commit records this run, Elysia alongside.
+
+#### The CPU guard: `--guard`
+
+```bash
+bun bench/suites/server/ledger/ledger.ts --guard
+#   CPU per request, fast/elysia, against the budget (fails above it by more than 5%):
+#     json              1.098  budget 1.102  ok
+#     params            1.301  budget 1.226  OVER
+#     FAIL
+```
+
+`--guard` measures every ledger route for the base build, the floor and Elysia, interleaved
+as above, and compares each route's Fast/Elysia CPU ratio with its budget in
+`suites/server/ledger/budget.json`. A route more than 5% over its budget fails the guard, as
+does one that could not be measured, and it exits 1; a route with no budget yet is printed
+and passes. The budget is a ratio to Elysia measured in the same run, not microseconds,
+because absolute CPU per request moves with the machine and its load while the ratio holds.
+`--write-budget` records the run's ratios as the new budget; commit it with the change that
+earned it. Like `--against`, it is run by hand before merging a request-path PRD, not in CI.
 
 ## The load guard
 

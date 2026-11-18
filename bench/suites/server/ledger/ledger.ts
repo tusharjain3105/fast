@@ -3,14 +3,18 @@
 //
 //   bun bench/suites/server/ledger/ledger.ts [--rounds 5] [--requests 100000] [--warmup 30000]
 //     [--routes json,params,...] [--variants aa,...] [--before <git ref>] [--skip-build]
-//     [--out file.json]
+//     [--out file.json] [--guard | --write-budget] [--budget file.json]
+//
+// `--guard` measures the base build, the floor and Elysia only and exits 1 when a route's
+// Fast/Elysia CPU ratio is more than 5% over its budget in budget.json; `--write-budget`
+// records the run's ratios as the new budget.
 //
 // `--before main` adds a build of the same apps on that ref's packages to every route: its
 // column is this tree's saving against it, paired by round (negative is a regression).
 //
 // A route's stage cost is the paired saving of its ablation against the base build (cpu.ts).
 // The `aa` build is an identical copy: its saving is the method's noise on that route.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -185,6 +189,106 @@ export function ledgerTable(rows: readonly LedgerRow[]): string {
 }
 
 // ---------------------------------------------------------------------------
+// The guard: CPU per request against a per-route budget
+// ---------------------------------------------------------------------------
+
+/**
+ * Per route, Fast's CPU per request over Elysia's, measured in the same interleaved run.
+ * A ratio rather than microseconds: it holds across machines and loads, as the ledger's
+ * absolute numbers do not.
+ */
+export type Budget = Record<string, number>;
+
+/** A route fails the guard when its ratio is more than this above its budget. */
+export const BUDGET_TOLERANCE = 0.05;
+
+export const BUDGET_FILE = join(import.meta.dir, "budget.json");
+
+export interface BudgetCheck {
+  route: string;
+  budget: number | null;
+  measured: number;
+  /** The most the ratio may be: budget times (1 + tolerance). */
+  limit: number | null;
+  status: "ok" | "over" | "unbudgeted" | "unmeasured";
+}
+
+/** Fast over Elysia per route, as `--write-budget` saves it. */
+export function budgetFrom(rows: readonly LedgerRow[]): Budget {
+  const budget: Budget = {};
+  for (const row of rows) {
+    const ratio = row.fast / row.elysia;
+    if (Number.isFinite(ratio)) budget[row.route] = Number(ratio.toFixed(3));
+  }
+  return budget;
+}
+
+export function checkBudget(
+  rows: readonly LedgerRow[],
+  budget: Budget,
+  tolerance = BUDGET_TOLERANCE,
+): BudgetCheck[] {
+  return rows.map((row): BudgetCheck => {
+    const measured = row.fast / row.elysia;
+    const allowed = budget[row.route];
+    if (!Number.isFinite(measured)) {
+      return {
+        route: row.route,
+        budget: allowed ?? null,
+        measured,
+        limit: null,
+        status: "unmeasured",
+      };
+    }
+    if (allowed === undefined) {
+      return { route: row.route, budget: null, measured, limit: null, status: "unbudgeted" };
+    }
+    const limit = allowed * (1 + tolerance);
+    return {
+      route: row.route,
+      budget: allowed,
+      measured,
+      limit,
+      status: measured > limit ? "over" : "ok",
+    };
+  });
+}
+
+/** Over budget or not measured fails; a route with no budget yet is reported, not failed. */
+export function guardFailed(checks: readonly BudgetCheck[]): boolean {
+  return (
+    checks.length === 0 ||
+    checks.some((check) => check.status === "over" || check.status === "unmeasured")
+  );
+}
+
+export function formatBudget(
+  checks: readonly BudgetCheck[],
+  tolerance = BUDGET_TOLERANCE,
+): string[] {
+  const width = Math.max(0, ...checks.map((check) => check.route.length));
+  const lines = [
+    `CPU per request, fast/elysia, against the budget (fails above it by more than ${Math.round(tolerance * 100)}%):`,
+  ];
+  for (const check of checks) {
+    const budget = check.budget === null ? "-" : check.budget.toFixed(3);
+    const verdict =
+      check.status === "ok"
+        ? "ok"
+        : check.status === "over"
+          ? "OVER"
+          : check.status === "unbudgeted"
+            ? "no budget"
+            : "NOT MEASURED";
+    lines.push(
+      `  ${check.route.padEnd(width)}  ${Number.isFinite(check.measured) ? check.measured.toFixed(3) : "-"}  budget ${budget}  ${verdict}`,
+    );
+  }
+  lines.push(`  ${guardFailed(checks) ? "FAIL" : "pass"}`);
+  return lines;
+}
+
+// ---------------------------------------------------------------------------
 // Running it
 // ---------------------------------------------------------------------------
 
@@ -301,19 +405,24 @@ async function main(): Promise<void> {
       // Replaces every route's own list, keeping those that apply to the route's app.
       variants: { type: "string", default: "" },
       before: { type: "string" },
+      // The guard: base build, floor and Elysia only, checked against the budget file.
+      guard: { type: "boolean", default: false },
+      budget: { type: "string", default: BUDGET_FILE },
+      "write-budget": { type: "boolean", default: false },
     },
   });
+  if (values.guard && (values.variants !== "" || values.before !== undefined)) {
+    throw new Error("--guard measures the base build only; drop --variants and --before");
+  }
   const before = values.before;
   const rounds = Number(values.rounds);
   const requests = Number(values.requests);
   const warmup = Number(values.warmup);
   const only = values.routes.split(",").filter((name) => name !== "");
   // `none`: the base build, the floor and Elysia only (with --before, that build too).
-  const noVariants = values.variants === "none";
+  const noVariants = values.variants === "none" || values.guard || values["write-budget"];
   const chosen = noVariants ? [] : values.variants.split(",").filter((id) => id !== "");
-  const routes = LEDGER_ROUTES.filter(
-    (route) => only.length === 0 || only.includes(route.name),
-  )
+  const routes = LEDGER_ROUTES.filter((route) => only.length === 0 || only.includes(route.name))
     .map((route) =>
       chosen.length === 0
         ? { ...route, variants: noVariants ? [] : route.variants }
@@ -421,6 +530,16 @@ async function main(): Promise<void> {
     console.log(
       `\n${ledgerTable(rows)}\n\nloads ${loads.map((l) => l.toFixed(1)).join(" ")}\nsaved ${out}`,
     );
+    if (values["write-budget"]) {
+      writeFileSync(values.budget, `${JSON.stringify(budgetFrom(rows), null, 2)}\n`);
+      console.log(`budget written to ${values.budget}`);
+    }
+    if (values.guard) {
+      const budget = JSON.parse(readFileSync(values.budget, "utf8")) as Budget;
+      const checks = checkBudget(rows, budget);
+      console.log(`\n${formatBudget(checks).join("\n")}`);
+      if (guardFailed(checks)) process.exitCode = 1;
+    }
   } finally {
     for (const server of running) server.child.kill();
   }

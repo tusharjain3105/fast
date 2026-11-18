@@ -26,8 +26,14 @@ import { pathOf } from "../ledger/floor-batteries";
 import {
   ablationFor,
   BEFORE_ID,
+  BUDGET_TOLERANCE,
+  budgetFrom,
   buildIdFor,
+  checkBudget,
+  formatBudget,
+  guardFailed,
   LEDGER_ROUTES,
+  type LedgerRow,
   ledgerTable,
   summarize,
 } from "../ledger/ledger";
@@ -368,5 +374,67 @@ describe("ledger profile", () => {
     const rows = perRequest(hotFunctions(markdown), 1_000_000, 0.3);
     expect(rows.map((row) => row.name)).toEqual(["Response", "ownJson"]);
     expect(rows[1]?.micros).toBeCloseTo(0.3848, 10);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-153 task 5: the CPU guard against a per-route budget
+// ---------------------------------------------------------------------------
+
+function row(route: string, fast: number, elysia: number): LedgerRow {
+  return {
+    route,
+    floor: 0,
+    elysia,
+    fast,
+    gap: fast - elysia,
+    savings: {},
+    sumOfStages: 0,
+    spread: 0,
+  };
+}
+
+describe("ledger guard: CPU per request against the budget", () => {
+  it("records each route's Fast over Elysia ratio, rounded to three places", () => {
+    expect(budgetFrom([row("json", 14.6, 13.2), row("ssr", 33.9, 32)])).toEqual({
+      json: 1.106,
+      ssr: 1.059,
+    });
+  });
+
+  it("passes within 5% of the budget and fails beyond it", () => {
+    expect(BUDGET_TOLERANCE).toBe(0.05);
+    const budget = { json: 1.1, params: 1.2 };
+    // json: 1.1 * 1.05 = 1.155 is the limit; params: 1.26.
+    const checks = checkBudget([row("json", 11.5, 10), row("params", 12.7, 10)], budget);
+    expect(checks.map((check) => check.status)).toEqual(["ok", "over"]);
+    expect(checks[0]?.limit).toBeCloseTo(1.155, 10);
+    expect(guardFailed(checks)).toBe(true);
+    expect(guardFailed(checkBudget([row("json", 11.55, 10)], budget))).toBe(false);
+  });
+
+  it("a route with no budget is reported, not failed; one not measured fails", () => {
+    const unbudgeted = checkBudget([row("me", 12, 10)], {});
+    expect(unbudgeted[0]?.status).toBe("unbudgeted");
+    expect(guardFailed(unbudgeted)).toBe(false);
+    const unmeasured = checkBudget([row("json", 12, Number.NaN)], { json: 1 });
+    expect(unmeasured[0]?.status).toBe("unmeasured");
+    expect(guardFailed(unmeasured)).toBe(true);
+    expect(guardFailed([])).toBe(true);
+  });
+
+  it("prints one line per route and the verdict", () => {
+    const lines = formatBudget(checkBudget([row("json", 12, 10)], { json: 1.1 }));
+    expect(lines[0]).toContain("more than 5%");
+    expect(lines[1]).toMatch(/json\s+1\.200\s+budget 1\.100\s+OVER/);
+    expect(lines.at(-1)).toBe("  FAIL");
+  });
+
+  it("the committed budget names every ledger route with a positive ratio", () => {
+    const budget = JSON.parse(
+      readFileSync(join(repo, "bench/suites/server/ledger/budget.json"), "utf8"),
+    ) as Record<string, number>;
+    expect(Object.keys(budget).sort()).toEqual(LEDGER_ROUTES.map((route) => route.name).sort());
+    for (const ratio of Object.values(budget)) expect(ratio).toBeGreaterThan(0);
   });
 });

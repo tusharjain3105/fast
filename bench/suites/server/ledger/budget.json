@@ -1,0 +1,13 @@
+{
+  "plaintext": 0.829,
+  "json": 1.105,
+  "params": 1.226,
+  "post-json": 1.167,
+  "ssr": 1.04,
+  "batteries-plaintext": 1.176,
+  "batteries-json": 1.165,
+  "batteries-params": 1.172,
+  "batteries-post-json": 1.243,
+  "batteries-ssr": 1.009,
+  "batteries-me": 1.142
+}
