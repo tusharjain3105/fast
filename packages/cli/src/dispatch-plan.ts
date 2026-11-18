@@ -183,3 +183,40 @@ export function apiResponse(result: unknown): Response {
   if (result instanceof Response) return result;
   return new Response(JSON.stringify(result), JSON_INIT);
 }
+
+// What the URL parser leaves exactly as it is (PRD-153): a path of these characters is not
+// percent-encoded or rewritten, a host of plain labels or a dotted quad is not refused, and
+// a port up to 65535 is kept. Anything else is left to the parser.
+const PLAIN_PATH = /^\/[A-Za-z0-9\-._~!$&'()*+,;=:@%/]*$/;
+// ".", "..", or either spelled with %2e: a segment the parser resolves away.
+const DOT_SEGMENT = /\/(?:\.|%2e)(?:\.|%2e)?(?:\/|$)/i;
+const NAMED_HOST = /^(?:[a-z0-9-]+\.)*[a-z][a-z0-9-]*$/i;
+const DOTTED_QUAD =
+  /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/;
+
+function isPlainAuthority(authority: string): boolean {
+  const colon = authority.lastIndexOf(":");
+  const host = colon === -1 ? authority : authority.slice(0, colon);
+  if (colon !== -1) {
+    const port = authority.slice(colon + 1);
+    if (!/^\d{1,5}$/.test(port) || Number(port) > 65_535) return false;
+  }
+  // A punycode label the parser would decode, and could refuse.
+  if (/(?:^|\.)xn--/i.test(host)) return false;
+  return NAMED_HOST.test(host) || DOTTED_QUAD.test(host);
+}
+
+/**
+ * `new URL(url).pathname` for an http(s) URL whose pathname the parser would keep exactly as
+ * written, read without parsing it; null for any other, which the caller parses.
+ */
+export function plainPathname(url: string): string | null {
+  const scheme = url.startsWith("http://") ? 7 : url.startsWith("https://") ? 8 : -1;
+  if (scheme === -1) return null;
+  const start = url.indexOf("/", scheme);
+  if (start === -1 || !isPlainAuthority(url.slice(scheme, start))) return null;
+  const query = url.indexOf("?", start);
+  const path = query === -1 ? url.slice(start) : url.slice(start, query);
+  if (!PLAIN_PATH.test(path) || DOT_SEGMENT.test(path)) return null;
+  return path;
+}

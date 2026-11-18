@@ -246,8 +246,14 @@ describe("runner: parseBenchArgs", () => {
       durationSeconds: null,
       batteries: true,
       against: null,
+      likeForLike: false,
       quick: false,
     });
+  });
+
+  it("--like-for-like goes with --against only", () => {
+    expect(parseBenchArgs(["--against", "elysia", "--like-for-like"]).likeForLike).toBe(true);
+    expect(() => parseBenchArgs(["server", "--like-for-like"])).toThrow("--only");
   });
 
   it("--against names the rival and --quick asks for the short run", () => {
@@ -777,6 +783,51 @@ describe("runner: runBench --against", () => {
     };
     expect(saved.scenarios.map((scenario) => scenario.framework.name)).toEqual(["fast", "elysia"]);
     expect(lines.join("\n")).toMatch(/json\/c=50 +fast +110 +elysia +100 +1\.10 ±0\.00 +ok/);
+  });
+
+  it("--like-for-like: also runs fast-defaults-off and prints its rows outside the verdict", async () => {
+    const seen: SuiteContext[] = [];
+    const code = await runBench({
+      argv: ["server", "--against", "elysia", "--like-for-like"],
+      suites: [rivalSuite({ fast: 110, elysia: 100, "fast-defaults-off": 90 }, seen)],
+      resultsDir: dir,
+      log,
+    });
+    // The like-for-like loss does not fail the check: only the default comparison decides.
+    expect(code).toBe(0);
+    expect(seen[0]?.only).toEqual(["fast", "elysia", "fast-defaults-off"]);
+    const output = lines.join("\n");
+    expect(output).toMatch(/internal, not in the verdict and never saved: fast-defaults-off/);
+    expect(output).toMatch(/json\/c=50 +fast +90 +elysia +100 +0\.90 ±0\.00 +LOSS/);
+    const saved = JSON.parse(readFileSync(join(dir, readdirSync(dir)[0] ?? ""), "utf8")) as {
+      scenarios: { framework: { name: string } }[];
+    };
+    expect(saved.scenarios.map((scenario) => scenario.framework.name)).toEqual(["fast", "elysia"]);
+    expect(output).toMatch(/1 internal scenario\(s\) \(fast-defaults-off\): not saved/);
+  });
+
+  it("with a secure variant: the headline is Fast against it, plain Elysia printed out of the box", async () => {
+    const seen: SuiteContext[] = [];
+    const suite = {
+      ...rivalSuite({ fast: 110, "elysia-secure": 120, elysia: 100 }, seen),
+      frameworks: ["fast", "elysia", "elysia-secure"],
+    };
+    const code = await runBench({
+      argv: ["server", "--against", "elysia"],
+      suites: [suite],
+      resultsDir: dir,
+      log,
+    });
+    // Behind the secure variant beyond the spread: the headline decides, so it fails.
+    expect(code).toBe(1);
+    expect(seen[0]?.only).toEqual(["fast", "elysia-secure", "elysia"]);
+    const output = lines.join("\n");
+    expect(output).toMatch(
+      /equal security: fast against elysia-secure[\s\S]*json\/c=50 +fast +110 +elysia-secure +120 +0\.92 ±0\.00 +LOSS/,
+    );
+    expect(output).toMatch(
+      /out of the box, not in the verdict: fast against elysia:\n +json\/c=50 +fast +110 +elysia +100 +1\.10/,
+    );
   });
 
   it("Fast behind beyond the spread: prints LOSS and exits 1", async () => {

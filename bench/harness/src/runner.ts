@@ -1,6 +1,15 @@
 import { parseArgs } from "node:util";
 
-import { againstFailed, compareAgainst, formatAgainst } from "./against";
+import {
+  againstFailed,
+  compareAgainst,
+  formatAgainst,
+  formatLikeForLike,
+  formatReference,
+  INTERNAL_FRAMEWORKS,
+  LIKE_FOR_LIKE,
+  secureVariant,
+} from "./against";
 import { compareRuns, findBaseline, saveResult, scenarioKey } from "./compare";
 import type { Baseline, Change } from "./compare";
 import { captureMachine } from "./machine";
@@ -105,6 +114,8 @@ export interface BenchArgs {
   durationSeconds: number | null;
   batteries: boolean;
   against: string | null;
+  /** `--like-for-like`, with `--against`: also the Fast apps with security defaults off. */
+  likeForLike: boolean;
   quick: boolean;
 }
 
@@ -135,8 +146,14 @@ export function parseBenchArgs(argv: string[]): BenchArgs {
       "no-batteries": { type: "boolean" },
       against: { type: "string" },
       quick: { type: "boolean" },
+      "like-for-like": { type: "boolean" },
     },
   });
+  if (values["like-for-like"] === true && values.against === undefined) {
+    throw new Error(
+      `--like-for-like adds a row to --against; without it, name ${LIKE_FOR_LIKE} in --only`,
+    );
+  }
   const against = values.against?.trim() ?? null;
   if (against !== null && (against.length === 0 || against === "fast")) {
     throw new Error(`--against takes the one framework to compare Fast with, got "${against}"`);
@@ -166,6 +183,7 @@ export function parseBenchArgs(argv: string[]): BenchArgs {
     durationSeconds,
     batteries: values["no-batteries"] !== true,
     against,
+    likeForLike: values["like-for-like"] === true,
     quick: values.quick === true,
   };
 }
@@ -357,6 +375,14 @@ async function runSuite(
   log(`${suite.name}: ${scenarios.length} scenario(s)`);
   const results: ScenarioResult[] = [];
   for (const scenario of scenarios) results.push(await runScenario(scenario));
+  // An internal row is printed and compared, never saved, so no published run can carry it.
+  const internal = results.filter((scenario) =>
+    INTERNAL_FRAMEWORKS.includes(scenario.framework.name),
+  );
+  if (internal.length > 0) {
+    log(`  ${internal.length} internal scenario(s) (${INTERNAL_FRAMEWORKS.join(", ")}): not saved`);
+  }
+  const saved = results.filter((scenario) => !internal.includes(scenario));
 
   const conditions = suite.conditions?.() ?? {};
   const mode = conditions.mode ?? "standard";
@@ -370,7 +396,7 @@ async function runSuite(
     overrides,
     environment: conditions.environment ?? {},
     machine,
-    scenarios: results,
+    scenarios: saved,
     ...(conditions.load === undefined ? {} : { load: conditions.load }),
   };
   // Read the baseline before saving, or this run would be its own baseline.
@@ -455,9 +481,18 @@ export async function runBench(options: RunBenchOptions): Promise<number> {
       ? options.suites
       : options.suites.filter((suite) => args.suites.includes(suite.name));
   // A bare `bun run bench` is the quick self-check: Fast only. Naming a suite runs every framework in it.
+  // The headline compares Fast with the rival's equal-security variant when the suite has one
+  // (PRD-153); the rival as it comes is printed beside it, "out of the box".
+  const secureRival =
+    rival !== null && known?.includes(secureVariant(rival)) === true ? secureVariant(rival) : null;
   const only =
     args.against !== null
-      ? ["fast", args.against]
+      ? [
+          "fast",
+          ...(secureRival === null ? [] : [secureRival]),
+          args.against,
+          ...(args.likeForLike ? [LIKE_FOR_LIKE] : []),
+        ]
       : args.only.length === 0 && args.suites.length === 0
         ? ["fast"]
         : args.only;
@@ -485,9 +520,18 @@ export async function runBench(options: RunBenchOptions): Promise<number> {
       lost = true;
       continue;
     }
-    const rows = compareAgainst(outcome.results, args.against);
-    for (const line of formatAgainst(rows, args.against)) log(line);
+    const headline = secureRival ?? args.against;
+    const rows = compareAgainst(outcome.results, headline);
+    const title = secureRival === null ? undefined : "equal security";
+    for (const line of formatAgainst(rows, headline, title)) log(line);
     lost ||= againstFailed(rows);
+    if (secureRival !== null) {
+      const plain = compareAgainst(outcome.results, args.against);
+      for (const line of formatReference(plain, args.against, "out of the box")) log(line);
+    }
+    if (!args.likeForLike) continue;
+    const alike = compareAgainst(outcome.results, args.against, "rps", LIKE_FOR_LIKE);
+    for (const line of formatLikeForLike(alike, args.against)) log(line);
   }
   return allSaved && !lost && !anyExcluded ? 0 : 1;
 }

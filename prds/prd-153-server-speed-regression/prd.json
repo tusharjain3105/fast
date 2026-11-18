@@ -21,31 +21,31 @@
   },
   {
     "category": "non-functional",
-    "description": "Compiled route pipeline: each route gets one specialised handler built at start from what it provably uses; bare routes reach Elysia on server CPU per request with security behaviour unchanged (FR2)",
+    "description": "SSR under middleware: pages under any _middleware.ts take the compiled page path (one nonce pass, no per-request path lookups); batteries-ssr closes most of its gap, security behaviour unchanged",
     "steps": [
-      "Step 1: Tests pinning behaviour per stage and a test that each generated handler holds only its route's stages",
-      "Step 2: Build the pipeline generator and the cheap-stage changes, one commit per stage with ledger numbers",
+      "Step 1: Tests pinning SSR output, nonces and headers under middleware",
+      "Step 2: Implement, ledger numbers in the commit",
+      "Step 3: Run every suite"
+    ],
+    "passes": true
+  },
+  {
+    "category": "non-functional",
+    "description": "Cheaper default stages and pattern routes: compression check, CSRF and body limit on bodiless requests, headers built once, pattern routes from Bun's match where provably equivalent, middleware residual investigated; json and params reach parity within the spread",
+    "steps": [
+      "Step 1: Tests pinning each stage's behaviour",
+      "Step 2: One commit per cause with ledger numbers",
       "Step 3: Run every suite"
     ],
     "passes": false
   },
   {
     "category": "non-functional",
-    "description": "Batteries and SSR: middleware chained into one function, lazy context and cookies, SSR from fixed parts; batteries routes and ssr reach Elysia (FR3)",
+    "description": "Like-for-like bench row (Fast with security defaults off via config only, labelled) next to the default comparison; CPU-per-request guard with a per-route budget; final numbers and docs",
     "steps": [
-      "Step 1: Tests pinning session, auth, middleware and SSR behaviour",
-      "Step 2: Implement with ledger numbers per commit",
-      "Step 3: Run every suite"
-    ],
-    "passes": false
-  },
-  {
-    "category": "non-functional",
-    "description": "Guard and proof: CPU-per-request check against Elysia with a per-route budget file, failing on a 5% regression; a final full requests-per-second run on a quiet machine; docs (FR4)",
-    "steps": [
-      "Step 1: Add the CPU-per-request mode and budget file to bench, with tests",
-      "Step 2: Final saved run on a quiet machine, numbers in the solution note",
-      "Step 3: bench/README.md and PRD template testing section updated"
+      "Step 1: Add the row and the guard to bench with tests",
+      "Step 2: Final ledger and, on a quiet machine, a saved requests-per-second run",
+      "Step 3: bench/README.md and the solution note"
     ],
     "passes": false
   }

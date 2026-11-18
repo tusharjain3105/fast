@@ -16,6 +16,21 @@ export interface AgainstRow {
 const FAST = "fast";
 
 /**
+ * PRD-153's internal row: the Fast bench apps with Fast's security defaults turned off in
+ * their config, nothing else changed. Printed for Fast's own work, never in a verdict, and
+ * never saved, so it cannot reach published results.
+ */
+export const LIKE_FOR_LIKE = "fast-defaults-off";
+
+/** Frameworks whose results are never saved. */
+export const INTERNAL_FRAMEWORKS: readonly string[] = [LIKE_FOR_LIKE];
+
+/** A rival's equal-security variant: the same app with Fast's default security added. */
+export function secureVariant(rival: string): string {
+  return `${rival}-secure`;
+}
+
+/**
  * Fast against one rival per scenario, on a higher-is-better metric (rps). The ratio's
  * spread combines the two relative spreads (IQR over median) in quadrature, as independent errors.
  */
@@ -23,12 +38,17 @@ export function compareAgainst(
   results: ScenarioResult[],
   rival: string,
   metric = "rps",
+  fastName = FAST,
 ): AgainstRow[] {
   const order: string[] = [];
   const medians = new Map<string, { fast?: [number, number]; rival?: [number, number] }>();
   for (const result of results) {
     const side =
-      result.framework.name === FAST ? "fast" : result.framework.name === rival ? "rival" : null;
+      result.framework.name === fastName
+        ? "fast"
+        : result.framework.name === rival
+          ? "rival"
+          : null;
     const value = result.metrics[metric];
     if (side === null || value === undefined) continue;
     let entry = medians.get(result.scenario);
@@ -89,15 +109,11 @@ function verdict(row: AgainstRow, rival: string): string {
   return `FAILED (${zero.join(" and ")} 0 rps)`;
 }
 
-export function formatAgainst(rows: AgainstRow[], rival: string): string[] {
+export function formatAgainst(rows: AgainstRow[], rival: string, title?: string): string[] {
   const width = Math.max(0, ...rows.map((row) => row.scenario.length));
-  const lines = [`fast against ${rival} (rps, median of each run; ratio fast/${rival}):`];
-  for (const row of rows) {
-    const ratio = row.ratio === null ? "-" : `${row.ratio.toFixed(2)} ±${row.spread.toFixed(2)}`;
-    lines.push(
-      `  ${row.scenario.padEnd(width)}  fast ${thousands(row.fast).padStart(6)}  ${rival} ${thousands(row.rival).padStart(6)}  ${ratio.padEnd(11)}  ${verdict(row, rival)}`,
-    );
-  }
+  const heading = `fast against ${rival} (rps, median of each run; ratio fast/${rival}):`;
+  const lines = [title === undefined ? heading : `${title}: ${heading}`];
+  lines.push(...rowLines(rows, rival, width));
   const losses = rows.filter((row) => row.status === "loss").length;
   const missing = rows.filter((row) => row.status === "missing").length;
   const failed = rows.filter((row) => row.status === "failed").length;
@@ -105,4 +121,26 @@ export function formatAgainst(rows: AgainstRow[], rival: string): string[] {
     `  ${losses} loss(es) beyond the spread, ${missing} missing, ${failed} failed: ${againstFailed(rows) ? "FAIL" : "pass"}`,
   );
   return lines;
+}
+
+function rowLines(rows: AgainstRow[], rival: string, width: number): string[] {
+  return rows.map((row) => {
+    const ratio = row.ratio === null ? "-" : `${row.ratio.toFixed(2)} ±${row.spread.toFixed(2)}`;
+    return `  ${row.scenario.padEnd(width)}  fast ${thousands(row.fast).padStart(6)}  ${rival} ${thousands(row.rival).padStart(6)}  ${ratio.padEnd(11)}  ${verdict(row, rival)}`;
+  });
+}
+
+/** Rows printed for reference, outside the verdict, under their own label. */
+export function formatReference(rows: AgainstRow[], rival: string, label: string): string[] {
+  const width = Math.max(0, ...rows.map((row) => row.scenario.length));
+  return [`${label}, not in the verdict: fast against ${rival}:`, ...rowLines(rows, rival, width)];
+}
+
+/** The internal defaults-off rows, labelled as such and outside the verdict. */
+export function formatLikeForLike(rows: AgainstRow[], rival: string): string[] {
+  const width = Math.max(0, ...rows.map((row) => row.scenario.length));
+  return [
+    `internal, not in the verdict and never saved: ${LIKE_FOR_LIKE} (the same apps, security headers, CSP, CSRF and body limit off in fast.config.ts) against ${rival}:`,
+    ...rowLines(rows, rival, width),
+  ];
 }

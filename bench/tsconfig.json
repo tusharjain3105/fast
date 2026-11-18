@@ -29,6 +29,7 @@
     "suites/server/apps/hono",
     "suites/server/apps/express",
     "suites/server/apps/elysia-batteries",
+    "suites/server/apps/elysia-secure",
     "suites/server/apps/hono-batteries",
     "suites/server/apps/express-batteries",
     "suites/server/apps/nextjs",

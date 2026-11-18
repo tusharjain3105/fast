@@ -20,3 +20,6 @@ suites/server/apps/nextjs/next-env.d.ts
 suites/server/apps/nextjs/public/
 suites/server/apps/solid-start/.output/
 suites/server/apps/solid-start/public/
+
+# The like-for-like variants of the Fast apps (PRD-153), generated per run.
+suites/server/apps/*-defaults-off/

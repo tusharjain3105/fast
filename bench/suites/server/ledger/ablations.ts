@@ -26,6 +26,11 @@ export interface Ablation {
   /** Config merged into the copy's fast.config.ts default export. */
   config?: Record<string, unknown>;
   edits?: readonly SourceEdit[];
+  /**
+   * A git ref whose `packages/` replaces the copy's before the edits: the same app built on
+   * an earlier Fast, measured next to this one (`ledger.ts --before`).
+   */
+  ref?: string;
 }
 
 const INDEX = "packages/cli/src/index.ts";
@@ -42,8 +47,8 @@ const NO_REQUEST_SCOPE: SourceEdit[] = [
   },
   {
     file: INDEX,
-    find: `            return serverStorage.run(scope, () => render(url, scope));`,
-    replace: `            return render(url, scope);`,
+    find: `          return serverStorage.run(scope, () => render(url, scope));`,
+    replace: `          return render(url, scope);`,
   },
 ];
 
@@ -70,10 +75,9 @@ const NO_RESPONSE_SCOPE: SourceEdit[] = [
 const PATTERN_FROM_BUN: SourceEdit[] = [
   {
     file: INDEX,
-    find: `        const planned = routeFor(null, null);
-        return (req, server) => {`,
-    replace: `        const planned = routeFor(null, null);
-        const ledgerNames = entry.path
+    find: `        return (req, server) => {
+          const direct = handlers.get(req.method);`,
+    replace: `        const ledgerNames = entry.path
           .split("/")
           .filter(Boolean)
           .flatMap((segment, index) =>
@@ -102,7 +106,8 @@ const PATTERN_FROM_BUN: SourceEdit[] = [
               }
             };
             return middlewareEntries.length === 0 ? run() : withMiddleware(req, run);
-          }`,
+          }
+          const direct = handlers.get(req.method);`,
   },
 ];
 

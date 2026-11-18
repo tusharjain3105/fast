@@ -1,6 +1,12 @@
 import { describe, expect, it } from "bun:test";
 
-import { againstFailed, compareAgainst, formatAgainst } from "../src/against";
+import {
+  againstFailed,
+  compareAgainst,
+  formatAgainst,
+  formatLikeForLike,
+  LIKE_FOR_LIKE,
+} from "../src/against";
 import type { MetricResult, ScenarioResult } from "../src/schema";
 
 function rps(median: number, spread: number): MetricResult {
@@ -189,5 +195,35 @@ describe("against: againstFailed and formatAgainst", () => {
     );
     expect(lines[1]).toMatch(/me\/c=50 +fast +100 +elysia +- +- +MISSING/);
     expect(lines.at(-1)).toBe("  0 loss(es) beyond the spread, 1 missing, 0 failed: FAIL");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-153 task 5: the like-for-like row
+// ---------------------------------------------------------------------------
+
+describe("against: the like-for-like row", () => {
+  it("compares the defaults-off apps with the rival, leaving default Fast out", () => {
+    const results = [
+      result("json/c=50", "fast", 90_000),
+      result("json/c=50", LIKE_FOR_LIKE, 120_000),
+      result("json/c=50", "elysia", 100_000),
+    ];
+    expect(compareAgainst(results, "elysia")[0]?.ratio).toBe(0.9);
+    expect(compareAgainst(results, "elysia", "rps", LIKE_FOR_LIKE)[0]?.ratio).toBe(1.2);
+  });
+
+  it("is labelled as such, names what is off, and has no verdict line", () => {
+    const rows = compareAgainst(
+      [result("json/c=50", LIKE_FOR_LIKE, 120_000), result("json/c=50", "elysia", 100_000)],
+      "elysia",
+      "rps",
+      LIKE_FOR_LIKE,
+    );
+    const lines = formatLikeForLike(rows, "elysia");
+    expect(lines[0]).toContain("internal, not in the verdict and never saved");
+    expect(lines[0]).toContain("security headers, CSP, CSRF and body limit off in fast.config.ts");
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).toMatch(/json\/c=50 +fast +120\.0k +elysia +100\.0k +1\.20/);
   });
 });

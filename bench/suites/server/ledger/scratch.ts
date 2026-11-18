@@ -55,6 +55,15 @@ export async function buildScratch(
     "tests",
     "studio/ui/node_modules",
   ]);
+  if (ablation.ref !== undefined) {
+    // The ref's sources over the copy; files only this tree has stay, unimported by them.
+    const archive = Bun.spawnSync(["git", "archive", ablation.ref, "packages"], { cwd: repo });
+    if (archive.exitCode !== 0) {
+      throw new Error(`git archive ${ablation.ref}: ${archive.stderr.toString()}`);
+    }
+    const untar = Bun.spawnSync(["tar", "-x", "-C", root], { stdin: archive.stdout });
+    if (untar.exitCode !== 0) throw new Error(`tar: ${untar.stderr.toString()}`);
+  }
   for (const pkg of readdirSync(join(repo, "packages"))) {
     const modules = join(repo, "packages", pkg, "node_modules");
     // Workspace links inside are relative, so they land on the copy's packages.

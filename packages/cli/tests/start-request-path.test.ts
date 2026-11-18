@@ -85,6 +85,29 @@ const MIDDLEWARE: Record<string, string> = {
     `export function GET() { const user = Fast.server?.user; if (user == null) throw error(401, "Unauthorized"); return user; }\n`,
 };
 
+// Pages under middleware (PRD-153 task 3): a nested middleware that looks at, copies or edits
+// the page's response, and pages that read the session, mark content or throw.
+const PAGE_MIDDLEWARE: Record<string, string> = {
+  "routes/mw/_middleware.ts":
+    `export default async function inspect(ctx, next) {\n` +
+    `  const q = new URL(ctx.request.url).searchParams;\n` +
+    `  if (q.has("stop")) return new Response("stopped", { status: 418, headers: { "content-type": "text/plain" } });\n` +
+    `  const response = await next();\n` +
+    `  const saw = ["content-security-policy", "x-content-type-options", "cache-control"].filter((n) => response.headers.has(n)).join(",") || "none";\n` +
+    `  if (q.has("copy")) { const copy = new Response(response.body, response); copy.headers.set("x-saw", saw); return copy; }\n` +
+    `  if (q.has("own-csp")) response.headers.set("content-security-policy", "default-src 'none'");\n` +
+    `  if (q.has("drop")) response.headers.delete("x-content-type-options");\n` +
+    `  response.headers.set("x-saw", saw);\n` +
+    `  return response;\n` +
+    `}\n`,
+  "routes/mw/page.tsx":
+    `import { Fast } from "@fast/core/server";\n` +
+    `export default function Page() { return <main><p id="who">{Fast.server?.user?.name ?? "anon"}</p><script src="/one.js"></script></main>; }\n`,
+  "routes/mw/plain.tsx": `export default function Plain() { return <main><p>plain</p></main>; }\n`,
+  "routes/mw/big.tsx": `export default function Big() { return <main><p>{"x".repeat(4000)}</p></main>; }\n`,
+  "routes/mw/boom.tsx": `export default function Boom() { throw new Error("boom"); }\n`,
+};
+
 // As the bare bench app: a socket route elsewhere, so `fast start` has sockets to upgrade.
 const SOCKET: Record<string, string> = {
   "routes/live.ts":
@@ -111,11 +134,12 @@ const POLICY =
   "form-action 'self'; frame-ancestors 'none'; object-src 'none'";
 
 let root = "";
-const apps: Record<"bare" | "batteries" | "sockets" | "nocsp", string> = {
+const apps: Record<"bare" | "batteries" | "sockets" | "nocsp" | "nocspMiddleware", string> = {
   bare: "",
   batteries: "",
   sockets: "",
   nocsp: "",
+  nocspMiddleware: "",
 };
 
 function writeApp(name: string, files: Record<string, string>, config: string): string {
@@ -147,9 +171,14 @@ function writeApp(name: string, files: Record<string, string>, config: string): 
 beforeAll(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "fast-request-path-")));
   apps.bare = writeApp("bare", BARE, OPTIONAL);
-  apps.batteries = writeApp("batteries", { ...BARE, ...MIDDLEWARE }, OPTIONAL);
+  apps.batteries = writeApp("batteries", { ...BARE, ...MIDDLEWARE, ...PAGE_MIDDLEWARE }, OPTIONAL);
   apps.sockets = writeApp("sockets", { ...BARE, ...SOCKET }, OPTIONAL);
   apps.nocsp = writeApp("nocsp", BARE, NO_CSP);
+  apps.nocspMiddleware = writeApp(
+    "nocsp-middleware",
+    { ...BARE, ...MIDDLEWARE, ...PAGE_MIDDLEWARE },
+    NO_CSP,
+  );
 });
 afterAll(() => {
   if (root !== "") rmSync(root, { recursive: true, force: true });
@@ -357,6 +386,31 @@ for (const kind of ["bare", "batteries", "sockets"] as const) {
       expect((await raw(server.port, "GET", "/q/7")).body).toBe(
         '{"id":"7","query":{},"path":"/q/7"}',
       );
+    });
+
+    it("GET /users/:id: paths the URL parser rewrites match as the parser reads them", async () => {
+      const cases: [string, number, string | null][] = [
+        ["/users/./7", 200, '{"id":"7!"}'],
+        ["/users/7/.", 200, '{"id":"7!"}'],
+        ["/users/%2e/7", 200, '{"id":"7!"}'],
+        ["/users/x/..", 404, null],
+        ["/users/%2E%2e", 404, null],
+        ['/users/a"b', 200, '{"id":"a\\"b!"}'],
+        ["/users/a{b}", 200, '{"id":"a{b}!"}'],
+        ["/users/a|b", 200, '{"id":"a|b!"}'],
+        ["/users/a\\b", 404, null],
+        ["/users/7/", 200, '{"id":"7!"}'],
+        ["/users/%41b", 200, '{"id":"Ab!"}'],
+        ["/users/a;b=c", 200, '{"id":"a;b=c!"}'],
+        ["/users/a@b:c", 200, '{"id":"a@b:c!"}'],
+      ];
+      for (const [path, status, body] of cases) {
+        const res = await raw(server.port, "GET", path);
+        expect([path, res.status]).toEqual([path, status]);
+        if (body !== null) expect(res.body).toBe(body);
+      }
+      const odd = await raw(server.port, "GET", "/q/a%20b?z=1", { Host: "LocalHost:80" });
+      expect(odd.body).toBe('{"id":"a b","query":{"z":"1"},"path":"/q/a%20b"}');
     });
 
     it("GET /shop/*: of two patterns matching one path, the table's first answers", async () => {
@@ -702,5 +756,160 @@ describe("fast start with security.csp false", () => {
   it("a route handler is answered as with the policy on", async () => {
     const res = await raw(server.port, "GET", "/json");
     expect(res.headers).toEqual(json("application/json", res.body.length));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-153 task 3: pages under middleware, as the general render path answers them
+// ---------------------------------------------------------------------------
+
+/** The body with every nonce value and built file hash blanked, for comparing two builds. */
+function withoutNonces(body: string): string {
+  return body.replace(/ nonce="[^"]*"/g, ' nonce=""').replace(/-[a-z0-9]{8}\.js"/g, '-H.js"');
+}
+
+describe("fast start: a page under middleware", () => {
+  let bare: Server;
+  let server: Server;
+  beforeAll(async () => {
+    [bare, server] = await Promise.all([serve(apps.bare), serve(apps.batteries)]);
+  });
+  afterAll(async () => {
+    await Promise.all([bare.stop(), server.stop()]);
+  });
+
+  it("GET /ssr: the same document as without middleware, but for its nonce", async () => {
+    const plain = await raw(bare.port, "GET", "/ssr");
+    const covered = await raw(server.port, "GET", "/ssr");
+    expect(covered.status).toBe(200);
+    // A covered page ships the middleware prefixes, so a client navigation asks the server.
+    const expected = plain.body.replace(
+      '<script id="fast-state" type="application/json">{',
+      '<script id="fast-state" type="application/json">{"__fastMiddlewarePrefixes":["","/mw"],',
+    );
+    expect(withoutNonces(covered.body)).toBe(withoutNonces(expected));
+    expect(nonceOf(covered.headers["content-security-policy"])).not.toBe(
+      nonceOf(plain.headers["content-security-policy"]),
+    );
+  });
+
+  it("the middleware sees the page before the headers: no policy, no security headers", async () => {
+    const res = await raw(server.port, "GET", "/mw/page");
+    expect(res.status).toBe(200);
+    expect(res.headers["x-saw"]).toBe("none");
+    const nonce = nonceOf(res.headers["content-security-policy"]);
+    expect(res.headers).toEqual({
+      "content-type": "text/html",
+      "content-security-policy": POLICY.replaceAll("nonce-N", `nonce-${nonce}`),
+      ...COMMON,
+      vary: "Accept-Encoding",
+      "content-length": String(Buffer.byteLength(res.body)),
+      "x-request-id": "fixed",
+      "x-saw": "none",
+    });
+    expect(res.body).toContain(`<script src="/one.js" nonce="${nonce}"></script>`);
+    expect(res.body).not.toMatch(SLOT);
+  });
+
+  it("the page reads the session the middleware set; a new nonce per response", async () => {
+    const nonces = new Set<string>();
+    for (const cookie of ["sid=good", "sid=bad"]) {
+      const res = await raw(server.port, "GET", "/mw/page", { Cookie: cookie });
+      const name = Object.is(cookie, "sid=good") ? "Ada" : "anon";
+      expect(res.body).toContain(`<!--fast:c0-->${name}<!--/fast--></p>`);
+      const nonce = nonceOf(res.headers["content-security-policy"]);
+      const marks = [...res.body.matchAll(/ nonce="([^"]*)"/g)].map((match) => match[1]);
+      expect(new Set(marks)).toEqual(new Set([nonce]));
+      nonces.add(nonce);
+    }
+    expect(nonces.size).toBe(2);
+  });
+
+  it("a middleware that copies the response: the policy still names the page's nonce", async () => {
+    const res = await raw(server.port, "GET", "/mw/plain?copy");
+    expect(res.status).toBe(200);
+    expect(res.headers["x-saw"]).toBe("none");
+    const nonce = nonceOf(res.headers["content-security-policy"]);
+    expect(nonce).toMatch(/^[A-Za-z0-9+/]{22}==$/);
+    const marks = [...res.body.matchAll(/ nonce="([^"]*)"/g)].map((match) => match[1]);
+    expect(marks.length).toBeGreaterThan(1);
+    expect(new Set(marks)).toEqual(new Set([nonce]));
+    expect(res.headers).toMatchObject(COMMON);
+  });
+
+  it("a middleware's own policy stands; a header it deletes is added back", async () => {
+    const own = await raw(server.port, "GET", "/mw/plain?own-csp");
+    expect(own.headers["content-security-policy"]).toBe("default-src 'none'");
+    const dropped = await raw(server.port, "GET", "/mw/plain?drop");
+    expect(dropped.headers["x-content-type-options"]).toBe("nosniff");
+  });
+
+  it("a middleware that answers itself: the page never renders", async () => {
+    const res = await raw(server.port, "GET", "/mw/plain?stop");
+    expect(res.status).toBe(418);
+    expect(res.body).toBe("stopped");
+    expect(res.headers["content-security-policy"]).toBeUndefined();
+    expect(res.headers["x-content-type-options"]).toBe("nosniff");
+  });
+
+  it("a page that throws: the middleware sees the 500", async () => {
+    const res = await raw(server.port, "GET", "/mw/boom");
+    expect(res.status).toBe(500);
+    expect(res.headers["x-saw"]).toBe("none");
+    expect(res.headers["x-request-id"]).toBe("fixed");
+    expect(res.body).not.toContain("boom");
+  });
+
+  it("a cookie the middleware sets on a page: private, never compressed, the policy's nonce", async () => {
+    const res = await raw(server.port, "GET", "/mw/page?login", { "Accept-Encoding": "br" });
+    expect(res.headers["set-cookie"]).toBe("sid=good; Path=/; HttpOnly; Secure; SameSite=Lax");
+    expect(res.headers["cache-control"]).toBe("private, no-store");
+    expect(res.headers["content-encoding"]).toBeUndefined();
+    expect(res.headers.vary).toBeUndefined();
+    const nonce = nonceOf(res.headers["content-security-policy"]);
+    expect(res.body).toContain(`<script src="/one.js" nonce="${nonce}"></script>`);
+  });
+
+  it("compression: br when asked for, Vary either way", async () => {
+    const res = await raw(server.port, "GET", "/mw/big", { "Accept-Encoding": "br" });
+    expect(res.headers["content-encoding"]).toBe("br");
+    expect(res.headers["x-saw"]).toBe("none");
+    expect(res.headers.vary).toBe("Accept-Encoding");
+    expect(res.headers["content-security-policy"]).toContain("'nonce-");
+  });
+
+  it("HEAD and a client navigation still take the page's general path", async () => {
+    const head = await raw(server.port, "HEAD", "/mw/plain");
+    expect(head.status).toBe(200);
+    expect(head.body).toBe("");
+    expect(head.headers["x-saw"]).toBe("none");
+    const nav = await raw(server.port, "GET", "/mw/plain", { "x-fast-nav": "1" });
+    expect(nav.status).toBe(200);
+    expect(nav.headers["content-type"]).toStartWith("application/json");
+    expect(nav.body).not.toMatch(SLOT);
+  });
+});
+
+describe("fast start with security.csp false: a page under middleware", () => {
+  let server: Server;
+  beforeAll(async () => {
+    server = await serve(apps.nocspMiddleware);
+  });
+  afterAll(async () => {
+    await server.stop();
+  });
+
+  it("no policy and no nonce attribute, content marks included; the other headers stay", async () => {
+    for (const path of ["/ssr", "/mw/page", "/mw/plain?copy"]) {
+      const res = await raw(server.port, "GET", path);
+      expect(res.status).toBe(200);
+      expect(res.headers["content-security-policy"]).toBeUndefined();
+      expect(res.headers).toMatchObject(COMMON);
+      expect(res.body).not.toContain("nonce=");
+      expect(res.body).not.toMatch(SLOT);
+      expect(res.body).toMatch(
+        new RegExp(`<script type="module" src="${CLIENT_ENTRY_URL.source}">`),
+      );
+    }
   });
 });
