@@ -3,7 +3,7 @@
 **Type:** feature
 **Services:** `@fast/compiler` (dev tags), `@fast/core` (devtools bridge), `@fast/cli` (Studio, dev server)
 **Depends on:** PRD-81 (traces, Studio 2 shell), PRD-83 (request details)
-**Approved:** 2026-10-11
+**Approved:** 2026-10-11. Re-baselined on main after PRD-154 on 2026-11-19 (see Review log).
 
 ## Overview
 
@@ -51,6 +51,11 @@ This PRD builds that bridge, the dev-only compiler tags it needs, the mini studi
 | Live canvas modes | X-ray, Boundaries and Off (user, 2026-10-11). Heat is left out | All four, with Heat counting patches per node |
 | Error and mismatch states | Both built (user, 2026-10-11). "Explain and fix" is dropped with Ask. The rpc or route error card replaces the error overlay for server errors; compile errors keep the overlay | Defer both |
 | Open in editor | The dev server runs `$FAST_EDITOR`, else `$EDITOR`, with `file:line`; with neither set the button copies `file:line` (user, 2026-10-11) | Always copy; `vscode://` links |
+| Where the Live view lives | In `fast studio`'s App area (PRD-154), which already frames the app and picks elements; not a new first view at `/__studio`. Studio 2 at `/__studio` keeps its views unchanged (PM, not asked, 2026-11-19) | A Live view in both Studios; only at `/__studio` |
+| Highlight and select | Over the existing postMessage channel (`core/src/devtools/studio-frame.ts`), because `fast studio` frames the app on another loopback host. `page`, `action`, `hmr` and `error` still go to the dev server's hub, and `fast studio` reads `/__studio/api/live` through its token proxy like Inspect (PM, not asked, 2026-11-19) | Everything over the reactivity socket |
+| Alt-click source | An Alt-click pick in the App area carries `file:line` and the component id from the dev tags (closes the gap noted in `app-area.tsx`) (PM, not asked, 2026-11-19) | Leave it to PRD-155 |
+| Mini studio under `fast studio` | Hidden when `fast studio` frames the app, like the launcher today. "Open full Studio" goes to `/__studio`, which `fast dev` always serves (PM, not asked, 2026-11-19) | Show it inside the frame too |
+| Claude buttons | Still out. PRD-156 owns context buttons and can read the error card and action data from `/__studio/api/live` (PM, not asked, 2026-11-19) | "Explain and fix" now that Claude exists |
 
 ## The shape
 
@@ -119,22 +124,23 @@ X-ray toggle, open full Studio, collapse) and three tabs:
   route), server, paint, hydrate and JS, the four-mode strip with the current and
   suggested mode, and "See in Speed".
 It follows the page's color scheme (light unless the page is dark). It never
-appears inside Studio's own Live iframe.
+appears inside `fast studio`'s app frame.
 
-**FR4 Live view.** A new first view in Studio:
+**FR4 Live view.** Built into `fast studio`'s App area (PRD-154), around its existing app frame:
 - **Live tree** (left): the layout, page and component instances on the current
   route, each with the signals it reads and how many times it ran; selecting one
   highlights it in the app;
-- **Your app, live** (centre): the app in an iframe on the same origin, with the
-  modes X-ray (hover outline and label), Boundaries (dashed: server only, never
-  ships JS; hydrated) and Off. Clicking an element selects it;
+- **Your app, live** (centre): the existing framed app, with the modes X-ray
+  (hover outline and label), Boundaries (dashed: server only, never ships JS;
+  hydrated) and Off, driven over the `studio-frame` postMessage channel. Clicking
+  or Alt-clicking an element selects it, with its `file:line` and component id;
 - **Inspecting** (right): name, `file:line`, a one-line summary, Depends on
   (each signal with kind and value), Data path (server to browser steps, blue and
   orange), last patch and bound DOM node count, and Open in editor;
 - **Last 10 seconds** (bottom): events on lanes (input, signals, dom, server, db),
   causally linked; clicking one selects its action and links to its trace;
-- the top bar shows how many app tabs are connected. The Signals view stays,
-  restyled, as the full graph.
+- the top bar shows how many app tabs are connected. Studio 2's Signals view at
+  `/__studio` stays as the full graph.
 
 **FR5 Open in editor.** `POST /__studio/api/open { file, line }` opens the file
 in the developer's editor (see Decisions). Only paths inside the app are accepted.
@@ -184,3 +190,9 @@ in the developer's editor (see Decisions). Only paths inside the app are accepte
 - Rewind and replay, and the full Causality timeline view.
 - Heat mode.
 - Production measurement and browser timings from built apps.
+
+## Review log
+
+| Date | Comment | Change | Where |
+|---|---|---|---|
+| 2026-11-19 | Resume after PRD-154 moved Studio into its own `fast studio` process with a cross-origin app frame and Alt-click picks | Live view moves to the App area; highlight and select over postMessage; picks carry `file:line`; mini studio hidden in the frame; Claude buttons stay with PRD-156 (PM, not asked) | Decisions, FR3, FR4, prd.json tasks 2 to 4 |

@@ -11,7 +11,7 @@
   },
   {
     "category": "functional",
-    "description": "Two-way bridge: the /__studio/reactivity socket carries page, action, hmr and error messages per tab (with browser timings, signal writes, DOM patches and X-Fast-Trace ids read by the rpc client and router in dev), Studio sends highlight and select, and the last 200 actions per tab are served at /__studio/api/live and over SSE",
+    "description": "Two-way bridge: the /__studio/reactivity socket carries page, action, hmr and error messages per tab (with browser timings, signal writes, DOM patches and X-Fast-Trace ids read by the rpc client and router in dev), Studio sends highlight and select, and the last 200 actions per tab are served at /__studio/api/live and over SSE; highlight and select travel over the studio-frame postMessage channel, and fast studio reads /__studio/api/live through its token proxy",
     "steps": [
       "Step 1: Write core tests for the bridge client: each message shape, an action joining its rpc trace id, signal writes and patches, and nothing installed without __FAST_DEVTOOLS__",
       "Step 2: Write CLI tests for the hub: tab ids, the 200 action cap, /api/live and its SSE stream, the fast-trace meta tag on dev pages",
@@ -21,21 +21,21 @@
   },
   {
     "category": "functional",
-    "description": "Mini studio: replaces the launcher in a shadow root with the idle, after-interaction, HMR, server error and hydration mismatch states, and a panel with Last action, Inspect (X-ray) and Speed; draggable, follows the page color scheme, \u2325F and \u2325X, studio.mini: false turns it off",
+    "description": "Mini studio: replaces the launcher in a shadow root with the idle, after-interaction, HMR, server error and hydration mismatch states, and a panel with Last action, Inspect (X-ray) and Speed; draggable, follows the page color scheme, ⌥F and ⌥X, studio.mini: false turns it off; hidden when fast studio frames the app",
     "steps": [
-      "Step 1: Write CLI tests: the overlay is injected by default, not with studio: { mini: false } or studio: false, never inside the Live iframe, and the launcher is gone",
+      "Step 1: Write CLI tests: the overlay is injected by default, not with studio: { mini: false } or studio: false, never inside fast studio's app frame, and the launcher is gone",
       "Step 2: Implement the overlay and its states to match artboards 5 and 6, and POST /__studio/api/open with the path check",
-      "Step 3: Write a Playwright spec on the fixture app: pill, a click and its chain with rpc and sql, X-ray label with file:line, server error card, HMR state after an edit, \u2325F, 390 px and dark"
+      "Step 3: Write a Playwright spec on the fixture app: pill, a click and its chain with rpc and sql, X-ray label with file:line, server error card, HMR state after an edit, ⌥F, 390 px and dark"
     ],
     "passes": false
   },
   {
     "category": "functional",
-    "description": "Live view in Studio: live tree, the app in an iframe with X-ray, Boundaries and Off, the Inspecting panel (depends on, data path, last patch, bound nodes, open in editor), the last 10 seconds strip, and connected tab count",
+    "description": "Live view in fast studio's App area: live tree, the framed app with X-ray, Boundaries and Off over the studio-frame channel, Alt-click picks carrying file:line and component id, the Inspecting panel (depends on, data path, last patch, bound nodes, open in editor), the last 10 seconds strip, and connected tab count",
     "steps": [
       "Step 1: Write unit tests for building the tree and the inspector model from bridge data, and the 10 second lane layout",
       "Step 2: Implement the Live view to match artboard 1, light and dark",
-      "Step 3: Write a Playwright spec: tree lists the fixture page's components, selecting in the iframe and in the tree agree, a click appears on the strip and opens its trace, 1440 and 390 px"
+      "Step 3: Write a Playwright spec against fast studio: tree lists the fixture page's components, selecting in the frame and in the tree agree, an Alt-click names file:line, a click appears on the strip and opens its trace, 1440 and 390 px"
     ],
     "passes": false
   },
