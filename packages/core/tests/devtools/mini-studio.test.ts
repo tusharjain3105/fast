@@ -258,19 +258,86 @@ describe("startMiniStudio(): keys and hand-offs", () => {
     expect(button(/x-ray/i).getAttribute("aria-pressed")).toBe("true");
   });
 
-  it("claims the rejection of a server call that just failed, so the overlay leaves it", () => {
+  it("claims the rejection of a server call that just failed, so the overlay leaves it", async () => {
     stop = startMiniStudio({ mount: "/__studio" });
     const claim = (window as { __fastServerFailure?: (reason: unknown) => boolean })
       .__fastServerFailure;
-    expect(claim?.(new Error("x"))).toBe(false);
-    _noteServerFailure();
-    expect(claim?.(new Error("x"))).toBe(true);
-    // Hidden with ⌥F, the overlay keeps the error: the card would not be seen.
-    key("KeyF");
-    _noteServerFailure();
-    expect(claim?.(new Error("x"))).toBe(false);
+    expect(claim?.(new Error("on fire"))).toBe(false);
+    _noteServerFailure(Promise.resolve("on fire"));
+    await settle();
+    expect(claim?.(new Error("on fire"))).toBe(true);
     stop();
     stop = null;
     expect((window as { __fastServerFailure?: unknown }).__fastServerFailure).toBeUndefined();
+  });
+
+  it("hidden with ⌥F, leaves the rejection to the overlay", async () => {
+    stop = startMiniStudio({ mount: "/__studio" });
+    const claim = (window as { __fastServerFailure?: (reason: unknown) => boolean })
+      .__fastServerFailure;
+    key("KeyF");
+    _noteServerFailure(Promise.resolve("on fire"));
+    await settle();
+    expect(claim?.(new Error("on fire"))).toBe(false);
+  });
+
+  it("hands a held rejection back to the overlay when it was not the failed call's", async () => {
+    const shown: string[] = [];
+    (window as { __fastShowError?: (title: string, message: string) => void }).__fastShowError = (
+      title,
+      message,
+    ) => shown.push(`${title}: ${message}`);
+    try {
+      stop = startMiniStudio({ mount: "/__studio" });
+      const claim = (window as { __fastServerFailure?: (reason: unknown) => boolean })
+        .__fastServerFailure;
+      let answer: (message: string | null) => void = () => {};
+      _noteServerFailure(new Promise((done) => (answer = done)));
+      expect(claim?.(new Error("a bug of the app's"))).toBe(true);
+      answer("on fire");
+      await settle();
+      expect(shown).toEqual(["Unhandled rejection: a bug of the app's"]);
+    } finally {
+      delete (window as { __fastShowError?: unknown }).__fastShowError;
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 3: the panel's header, and never in a frame
+// ---------------------------------------------------------------------------
+
+describe("startMiniStudio(): header and frames", () => {
+  it("open full Studio goes to the mount path, in a new tab", () => {
+    stop = startMiniStudio({ mount: "/__studio" });
+    button(/open fast mini studio/i).click();
+    const link = shadow().querySelector('a[aria-label="Open full Studio"]');
+    expect(link?.getAttribute("href")).toBe("/__studio");
+    expect(link?.getAttribute("target")).toBe("_blank");
+  });
+
+  it("collapse closes the panel back to the pill, and focuses it", () => {
+    stop = startMiniStudio({ mount: "/__studio" });
+    button(/open fast mini studio/i).click();
+    expect(shadow().querySelector('[data-part="panel"]')).not.toBeNull();
+    button(/collapse/i).click();
+    expect(shadow().querySelector('[data-part="panel"]')).toBeNull();
+    const pill = shadow().querySelector('[data-part="pill"]');
+    expect(pill).not.toBeNull();
+    expect(shadow().activeElement).toBe(pill);
+  });
+
+  it("mounts nothing inside a frame", () => {
+    const own = Object.getOwnPropertyDescriptor(window, "top");
+    Object.defineProperty(window, "top", { value: {}, configurable: true });
+    try {
+      stop = startMiniStudio({ mount: "/__studio" });
+      expect(document.getElementById("__fast-mini-studio")).toBeNull();
+      expect((window as { __fastServerFailure?: unknown }).__fastServerFailure).toBeUndefined();
+    } finally {
+      if (own === undefined) delete (window as { top?: unknown }).top;
+      else Object.defineProperty(window, "top", own);
+    }
+    expect(window.top).toBe(window);
   });
 });

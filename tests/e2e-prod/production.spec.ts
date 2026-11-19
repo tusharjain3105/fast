@@ -164,4 +164,18 @@ test.describe("dev tools are not shipped", () => {
     expect(page.headers()["x-fast-trace"]).toBeUndefined();
     expect((await request.get("/__studio/api/traces")).status()).toBe(404);
   });
+
+  // PRD-85: no dev source tags, no mini studio and no editor endpoint in a built app.
+  test("pages carry no source tags and no mini studio", async ({ page, request }) => {
+    const html = await (await request.get("/")).text();
+    expect(html).not.toMatch(/data-fast-(src|c)=/);
+    expect(html).not.toContain("startMiniStudio");
+    await page.goto("/");
+    await page.waitForLoadState("networkidle");
+    expect(await page.locator("#__fast-mini-studio").count()).toBe(0);
+    expect(await page.locator("[data-fast-src], [data-fast-c]").count()).toBe(0);
+    expect(
+      (await request.post("/__studio/api/open", { data: { file: "x", line: 1 } })).status(),
+    ).toBe(404);
+  });
 });

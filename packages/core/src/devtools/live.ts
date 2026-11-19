@@ -98,8 +98,11 @@ export interface LiveRecorderOptions {
   /** Called at most once per frame, with everything queued since the last call. */
   send(batch: LiveMessage[]): void;
   scheduleFrame?(cb: () => void): void;
-  /** Called the moment a server call fails (5xx or no answer), before its caller reads it. */
-  onServerFailure?(): void;
+  /**
+   * Called the moment a server call fails (5xx or no answer), before its caller reads it, with
+   * the error message its body carries once read.
+   */
+  onServerFailure?(message: Promise<string | null>): void;
 }
 
 export interface LiveRecorder {
@@ -540,11 +543,11 @@ export function createLiveRecorder(options: LiveRecorderOptions): LiveRecorder {
         action.pending = Math.max(0, action.pending - 1);
         touch(action);
       }
-      if (response === null || response.status >= 500) options.onServerFailure?.();
       if (response !== null && response.status < 400) return;
       // Cloned now, before the caller reads the body.
-      const body = response?.clone() ?? null;
-      void errorMessage(body, failure).then((message) => {
+      const read = errorMessage(response?.clone() ?? null, failure);
+      if (response === null || response.status >= 500) options.onServerFailure?.(read);
+      void read.then((message) => {
         enqueue({
           type: "error",
           at: Date.now(),

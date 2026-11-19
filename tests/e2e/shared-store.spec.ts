@@ -2,6 +2,8 @@
 // page, server rendered and after client navigation.
 import { expect, type Page, test } from "@playwright/test";
 
+import { withoutDevTags } from "./dev-markup";
+
 async function serverRendered(page: Page): Promise<void> {
   await page.goto("/shared-store");
   // Hydration is done once a bound event writes back.
@@ -23,7 +25,8 @@ test("the server renders imported reads in the HTML", async ({ request }) => {
 });
 
 test("a plain imported read renders with no reactive markers", async ({ request }) => {
-  const html = await (await request.get("/shared-store")).text();
+  // Without PRD-85's dev source tags, which fast dev puts on every element.
+  const html = withoutDevTags(await (await request.get("/shared-store")).text());
   expect(html).toContain('data-testid="title">Shared store</h2>');
   expect(html).toContain("<li>alpha</li><li>beta</li><li>gamma</li>");
   expect(html).toMatch(/data-testid="tags-same"[^>]*>true</);

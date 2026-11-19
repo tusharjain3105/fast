@@ -3,6 +3,8 @@
 // and from a static render.
 import { expect, type Page, test } from "@playwright/test";
 
+import { withoutDevTags } from "./dev-markup";
+
 const PAGES: Record<string, string> = {
   text: "Hello <world>",
   count: "42",
@@ -39,7 +41,8 @@ test("the server renders each page's value inside the layout's array", async ({ 
     frozen: "7",
   };
   for (const [name, content] of Object.entries(markup)) {
-    const html = await (await request.get(`/returns/${name}`)).text();
+    // Without PRD-85's dev source tags, which fast dev puts on every element.
+    const html = withoutDevTags(await (await request.get(`/returns/${name}`)).text());
     // Depth 2: the fixture's root layout is depth 0, this one depth 1.
     expect(html).toContain(
       `<main data-testid="returns-main"><!--outlet-2-start-->${content}<!--outlet-2-end--></main>`,

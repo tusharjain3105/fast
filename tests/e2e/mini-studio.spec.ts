@@ -253,4 +253,58 @@ test.describe("mini studio", () => {
       .poll(() => pill(page).evaluate((el) => getComputedStyle(el).backgroundColor))
       .toBe("rgb(22, 23, 27)");
   });
+
+  test("hidden with ⌥F, a failed server call's rejection is the error overlay's again", async ({
+    page,
+  }) => {
+    await ready(page);
+    await page.keyboard.press("Alt+KeyF");
+    await expect(pill(page)).toHaveCount(0);
+    await page.getByTestId("mini-boom").click();
+    await expect(page.locator("#fast-error-overlay")).toContainText("the riff table is on fire");
+    await expect(mini(page).getByRole("alert")).toHaveCount(0);
+  });
+
+  test("the panel header: open full Studio goes to /__studio, collapse returns to the pill", async ({
+    page,
+  }) => {
+    await ready(page);
+    await pill(page).click();
+    const full = mini(page).getByRole("link", { name: "Open full Studio" });
+    await expect(full).toHaveAttribute("href", "/__studio");
+    await expect(full).toHaveAttribute("target", "_blank");
+    await mini(page)
+      .getByRole("button", { name: /collapse/i })
+      .click();
+    await expect(mini(page).locator('[data-part="panel"]')).toHaveCount(0);
+    await expect(pill(page)).toBeFocused();
+  });
+
+  test("never inside a frame", async ({ page }) => {
+    // The dev policy forbids framing (frame-ancestors 'none'): lifted for the framed copy only,
+    // so the page really loads in the frame and the guard is what keeps the overlay out.
+    await page.route("**/mini?framed=1", async (route) => {
+      const response = await route.fetch();
+      const headers = { ...response.headers() };
+      delete headers["content-security-policy"];
+      delete headers["x-frame-options"];
+      await route.fulfill({ response, headers });
+    });
+    await ready(page);
+    await page.evaluate(() => {
+      const frame = document.createElement("iframe");
+      frame.src = "/mini?framed=1";
+      frame.name = "framed";
+      document.body.append(frame);
+    });
+    const framed = page.frameLocator('iframe[name="framed"]');
+    await expect(framed.getByTestId("mini-title")).toBeVisible();
+    // Hydrated (a click counts), so the overlay would have mounted by now.
+    await expect(async () => {
+      await framed.getByTestId("mini-inc").click();
+      await expect(framed.getByTestId("mini-count")).not.toHaveText("0", { timeout: 500 });
+    }).toPass({ timeout: 10_000 });
+    await expect(framed.locator(HOST)).toHaveCount(0);
+    await expect(mini(page)).toHaveCount(1);
+  });
 });

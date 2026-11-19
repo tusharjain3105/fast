@@ -10,9 +10,9 @@ import { startReactivityBridge } from "../../src/devtools/bridge";
 import { _resetLiveMarks } from "../../src/devtools/highlight";
 import {
   _resetLocalTap,
+  claimServerRejection,
   localGraph,
   subscribeLocal,
-  takeServerFailure,
 } from "../../src/devtools/local-tap";
 import {
   __fastDevName,
@@ -226,9 +226,13 @@ describe("startReactivityBridge(): the in-page tap", () => {
         scheduleFrame: (cb) => frames.push(cb),
       });
       await fetch("/__fast/rpc", { method: "POST", body: JSON.stringify({ id: "x", args: [] }) });
-      expect(takeServerFailure()).toBe(true);
+      const handedBack: unknown[] = [];
+      // The rpc client throws the body's error: that rejection is the call's.
+      expect(claimServerRejection(new Error("boom"), (r) => handedBack.push(r))).toBe(true);
       // Taken once: the next rejection is not this call's.
-      expect(takeServerFailure()).toBe(false);
+      expect(claimServerRejection(new Error("boom"), (r) => handedBack.push(r))).toBe(false);
+      await Bun.sleep(5);
+      expect(handedBack).toEqual([]);
     } finally {
       stop?.();
       stop = null;

@@ -1,11 +1,14 @@
 // PPR in a browser: a cached shell, one <Dynamic> hole patched in per request.
 import { expect, test } from "@playwright/test";
 
+import { withoutDevTags } from "./dev-markup";
+
 test.describe("PPR", () => {
   test("the shell holds the fallback, and the hole's body did not run for it", async ({
     request,
   }) => {
-    const html = await (await request.get("/ppr?who=shell")).text();
+    // Without PRD-85's dev source tags, which fast dev puts on every element.
+    const html = withoutDevTags(await (await request.get("/ppr?who=shell")).text());
     expect(html).toMatch(
       /<div data-dynamic-id="d0"><p data-testid="ppr-fallback">Loading greeting<\/p><\/div>/,
     );

@@ -10,7 +10,7 @@
 
 import type { GraphNode } from "../graph";
 import type { ActionMessage, ErrorMessage, HmrMessage, PageMessage, TabMessage } from "../live";
-import { localGraph, subscribeLocal, takeServerFailure } from "../local-tap";
+import { claimServerRejection, localGraph, subscribeLocal } from "../local-tap";
 import {
   actionBar,
   actionSpan,
@@ -1125,9 +1125,14 @@ export function startMiniStudio(options: MiniStudioOptions): () => void {
 
   // ---- hand-off with the error overlay ----------------------------------------------------
   // The overlay asks before it shows a rejection: a failed server call is this card's.
-  // Hidden with ⌥F, the card is not seen, so the overlay keeps it.
-  const claim = (reason: unknown): boolean =>
-    !hidden && reason instanceof Error && takeServerFailure();
+  // Only that call's own rejection; hidden with ⌥F, the card is not seen, so the overlay
+  // keeps it. One held before the call's body was read goes back if it was not the call's.
+  const giveBack = (reason: Error): void => {
+    const show = (window as unknown as { __fastShowError?: (...args: string[]) => void })
+      .__fastShowError;
+    show?.("Unhandled rejection", reason.message, reason.stack ?? "");
+  };
+  const claim = (reason: unknown): boolean => !hidden && claimServerRejection(reason, giveBack);
   (
     window as unknown as { __fastServerFailure?: (reason: unknown) => boolean }
   ).__fastServerFailure = claim;
