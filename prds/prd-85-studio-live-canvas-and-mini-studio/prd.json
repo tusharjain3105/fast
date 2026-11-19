@@ -27,7 +27,7 @@
       "Step 2: Implement the overlay and its states to match artboards 5 and 6, and POST /__studio/api/open with the path check",
       "Step 3: Write a Playwright spec on the fixture app: pill, a click and its chain with rpc and sql, X-ray label with file:line, server error card, HMR state after an edit, ⌥F, 390 px and dark"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",

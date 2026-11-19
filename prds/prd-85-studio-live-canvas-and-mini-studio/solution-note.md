@@ -3,7 +3,8 @@
 Task 1 (dev source tags) is done: commits `16fd746`, `967201f`, `1a6629e` on
 `feat/prd-85-live-canvas`. Main merged in on 2026-11-19 (`78f50e87`) and the PRD
 re-baselined onto `fast studio` (`b416eaff`). Task 2 (the bridge) is done:
-`496b0ad4`, `82666323`, `147d63a0`, after three reviews. Tasks 3 to 5 are open.
+`496b0ad4`, `82666323`, `147d63a0`, after three reviews. Task 3 (the mini studio) is done: `3ab21208`,
+`cdcba0fe`, after two reviews. Tasks 4 and 5 are open.
 
 ## What shipped (task 1)
 
@@ -77,3 +78,51 @@ PM, not asked (2026-11-19):
   loopback check; DNS rebinding passes the host comparison (as before).
 - The e2e test "Speed > Measure requests pages" times out on a cold server about
   1 run in 3 on a tree without PRD-85 too (checked in `fast-perf` at `13c675b5`).
+
+## What shipped (task 3)
+
+- The launcher is gone. Dev pages with Studio on get `#__fast-mini-studio`: one
+  host, a shadow root, a constructed stylesheet, an inline module script with the
+  page's nonce. It reads the task 2 bridge in the same page (`local-tap.ts`), no
+  extra socket.
+- States: idle pill (route, mode and server time, HMR dot, draggable, corner
+  remembered), after an interaction, HMR applied, server error card, hydration
+  mismatch card. Panel: Last action, Inspect (X-ray hover and pin), Speed.
+- Off: `studio: false`, `studio: { mini: false }`, ⌥F per browser; ⌥X toggles
+  X-ray. Never mounted in any frame, never injected under `fast studio`.
+- FR5: `GET /__studio/api/open` says whether an editor is set; `POST` runs
+  `$FAST_EDITOR`, else `$EDITOR`, with one `file:line` argv entry, no shell, only
+  regular files inside the app (realpath checked), same-origin guarded. Without an
+  editor the button copies `file:line`.
+- Server error traces record `errorAt`, the first app frame (project-relative).
+- The error overlay defers an unhandled rejection to the mini studio only when it
+  is that failed call's own error; anything else, or ⌥F hidden, still shows in the
+  overlay.
+
+## Decided (task 3)
+
+Implementer proposals, PM, not asked (2026-11-19):
+- The error card opens by itself for 5xx or no answer, not for a 4xx.
+- "T ms" runs from the event to its last effect, not the bridge's closing wait.
+- "Full timeline" opens the action's first rpc trace until the Live view lands.
+- X-ray click pins the node and does not reach the app.
+- Shown on `hydrate = false` pages too (route and mode only).
+- Geist is named first in the font stack but not loaded in the app page (no font
+  requests, no CSP change). Built from FR3's states and PRD-81's tokens: the
+  "Fast Studio 2" canvas is not in the repo.
+- Dark follows the page background, else its `color-scheme`.
+
+## What running it found (task 3)
+
+- The graph collector's WeakRef nodes vanish after GC, which emptied Inspect; the
+  bridge now merges in the recorder's strongly held signals (capped at 5,000).
+- The merge with main had not run the e2e suites: four main-config specs
+  (`cache-headers`, `page-returns`, `ppr`, `shared-store`) compared exact HTML and
+  broke on task 1's tags. They now strip dev markup first (`tests/e2e/dev-markup.ts`).
+- `bun run check` skips untracked files; stage new files before checking.
+- Known, minor: a server error over 300 characters is clamped in the bridge, so
+  the claim does not match and it shows on the card and the overlay (fixed in
+  task 4's brief); two failures whose rejections arrive in swapped order before
+  their bodies are read both show twice.
+- Suites at `cdcba0fe`: unit 7249 pass; main Playwright 359 pass; production 93;
+  start 95.
