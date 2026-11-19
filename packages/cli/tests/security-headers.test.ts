@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path";
 
 import { INLINE_SOURCES_FILE } from "../src/build";
 import { isInvalidConfig, validateFastConfig } from "../src/config";
+import { withoutDevTags } from "./helpers/dev-tags";
 import { uncovered } from "./helpers/inline-blocks";
 import { fixtureDir, typecheck, writeFixture } from "./helpers/typecheck";
 
@@ -160,7 +161,7 @@ async function get(origin: string, path: string, status = 200): Promise<Page> {
   expect(response.status).toBe(status);
   return {
     headers: response.headers,
-    html: await response.text(),
+    html: withoutDevTags(await response.text()),
     policy: parsePolicy(response.headers.get("content-security-policy")),
   };
 }

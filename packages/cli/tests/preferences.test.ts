@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 import { isInvalidConfig, resolvedConfigRows, validateFastConfig } from "../src/config";
+import { withoutDevTags } from "./helpers/dev-tags";
 import { parseScripts, uncovered } from "./helpers/inline-blocks";
 
 // PRD-144 task 1: `preferences` in fast.config.ts, refused when wrong, and the head script
@@ -141,7 +142,7 @@ async function get(origin: string, path: string, cookie?: string): Promise<Page>
   }
   return {
     headers: response.headers,
-    html: await response.text(),
+    html: withoutDevTags(await response.text()),
     scriptSrc: policy.get("script-src") ?? [],
     styleSrc: policy.get("style-src") ?? [],
   };

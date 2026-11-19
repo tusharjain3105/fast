@@ -6,6 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { rpcId } from "../../core/src/rpc/marker";
 import { isInvalidConfig, validateFastConfig } from "../src/config";
 import { CSP_REPORT_PATH } from "../src/csp-violations";
+import { withoutDevTags } from "./helpers/dev-tags";
 import { fixtureDir, typecheck, writeFixture } from "./helpers/typecheck";
 
 // PRD-78: the request boundary. Oversized bodies, leaking errors and soft cookies,
@@ -894,7 +895,7 @@ for (const command of ["start", "dev"] as const) {
       const html = await (
         await fetch(`${server.origin}/form`, { headers: { cookie: issued.cookie } })
       ).text();
-      expect(html).toContain(`<p id="again">${issued.token}</p>`);
+      expect(withoutDevTags(html)).toContain(`<p id="again">${issued.token}</p>`);
       // A visitor who already has one keeps it.
       const again = await fetch(`${server.origin}/form`, { headers: { cookie: issued.cookie } });
       expect(again.headers.getSetCookie()).toEqual([]);

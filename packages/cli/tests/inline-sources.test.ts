@@ -27,6 +27,7 @@ import { ERROR_OVERLAY_SCRIPT } from "../src/error-overlay";
 import { fastUpdateNoticeScript } from "../src/fast-update-notice";
 import { clientScript, styleTag } from "../src/hmr";
 import { type CachedPage, renderForMode } from "../src/render-modes";
+import { withoutDevTags } from "./helpers/dev-tags";
 import { inlineBlocks, parseScripts, type Sources, uncovered } from "./helpers/inline-blocks";
 
 // PRD-77 FR2: every inline script and style Fast emits carries the response's
@@ -360,7 +361,7 @@ async function expectUnmarkedPartial(origin: string, slot: string): Promise<void
   const response = await fetch(`${origin}/__fast/nav/hop`);
   expect(response.status).toBe(200);
   const partial = (await response.json()) as { html: string };
-  expect(partial.html).toContain('<script src="/hop.js"></script>');
+  expect(withoutDevTags(partial.html)).toContain('<script src="/hop.js"></script>');
   expect(partial.html).not.toContain(slot);
   expect(partial.html).not.toContain("nonce=");
 }
