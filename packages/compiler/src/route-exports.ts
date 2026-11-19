@@ -1,4 +1,4 @@
-import { parseSync } from "oxc-parser";
+import { parseSync } from "./oxc";
 
 /** What a route module exports, read from its source without running it. */
 export interface RouteExports {
@@ -14,6 +14,81 @@ export interface RouteExports {
   importsFlow: boolean;
   /** Those `.flow` modules' specifiers, as written: their `urls` flows give the page step paths. */
   flowImports: string[];
+  /**
+   * Topic names written as literals in `ws.join`, `ws.broadcast` and `ws.broadcastAll`, sorted,
+   * so `publish()` can be typed per topic (PRD-88). A name built at run time is not here.
+   */
+  topics?: string[];
+}
+
+interface AnyNode {
+  type: string;
+  [key: string]: unknown;
+}
+
+function isAnyNode(value: unknown): value is AnyNode {
+  return value !== null && typeof value === "object" && typeof (value as AnyNode).type === "string";
+}
+
+function eachChild(node: AnyNode, visit: (child: AnyNode) => void): void {
+  for (const value of Object.values(node)) {
+    if (isAnyNode(value)) visit(value);
+    else if (Array.isArray(value)) for (const item of value) if (isAnyNode(item)) visit(item);
+  }
+}
+
+const FUNCTION_NODES = new Set([
+  "FunctionDeclaration",
+  "FunctionExpression",
+  "ArrowFunctionExpression",
+]);
+
+// A socket's callbacks take the socket first, so only a first parameter's join counts: an
+// array's `parts.join(",")` is not a topic.
+const TOPIC_METHODS: Record<string, number> = { join: 1, broadcast: 2, broadcastAll: 2 };
+
+function readTopics(program: AnyNode): string[] {
+  const constants = new Map<string, string>();
+  for (const statement of (program.body as AnyNode[] | undefined) ?? []) {
+    const declaration =
+      statement.type === "ExportNamedDeclaration" && isAnyNode(statement.declaration)
+        ? statement.declaration
+        : statement;
+    if (declaration.type !== "VariableDeclaration" || declaration.kind !== "const") continue;
+    for (const declarator of (declaration.declarations as Declarator[] | undefined) ?? []) {
+      const name = nameOf(declarator.id);
+      const literal = stringLiteralOf(declarator.init);
+      if (name !== undefined && literal !== undefined) constants.set(name, literal);
+    }
+  }
+  const sockets = new Set<string>();
+  const calls: AnyNode[] = [];
+  function walk(node: AnyNode): void {
+    if (FUNCTION_NODES.has(node.type)) {
+      const first = (node.params as AnyNode[] | undefined)?.[0];
+      if (first?.type === "Identifier" && typeof first.name === "string") sockets.add(first.name);
+    }
+    if (node.type === "CallExpression") calls.push(node);
+    eachChild(node, walk);
+  }
+  walk(program);
+  const topics = new Set<string>();
+  for (const call of calls) {
+    const callee = unwrap(call.callee as Expression) as AnyNode | undefined;
+    if (callee?.type !== "MemberExpression" || callee.computed === true) continue;
+    const receiver = callee.object as AnyNode | undefined;
+    if (receiver?.type !== "Identifier" || !sockets.has(receiver.name as string)) continue;
+    const arity = TOPIC_METHODS[nameOf(callee.property as Named) ?? ""];
+    const args = (call.arguments as AnyNode[] | undefined) ?? [];
+    if (arity === undefined || args.length !== arity) continue;
+    const first = unwrap(args[0] as Expression);
+    const topic =
+      first?.type === "Identifier"
+        ? constants.get(first.name ?? "")
+        : stringLiteralOf(first as Expression);
+    if (topic !== undefined) topics.add(topic);
+  }
+  return [...topics].sort();
 }
 
 // `./login.flow`, `../flows/login.flow.ts`: the marker is the last segment before the extension.
@@ -176,5 +251,6 @@ export function readRouteExports(filename: string, source: string): RouteExports
     }
   }
 
-  return { names, literals, hasStarExport, calls, importsFlow, flowImports };
+  const topics = names.includes("socket") ? readTopics(program as unknown as AnyNode) : [];
+  return { names, literals, hasStarExport, calls, importsFlow, flowImports, topics };
 }

@@ -4,8 +4,10 @@
 
 import { CONFIG_KEYS, type ConfigKeyInfo, type ConfigValueKind } from "../../core/src/config/keys";
 import { DEFAULT_CACHE_MAX_ENTRIES } from "../../core/src/ssr/isr";
+import { APP_VALUE_CHECKS } from "./app-manifest";
 import { readConstantRoutes } from "./constant-routes";
 import { constantStateEnabled } from "./dev-config";
+import { readHealthPath } from "./health";
 import { readIconScale, readIconSets } from "./icon-config";
 import { checkPreferences, preferencesForDisplay } from "./preferences-config";
 import { readMemoryLimits, resolvePublicDir } from "./public-dir";
@@ -13,6 +15,7 @@ import { readCacheConfig, readFillOrigin } from "./render-modes";
 import { editDistance } from "./route-export-warnings";
 import { resolveRoutesDir } from "./routes-dir";
 import { SECURITY_VALUE_CHECKS } from "./security-config";
+import { checkSeoImage } from "./seo-config";
 import { resolveSsrTemplates } from "./ssr-templates-config";
 import { readTitleConfig } from "./title-config";
 import { checkValidationValue } from "./validation-check";
@@ -37,11 +40,14 @@ const OWN_CHECKS: Record<string, Check> = {
     constantStateEnabled({ server });
     readConstantRoutes(server);
   },
+  "server.health": (health) => readHealthPath({ health }),
   "ssr.templates": (templates) => resolveSsrTemplates({ ssr: { templates } }, {}),
   "icons.sets": (sets) => readIconSets(sets),
   "icons.scale": (scale) => readIconScale(scale),
   validation: (validation) => checkValidationValue(validation),
   preferences: (preferences) => checkPreferences(preferences),
+  "seo.image": (image) => checkSeoImage(image),
+  ...APP_VALUE_CHECKS,
 };
 
 // A value as `fast config` shows it, where JSON would drop a function or a RegExp.

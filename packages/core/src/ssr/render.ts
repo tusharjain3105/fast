@@ -26,6 +26,11 @@ import {
   isSSR,
 } from "../reactivity/env";
 import type { RenderIds } from "../reactivity/env";
+import {
+  _persistedCookiesRead,
+  _setPersistCookieProbe,
+  PERSISTED_COOKIES_KEY,
+} from "../reactivity/persist-hook";
 import { _setRequestKeyProbe } from "../reactivity/request-scope";
 import { _ignoredServerWriteSites, IGNORED_WRITES_KEY } from "../reactivity/server-writes";
 import { _setRenderScopeProbe } from "../reactivity/shared-state";
@@ -238,6 +243,14 @@ _setRequestKeyProbe(() => {
   return scope === undefined ? undefined : (scope.request ?? scope);
 });
 
+// PRD-140: cookie-persisted state reads the request's cookie, as preference() does. A
+// cache fill is served to every visitor, so it reads nothing and renders the initial value.
+_setPersistCookieProbe((name) => {
+  const scope = serverStorage.getStore();
+  if (scope === undefined || isTrackedFill(scope)) return undefined;
+  return { value: scope.cookies.get(name) };
+});
+
 // Each render numbers its elements and records its bindings in ids of its own,
 // so renders interleaving at an await (concurrent requests, a render inside a
 // render) cannot shift each other's ids or leak bindings into each other's state.
@@ -320,9 +333,11 @@ function sortedKeys(record: Record<string, unknown>): Record<string, unknown> {
 function stateScriptFor(ctx: RenderOptions | undefined): string {
   const prefixes = middlewarePrefixes();
   const ignoredWrites = _ignoredServerWriteSites();
+  const persistedCookies = _persistedCookiesRead();
   if (
     prefixes.length === 0 &&
     ignoredWrites.length === 0 &&
+    persistedCookies.length === 0 &&
     !hasOwnKeys(ctx?.state) &&
     _ssrRegistryIsEmpty()
   ) {
@@ -337,6 +352,8 @@ function stateScriptFor(ctx: RenderOptions | undefined): string {
   if (prefixes.length > 0) stateData[MIDDLEWARE_PREFIXES_KEY] = prefixes;
   // `fast dev` only: what a hydration mismatch warning names as its likely cause.
   if (ignoredWrites.length > 0) stateData[IGNORED_WRITES_KEY] = ignoredWrites;
+  // The cookies this render read, so the browser hydrates from the same values.
+  if (persistedCookies.length > 0) stateData[PERSISTED_COOKIES_KEY] = persistedCookies;
   // Loader and query values are user content; escaping "<" keeps "</script>" inside the JSON.
   const stateJson = JSON.stringify(sortedKeys(stateData)).replace(/</g, "\\u003c");
   return `<script id="fast-state" type="application/json">${stateJson}</script>`;

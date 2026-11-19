@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**104 of 136 PRDs complete**, 422 of 517 tasks ticked.
+**116 of 140 PRDs complete**, 470 of 535 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,24 +20,21 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (32)
+## Open (24)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
 | 40 | [website-setup](./prd-40-website-setup/) | Website app, root layout and site search shell | Not started |
 | 41 | [landing-page](./prd-41-landing-page/) | Website landing page | Not started |
-| 42 | [docs-page](./prd-42-docs-page/) | Website docs page | In progress (1/5) |
+| 42 | [docs-page](./prd-42-docs-page/) | Website docs page | In progress (2/5) |
 | 43 | [examples](./prd-43-examples/) | Website interactive examples | Not started |
 | 44 | [comparison](./prd-44-comparison/) | Website React comparison page | Not started |
-| 49 | [form-progressive-enhancement](./prd-49-form-progressive-enhancement/) | A `form()` submits, validates and shows its errors with JavaScript off | Not started |
-| 54 | [one-database-layer](./prd-54-one-database-layer/) | A user changes their database by following one documented layer | Not started |
+| 54 | [one-database-layer](./prd-54-one-database-layer/) | A user changes their database by following one documented layer | In progress (1/5) |
 | 68 | [own-server](./prd-68-own-server/) | Fast's own server, no Elysia, proven faster | In progress (1/4) |
-| 69 | [route-queries](./prd-69-route-queries/) | Route queries run for the route being visited | Not started |
 | 70 | [server-parity](./prd-70-server-parity/) | Server code style and feature parity with Express and Elysia | Not started |
 | 79 | [benchmarks](./prd-79-benchmarks/) | Fast is measured against the frameworks people would pick instead | In progress (3/5) |
 | 80 | [fresh-data-after-a-change](./prd-80-fresh-data-after-a-change/) | A page shows fresh data after a change made on another page | Not started |
 | 85 | [studio-live-canvas-and-mini-studio](./prd-85-studio-live-canvas-and-mini-studio/) | Studio sees the browser: Live canvas and the mini studio | In progress (1/5) |
-| 88 | [route-types](./prd-88-route-types/) | Route types without writing the path, typed topics, lazy context | Not started |
 | 89 | [prerender-loaders](./prd-89-prerender-loaders/) | Prerendered loader pages, and loaders that return a query | Not started |
 | 90 | [linear-hydration](./prd-90-linear-hydration/) | Hydration cost grows linearly with page size | Not started |
 | 91 | [effects-do-not-pile-up](./prd-91-effects-do-not-pile-up/) | Effects that re-run do not pile up | Not started |
@@ -46,18 +43,13 @@ its own commits and solution note saying the old number.
 | 98 | [scaffold-real-auth](./prd-98-scaffold-real-auth/) | create-fast's auth option uses @fast/auth | Not started |
 | 100 | [auth-on-fast-server](./prd-100-auth-on-fast-server/) | @fast/auth works on Fast's own server and in the browser | Not started |
 | 102 | [async-components](./prd-102-async-components/) | Async components and streaming | Not started |
-| 127 | [seo-defaults](./prd-127-seo-defaults/) | An app that wants search traffic gets meta tags, a sitemap and robots.txt from one config block | Not started |
-| 128 | [web-manifest](./prd-128-web-manifest/) | A new app is installable and has a full icon set | Not started |
-| 129 | [typed-env](./prd-129-typed-env/) | Environment variables are typed, checked at startup and documented in .env.example | Not started |
-| 130 | [deploy-kit](./prd-130-deploy-kit/) | A new app deploys from a Dockerfile, reports its health, and checks itself in CI | Not started |
-| 139 | [shared-queries](./prd-139-shared-queries/) | Two `query()` calls with the same key share one request and one result | Not started |
-| 140 | [persisted-state](./prd-140-persisted-state/) | `state()` and `store()` can persist across reloads, with no hydration mismatch | Not started |
-| 143 | [lean-html](./prd-143-lean-html/) | A page's HTML is sent once and compressed | Not started |
 | 146 | [rate-limit-and-client-ip](./prd-146-rate-limit-and-client-ip/) | Login and API routes can be rate limited, keyed on the real client IP behind a proxy | Not started |
 | 147 | [server-hygiene](./prd-147-server-hygiene/) | A slow handler cannot hold a connection forever, every request leaves one log line, and only your hostnames are served | Not started |
 | 148 | [sanitize-html](./prd-148-sanitize-html/) | User-written HTML can be rendered safely with one allowlist-based call | Not started |
+| 153 | [server-speed-regression](./prd-153-server-speed-regression/) | Fast's server beats Elysia on every route again, and a check keeps it there | In progress (3/5) |
+| 159 | [security-patches](./prd-159-security-patches/) | Autopatch: security fixes reach running apps without a redeploy | In progress (4/5) |
 
-## Complete (104)
+## Complete (116)
 
 | # | PRD | Title | Tasks | Solution note |
 |---|-----|-------|-------|---------------|
@@ -107,10 +99,12 @@ its own commits and solution note saying the old number.
 | 46 | [hot-module-replacement](./prd-46-hot-module-replacement/) | Hot Module Replacement | 6 | yes |
 | 47 | [server-functions](./prd-47-server-functions/) | Server functions | 7 | yes |
 | 48 | [middleware](./prd-48-middleware/) | Middleware | 5 | yes |
+| 49 | [form-progressive-enhancement](./prd-49-form-progressive-enhancement/) | A `form()` submits, validates and shows its errors with JavaScript off | 3 | yes |
 | 59 | [reactive-binding](./prd-59-reactive-binding/) | Reactive reads and two-way input binding | 5 | yes |
 | 61 | [local-releases](./prd-61-local-releases/) | Local releases, update warnings and scaffold sync | 5 | yes |
 | 62 | [starters](./prd-62-starters/) | Starters (tutorial and templates in create-fast) | 5 | yes |
 | 63 | [css-first-paint](./prd-63-css-first-paint/) | CSS arrives with the HTML | 3 | yes |
+| 69 | [route-queries](./prd-69-route-queries/) | Route queries run for the route being visited | 1 | yes |
 | 74 | [export-routes](./prd-74-export-routes/) | Routes are files, exports decide what they serve | 5 | yes |
 | 77 | [headers-and-csp](./prd-77-headers-and-csp/) | A new app serves a strict CSP and the recommended security headers with no setup | 5 | yes |
 | 78 | [request-boundary](./prd-78-request-boundary/) | The request boundary refuses forged forms, oversized bodies, and leaking errors by default | 4 | yes |
@@ -120,6 +114,7 @@ its own commits and solution note saying the old number.
 | 84 | [ssr-single-evaluation](./prd-84-ssr-single-evaluation/) | Server rendering evaluates each reactive child once | 3 | yes |
 | 86 | [shared-compute-updates](./prd-86-shared-compute-updates/) | A compute shown in two places updates in both | 1 | yes |
 | 87 | [lifecycle-after-hydration](./prd-87-lifecycle-after-hydration/) | Lifecycle hooks fire for server-rendered content and For rows | 2 | yes |
+| 88 | [route-types](./prd-88-route-types/) | Route types without writing the path, typed topics, lazy context | 4 | yes |
 | 93 | [hash-links-scroll](./prd-93-hash-links-scroll/) | Hash links scroll to their target | 1 | yes |
 | 95 | [error-boundary-catches](./prd-95-error-boundary-catches/) | ErrorBoundary catches errors from its subtree | 2 | yes |
 | 96 | [handlers-know-their-element](./prd-96-handlers-know-their-element/) | Event handlers know their element | 2 | yes |
@@ -150,6 +145,10 @@ its own commits and solution note saying the old number.
 | 124 | [reactive-aliases](./prd-124-reactive-aliases/) | A `const` taken from a store stays reactive | 1 | yes |
 | 125 | [page-titles](./prd-125-page-titles/) | A page's title is in the HTML it is served, and layouts can wrap it | 5 | yes |
 | 126 | [typed-config](./prd-126-typed-config/) | A new app starts with a typed fast.config.ts and a production-ready document | 5 | yes |
+| 127 | [seo-defaults](./prd-127-seo-defaults/) | An app that wants search traffic gets meta tags, a sitemap and robots.txt from one config block | 5 | yes |
+| 128 | [web-manifest](./prd-128-web-manifest/) | A new app is installable and has a full icon set | 3 | yes |
+| 129 | [typed-env](./prd-129-typed-env/) | Environment variables are typed, checked at startup and documented in .env.example | 4 | yes |
+| 130 | [deploy-kit](./prd-130-deploy-kit/) | A new app deploys from a Dockerfile, reports its health, and checks itself in CI | 3 | yes |
 | 131 | [icons](./prd-131-icons/) | Icons from any Iconify set, compiled to inline SVG, with IntelliSense | 3 | yes |
 | 132 | [search-params](./prd-132-search-params/) | `searchParam()`: writable, typed query-string state | 3 | yes |
 | 133 | [data-attributes-active-links](./prd-133-data-attributes-active-links/) | `data-*` attributes are always the app's; active links get `aria-current` | 2 | yes |
@@ -158,13 +157,18 @@ its own commits and solution note saying the old number.
 | 136 | [switch-on-is](./prd-136-switch-on-is/) | `<Switch on>` and `<Match is>` compare one value against many cases | 3 | yes |
 | 137 | [batch-settles-first](./prd-137-batch-settles-first/) | `batch()` settles every signal before anyone is notified | 1 | yes |
 | 138 | [e2e-ports-per-checkout](./prd-138-e2e-ports-per-checkout/) | e2e suites from different checkouts do not collide on a port | 3 | yes |
+| 139 | [shared-queries](./prd-139-shared-queries/) | Two `query()` calls with the same key share one request and one result | 3 | yes |
+| 140 | [persisted-state](./prd-140-persisted-state/) | `state()` and `store()` can persist across reloads, with no hydration mismatch | 3 | yes |
 | 141 | [cleanup-on-unmount](./prd-141-cleanup-on-unmount/) | Reactive work made while rendering is cleaned up when that part of the page goes away | 3 | yes |
 | 142 | [landing-v2](./prd-142-landing-v2/) | A second landing page, built on the latest Fast, that makes a developer want to try it | 2 | yes |
+| 143 | [lean-html](./prd-143-lean-html/) | A page's HTML is sent once and compressed | 2 | yes |
 | 144 | [first-paint-preferences](./prd-144-first-paint-preferences/) | User preferences are right on the first paint, in every render mode, with no CSP relaxation | 3 | yes |
 | 145 | [validated-input](./prd-145-validated-input/) | Every input a route or server function accepts is checked at runtime against a schema, and every response can be | 5 | yes |
 | 149 | [flows](./prd-149-flows/) | A multi-step activity is one flow whose runs survive restarts and retries, and schedule their own follow-ups | 5 | yes |
 | 150 | [flow-pages](./prd-150-flow-pages/) | A page shows a flow run's real step on first paint and sends its events safely over any network, with or without JavaScript | 5 | yes |
 | 151 | [flow-studio-cli](./prd-151-flow-studio-cli/) | Every flow and run is visible and fixable from Studio and the terminal | 4 | yes |
+| 152 | [compile-binary](./prd-152-compile-binary/) | `fast build --compile` makes a binary that starts, and runs from anywhere | 3 | yes |
+| 154 | [studio-workbench](./prd-154-studio-workbench/) | Fast Studio is where you build the app, not only where you inspect it | 5 | yes |
 
 ## Planned, with no folder yet
 

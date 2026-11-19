@@ -416,12 +416,13 @@ for (const command of ["dev", "start"] as const) {
           ? readFileSync(join(dir, ".fast", "dist", "client-entry.ts"), "utf8")
           : await (await fetch(`${server.origin}/shop/items/7`)).text();
       expect(entry).toContain('setTitleConfig({"title":"Fallback","titleTemplate":"%s (App)"})');
-      expect(entry).toContain(
-        "Layout1Titles = { title: Layout1Title, titleTemplate: Layout1TitleTemplate }",
-      );
+      // PRD-69: dev imports the page being served up front, a build loads every route lazily.
       expect(entry).toMatch(
-        command === "start" ? /title as Route\d+Title/ : /title: Route\d+\.title/,
+        command === "start"
+          ? /\{ title: m\d+\.title, titleTemplate: m\d+\.titleTemplate \}/
+          : /\{ title: Layout\d+\.title, titleTemplate: Layout\d+\.titleTemplate \}/,
       );
+      expect(entry).toMatch(command === "start" ? /title: m0\.title/ : /title: Route\d+\.title/);
     });
 
     it("a throwing title: the request succeeds with the next title down", async () => {

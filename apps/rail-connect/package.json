@@ -1,0 +1,34 @@
+{
+  "name": "rail-connect",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "RAIL_DEV_TOOLS=1 fast dev",
+    "build": "fast build",
+    "start": "fast start",
+    "db:migrate": "fast db:migrate",
+    "db:seed": "fast db:seed",
+    "test": "bun test tests",
+    "test:e2e": "bunx playwright test",
+    "test:e2e:prod": "fast build && bunx playwright test -c playwright.prod.config.ts",
+    "test:e2e:bin": "fast build --compile && RAIL_E2E_SERVER=binary bunx playwright test -c playwright.prod.config.ts"
+  },
+  "dependencies": {
+    "@fast/cli": "workspace:*",
+    "@fast/compiler": "workspace:*",
+    "@fast/core": "workspace:*",
+    "@fast/session": "workspace:*",
+    "@fast/cache": "workspace:*",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@iconify-json/lucide": "^1.2.146",
+    "@tailwindcss/postcss": "^4.2.1",
+    "@types/bun": "latest",
+    "elysia": "^1.4.27",
+    "postcss": "^8.5.8",
+    "tailwindcss": "^4.2.1",
+    "typescript": "latest"
+  }
+}

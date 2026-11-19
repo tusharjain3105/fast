@@ -11,7 +11,8 @@ function query<T>(
 ): QueryResult<T>
 
 interface QueryOptions {
-  key?: string;   // stable name for transferring the server result to the browser
+  key?: string;     // names the data: the server-to-browser handoff, and sharing
+  share?: boolean;  // false: keep the key for the handoff only, fetch on its own
 }
 
 interface QueryResult<T> {
@@ -57,7 +58,7 @@ That divergence is worse than a flash of loading state. Hydration ids are alloca
 
 With `key`, the server serialises the result into the page's hydration state and the client adopts it synchronously at construction. Same data, same tree, same ids.
 
-Keys must be unique across every page a single document loads, layouts included.
+A key names one piece of data. Two queries with the same key are the same data, and they share one request and one result: see [sharing by key](#sharing-by-key).
 
 ## How to use
 
@@ -72,6 +73,8 @@ Give every query used during SSR a key. A query that only ever runs after a user
 
 The server awaits a `query()` exported at module level from a page file. One made inside a component is started but not awaited: the server HTML shows its loading state and the browser fetches. A module-level query runs once per request, in `fast dev` and `fast start` alike, with that request's `url`, and each request reads its own result; it does not run at startup. Its keyed result goes into that page's hydration state. A loader is still the place for data that needs the request itself (cookies, the session). See [server and shared state](server-and-shared-state.mdx).
 
+In the browser a module-level query runs when its page's module is imported, which is when that page is first loaded or first visited by a client navigation, and never on another page. Two pages that share data import it from a module of its own rather than from each other's page file: importing another page's module runs its queries too.
+
 Use the signal for anything cancellable:
 
 ```tsx
@@ -79,6 +82,38 @@ const results = query(
   (signal) => fetch(`/api/search?q=${term.value}`, { signal }).then((r) => r.json()),
   { key: "search" }
 );
+```
+
+### Sharing by key
+
+Two components that call `query()` with the same `key` make one request and read one result:
+
+```tsx
+function Header() {
+  const user = query(() => fetch("/api/me").then((r) => r.json()), { key: "me" });
+  return <span>{user.data.value?.name}</span>;
+}
+function Sidebar() {
+  const user = query(() => fetch("/api/me").then((r) => r.json()), { key: "me" });
+  return <Show when={user.data.value}>{(u) => <Avatar src={u.avatar} />}</Show>;
+}
+```
+
+- `data`, `loading`, `error` and `status` read the same values in both.
+- `refetch()` or `mutate()` on either acts on the shared result, so both update.
+- The first live query's getter is the one that runs, and what it reads re-runs the request for all. If that query goes, the next re-run uses the next one's getter.
+- In the browser the result is shared while at least one query with the key is live. Disposing one leaves the request running for the rest; disposing the last aborts a request in flight and forgets the key, so the next query with it fetches fresh. Nothing is cached after that.
+- On the server, queries with one key share one run within a request and write one hydration entry. Two requests never share, and code outside a request (module init, a build) does not share either. A component's query whose key matches an awaited module-level query renders that query's data on the server.
+- In the browser every sharing query adopts the server's result for the key, with no fetch. That happens once per page load: after the last query on the key goes, the next one fetches.
+
+Data that depends on a param puts the param in the key: `` `article:${id}` ``. A key without a query sharing it costs nothing, and a query without a key never shares.
+
+Same key means same data, so two different getters under one key are a bug. `fast dev` warns, naming both call sites, when a second query on a key has a getter with different source from a different call site. Two copies of one component never warn.
+
+To keep a key for the server-to-browser handoff only, and fetch on its own, pass `share: false`:
+
+```ts
+const local = query(loadDraft, { key: "draft", share: false });
 ```
 
 ### When a query stops
@@ -111,11 +146,11 @@ riffs.refetch();
 | Server fetch | `query()` runs on the server, pipeline awaits `_ssrPromise` | `async` Server Component, or `fetch` with cache options | Frontmatter `await` in `.astro` | Route `loader` |
 | Client fetch | Same `query()` | `useEffect`, SWR, or TanStack Query | Island's own | TanStack Query, built in |
 | Server-to-client handoff | `key`, serialised into `#fast-state` | RSC payload streams the rendered output | No handoff; islands refetch | Loader result is dehydrated and rehydrated |
-| Caching | None built in | `fetch` cache and `revalidate` | None | Full cache with stale time and invalidation |
+| Caching | No cache; queries with one `key` share one request and result while live | `fetch` cache and `revalidate` | None | Full cache with stale time and invalidation |
 | Cancellation | `AbortSignal` argument | Manual | Manual | Built in |
 | Stale while revalidate | Yes, `data` is retained across a re-run | Via `fetch` cache | No | Yes, configurable |
 
-TanStack Start is the strongest of these, because TanStack Query is a mature cache and Fast's `query()` is not a cache at all. Fast gives you one fetch with lifecycle signals and a correct hydration handoff; it does not deduplicate two components asking for the same thing, and it has no stale time, no background refetch and no invalidation graph. If you need those, you currently build them on top or reach for `@fast/cache` on the server side.
+TanStack Start is the strongest of these, because TanStack Query is a mature cache and Fast's `query()` is not a cache at all. Fast gives you one fetch with lifecycle signals and a correct hydration handoff, and two components asking for the same key share that one fetch while either is on the page. It keeps nothing after the last one goes, and it has no stale time, no background refetch and no invalidation graph. If you need those, you currently build them on top or reach for `@fast/cache` on the server side.
 
 Next's approach avoids the handoff problem entirely by not having one: an async Server Component renders on the server and the client receives the rendered output, so there is no second fetch to reconcile. That is genuinely simpler, and the cost is the RSC model itself, with its two kinds of component and its serialisation rules at every boundary.
 

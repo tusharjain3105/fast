@@ -313,3 +313,20 @@ describe("createDb(): traced handle", () => {
     db._db.close();
   });
 });
+
+// ---------------------------------------------------------------------------
+// PRD-153: span() outside a trace adds no async frame
+// ---------------------------------------------------------------------------
+
+describe("span(): outside a trace, fn's own promise", () => {
+  it("hands back fn's promise, wraps a value, and turns a throw into a rejection", async () => {
+    const promise = Promise.resolve(7);
+    expect(span("work", "handler", () => promise)).toBe(promise);
+    expect(await span("work", "handler", () => 8)).toBe(8);
+    const thrown = span("work", "handler", () => {
+      throw new Error("sync");
+    });
+    expect(thrown).toBeInstanceOf(Promise);
+    expect(thrown).rejects.toThrow("sync");
+  });
+});

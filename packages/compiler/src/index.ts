@@ -18,15 +18,16 @@ import type {
   VariableDeclarator,
 } from "@oxc-project/types";
 import MagicString from "magic-string";
-import { parseSync, Visitor } from "oxc-parser";
 
 import { expandReactiveAliases } from "./aliases";
 import { compileIconImports, type IconCompileOptions } from "./icons";
+import { parseSync, Visitor } from "./oxc";
 import { isFlowModuleSpecifier } from "./route-exports";
 import { compileSSRTemplates, prependInLine } from "./ssr-templates";
 
 export { type RpcParam, type RpcSignature, rpcSignatures } from "./signatures";
 export { compileSSRTemplates } from "./ssr-templates";
+export { type EnvReadOptions, inlineEnvReads } from "./env-reads";
 
 // ---------------------------------------------------------------------------
 // AST helpers — reactive .value detection
@@ -1182,8 +1183,7 @@ function topLevelSignalSites(body: any): SignalSite[] {
     for (const decl of (stmt.declarations ?? []) as Record<string, unknown>[]) {
       const id = decl.id as { type?: string; name?: string } | undefined;
       const init = decl.init as
-        | { type?: string; callee?: { type?: string; name?: string } }
-        | undefined;
+        { type?: string; callee?: { type?: string; name?: string } } | undefined;
       if (
         id?.type === "Identifier" &&
         init?.type === "CallExpression" &&

@@ -16,6 +16,7 @@ import {
   BATTERIES_SHELL_TAIL,
   ECHO_BODY,
   expectedSsrBody,
+  expectedSsrMarkup,
   JSON_BODY,
   PLAINTEXT,
   PUBLIC_DIR,
@@ -38,6 +39,11 @@ export interface RouteSpec {
   type: string;
   /** The exact body; base64 of the bytes when `binary`. */
   body: string;
+  /**
+   * "contains": the response, normalized by normalizeMarkup, must contain `body` (normalized
+   * too) somewhere. For a full-stack framework's /ssr, whose shell is its own. Default "exact".
+   */
+  match?: "exact" | "contains";
   binary?: boolean;
   /** Defaults to 200. */
   status?: number;
@@ -100,8 +106,26 @@ export const ROUTES: LoadedRoute[] = [
   },
 ];
 
+/**
+ * `fast start` seals its inline <script> and <style> blocks with a nonce new for every
+ * response (also with `security.csp: false`), so the attribute is dropped before any body
+ * is compared. Nothing else of a body is.
+ */
+export function withoutNonces(body: string): string {
+  return body.replace(/ nonce="[^"]*"/g, "");
+}
+
+/**
+ * Fast names each built chunk `<name>-<8-character content hash>.js`, new whenever the build
+ * changes; the expected pages write the hash as zeros. Only the hash inside a src or href is
+ * read as zeros: the chunk's name, its path and every other byte are still compared.
+ */
+export function withoutAssetHashes(body: string): string {
+  return body.replace(/( (?:src|href)="[^"]*-)[a-z0-9]{8}(\.(?:js|css)")/g, "$100000000$2");
+}
+
 async function bodyOf(route: RouteSpec, response: Response): Promise<string> {
-  if (route.binary !== true) return response.text();
+  if (route.binary !== true) return withoutAssetHashes(withoutNonces(await response.text()));
   return Buffer.from(await response.arrayBuffer()).toString("base64");
 }
 
@@ -219,6 +243,35 @@ export interface ConformanceProfile {
 
 export const BARE_PROFILE: ConformanceProfile = { routes: ROUTES };
 
+/**
+ * Next.js and SolidStart write their own document around a page, with their scripts and
+ * hydration data, so /ssr must contain the rendered list rather than equal Fast's document.
+ * Every other route stays byte-exact.
+ */
+export const FULL_STACK_PROFILE: ConformanceProfile = {
+  routes: ROUTES.map((route) =>
+    route.name === "ssr" ? { ...route, body: expectedSsrMarkup(), match: "contains" } : route,
+  ),
+};
+
+/** What a server is checked with: `conformance` and `batteries` from its target. */
+export function profileFor(target: {
+  batteries?: boolean;
+  conformance?: "exact" | "full-stack";
+}): ConformanceProfile {
+  if (target.batteries === true) return BATTERIES_PROFILE;
+  return target.conformance === "full-stack" ? FULL_STACK_PROFILE : BARE_PROFILE;
+}
+
+/**
+ * Markup two renderers can write differently for the same DOM, made one form: Solid's
+ * hydration keys (data-hk) are dropped, and a `>` in text, which HTML does not require
+ * escaping (Solid leaves it bare, React writes &gt;), is written bare.
+ */
+export function normalizeMarkup(html: string): string {
+  return html.replace(/ data-hk="[^"]*"/g, "").replaceAll("&gt;", ">");
+}
+
 export const BATTERIES_PROFILE: ConformanceProfile = {
   routes: [...BATTERIES_ROUTES, ...BATTERIES_EDGE_ROUTES],
   cookie: SESSION_COOKIE,
@@ -239,6 +292,16 @@ async function request(
     body: route.requestBody,
     headers,
   });
+}
+
+/** The body's size in bytes, as one request to the route returns it. */
+export async function responseBytes(
+  baseUrl: string,
+  route: RouteSpec,
+  profile: ConformanceProfile = BARE_PROFILE,
+): Promise<number> {
+  const response = await request(baseUrl, route, profile);
+  return (await response.arrayBuffer()).byteLength;
 }
 
 /** Each route's body as served, keyed by route name. */
@@ -302,7 +365,13 @@ export async function checkConformance(
         `${route.name}: content-type ${type || "none"}, expected ${route.type || "none"}`,
       );
     }
-    if (body !== route.body) {
+    if (route.match === "contains") {
+      if (!normalizeMarkup(body).includes(normalizeMarkup(route.body))) {
+        problems.push(
+          `${route.name}: body (${Buffer.byteLength(body)} bytes) does not contain the expected markup ${JSON.stringify(route.body.slice(0, 40))}...`,
+        );
+      }
+    } else if (body !== route.body) {
       const at = firstDifference(body, route.body);
       problems.push(
         `${route.name}: body differs at byte ${at}: got ${JSON.stringify(body.slice(at, at + 40))}, expected ${JSON.stringify(route.body.slice(at, at + 40))}`,

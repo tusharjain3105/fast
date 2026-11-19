@@ -1,0 +1,7 @@
+node_modules
+dist
+.fast
+.env
+*.db
+*.db-*
+db/import/.cache

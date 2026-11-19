@@ -14,7 +14,7 @@
     "description": "Body parsing by content type (400 malformed, 413 over PRD-78's size cap) and response helpers json, text, html, file, stream, redirect, created, noContent",
     "steps": [
       "Step 1: Write tests for JSON, urlencoded, multipart with a file, text, malformed JSON, a body over PRD-78's cap, and each helper's status, headers and body including file MIME and Range",
-      "Step 2: Implement parsing (applying PRD-78's cap) and the helpers in @fast/core/server; replace app-local json() helpers in riffline and the blog template"
+      "Step 2: Implement parsing, only when the handler reads body (PRD-88 FR4), applying PRD-78's cap and the helpers in @fast/core/server; replace app-local json() helpers in riffline and the blog template"
     ],
     "passes": false
   },

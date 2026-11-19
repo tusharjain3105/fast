@@ -1,9 +1,10 @@
 import { describe, expect, it } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 import { linkFixturePackages } from "../../../tests/e2e/link-fixture-packages";
+import { builtEntryFile, builtModuleFile } from "./helpers/client-build";
 
 const REPO = resolve(import.meta.dir, "..", "..", "..");
 const APP = join(REPO, "tests", "e2e", "fixture-app");
@@ -181,9 +182,12 @@ describe("no dev source tags in build output", () => {
 // test files run in parallel.
 // ---------------------------------------------------------------------------
 describe("fast build: output layout", () => {
-  // Where the page's boot script asks for it: /.fast/dist/client-entry.js,
+  // Where the page's boot script asks for it: /.fast/dist/client-entry-<hash>.js,
   // served from the client output directory.
-  const ENTRY = join(DIST, "client", ".fast", "dist", "client-entry.js");
+  function entryBuilt(): boolean {
+    const file = builtEntryFile(APP);
+    return file !== null && file.startsWith(join(DIST, "client", ".fast", "dist", "client-entry-"));
+  }
 
   function buildFrom(cwd: string): void {
     rmSync(join(APP, ".fast"), { recursive: true, force: true });
@@ -193,7 +197,7 @@ describe("fast build: output layout", () => {
 
   it("puts the boot script where the page loads it, run from the app", () => {
     buildFrom(APP);
-    expect(existsSync(ENTRY)).toBe(true);
+    expect(entryBuilt()).toBe(true);
   }, 120_000);
 
   it("puts it in the same place when run from a directory above the app", () => {
@@ -201,8 +205,10 @@ describe("fast build: output layout", () => {
     // from the repo root used to nest every file under tests/e2e/fixture-app/,
     // and a built app served no client code.
     buildFrom(REPO);
-    expect(existsSync(ENTRY)).toBe(true);
-    expect(existsSync(join(DIST, "client", "routes", "index.js"))).toBe(true);
+    expect(entryBuilt()).toBe(true);
+    expect(
+      builtModuleFile(APP, "routes/index.tsx")?.startsWith(join(DIST, "client", "routes")),
+    ).toBe(true);
   }, 120_000);
 
   it("builds from a directory outside the app, with the app's own tsconfig", () => {
@@ -212,7 +218,7 @@ describe("fast build: output layout", () => {
     const elsewhere = mkdtempSync(join(tmpdir(), "fast-build-elsewhere-"));
     try {
       buildFrom(elsewhere);
-      expect(existsSync(ENTRY)).toBe(true);
+      expect(entryBuilt()).toBe(true);
     } finally {
       rmSync(elsewhere, { recursive: true, force: true });
     }
@@ -225,6 +231,6 @@ describe("fast build: output layout", () => {
       cwd: join(REPO, "tests"),
     });
     expect(result.exitCode, result.stderr.toString()).toBe(0);
-    expect(existsSync(ENTRY)).toBe(true);
+    expect(entryBuilt()).toBe(true);
   }, 120_000);
 });

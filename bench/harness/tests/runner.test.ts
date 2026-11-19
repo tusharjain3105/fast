@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { captureCommit, parseBenchArgs, runBench, runScenario } from "../src/runner";
-import type { Suite } from "../src/runner";
+import type { Suite, SuiteContext } from "../src/runner";
 import { validateResult } from "../src/schema";
 
 // ---------------------------------------------------------------------------
@@ -245,7 +245,41 @@ describe("runner: parseBenchArgs", () => {
       connections: [],
       durationSeconds: null,
       batteries: true,
+      against: null,
+      likeForLike: false,
+      quick: false,
     });
+  });
+
+  it("--like-for-like goes with --against only", () => {
+    expect(parseBenchArgs(["--against", "elysia", "--like-for-like"]).likeForLike).toBe(true);
+    expect(() => parseBenchArgs(["server", "--like-for-like"])).toThrow("--only");
+  });
+
+  it("--against names the rival and --quick asks for the short run", () => {
+    expect(parseBenchArgs(["server", "--against", "elysia", "--quick"])).toMatchObject({
+      suites: ["server"],
+      against: "elysia",
+      quick: true,
+    });
+  });
+
+  it("--against with no suite named: runs the server suite", () => {
+    expect(parseBenchArgs(["--against", "elysia"]).suites).toEqual(["server"]);
+  });
+
+  it("--against with another suite named: throws", () => {
+    expect(() => parseBenchArgs(["dom", "--against", "elysia"])).toThrow(
+      /--against runs the server suite only/,
+    );
+    expect(() => parseBenchArgs(["server", "client", "--against", "elysia"])).toThrow(
+      /--against runs the server suite only/,
+    );
+  });
+
+  it("--against with --only, or against fast itself: throws", () => {
+    expect(() => parseBenchArgs(["--against", "elysia", "--only", "hono"])).toThrow(/--only/);
+    expect(() => parseBenchArgs(["--against", "fast"])).toThrow(/--against/);
   });
 
   it("suite names, --only and --runtime", () => {
@@ -619,6 +653,20 @@ describe("runner: runBench", () => {
     expect(out).toMatch(/not saved: the machine was busy \(load guard threshold 5\.00\)/);
   });
 
+  it("a suite that excluded a framework: a loud EXCLUDED summary, still saved, exit 1", async () => {
+    const suite: Suite = {
+      name: "partial",
+      scenarios: () => [],
+      conditions: () => ({ excluded: ["fast: fails conformance"] }),
+    };
+    const code = await runBench({ argv: ["partial"], suites: [suite], resultsDir: dir, log });
+    expect(code).toBe(1);
+    expect(readdirSync(dir)).toHaveLength(1);
+    expect(lines.join("\n")).toMatch(
+      /EXCLUDED 1 framework\(s\), not measured: fast: fails conformance/,
+    );
+  });
+
   it("a guarded run that stayed quiet: saved with its load records", async () => {
     const suite: Suite = {
       name: "quiet",
@@ -673,6 +721,163 @@ describe("runner: runBench", () => {
       scenarios: { runtime: { name: string } }[];
     };
     expect(saved.scenarios.map((scenario) => scenario.runtime.name)).toEqual(["node"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-153 task 1: --against runs Fast and one rival and exits on a loss
+// ---------------------------------------------------------------------------
+
+describe("runner: runBench --against", () => {
+  let dir = "";
+  let lines: string[] = [];
+  const log = (line: string): void => {
+    lines.push(line);
+  };
+
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "fast-bench-against-"));
+    lines = [];
+  });
+
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  function rivalSuite(
+    rps: Record<string, number>,
+    seen: SuiteContext[] = [],
+    invalid: string[] = [],
+  ): Suite {
+    return {
+      name: "server",
+      frameworks: ["fast", "elysia", "hono"],
+      conditions: () => ({ invalid }),
+      scenarios: (context) => {
+        seen.push(context);
+        return Object.entries(rps).map(([framework, value]) => ({
+          name: "json/c=50",
+          framework: { name: framework, version: "1.0.0" },
+          warmup: 0,
+          iterations: 1,
+          metrics: { rps: { unit: "req/s", better: "higher" as const } },
+          run: () => ({ rps: value }),
+        }));
+      },
+    };
+  }
+
+  it("runs only Fast and the rival, and hands the suite --against and --quick", async () => {
+    const seen: SuiteContext[] = [];
+    const suite = rivalSuite({ fast: 110, elysia: 100, hono: 500 }, seen);
+    const code = await runBench({
+      argv: ["server", "--against", "elysia", "--quick"],
+      suites: [suite],
+      resultsDir: dir,
+      log,
+    });
+    expect(code).toBe(0);
+    expect(seen[0]).toMatchObject({ only: ["fast", "elysia"], against: "elysia", quick: true });
+    const saved = JSON.parse(readFileSync(join(dir, readdirSync(dir)[0] ?? ""), "utf8")) as {
+      scenarios: { framework: { name: string } }[];
+    };
+    expect(saved.scenarios.map((scenario) => scenario.framework.name)).toEqual(["fast", "elysia"]);
+    expect(lines.join("\n")).toMatch(/json\/c=50 +fast +110 +elysia +100 +1\.10 ±0\.00 +ok/);
+  });
+
+  it("--like-for-like: also runs fast-defaults-off and prints its rows outside the verdict", async () => {
+    const seen: SuiteContext[] = [];
+    const code = await runBench({
+      argv: ["server", "--against", "elysia", "--like-for-like"],
+      suites: [rivalSuite({ fast: 110, elysia: 100, "fast-defaults-off": 90 }, seen)],
+      resultsDir: dir,
+      log,
+    });
+    // The like-for-like loss does not fail the check: only the default comparison decides.
+    expect(code).toBe(0);
+    expect(seen[0]?.only).toEqual(["fast", "elysia", "fast-defaults-off"]);
+    const output = lines.join("\n");
+    expect(output).toMatch(/internal, not in the verdict and never saved: fast-defaults-off/);
+    expect(output).toMatch(/json\/c=50 +fast +90 +elysia +100 +0\.90 ±0\.00 +LOSS/);
+    const saved = JSON.parse(readFileSync(join(dir, readdirSync(dir)[0] ?? ""), "utf8")) as {
+      scenarios: { framework: { name: string } }[];
+    };
+    expect(saved.scenarios.map((scenario) => scenario.framework.name)).toEqual(["fast", "elysia"]);
+    expect(output).toMatch(/1 internal scenario\(s\) \(fast-defaults-off\): not saved/);
+  });
+
+  it("with a secure variant: the headline is Fast against it, plain Elysia printed out of the box", async () => {
+    const seen: SuiteContext[] = [];
+    const suite = {
+      ...rivalSuite({ fast: 110, "elysia-secure": 120, elysia: 100 }, seen),
+      frameworks: ["fast", "elysia", "elysia-secure"],
+    };
+    const code = await runBench({
+      argv: ["server", "--against", "elysia"],
+      suites: [suite],
+      resultsDir: dir,
+      log,
+    });
+    // Behind the secure variant beyond the spread: the headline decides, so it fails.
+    expect(code).toBe(1);
+    expect(seen[0]?.only).toEqual(["fast", "elysia-secure", "elysia"]);
+    const output = lines.join("\n");
+    expect(output).toMatch(
+      /equal security: fast against elysia-secure[\s\S]*json\/c=50 +fast +110 +elysia-secure +120 +0\.92 ±0\.00 +LOSS/,
+    );
+    expect(output).toMatch(
+      /out of the box, not in the verdict: fast against elysia:\n +json\/c=50 +fast +110 +elysia +100 +1\.10/,
+    );
+  });
+
+  it("Fast behind beyond the spread: prints LOSS and exits 1", async () => {
+    const code = await runBench({
+      argv: ["server", "--against", "elysia"],
+      suites: [rivalSuite({ fast: 80, elysia: 100 })],
+      resultsDir: dir,
+      log,
+    });
+    expect(code).toBe(1);
+    expect(lines.join("\n")).toMatch(
+      /LOSS[\s\S]*1 loss\(es\) beyond the spread, 0 missing, 0 failed: FAIL/,
+    );
+  });
+
+  it("the rival excluded from the run: exits 1, a check with nothing to compare never passes", async () => {
+    const code = await runBench({
+      argv: ["server", "--against", "elysia"],
+      suites: [rivalSuite({ fast: 100 })],
+      resultsDir: dir,
+      log,
+    });
+    expect(code).toBe(1);
+    expect(lines.join("\n")).toMatch(/MISSING/);
+  });
+
+  it("an unknown rival: throws before running anything, naming the known ones", async () => {
+    const seen: SuiteContext[] = [];
+    const code = await runBench({
+      argv: ["--against", "elysai"],
+      suites: [rivalSuite({ fast: 100 }, seen)],
+      resultsDir: dir,
+      log,
+    });
+    expect(code).toBe(1);
+    expect(seen).toEqual([]);
+    expect(lines).toContain('unknown rival "elysai"; known: elysia, hono');
+  });
+
+  it("the load guard tripped: no verdict table, one line saying the comparison is void, exits 1", async () => {
+    const code = await runBench({
+      argv: ["server", "--against", "elysia"],
+      suites: [rivalSuite({ fast: 110, elysia: 100 }, [], ["load 9.0 above 4.0"])],
+      resultsDir: dir,
+      log,
+    });
+    expect(code).toBe(1);
+    const output = lines.join("\n");
+    expect(output).not.toMatch(/fast against elysia/);
+    expect(output).toMatch(/comparison with elysia is void: the machine was busy/);
   });
 });
 

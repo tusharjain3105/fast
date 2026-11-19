@@ -1,14 +1,15 @@
-import { type LoaderArgs, Match, type PageProps, Show, Switch } from "@fast/core";
+import { Match, Show, Switch } from "@fast/core";
 
 import { login } from "../../flows/login.flow";
 import { mailReady } from "../../lib/accounts.server";
 import { Button } from "../_ui/button";
 import { inputClass } from "../_ui/input";
+import type { LoaderArgs, PageProps } from "./$types";
 
 export const title = "Sign in";
 
 // Whether this site can email codes: without a mail transport the code path is not offered.
-export async function loader(_args: LoaderArgs<"/login">): Promise<{ codes: boolean }> {
+export async function loader(_args: LoaderArgs): Promise<{ codes: boolean }> {
   return { codes: mailReady() };
 }
 

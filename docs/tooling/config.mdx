@@ -31,6 +31,8 @@ Every key Fast reads:
 | `server.origin` | string | none, the origin the server listens on | The http or https origin cache fills render against, in place of the Host header. |
 | `server.constantState` | boolean | true | `state()` and `store()` are constants on the server. `false` lets server code write them. |
 | `server.constantRoutes` | boolean | true | `fast start` serves handlers proven constant as static responses. |
+| `server.compression` | boolean | true | `fast start` compresses text responses with Brotli or gzip. `false` leaves it to a proxy. |
+| `server.health` | string | none, no health route | A path such as "/healthz" answering 200, or 503 once shutting down, ahead of middleware. |
 | `ssr` | object | each field's default | Server rendering. |
 | `ssr.templates` | boolean | true | Compile server markup to string templates. `FAST_SSR_TEMPLATES` overrides it. |
 | `dev` | object | each field's default | `fast dev` warnings and notices. |
@@ -83,9 +85,30 @@ Every key Fast reads:
 | `security.json.maxStringLength` | number or false | 1048576 | The most characters a string or key may have. `false`: no limit. |
 | `security.hideErrors` | boolean | true, in fast start only | An unexpected server error answers a generic body with a request id; the log has the rest. |
 | `security.csrf` | boolean | true | An unsafe request with a form, text/plain or untyped body and no CSRF token is a 403. |
+| `security.autoPatch` | boolean or object | { critical: true } | Fixes from Fast's signed advisory feed: which severities act, and whether they swap code. `false`: off. |
+| `security.autoPatch.critical` | boolean | true | Act on critical advisories. An object keeps this on unless it says `critical: false`. |
+| `security.autoPatch.high` | boolean | false | Act on high advisories. |
+| `security.autoPatch.medium` | boolean | false | Act on medium advisories. |
+| `security.autoPatch.low` | boolean | false | Act on low advisories. |
+| `security.autoPatch.code` | boolean | false | Let those advisories swap in Fast's fixed patch release, not only run shields. |
 | `validation` | string, false or object | "required" | `"required"`: `fast build` fails for each endpoint that takes input without a schema. `"optional"` requires none; `false` ignores every schema and stops response stripping, so an undeclared field such as `passwordHash` is sent. |
 | `validation.responses` | boolean | true | Run response schemas, `route({ response })` and `rpc(schema, fn, { response })`. `false` sends what a handler or server function returns as it is. |
 | `preferences` | object | none | Visitor preferences applied to `<html>` before the first paint, each in a `fast-pref-<name>` cookie. |
+| `seo` | object | none, no SEO tags or files | Meta description, canonical, Open Graph and Twitter tags on every page, and a generated `sitemap.xml` and `robots.txt`. |
+| `seo.description` | string | none | The meta description of a page with no `description` of its own or from a layout. |
+| `seo.image` | string | none | The default social preview: a path in `public/`, such as `/og.png`, or an http or https URL. |
+| `seo.sitemap` | boolean | true | Generate `sitemap.xml` from the route table and `params()`. `false` turns it off. |
+| `seo.robots` | boolean | true | Generate `robots.txt`, naming the sitemap. `false` turns it off. |
+| `app` | object | none, no manifest or icon tags | A generated `manifest.webmanifest` and the manifest, theme color and icon tags in every page. |
+| `app.name` | string | `title` | The installed app's name. |
+| `app.shortName` | string | `app.name` | The name under a home screen icon, where the full name does not fit. |
+| `app.themeColor` | string | none | A CSS color for the browser toolbar and the installed app's title bar. |
+| `app.backgroundColor` | string | none | A CSS color behind the installed app while it starts. |
+| `app.icons` | object | none | Icon files in `public/`, each checked to exist when `fast dev` and `fast build` start. |
+| `app.icons.svg` | string | none | The browser tab icon, an SVG, such as `/icon.svg`. |
+| `app.icons.png192` | string | none | A 192x192 PNG for the manifest, such as `/icon-192.png`. |
+| `app.icons.png512` | string | none | A 512x512 PNG for the manifest and install prompts, such as `/icon-512.png`. |
+| `app.icons.apple` | string | none | The 180x180 PNG iOS uses on the home screen, such as `/apple-touch-icon.png`. |
 
 The table is the list Fast validates against (`CONFIG_KEYS` in `@fast/core`); a test fails when the two differ, or when the CLI reads a key the list lacks.
 
@@ -144,6 +167,7 @@ Caveats:
 - A layout `titleTemplate` and the config's both apply, inner to outer. Set one or the other unless you want titles wrapped twice.
 - The `security.json` limits only loosen or tighten the body guard. Its prototype-key check cannot be turned off: a JSON body, `rpc()` argument or socket message with a `__proto__`, `constructor` or `prototype` key at any depth is refused, so a payload with a real `constructor` field needs the field renamed.
 - The `security.json` limits are process-wide: one setting for every route, `rpc()` and socket in the app, not per endpoint. For `rpc()` they apply to each argument, not the call's envelope.
+- `server.compression` and secrets (BREACH): a compressed response's size can leak a secret in it, when an attacker can make the page reflect input they choose and watch the bytes go by. `fast start` therefore never compresses a response for a request that called `csrfToken()`, or one that sets a cookie. Any other secret written into a page that also reflects request input (an API key, a per-user token in a hidden field, a session value in the HTML) is still compressed. For such a route, send `Cache-Control: no-transform` on its response, or turn compression off for the app with `server: { compression: false }`.
 - Under `validation: "required"`, a route handler takes input when it reads `body`, `query`, `params` or `headers` from its context, or reads the body off the request (`request.json()`, `.text()`, `.formData()`, `.arrayBuffer()`, `.blob()`, `.bytes()`, `request.body`). Reading `request.headers` or the URL (`url.searchParams`, `new URL(request.url)`) does not count: auth headers and tracking parameters would flag nearly every handler. A handler that passes its context on whole cannot be read, so it is named too. The full rules, the `rpc()` cases and the accepted gaps are in [validation](../server/validation.mdx).
 
 ## Compared with
@@ -190,6 +214,7 @@ cache.maxEntries                            1000                                
 server.origin                               none, the origin the server listens on                       default
 server.constantState                        true                                                         default
 server.constantRoutes                       true                                                         default
+server.compression                          true                                                         default
 ssr.templates                               true                                                         default
 dev.warnSharedState                         true                                                         default
 dev.fastUpdateNotice                        true                                                         default

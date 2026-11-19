@@ -100,3 +100,7 @@ share a key with getters from different call sites.
 | Date | Comment | Decision | Where |
 |---|---|---|---|
 | 2026-10-24 | Task 1 found queries are never disposed and components have no cleanup scope | Foundation PRD-141 first; the method is `dispose()` (user: 1a, dispose) | Depends on, Decisions "Browser scope" |
+| 2026-11-05 | Task 1: whose getter runs once the first query goes; `mutate()` after `dispose()` | The first live query's getter at re-run time; `mutate()` on a disposed member still writes the shared entry while others are live (PM, not asked) | Solution note |
+| 2026-11-05 | Task 3: the spec's own Header/Sidebar example has two call sites, so "different call sites" alone would warn on it | Warn only when call sites differ and the getters' source text differs (PM, not asked) | Solution note |
+| 2026-11-05 | Review: `_isDev()` was true in every browser, so dev warnings shipped to production | Every client build defines `process.env.NODE_ENV`; servers read it at run time (PM, not asked) | Solution note |
+| 2026-11-05 | Re-review: the production client then used Bun's `jsx`, which passed `children: []` where `jsxDEV` passes `undefined` | `jsx`/`jsxs` give the same children as `jsxDEV` (PM, not asked) | Solution note |

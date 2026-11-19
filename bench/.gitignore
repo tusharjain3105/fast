@@ -12,3 +12,14 @@ vendor/
 # The server suite's apps: competitor installs and the Fast app's build.
 suites/server/apps/*/node_modules/
 suites/server/apps/*/.fast/
+
+# The full-stack apps' production builds, Next's generated types, and the public/ copies
+# their prepare step makes from the Fast app's public/.
+suites/server/apps/nextjs/.next/
+suites/server/apps/nextjs/next-env.d.ts
+suites/server/apps/nextjs/public/
+suites/server/apps/solid-start/.output/
+suites/server/apps/solid-start/public/
+
+# The like-for-like variants of the Fast apps (PRD-153), generated per run.
+suites/server/apps/*-defaults-off/

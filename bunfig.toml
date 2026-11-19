@@ -7,8 +7,24 @@
 # in .spec.ts, and bun's runner claims them, which fails with "Playwright Test
 # needs to be invoked via 'npx playwright test'".
 root = "."
+# Studio state goes to a temporary FAST_STUDIO_HOME per test process, not ~/.fast/studio.
+preload = ["./packages/cli/tests/helpers/studio-home-preload.ts"]
 
 # The auth suite hashes with argon2, which is deliberately expensive. Under
 # ten-way parallelism that regularly passes bun's 5s default and fails as a
 # timeout rather than an assertion. The `test` script raises it; this note is
 # here so the next person does not read the flake as a real failure.
+
+# `bun fmt` takes its settings from the nearest bunfig.toml at or above its working
+# directory, never from one beside the file it formats. The blog starter and the
+# create-fast template are copied out of the repo, so each repeats this section (minus
+# `build`). Keep the three in sync.
+[fmt]
+printWidth = 100
+tabWidth = 2
+useTabs = false
+semi = true
+singleQuote = false
+trailingComma = "all"
+sortImports = true
+ignorePatterns = ["**/node_modules", "**/dist", "**/build", "**/.fast"]

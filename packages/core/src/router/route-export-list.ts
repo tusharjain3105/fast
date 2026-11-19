@@ -61,7 +61,7 @@ export const ROUTE_EXPORTS = [
   {
     name: "path",
     kind: "config",
-    type: 'string literal, `"/u/:id"`',
+    type: 'string literal, `"/u/[id]"`',
     defaultValue: "the file path",
     summary: "Serves the file at another URL.",
   },
@@ -124,6 +124,29 @@ export const ROUTE_EXPORTS = [
     defaultValue: "none, titles are not wrapped",
     summary:
       "Read from a `_layout`: wraps the title of every page beneath it, inner layouts first, then the config `titleTemplate`.",
+  },
+  {
+    name: "description",
+    kind: "config",
+    type: "string, or `(params, { data }) => string`",
+    defaultValue: "the nearest layout `description`, then `seo.description`",
+    summary:
+      "With a `seo` block: the meta and Open Graph description, in the served HTML and on client navigation. Read from a `_layout` too.",
+  },
+  {
+    name: "image",
+    kind: "config",
+    type: "string, or `(params, { data }) => string`",
+    defaultValue: "the nearest layout `image`, then `seo.image`",
+    summary:
+      "With a `seo` block: the `og:image` social preview, a path in `public/` or an http or https URL. Read from a `_layout` too.",
+  },
+  {
+    name: "sitemap",
+    kind: "config",
+    type: "`false`",
+    defaultValue: "listed, for a static path or each `params()` set",
+    summary: "`false`: the page is left out of the generated `sitemap.xml`.",
   },
   {
     name: "csrf",

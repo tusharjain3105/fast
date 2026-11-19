@@ -1,5 +1,5 @@
-import { GlobalRegistrator } from "@happy-dom/global-registrator";
-if (typeof document === "undefined") GlobalRegistrator.register();
+import { useDom } from "../setup/dom";
+useDom();
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 

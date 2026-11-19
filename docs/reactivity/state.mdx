@@ -6,8 +6,20 @@ one, or hold it in a [`store()`](store.mdx) and edit it in place.
 ## API
 
 ```ts
-function state<T>(initial: T): State<T>
-function state<T>(initial: T, options: { readonly: false }): MutableState<T>
+function state<T>(initial: T, options?: StateOptions<T>): State<T>
+function state<T>(initial: T, options: StateOptions<T> & { readonly: false }): MutableState<T>
+
+type StateOptions<T> = {
+  readonly?: boolean;      // false types .value as mutable
+  persist?: Persist<T>;    // keep the value across reloads, see Persisting below
+};
+
+type Persist<T> = string | {
+  key: string;
+  storage?: "local" | "session" | "cookie";        // default "local"
+  version?: number;                                // default 1
+  migrate?: (old: any, fromVersion: number) => T;  // upgrades an older version's value
+};
 
 interface State<T> {
   get value(): DeepReadonly<T>;                  // subscribes
@@ -102,6 +114,67 @@ A read-only value passed to a function that takes a mutable type is a type error
 
 The same applies to an annotated `compute()`: `compute<string[]>(() => s.value.tags)` is an error (TS4104). Annotate `compute<readonly string[]>`, or copy with `[...s.value.tags]`.
 
+### Persisting
+
+`persist` keeps a value across reloads. A string is a `localStorage` key; the object form picks the
+storage and versions the stored shape:
+
+```ts
+// A draft that survives a reload: localStorage, restored right after hydration.
+export const draft = state("", { persist: "contact-draft" });
+
+// A theme the server renders: no flash.
+export const theme = state<"light" | "dark">("light", {
+  persist: { key: "theme", storage: "cookie" },
+});
+```
+
+| Storage | Kept | Other tabs | First paint |
+|---|---|---|---|
+| `"local"` (default) | Until cleared, per browser | Updated through the `storage` event | The server renders the initial value; the stored one is applied right after hydration |
+| `"session"` | Until the tab closes | Not shared: a tab's session is its own | As `"local"` |
+| `"cookie"` | One year, sent with every request | Updated through a `BroadcastChannel` | The server reads the request's cookie and renders the stored value; the browser hydrates with it |
+
+- **Restore and save.** The value is restored when the state is made and saved after each write, one
+  save per tick however many writes. It is stored as `{ v, data }` JSON under `fast:<key>`, or in the
+  cookie `fast-state-<key>`.
+- **Choosing the storage.** `"local"` and `"session"` cannot be read by the server, so a value the
+  first paint shows (a theme, a locale, a sidebar that is open or closed) renders with its initial
+  value and then flips once the page hydrates. That is never a hydration mismatch, since the stored
+  value is applied after hydration, but it can be visible. Use `"cookie"` for those: the server
+  renders the stored value and nothing flips. Keep `"local"` for everything the first paint does not
+  show, and for anything large. A setting applied to `<html>` on every page, cached pages included,
+  such as a colour scheme or a font scale, is a [`preference()`](../rendering/preferences.mdx): its
+  head script applies the cookie before the first paint even where the server rendered for everyone.
+- **Cookies.** A cookie is sent with every request to the site and is readable by the page's
+  scripts (`Path=/`, `SameSite=Lax`, `Secure` on https, not `HttpOnly`). Keep it small: a value over
+  4 KB is not saved, with an error in dev. Never put a secret in persisted state; a session is
+  [`@fast/session`](../data/auth-and-session.mdx)'s job.
+- **Versions.** When the stored shape changes, bump `version` and give `migrate`, which gets the old
+  value and the version it was stored with and returns the new one; it runs once and the result is
+  saved. A value that is not valid JSON, or an older version with no `migrate`, reads as the initial
+  value and is overwritten on the next write.
+- **Failures.** A storage that throws (quota full, private mode, blocked) never breaks the page: the
+  value keeps working in memory, with one warning in dev.
+- **Keys.** Each persisted state needs its own key: two made at different places with the same key
+  log an error in dev. The same state made again from one place (a component rendered twice, a module
+  reloaded in dev) is fine.
+- **Writing before the restore.** The stored value is applied right after hydration, so a write made
+  in an `onMount` (which runs during hydration) is replaced by it. Write a tick later
+  (`setTimeout`) when the new value should build on the stored one, such as adding to a list.
+- **What it costs.** Every page carries a small hook (about 1 KB gzipped). The rest of persist's code
+  ships only with an app whose source contains `persist:`: `fast build` adds it to the client entry
+  then, and `fast dev` always loads it. A `persist` option the build cannot see (one put together at
+  runtime) still works: the code is fetched the first time a state asks for it, the state starts
+  from its initial value meanwhile, and a write made before it arrives is kept and saved.
+- **On the server** a persisted state is still a constant (writes are ignored), except that cookie
+  storage reads each request's own cookie. A cached page (`static`, `isr`, a `ppr` shell) is filled
+  once for every visitor, so it renders the initial value and the browser applies the cookie after
+  hydration, as for `"local"`. See [server and shared state](server-and-shared-state.mdx).
+
+Without `persist` nothing is stored and nothing is read. [`store()`](store.mdx) takes the same option
+and persists the whole store as one value.
+
 ### The off switch
 
 `state(initial, { readonly: false })` types `.value` and `peek()` as plain `T`, as before. Nothing else changes: an edit inside the object still notifies nobody. Use it for a value you never render from, such as a buffer only an event handler reads, or while migrating code. A cast works too.
@@ -175,5 +248,13 @@ import { theme } from "../lib/theme";
 Manual subscription, for bridging to something outside the DOM:
 
 ```ts
-const stop = theme.subscribe((next) => localStorage.setItem("theme", next));
+const stop = theme.subscribe((next) => analytics.track("theme", next));
+```
+
+A theme kept across reloads and tabs, rendered by the server from its cookie, with no read-back code:
+
+```ts
+export const theme = state<"light" | "dark">("light", {
+  persist: { key: "theme", storage: "cookie" },
+});
 ```

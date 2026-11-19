@@ -9,7 +9,6 @@ import {
 import {
   _getHydrationRoot,
   _getIdCounters,
-  _isDev,
   _nextControlFlowId,
   _readBootState,
   _setIdCounters,
@@ -174,7 +173,8 @@ function skipMismatchedBranch(
   if (anchors === null || anchors.branch === null || anchors.endCounters === null) return false;
   if (anchors.branch === clientBranch) return false;
   _setIdCounters(anchors.endCounters);
-  if (_isDev()) console.warn(mismatchMessage(site, anchors.branch, clientBranch));
+  if (process.env.NODE_ENV !== "production")
+    console.warn(mismatchMessage(site, anchors.branch, clientBranch));
   return true;
 }
 
@@ -821,12 +821,16 @@ export type MatchProps<T = unknown> = MatchCommon &
 export function Match<T = unknown>(props: MatchProps<T>): Node {
   const { when: rawWhen, is, children, __expr, __loc } = props;
   const hasIs = "is" in props;
-  if (props.default === true && (hasIs || props.when !== undefined) && _isDev()) {
+  if (
+    props.default === true &&
+    (hasIs || props.when !== undefined) &&
+    process.env.NODE_ENV !== "production"
+  ) {
     throw new Error(
       `[fast] <Match default> at ${__loc ?? "an unknown location"} also has ${hasIs ? "is" : "when"}; default stands alone.`,
     );
   }
-  if (hasIs && props.when !== undefined && _isDev()) {
+  if (hasIs && props.when !== undefined && process.env.NODE_ENV !== "production") {
     throw new Error(
       `[fast] <Match> at ${__loc ?? "an unknown location"} has both is and when; use is with <Switch on>, or when alone.`,
     );
@@ -893,7 +897,7 @@ function checkCases(
   hasOn: boolean,
   site: { id: string; loc?: string },
 ): MatchDescriptor[] {
-  const dev = _isDev();
+  const dev = process.env.NODE_ENV !== "production";
   const switchAt = site.loc ?? `<Switch ${site.id}>`;
   const firstForm = matches.find((m) => !m.isDefault);
   const valueForm = hasOn || (!dev && (firstForm?.hasIs ?? false));
@@ -1276,7 +1280,7 @@ export function ErrorBoundary({ fallback, children }: ErrorBoundaryProps): Node 
     if (clientError === null) return;
 
     const { err } = clientError;
-    if (_isDev()) {
+    if (process.env.NODE_ENV !== "production") {
       console.warn(
         "[fast] hydration mismatch: ErrorBoundary children threw on the client but not on the server; showing the fallback",
         err,

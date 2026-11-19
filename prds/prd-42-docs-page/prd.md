@@ -7,7 +7,7 @@
 
 ## Overview
 
-`pages/docs/page.tsx` (`pages/docs/index.tsx` after PRD-74 task 5) is a
+`routes/docs/page.tsx` (`routes/docs/index.tsx` after PRD-74 task 5) is a
 single, 2066-line page: a sticky sidebar built from a `SECTIONS` array and one
 long content column with `Code`, `InlineCode`, `Callout` and `PropTable`
 helpers. It honours `themeStore`. What the code shows:
@@ -32,7 +32,8 @@ helpers. It honours `themeStore`. What the code shows:
   path`.
 - **Wrong import paths.** Nine samples import from `"fast"`, and the
   Database and Auth samples import from `"fast/db"` and `"fast/auth"`; the
-  packages are `@fast/core`, `@fast/db` and `@fast/auth`.
+  packages are `@fast/core` and `@fast/auth` (`@fast/db` was removed in PRD-108;
+  the database layer is `@fast/core/server`).
 - **Search is not a content search.** The layout filters a hardcoded
   `SEARCH_ITEMS` list of titles and keywords (PRD-40); nothing indexes the docs
   text, and results have no highlighting.
@@ -48,7 +49,7 @@ which PRD-74 keeps current. The website page is a separate, condensed text.
 | Page shape | One page with anchored sections, as shipped |
 | Section list | The 19 shipped sections plus `<Lazy>` and API Routes |
 | Routing model taught | PRD-74: file path is the URL, `index` is the only alias, exports decide (default page, method exports, `loader`, `socket`), `export const path` override, `_layout` and `_middleware` only. No config routing |
-| Import paths | `@fast/core`, `@fast/core/client`, `@fast/core/server`, `@fast/db`, `@fast/auth` as the packages export them |
+| Import paths | `@fast/core`, `@fast/core/client`, `@fast/core/server` (which holds `createDb`), `@fast/auth` as the packages export them |
 | Active section | Driven by scroll position (IntersectionObserver on the section headings); click still sets it immediately |
 | Mobile | Below `md` the sidebar becomes a collapsible "On this page" bar above the content |
 | Search index | Built from each section's heading and text, registered through PRD-40's `registerSearchItems`, so the layout modal searches docs content |
@@ -68,8 +69,8 @@ explanation and a code sample that compiles against the current exports. Add
 `<Lazy>` (and `lazy()`). Fix every import path.
 
 **FR4 Full-stack content on the PRD-74 model.** Getting Started shows the
-project tree a current `bun create fast` produces (`pages/index.tsx`,
-`pages/_layout.tsx`, no `server.ts`). Routing covers file paths, `index`,
+project tree a current `bun create fast` produces (`routes/index.tsx`,
+`routes/_layout.tsx`, no `server.ts`). Routing covers file paths, `index`,
 dynamic and catch-all segments, `export const path`, `loader`, `_layout`,
 `_middleware` (the server-side check) and client guards as
 docs/routing/navigation.mdx documents them. A new API Routes section

@@ -1,0 +1,328 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <script nonce="NONCE">
+(function(){
+  function mount(el){
+    if (document.body) { document.body.appendChild(el); return; }
+    document.addEventListener("DOMContentLoaded", function(){ document.body.appendChild(el); }, { once: true });
+  }
+  function show(title, message, stack){
+    var existing = document.getElementById("fast-error-overlay");
+    if (existing) existing.remove();
+    var el = document.createElement("div");
+    el.id = "fast-error-overlay";
+    // Styled through CSSOM: a style attribute is blocked under styleAttributes: false.
+    el.style.cssText = "position:fixed;inset:0;z-index:2147483647;background:#1a1a1a;color:#e6e6e6;font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace;padding:2rem;overflow:auto;";
+    var h = document.createElement("h1");
+    h.style.color = "#ff6b6b"; h.style.margin = "0 0 .5rem"; h.textContent = title;
+    var m = document.createElement("pre");
+    m.style.color = "#ff9e9e"; m.style.whiteSpace = "pre-wrap"; m.style.fontWeight = "600";
+    m.textContent = message || "";
+    var s = document.createElement("pre");
+    s.style.whiteSpace = "pre-wrap"; s.style.opacity = ".85"; s.textContent = stack || "";
+    var btn = document.createElement("button");
+    btn.textContent = "Dismiss"; btn.style.marginTop = "1rem";
+    btn.onclick = function(){ el.remove(); };
+    el.appendChild(h); el.appendChild(m); el.appendChild(s); el.appendChild(btn);
+    mount(el);
+  }
+  // For what the dev server reports into a page, such as endpoints without a schema.
+  window.__fastShowError = show;
+  window.addEventListener("error", function(e){
+    show("Client error", e.message, e.error && e.error.stack);
+  });
+  window.addEventListener("unhandledrejection", function(e){
+    var r = e.reason;
+    show("Unhandled rejection", r && r.message ? r.message : String(r), r && r.stack);
+  });
+
+  var violations = [], seen = {};
+  function where(v){
+    var at = v.source ? v.source + (v.line ? ":" + v.line + (v.column ? ":" + v.column : "") : "") : v.document;
+    return v.directive + " at " + at + (v.sample ? "\n  " + v.sample : "");
+  }
+  // A violation an extension's injected code caused is not the app's to fix.
+  var EXTENSION = /^(?:chrome-extension|moz-extension|safari-web-extension):/i;
+  document.addEventListener("securitypolicyviolation", function(e){
+    if (EXTENSION.test(e.sourceFile || "") || EXTENSION.test(e.blockedURI || "")) return;
+    var v = {
+      directive: e.effectiveDirective || e.violatedDirective,
+      blocked: e.blockedURI || "inline",
+      document: e.documentURI,
+      source: e.sourceFile,
+      line: e.lineNumber,
+      column: e.columnNumber,
+      sample: e.sample,
+      disposition: e.disposition
+    };
+    var key = [v.directive, v.blocked, v.source, v.line, v.column].join("|");
+    if (seen[key]) return;
+    seen[key] = true;
+    violations.push(v);
+    fetch("/__fast_csp", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(v),
+      keepalive: true
+    }).catch(function(){});
+    show(
+      "Content Security Policy: " + violations.length + (violations.length === 1 ? " violation" : " violations"),
+      violations.map(function(x){
+        return x.directive + " blocked " + x.blocked + (x.disposition === "report" ? " (report only, not blocked)" : "");
+      }).join("\n"),
+      violations.map(where).join("\n")
+    );
+  });
+})();
+</script>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Home | Plain</title>
+    
+    <style nonce="NONCE">
+      a.active { color: #fbbf24 !important; }
+    </style>
+    <script type="importmap" nonce="NONCE">{
+  "imports": {
+    "@fast/core": "/@fast/core/index.ts",
+    "@fast/core/client": "/@fast/core/client.ts",
+    "@fast/core/studio-bridge": "/@fast/core/studio-bridge.ts",
+    "@fast/core/server": "/@fast/core/server.ts",
+    "@fast/core/jsx-runtime": "/@fast/core/jsx-runtime.ts",
+    "@fast/core/jsx-dev-runtime": "/@fast/core/jsx-dev-runtime.ts",
+    "node:async_hooks": "/@fast/core/stubs/async-hooks.ts",
+    "async_hooks": "/@fast/core/stubs/async-hooks.ts",
+    "node:path": "/@fast/core/stubs/node.ts",
+    "node:fs": "/@fast/core/stubs/node.ts",
+    "node:fs/promises": "/@fast/core/stubs/node.ts",
+    "fs/promises": "/@fast/core/stubs/node.ts",
+    "path": "/@fast/core/stubs/node.ts",
+    "fs": "/@fast/core/stubs/node.ts",
+    "bun:sqlite": "/@fast/core/stubs/bun-sqlite.ts",
+    "@fast/core/stubs/server-module": "/@fast/core/stubs/server-module.ts"
+  }
+}</script>
+    <script nonce="NONCE">window.__FAST_DEVTOOLS__=true</script>
+</head>
+<body style="margin:0">
+    <div id="root" data-fast-hydrate><!--outlet-0-start--><main><!--outlet-1-start--><p>home</p><!--outlet-1-end--></main><!--outlet-0-end--><script id="fast-state" type="application/json">{}</script></div>
+    <script type="module" nonce="NONCE">
+        // Records every mounted component instance so a later edit can swap it.
+        // This has to run before hydration: an instance that mounts while the
+        // registry is off is invisible to the swap, and the update then reports
+        // success having replaced nothing.
+        import { _setHmrEnabled } from "/@fast/core/hmr/registry.ts";
+        // Persist sets up synchronously in dev, as in a build of an app that uses it (PRD-140).
+        import "/@fast/core/reactivity/persist.ts";
+        _setHmrEnabled(true);
+        import "@fast/core/studio-bridge";
+        import { _loadRouteFor, registerRoutes, hydrateApp, initRouter, Outlet } from "@fast/core/client";
+        import { setTitleConfig } from "@fast/core/client";
+        setTitleConfig({"title":"Plain","titleTemplate":"%s | Plain"});
+        import * as Route0 from "/routes/index.tsx";
+        import * as Layout0 from "/routes/_layout.tsx";
+
+        // Every file route, for client-side navigation: this page's is imported above, the
+        // others load when visited (PRD-69).
+        registerRoutes([{ path: "/", page: Route0.default, title: Route0.title, layouts: [Layout0.default], serverNav: false, loader: false }, { path: "/fixed", lazy: () => Promise.all([import("/routes/fixed.tsx"), import("/routes/_layout.tsx")]).then(([m0, m1]) => ({ page: m0.default, layouts: [m1.default] })), preload: ["/routes/fixed.tsx", "/routes/_layout.tsx"], serverNav: false, loader: false }, { path: "/served", lazy: () => Promise.all([import("/routes/served.tsx"), import("/routes/_layout.tsx")]).then(([m0, m1]) => ({ page: m0.default, layouts: [m1.default] })), preload: ["/routes/served.tsx", "/routes/_layout.tsx"], serverNav: true, loader: false }, { path: "/posts/:slug", lazy: () => Promise.all([import("/routes/posts/[slug].tsx"), import("/routes/_layout.tsx")]).then(([m0, m1]) => ({ page: m0.default, layouts: [m1.default] })), preload: ["/routes/posts/[slug].tsx", "/routes/_layout.tsx"], serverNav: false, loader: false }]);
+
+        if (await _loadRouteFor(location.pathname)) {
+          // Intercept same-origin <a> clicks for SPA navigation (no full reload)
+          initRouter();
+
+          // Hydrate the existing SSR DOM instead of wiping it
+          hydrateApp(Outlet);
+
+          console.log("⚡ Fast: Hydrated!");
+        }
+    </script>
+    <script nonce="NONCE">
+(function(){
+  var RETRY_MIN = 250, RETRY_MAX = 5000;
+  var retry = RETRY_MIN, sawDisconnect = false;
+
+  function findStyle(href){
+    // Dev serves an imported stylesheet as a JS module that creates
+    // <style id="/routes/global.css">, so the id is the request path.
+    var byId = document.getElementById('/' + href);
+    if (byId !== null && byId.tagName === 'STYLE') return { el: byId, path: '/' + href };
+    var all = document.querySelectorAll('style[id], style[data-ssr-style][data-href]');
+    for (var i = 0; i < all.length; i++) {
+      var path = all[i].getAttribute('data-href') || all[i].id || '';
+      if (path === href || path.endsWith('/' + href)) {
+        return { el: all[i], path: path.charAt(0) === '/' ? path : '/' + path };
+      }
+    }
+    return null;
+  }
+
+  function swapCss(href){
+    var found = findStyle(href);
+    // A stylesheet the page is not already carrying needs the server to render
+    // or import it, and only a reload does that.
+    if (found === null) { location.reload(); return; }
+    fetch(found.path + '?t=' + Date.now())
+      .then(function(r){ return r.ok ? r.text() : null; })
+      .then(function(css){
+        if (css === null) { location.reload(); return; }
+        found.el.textContent = css;
+      })
+      .catch(function(){ location.reload(); });
+  }
+
+  function refreshStyles(hrefs){
+    for (var i = 0; i < hrefs.length; i++) refreshStyle(hrefs[i]);
+  }
+
+  // A generated stylesheet rebuilt because a component changed. Unlike a
+  // stylesheet edit, the developer did not touch this file and the page may
+  // legitimately not carry it, so every failure here is silent: reloading would
+  // undo the swap that the update is in the middle of applying.
+  function refreshStyle(href){
+    var found = findStyle(href);
+    if (found === null) return;
+    fetch(found.path + '?t=' + Date.now())
+      .then(function(r){ return r.ok ? r.text() : null; })
+      .then(function(css){ if (css !== null) found.el.textContent = css; })
+      .catch(function(){});
+  }
+
+  function applyUpdate(version, modules, styles){
+    // Started before the swap, not after: the stylesheet and the modules are
+    // independent fetches, and the rebuilt CSS should be in the document by the
+    // time the new DOM paints.
+    refreshStyles(styles);
+    // The framework is imported unversioned on purpose: the registry of mounted
+    // instances lives in a module, and a versioned copy of it is empty.
+    var loads = modules.map(function(m){ return import('/' + m + '?v=' + version); });
+    loads.push(import('/@fast/core/hmr/apply.ts'));
+    Promise.all(loads).then(function(loaded){
+      var apply = loaded.pop();
+      var outcome = apply.applyHotUpdate(loaded);
+      if (outcome.reload) {
+        if (outcome.reason) console.info('[fast] reloading: ' + outcome.reason);
+        location.reload();
+        return;
+      }
+      console.info('[fast] updated ' + outcome.swapped + ' component(s)');
+    }).catch(function(err){
+      // A syntax error in the edit, a module that 404s, a component that threw
+      // while rebuilding. A reload shows the real error rather than leaving the
+      // page on code the developer has already changed.
+      console.info('[fast] reloading: ' + (err && err.message ? err.message : 'update failed'));
+      location.reload();
+    });
+  }
+
+  function connect(){
+    var ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + "/__fast_hmr");
+    ws.onopen = function(){
+      retry = RETRY_MIN;
+      // The server restarted while we were away, so the page is stale.
+      if (sawDisconnect) { sawDisconnect = false; location.reload(); }
+    };
+    ws.onmessage = function(e){
+      var data = String(e.data);
+      if (data.indexOf('notice:') === 0) { console.warn('[fast] ' + data.slice(7)); return; }
+      if (data.indexOf('css:') === 0) { swapCss(data.slice(4)); return; }
+      if (data.indexOf('update:') === 0) {
+        var rest = data.slice(7);
+        var afterVersion = rest.indexOf(':');
+        var version = rest.slice(0, afterVersion);
+        var body = rest.slice(afterVersion + 1);
+        var afterModules = body.lastIndexOf(':');
+        var styles = body.slice(afterModules + 1);
+        applyUpdate(
+          version,
+          body.slice(0, afterModules).split(','),
+          styles === '' ? [] : styles.split(',')
+        );
+        return;
+      }
+      if (data === 'reload') location.reload();
+    };
+    ws.onclose = function(){
+      sawDisconnect = true;
+      setTimeout(connect, retry);
+      retry = Math.min(retry * 2, RETRY_MAX);
+    };
+    ws.onerror = function(){ try { ws.close(); } catch (_) {} };
+  }
+  connect();
+})();
+</script>
+    
+    <script nonce="NONCE">
+(function(){
+  if (window.__FAST_STUDIO_LAUNCHER__) return;
+  window.__FAST_STUDIO_LAUNCHER__ = true;
+  var MOUNT = "/__studio";
+  var KEY = "__fast_studio_launcher";
+  var saved = {};
+  try { saved = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) {}
+  var collapsed = !!saved.collapsed;
+
+  var el = document.createElement("div");
+  el.id = "__fast-studio-launcher";
+  var ico = document.createElement("span"); ico.textContent = "⚡"; ico.style.fontSize = "14px";
+  var lbl = document.createElement("span"); lbl.textContent = "Studio";
+  var hide = document.createElement("span"); hide.textContent = "✕";
+  hide.style.cssText = "margin-left:4px;opacity:.5;font-size:11px";
+  el.appendChild(ico); el.appendChild(lbl); el.appendChild(hide);
+
+  function style(){
+    el.style.cssText = [
+      "position:fixed","z-index:2147483646","display:flex","align-items:center","gap:6px",
+      "background:#0b0d12","color:#e6e8ec","border:1px solid #2a3040","border-radius:9999px",
+      "font:600 12px/1 ui-sans-serif,system-ui,sans-serif","box-shadow:0 4px 14px rgba(0,0,0,.45)",
+      "cursor:grab","user-select:none","-webkit-user-select:none",
+      collapsed ? "padding:8px" : "padding:8px 12px"
+    ].join(";");
+    lbl.style.display = collapsed ? "none" : "inline";
+    hide.style.display = collapsed ? "none" : "inline";
+    el.title = collapsed ? "Click to expand Fast Studio launcher" : "Open Fast Studio — drag to move, ✕ to minimize";
+    if (saved.left != null && saved.top != null) {
+      el.style.left = saved.left + "px"; el.style.top = saved.top + "px"; el.style.right = "auto"; el.style.bottom = "auto";
+    } else {
+      el.style.right = "16px"; el.style.bottom = "16px"; el.style.left = "auto"; el.style.top = "auto";
+    }
+  }
+  function persist(){ try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) {} }
+
+  var dragging = false, moved = false, sx = 0, sy = 0, ox = 0, oy = 0;
+  el.addEventListener("pointerdown", function(e){
+    if (e.button !== 0) return;
+    dragging = true; moved = false;
+    var r = el.getBoundingClientRect(); ox = r.left; oy = r.top; sx = e.clientX; sy = e.clientY;
+    try { el.setPointerCapture(e.pointerId); } catch (err) {}
+    el.style.cursor = "grabbing";
+  });
+  el.addEventListener("pointermove", function(e){
+    if (!dragging) return;
+    var dx = e.clientX - sx, dy = e.clientY - sy;
+    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) moved = true;
+    var nx = Math.max(0, Math.min(window.innerWidth - el.offsetWidth, ox + dx));
+    var ny = Math.max(0, Math.min(window.innerHeight - el.offsetHeight, oy + dy));
+    el.style.left = nx + "px"; el.style.top = ny + "px"; el.style.right = "auto"; el.style.bottom = "auto";
+  });
+  el.addEventListener("pointerup", function(){
+    if (!dragging) return;
+    dragging = false; el.style.cursor = "grab";
+    if (moved) { var r = el.getBoundingClientRect(); saved.left = Math.round(r.left); saved.top = Math.round(r.top); persist(); }
+  });
+  el.addEventListener("click", function(e){
+    if (moved) { moved = false; return; }
+    if (e.target === hide) { collapsed = true; saved.collapsed = true; persist(); style(); return; }
+    if (collapsed) { collapsed = false; saved.collapsed = false; persist(); style(); return; }
+    window.open(MOUNT, "_blank");
+  });
+
+  style();
+  function mount(){ if (document.body) document.body.appendChild(el); }
+  if (document.body) mount(); else document.addEventListener("DOMContentLoaded", mount);
+})();
+</script>
+</body>
+</html>

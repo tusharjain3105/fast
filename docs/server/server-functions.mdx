@@ -154,6 +154,42 @@ What the caller receives is the message and nothing else. The stack stays on the
 server and is written to the server log, because that is the only place the rest
 of it exists.
 
+### A server function as a form action
+
+Hand a server function to `form({ action })` and render the form with `<Form of>`, and the
+same function serves both paths (PRD-49): with JavaScript, `submit()` calls it over
+`/__fast/rpc`; without, the form posts its page and the server calls it directly, after the
+CSRF check, the body limit and the form's own validators. It receives the form's values as
+one argument, so its schema is a one-element tuple of an object:
+
+```ts
+// server/signup.server.ts
+export const createAccount = rpc(
+  z.tuple([z.object({ handle: z.string().min(3), email: z.email() })]),
+  async (values) => {
+    if (await handleTaken(values.handle)) throw error(409, "That handle is taken.");
+    return db.insert(users).values(values).returning();
+  },
+);
+```
+
+```tsx
+const signup = form({
+  fields: { handle: { value: "" }, email: { value: "" } },
+  action: createAccount,
+  redirect: "/welcome",
+});
+
+<Form of={signup}>...</Form>
+```
+
+The rules of the endpoint hold on both paths. The id must name a registered function before
+anything runs, the argument schema checks the values (its issues land on the form's fields),
+and an unexpected throw shows a generic message under `fast start`: throw
+`error(status, message)` for a message the visitor should read. Middleware follows the
+request: with JavaScript the call is an ordinary `/__fast/rpc` request with the function's
+chain, without it the post is a request to the page with the page's chain. See [form](../reactivity/form.mdx).
+
 ### Authorisation is still yours
 
 `rpc()` makes a function reachable. It does not decide whether *this* caller may
@@ -180,12 +216,11 @@ SSR render gets, so cookies and headers are where you expect them.
 | Typed arguments and return | Yes, through the import | Yes | Yes, with validators |
 | Arguments checked at runtime | Yes, a schema is required where there are arguments | Not built in: the docs call `safeParse` inside the action | With `.validator()` (a function or a Zod schema) |
 | Return value cut to declared fields | Yes, `{ response }` | Not described | Not described; return types are checked by TypeScript only |
-| Progressive enhancement | No. A form needs JavaScript | Yes, Server Actions submit without it | No |
+| Progressive enhancement | Yes, as a `form()`'s action through `<Form of>` | Yes, Server Actions submit without it | No |
 | Transport | One POST endpoint | Framework-managed action ids | One endpoint per function |
 | Values beyond JSON | `undefined`, `Date`, `Map`, `Set`, `BigInt` | A similar set, via the RSC serialiser | A similar set, via its own serialiser |
 
-Where Fast is behind: no progressive enhancement, and no colocation. Both are
-tracked as open work.
+Where Fast is behind: no colocation. It is tracked as open work.
 
 Where it differs by choice: the allowlist. A `"use server"` file exposes every
 export in it, which is the failure mode the two-layer design exists to prevent.

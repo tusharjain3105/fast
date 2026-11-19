@@ -18,8 +18,8 @@ import {
   flowsPinning,
   flowsPubsub,
   readFlowBundles,
-  startFlows,
   runFlowsCommand,
+  startFlows,
   writeFlowBundles,
 } from "../src/flows";
 
@@ -620,7 +620,9 @@ describe("fast start: stored code that fails to load", () => {
     expect(cli(["build"]).code).toBe(0);
     const refused = cli(["start", "--port", "0"]);
     expect(refused.code).toBe(1);
-    expect(refused.out).toContain("could not load its stored code: boom");
+    // Edited in the database, the code no longer hashes to its version, so it is never run.
+    expect(refused.out).toContain("could not load its stored code: stored code for flow version");
+    expect(refused.out).not.toContain("boom");
     expect(refused.out).not.toContain("    at ");
   }, 60_000);
 });

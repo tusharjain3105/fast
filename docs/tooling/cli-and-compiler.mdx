@@ -15,8 +15,13 @@ fast build --compile     # production build, plus a standalone binary
 fast build --no-audit    # skip the client bundle audit
 fast start               # serve a production build
 fast config [--json]     # print the resolved fast.config.ts
-fast studio              # open Fast Studio
+fast types               # write .fast/routes.d.ts and each route's ./$types, then exit
+fast env example [--check] # write .env.example from env.ts (--check: fail if stale)
+fast studio [dir]        # Studio on 127.0.0.1:4700 with a token, supervising fast dev
+fast studio mcp [dir]    # the Fast MCP server over stdio, for Claude Code
 fast upgrade             # move the app to the newest local release
+fast patch [--dry-run] [--force]   # security advisories for the installed @fast/*; update to the fix
+fast patch --status [--port <n>]   # a running server's patch level and shields
 fast --version           # print the CLI version
 
 fast db:push             # apply schema directly, development only
@@ -105,13 +110,22 @@ export default { dev: { fastUpdateNotice: false } };
 
 `fast build` produces the production bundle, the route manifest and the server entry, and runs the audit. `fast start` serves the result.
 
-`fast build --compile` does everything `fast build` does, then bundles the server
-entry and Bun-compiles it into a single executable at `.fast/dist/bin/server-entry`.
-The binary carries the route manifest and the server, so it runs without `bun`, without
-`node_modules` and without the CLI. It is the deployment path for a container or a
-machine you do not want a toolchain on. The intermediate bundle is left at
-`.fast/dist/server-entry-bundled.js` on purpose, for when the binary misbehaves and you
-need something readable to look at.
+The server entry, `.fast/dist/server/index.js`, is a single file holding the app: its compiled routes and the route manifest. Fast itself is not in it: every `@fast/*` import is loaded from the app's `node_modules` when the server starts, so a patch release of Fast reaches a built app with a restart and no rebuild, and the bundle needs `@fast/cli` and `@fast/core` installed beside it, as the app's dependencies (create-fast lists them there, so a production install keeps them). `bun .fast/dist/server/index.js` starts the same production server as `fast start`, with the same environment (`PORT`, `HOST`, `NODE_ENV`, which defaults to `production`, and the env.ts check before any route loads), with no `fast` command needed. It serves the app folder it was built in, by its absolute path, and reads `fast.config.ts`, `public/` and the rest of `.fast/dist` from there, so run it where it was built. For a server that can move, use `--compile`.
+
+`fast build --compile` does everything `fast build` does, then compiles the server into a
+single executable at `.fast/dist/bin/server-entry`. The binary carries the route manifest, the
+server, and the app modules `fast start` would otherwise import from source: `fast.config.ts`,
+`flows/**/*.flow.ts`, `db/index.ts` and every `.server` module. It runs without `bun`, without
+`node_modules` and without the CLI, and reads the same environment as `fast start` (`PORT`,
+`HOST`, `NODE_ENV`, which defaults to `production`, and the app's own variables).
+
+It serves the app folder it sits in (`<app>/.fast/dist/bin/`), or the one `FAST_APP_DIR` names,
+and nothing about the machine it was built on, so the folder can move. From that folder it reads
+the built output (`.fast/dist`) and `public/`; deploy those with it. In the app's own modules,
+`import.meta.dir` (and `dirname`, `path`, `filename`, `url`) point into that folder, so a database
+opened beside `db/index.ts` is found where it is on disk, not inside the binary. The compiler is
+not loaded: the pages were compiled at build time. A build whose bundling or compile step fails
+exits non-zero.
 
 Server rendering compiles each page's markup to string templates, which is faster than walking every element through the JSX runtime and produces the same bytes. Whether it does is decided at `fast build` time: the build reads `ssr.templates` (and `FAST_SSR_TEMPLATES`), records its choice in `.fast/dist/ssr.json`, and `fast start` serves with that choice even if the config has changed since. `FAST_SSR_TEMPLATES` set when running `fast start` against a source tree still overrides it, with a warning when it disagrees with what the build recorded. It has no effect on a bundled server, `.fast/dist/server/index.js` or the `fast build --compile` binary: their pages were compiled into the bundle at build time, so set it for `fast build` instead. `fast dev` reads the config when it starts. To turn templates off:
 
@@ -120,15 +134,45 @@ Server rendering compiles each page's markup to string templates, which is faste
 export default { ssr: { templates: false } };
 ```
 
+`fast start` compresses HTML, JS, CSS, JSON and SVG responses of 1 KB or more: Brotli when the request accepts it, else gzip, else the plain bytes, with `Vary: Accept-Encoding` on every one of those types. It compresses the finished response, after the security headers and the CSP nonce or hashes, so a page with a nonce is compressed per response. A pre-rendered page, a public file and a constant handler are compressed once at startup and kept, within the same `publicMaxMemoryBytes` budget the public folder uses; one that does not fit is served as it is. A page with a public `Cache-Control` (a static or ISR page, a hashed client script) is compressed once per distinct body. A response that already has a `Content-Encoding`, sets `Cache-Control: no-transform`, sets a cookie, or answers a request that called `csrfToken()` is sent as it is; the last two keep a secret out of reach of a compression side channel (see the `server.compression` caveat in [configuration](./config.mdx)). If compressing fails, the plain bytes are sent. The body is read whole before it is compressed, so a route that streams HTML or JSON should set `no-transform`. `fast dev` never compresses. Behind a proxy or CDN that compresses, turn it off:
+
+```ts
+// fast.config.ts
+export default { server: { compression: false } };
+```
+
 One caveat: `fast start` does not check that the build is current. A stale `dist` is served silently, so make `build` and `start` adjacent in your deploy script rather than trusting whatever is on disk.
 
 Studio:
 
 ```bash
-fast studio    # opens http://localhost:3000/__studio, served by `fast dev`
+fast dev       # Studio at http://localhost:3000/__studio, served by the dev server
+fast studio    # Studio as its own process with the Fast MCP server; see tooling/studio.mdx
 ```
 
 Its database panel browses tables, edits rows and runs queries against the development database. It is a development tool and expects to talk to a database you are willing to break. In an app with flows, its Flows and Mail panels show runs and caught mail; see [Studio](../studio/overview.mdx).
+
+### fast patch
+
+Reads Fast's signed advisory feed (or the `FAST_ADVISORY_FEED` mirror; `off` turns it off) and lists each advisory that affects the `@fast/*` versions installed in `node_modules`: its id, severity, the installed and fixed versions, whether it carries a shield and whether its fix needs a rebuild. Then it moves every `@fast/*` the app lists to the lowest patch release that fixes them (they are released together, and `@fast/cli` depends on its exact `@fast/core`), never to another minor or major, rewriting each range in `package.json` (`^`, `~` and exact keep their form; a tag such as `latest` becomes `^<fix>`) and running `bun install`. It says what changed and to restart the server.
+
+| Option | Does |
+|---|---|
+| `--dry-run` | Lists and says what would change; changes nothing |
+| `--force` | Updates even with uncommitted changes to `package.json` or `bun.lock` (refused otherwise, in a git repository) |
+| `--status [--port <n>]` | Asks the server on `127.0.0.1:<port>` (default `PORT`, else 3000) for its local `/__fast/health` details: the versions it runs, what it was patched from, the feed and each shield's hit count. With no supervised server there, the feed's view of the app |
+
+A `workspace:`, `file:`, `link:` or git range is not rewritten: move it yourself. A failed install puts `package.json` back.
+
+| Exit code | Meaning |
+|---|---|
+| 0 | Nothing to do, or updated |
+| 1 | Refused (uncommitted lockfile, a range it does not rewrite) or the install failed |
+| 2 | An unknown option |
+| 3 | No verified feed: `off`, no key pinned in this Fast version, or none fetched or cached |
+| 10 | Advisories pending: listed, a dry run, a fix in another minor, or a server running a patch the lockfile lacks |
+
+`fast dev` prints one line for each advisory affecting the installed version, and one when `.fast/patches` holds a patch release newer than the lockfile installs (production ran it, the repository does not have it); Studio shows the same lines. See [security patches](../security/patches.mdx).
 
 ### fast flows
 

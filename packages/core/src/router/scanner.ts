@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 
+import { contextReads } from "../../../compiler/src/constant-handler";
 import { readFlowSteps } from "../../../compiler/src/flow-screens";
 import { readRouteExports, type RouteExports } from "../../../compiler/src/route-exports";
 import { LAYOUT_FILE } from "./layout-chain";
@@ -84,6 +85,8 @@ export interface RouteFileInfo {
   /** Route map key: the file-style path (/users/[id]) or the path override. */
   id: string;
   exports: RouteExports;
+  /** Methods with a body that this file's handler is proven never to read (PRD-88 FR4). */
+  ignoresBody?: HttpMethod[];
 }
 
 export interface ScannedRouteEntry {
@@ -99,6 +102,11 @@ export interface ScannedRouteEntry {
   socketFile: string | undefined;
   /** Method name to the file that exports it. */
   methods: Partial<Record<HttpMethod, string>>;
+  /**
+   * Methods whose handler is proven never to read `body`, so the server leaves the request
+   * stream alone (PRD-88 FR4). A method not listed has its body parsed before it runs.
+   */
+  ignoresBody?: HttpMethod[];
   /** The page file's `navigation` string literal, read without importing it. */
   navigation: string | undefined;
   /**
@@ -271,6 +279,7 @@ function mergeRouteFiles(dir: string, files: RouteFileInfo[]): ScannedRouteEntry
         hasLoader,
         socketFile: hasSocket ? info.filePath : undefined,
         methods,
+        ...(info.ignoresBody === undefined ? {} : { ignoresBody: [...info.ignoresBody] }),
         navigation: hasPage ? pageNavigation(info.exports) : undefined,
         ...(hasPage ? stepsOf(info) : {}),
       });
@@ -312,6 +321,9 @@ function mergeRouteFiles(dir: string, files: RouteFileInfo[]): ScannedRouteEntry
 
     existing.filePaths.push(info.filePath);
     Object.assign(existing.methods, methods);
+    if (info.ignoresBody !== undefined) {
+      existing.ignoresBody = [...(existing.ignoresBody ?? []), ...info.ignoresBody];
+    }
     if (hasSocket) existing.socketFile = info.filePath;
     if (hasLoader) existing.hasLoader = true;
     if (hasPage) {
@@ -327,10 +339,39 @@ function mergeRouteFiles(dir: string, files: RouteFileInfo[]): ScannedRouteEntry
   return [...byPath.values()].sort((a, b) => compareRouteSpecificity(a.path, b.path));
 }
 
+// GET and HEAD carry no body, so only these methods are worth proving.
+const BODY_METHODS: readonly HttpMethod[] = ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"];
+
+/** The methods `filePath` exports whose handler provably never reads `body`. */
+function bodylessMethods(filePath: string, source: string, exports: RouteExports): HttpMethod[] {
+  const found: HttpMethod[] = [];
+  for (const method of BODY_METHODS) {
+    if (!exports.names.includes(method)) continue;
+    const reads = contextReads({ filename: filePath, source }, method);
+    if (reads !== null && !reads.has("body")) found.push(method);
+  }
+  return found;
+}
+
 const STATIC_SEGMENT = /^[A-Za-z0-9._~-]+$/;
 const PARAM_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
-/** Checks an `export const path` value and returns it. Throws naming the file. */
+/** The bracket form of a path written with `:name` and `*name`, for the refusal's hint. */
+function bracketForm(value: string): string {
+  return value
+    .split("/")
+    .map((segment) => {
+      if (segment.startsWith(":")) return `[${segment.slice(1)}]`;
+      if (segment.startsWith("*")) return `[...${segment.slice(1) || "slug"}]`;
+      return segment;
+    })
+    .join("/");
+}
+
+/**
+ * Checks an `export const path` value, written as file names are (`/u/[id]`,
+ * `/docs/[...rest]`), and returns its URL pattern (`/u/:id`). Throws naming the file.
+ */
 export function validatePathOverride(value: string, filePath: string): string {
   function fail(reason: string): never {
     throw new RouteTableError(
@@ -341,24 +382,34 @@ export function validatePathOverride(value: string, filePath: string): string {
   if (value === "/") return value;
   if (value.endsWith("/")) fail("must not end with /");
   const segments = value.slice(1).split("/");
+  // One syntax everywhere (PRD-88): params are named as in file and folder names.
+  if (segments.some((segment) => segment.startsWith(":") || segment.startsWith("*"))) {
+    fail(
+      `uses :name or *name. Name params as file names do: ` +
+        `export const path = ${JSON.stringify(bracketForm(value))}`,
+    );
+  }
   const names = new Set<string>();
+  const converted: string[] = [];
   for (let i = 0; i < segments.length; i++) {
     const segment = segments[i];
     if (segment === "") fail("has an empty segment");
-    if (!segment.startsWith(":") && !segment.startsWith("*")) {
+    if (!segment.startsWith("[") || !segment.endsWith("]")) {
       if (!STATIC_SEGMENT.test(segment)) {
-        fail(`has ${segment}, which is neither a plain segment nor :name or *name`);
+        fail(`has ${segment}, which is neither a plain segment nor [name] or [...name]`);
       }
+      converted.push(segment);
       continue;
     }
-    if (segment.startsWith("*") && i !== segments.length - 1)
-      fail("has a * segment before the end");
-    const name = segment === "*" ? "slug" : segment.slice(1);
+    const catchAll = segment.startsWith("[...");
+    if (catchAll && i !== segments.length - 1) fail("has a [...name] segment before the end");
+    const name = catchAll ? segment.slice(4, -1) : segment.slice(1, -1);
     if (!PARAM_NAME.test(name)) fail(`has an invalid parameter name in ${segment}`);
     if (names.has(name)) fail(`names the parameter ${name} twice`);
     names.add(name);
+    converted.push(convertSegment(segment));
   }
-  return value;
+  return `/${converted.join("/")}`;
 }
 
 function routeIdFor(dir: string, filePath: string): string {
@@ -445,8 +496,10 @@ export function createRouteIndex(dir: string, label: string = basename(dir)): Ro
     }
 
     let exports: RouteExports;
+    let source: string;
     try {
-      exports = readRouteExports(filePath, fs.readFileSync(filePath, "utf8"));
+      source = fs.readFileSync(filePath, "utf8");
+      exports = readRouteExports(filePath, source);
     } catch (cause) {
       const detail = cause instanceof Error ? cause.message : String(cause);
       broken.set(
@@ -521,7 +574,7 @@ export function createRouteIndex(dir: string, label: string = basename(dir)): Ro
           filePath,
           new RouteTableError(
             `${filePath} exports path, but not as a string literal. Fast reads it without ` +
-              `running the file, so write it as export const path = "/u/:id".`,
+              `running the file, so write it as export const path = "/u/[id]".`,
           ),
         );
         return;
@@ -534,7 +587,14 @@ export function createRouteIndex(dir: string, label: string = basename(dir)): Ro
       }
       id = override;
     }
-    byFile.set(filePath, { filePath, routePath, id, exports });
+    const ignoresBody = bodylessMethods(filePath, source, exports);
+    byFile.set(filePath, {
+      filePath,
+      routePath,
+      id,
+      exports,
+      ...(ignoresBody.length === 0 ? {} : { ignoresBody }),
+    });
   }
 
   function walk(currentDir: string): void {

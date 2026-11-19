@@ -1,11 +1,11 @@
-import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { useDom } from "../setup/dom";
 
-if (typeof document === "undefined") GlobalRegistrator.register();
+useDom();
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
 import { _resetBootState, _setSSR } from "../../src/reactivity/env";
-import { query } from "../../src/reactivity/query";
+import { _resetSharedQueries, query } from "../../src/reactivity/query";
 import { renderToString } from "../../src/ssr/render";
 
 /**
@@ -32,6 +32,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // Keyed queries share an entry while live (PRD-139); these tests never dispose theirs.
+  _resetSharedQueries();
   _setSSR(false);
   _resetBootState();
 });

@@ -1,6 +1,7 @@
 import type { PageResult } from "../dom/page-result";
 import type { GuardFn } from "./guards";
 import { matchPath } from "./match-path";
+import type { SeoModule } from "./seo";
 import type { TitleModule } from "./title";
 
 export type RenderMode = "static" | "isr" | "ppr" | "ssr";
@@ -47,8 +48,12 @@ export interface RouteConfig<P extends string = string> {
   flowSteps?: readonly string[];
   // The page's `title` export (PRD-125), resolved on client navigation.
   title?: unknown;
-  // The layouts' `title` and `titleTemplate` exports, outermost first, like `layouts`.
-  layoutTitles?: readonly TitleModule[];
+  // The page's `description` and `image` exports (PRD-127), registered only with a seo block.
+  description?: unknown;
+  image?: unknown;
+  // The layouts' `title` and `titleTemplate` exports, outermost first, like `layouts`, and
+  // with a seo block their `description` and `image`.
+  layoutTitles?: readonly (TitleModule & SeoModule)[];
   // params() enumerates all param sets for static SSG build of dynamic routes.
   params?: () => Array<Record<string, string>> | Promise<Array<Record<string, string>>>;
 }
@@ -82,9 +87,42 @@ export interface RouteHandler {
   filePath: string;
 }
 
+/**
+ * What a lazy route's modules contribute once loaded (PRD-69): the page, its layout
+ * chain and the title and SEO exports client navigation resolves.
+ */
+export type LoadedRoute = Pick<
+  RouteConfig,
+  "page" | "layouts" | "title" | "description" | "image" | "layoutTitles"
+>;
+
+/**
+ * A route whose page and layout modules are imported when it is about to render
+ * (PRD-69), so a module-level query() in it runs on that page and no other. The
+ * generated boot script registers every file route but the current one this way.
+ */
+export interface LazyRouteConfig<P extends string = string> {
+  path: P;
+  lazy: () => Promise<LoadedRoute>;
+  /** The URLs of the route's modules, for `<a prefetch>` to fetch without running them. */
+  preload?: readonly string[];
+  serverNav?: boolean;
+  loader?: boolean;
+  flowSteps?: readonly string[];
+}
+
+/** A matched route. A lazy route has no `page` until `loadRoute` resolves for it. */
+export type MatchedRoute<P extends string = string> = Omit<RouteConfig<P>, "page"> & {
+  page?: RouteConfig<P>["page"];
+  lazy?: () => Promise<LoadedRoute>;
+  preload?: readonly string[];
+};
+
 export interface CompiledRoute {
   path: string;
-  page: RouteComponent;
+  page?: RouteComponent;
+  lazy?: () => Promise<LoadedRoute>;
+  preload?: readonly string[];
   layout?: RouteComponent;
   // oxlint-disable-next-line typescript/no-explicit-any -- internal registry
   guard?: GuardFn<any>;
@@ -147,8 +185,10 @@ function compileRoutePath(path: string): { regex: RegExp; paramNames: string[] }
  * Registers an array of configuration-based routes.
  * The order of registration dictates the matching priority (first exact match wins).
  */
-// oxlint-disable-next-line typescript/no-explicit-any -- generic config
-export function registerRoutes<const T extends readonly RouteConfig<any>[]>(routes: T): void {
+export function registerRoutes<
+  // oxlint-disable-next-line typescript/no-explicit-any -- generic config
+  const T extends readonly (RouteConfig<any> | LazyRouteConfig)[],
+>(routes: T): void {
   for (const route of routes) {
     const { regex, paramNames } = compileRoutePath(route.path);
     _routes.push({
@@ -160,7 +200,7 @@ export function registerRoutes<const T extends readonly RouteConfig<any>[]>(rout
 }
 
 export interface RouteMatchResult<P extends string = string> {
-  route: RouteConfig<P>;
+  route: MatchedRoute<P>;
   params: ExtractParams<P>;
   /**
    * Matched through a flow step (PRD-150 `urls: true`): `<page>/<step>` renders the page,
@@ -206,4 +246,54 @@ function matchFlowStep(pathname: string): RouteMatchResult | null {
     return { route: route as any, params: params as any, step: { base, name } };
   }
   return null;
+}
+
+// ---------------------------------------------------------------------------
+// Lazy routes (PRD-69)
+// ---------------------------------------------------------------------------
+
+// One load per route object, shared by every Outlet and the boot; a failed one is forgotten.
+const routeLoads = new WeakMap<object, Promise<void>>();
+const loadedRoutes = new WeakSet<object>();
+
+/** True when the route can render now: it was registered with its page, or its modules loaded. */
+export function routeLoaded(route: MatchedRoute): boolean {
+  return route.lazy === undefined || loadedRoutes.has(route);
+}
+
+/** Imports a lazy route's modules once and puts what they export on its registration. */
+export function loadRoute(route: MatchedRoute): Promise<void> {
+  const lazy = route.lazy;
+  if (lazy === undefined || loadedRoutes.has(route)) return Promise.resolve();
+  const inFlight = routeLoads.get(route);
+  if (inFlight !== undefined) return inFlight;
+  const load = lazy().then(
+    (loaded) => {
+      Object.assign(route, loaded);
+      loadedRoutes.add(route);
+    },
+    (error: unknown) => {
+      routeLoads.delete(route);
+      throw error;
+    },
+  );
+  routeLoads.set(route, load);
+  return load;
+}
+
+/**
+ * Loads the route `pathname` matches before the app hydrates or mounts. False when its
+ * modules failed to load: the boot then leaves the server's page alone rather than hydrate
+ * a route it cannot render.
+ */
+export async function _loadRouteFor(pathname: string): Promise<boolean> {
+  const match = matchRoute(pathname);
+  if (match === null) return true;
+  try {
+    await loadRoute(match.route);
+    return true;
+  } catch (error) {
+    console.error(`[fast] the modules for ${match.route.path} failed to load`, error);
+    return false;
+  }
 }

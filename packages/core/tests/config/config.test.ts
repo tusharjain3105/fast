@@ -3,13 +3,17 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import {
-  defineConfig,
   type CrossOriginOpenerPolicyValue,
   type CrossOriginResourcePolicyValue,
+  defineConfig,
+  type FastAppConfig,
+  type FastAppIconsConfig,
+  type FastAutoPatchConfig,
   type FastCacheConfig,
   type FastConfig,
   type FastCspConfig,
   type FastDevConfig,
+  type FastFlowsConfig,
   type FastHstsConfig,
   type FastIconsConfig,
   type FastPublicMemoryConfig,
@@ -17,9 +21,9 @@ import {
   type FastSecurityConfig,
   type FastSecurityHeadersConfig,
   type FastSecurityJsonConfig,
+  type FastSeoConfig,
   type FastServerConfig,
   type FastSsrConfig,
-  type FastFlowsConfig,
   type FastStudioConfig,
   type FastValidationConfig,
   type PermissionsFeature,
@@ -63,10 +67,14 @@ const BLOCK_VARIABLES: Record<string, string> = {
   studio: "studio",
   flows: "flows",
   security: "security",
+  seo: "seo",
+  app: "app",
+  appIcons: "app.icons",
   csp: "security.csp",
   headers: "security.headers",
   hsts: "security.headers.hsts",
   json: "security.json",
+  autoPatch: "security.autoPatch",
   validation: "validation",
 };
 
@@ -157,11 +165,26 @@ describe("FastConfig: one documented member per listed key", () => {
     const headers: Equal<keyof FastSecurityHeadersConfig, FieldsOf<"security.headers">> = true;
     const hsts: Equal<keyof FastHstsConfig, FieldsOf<"security.headers.hsts">> = true;
     const json: Equal<keyof FastSecurityJsonConfig, FieldsOf<"security.json">> = true;
+    const autoPatch: Equal<keyof FastAutoPatchConfig, FieldsOf<"security.autoPatch">> = true;
     const validation: Equal<keyof FastValidationConfig, FieldsOf<"validation">> = true;
+    const seo: Equal<keyof FastSeoConfig, FieldsOf<"seo">> = true;
+    const app: Equal<keyof FastAppConfig, FieldsOf<"app">> = true;
+    const appIcons: Equal<keyof FastAppIconsConfig, FieldsOf<"app.icons">> = true;
     expect([top, server, cache, dev, ssr, routes, studio, flows, memory, icons]).not.toContain(
       false,
     );
-    expect([security, csp, headers, hsts, json, validation]).not.toContain(false);
+    expect([
+      security,
+      csp,
+      headers,
+      hsts,
+      json,
+      autoPatch,
+      validation,
+      seo,
+      app,
+      appIcons,
+    ]).not.toContain(false);
   });
 
   it("the literal unions are the values the validator accepts", () => {

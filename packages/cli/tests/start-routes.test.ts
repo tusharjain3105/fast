@@ -3,6 +3,8 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
+import { CLIENT_ENTRY_URL } from "./helpers/client-build";
+
 // PRD-68: `fast start` serves route paths through Bun's router with a plan made
 // at startup. These pin what that must not change.
 
@@ -453,7 +455,8 @@ describe("fast start - pages and the fetch fallback", () => {
   });
 
   it("serves the built client entry", async () => {
-    const res = await fetch(`${origin}/.fast/dist/client-entry.js`);
+    const page = await (await fetch(`${origin}/page`)).text();
+    const res = await fetch(`${origin}${CLIENT_ENTRY_URL.exec(page)?.[0] ?? "/missing"}`);
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("application/javascript");
   });
@@ -841,5 +844,101 @@ describe("fast start - constant handlers as pre-built static Responses", () => {
       headers: { origin: "https://app.example", "access-control-request-method": "GET" },
     });
     expect(preflight.headers.get("access-control-allow-origin")).toBe("https://app.example");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-153 round 2: handlers under a root middleware, answered inside its chain
+// ---------------------------------------------------------------------------
+
+const CHAINED_APP: Record<string, string> = {
+  "routes/_middleware.ts":
+    `import { Fast } from "@fast/core/server";\n` +
+    `export default async function (ctx, next) {\n` +
+    `  if (ctx.request.headers.get("x-refuse") === "1") return new Response("refused", { status: 403 });\n` +
+    `  ctx.user = { id: ctx.cookies.get("sid") ?? "anon" };\n` +
+    `  const seen = ctx.url.pathname + ctx.url.search;\n` +
+    `  ctx.url.searchParams.set("mw", "1");\n` +
+    `  const response = await next();\n` +
+    `  response.headers.set("X-Mw", seen);\n` +
+    `  if (ctx.request.headers.get("x-quiet") === "1") return;\n` +
+    `  return response;\n` +
+    `}\n`,
+  "routes/hits.ts": `let hits = 0;\n` + `export function GET() { hits += 1; return { hits }; }\n`,
+  "routes/me.ts":
+    `import { Fast } from "@fast/core/server";\n` +
+    `export function GET({ url, query }) {\n` +
+    `  return { user: Fast.server?.user ?? null, href: url.pathname + url.search, query };\n` +
+    `}\n` +
+    `export function POST({ body }) { return { body: body ?? null }; }\n`,
+  "routes/users/[id].ts":
+    `import { Fast } from "@fast/core/server";\n` +
+    `export function GET({ params, url }) {\n` +
+    `  return { id: params.id, user: Fast.server?.user ?? null, href: url.pathname + url.search };\n` +
+    `}\n` +
+    `export function DELETE() { throw new Error("delete failed"); }\n`,
+};
+
+describe("fast start - handlers inside a root middleware's chain", () => {
+  let app: StartedApp;
+
+  beforeAll(async () => {
+    app = await startApp("chained", CHAINED_APP);
+  }, 60_000);
+
+  afterAll(async () => {
+    await app?.stop();
+  });
+
+  it("a static path's handler runs inside the chain, reading what the middleware set", async () => {
+    const res = await fetch(`${app.origin}/me?q=1`, { headers: { cookie: "sid=7" } });
+    expect(res.headers.get("x-mw")).toBe("/me?q=1");
+    expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+    // The handler's url is the request's, not the one the middleware edited.
+    expect(await res.json()).toEqual({ user: { id: "7" }, href: "/me?q=1", query: { q: "1" } });
+  });
+
+  it("a pattern's handler runs inside the chain, with its own params", async () => {
+    const res = await fetch(`${app.origin}/users/42`);
+    expect(res.headers.get("x-mw")).toBe("/users/42");
+    expect(await res.json()).toEqual({ id: "42", user: { id: "anon" }, href: "/users/42" });
+  });
+
+  it("a middleware's refusal answers before the handler runs", async () => {
+    const before = (await (await fetch(`${app.origin}/hits`)).json()) as { hits: number };
+    const refused = await fetch(`${app.origin}/hits`, { headers: { "x-refuse": "1" } });
+    expect(refused.status).toBe(403);
+    expect(await refused.text()).toBe("refused");
+    const after = (await (await fetch(`${app.origin}/hits`)).json()) as { hits: number };
+    expect(after.hits).toBe(before.hits + 1);
+    const pattern = await fetch(`${app.origin}/users/1`, { headers: { "x-refuse": "1" } });
+    expect(pattern.status).toBe(403);
+  });
+
+  it("a middleware returning nothing after next() answers with the handler's response", async () => {
+    const res = await fetch(`${app.origin}/me`, { headers: { "x-quiet": "1" } });
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-mw")).toBe("/me");
+    expect(((await res.json()) as { href: string }).href).toBe("/me");
+  });
+
+  it("HEAD, a POST body and a handler's throw answer as before, inside the chain", async () => {
+    const head = await fetch(`${app.origin}/me`, { method: "HEAD" });
+    expect(head.status).toBe(200);
+    expect(head.headers.get("x-mw")).toBe("/me");
+    expect(await head.text()).toBe("");
+    const posted = await fetch(`${app.origin}/me`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ a: 1 }),
+    });
+    expect(posted.headers.get("x-mw")).toBe("/me");
+    expect(await posted.json()).toEqual({ body: { a: 1 } });
+    const thrown = await fetch(`${app.origin}/users/1`, { method: "DELETE" });
+    expect(thrown.status).toBe(500);
+    expect(thrown.headers.get("x-mw")).toBe("/users/1");
+    const refusedMethod = await fetch(`${app.origin}/users/1`, { method: "PUT" });
+    expect(refusedMethod.status).toBe(405);
+    expect(refusedMethod.headers.get("x-mw")).toBe("/users/1");
   });
 });

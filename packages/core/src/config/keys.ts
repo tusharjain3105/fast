@@ -231,6 +231,23 @@ export const CONFIG_KEYS = [
     summary: "`fast start` serves handlers proven constant as static responses.",
   },
   {
+    path: "server.compression",
+    type: "boolean",
+    accepts: ["boolean"],
+    defaultValue: true,
+    defaultText: "true",
+    summary:
+      "`fast start` compresses text responses with Brotli or gzip. `false` leaves it to a proxy.",
+  },
+  {
+    path: "server.health",
+    type: "string",
+    accepts: ["string"],
+    defaultText: "none, no health route",
+    summary:
+      'A path such as "/healthz" answering 200, or 503 once shutting down, ahead of middleware.',
+  },
+  {
     path: "ssr",
     type: "object",
     accepts: ["object"],
@@ -541,6 +558,55 @@ export const CONFIG_KEYS = [
       "An unsafe request with a form, text/plain or untyped body and no CSRF token is a 403.",
   },
   {
+    path: "security.autoPatch",
+    type: "boolean or object",
+    accepts: ["boolean", "object"],
+    defaultText: "{ critical: true }",
+    summary:
+      "Fixes from Fast's signed advisory feed: which severities act, and whether they swap code. `false`: off.",
+  },
+  {
+    path: "security.autoPatch.critical",
+    type: "boolean",
+    accepts: ["boolean"],
+    defaultValue: true,
+    defaultText: "true",
+    summary:
+      "Act on critical advisories. An object keeps this on unless it says `critical: false`.",
+  },
+  {
+    path: "security.autoPatch.high",
+    type: "boolean",
+    accepts: ["boolean"],
+    defaultValue: false,
+    defaultText: "false",
+    summary: "Act on high advisories.",
+  },
+  {
+    path: "security.autoPatch.medium",
+    type: "boolean",
+    accepts: ["boolean"],
+    defaultValue: false,
+    defaultText: "false",
+    summary: "Act on medium advisories.",
+  },
+  {
+    path: "security.autoPatch.low",
+    type: "boolean",
+    accepts: ["boolean"],
+    defaultValue: false,
+    defaultText: "false",
+    summary: "Act on low advisories.",
+  },
+  {
+    path: "security.autoPatch.code",
+    type: "boolean",
+    accepts: ["boolean"],
+    defaultValue: false,
+    defaultText: "false",
+    summary: "Let those advisories swap in Fast's fixed patch release, not only run shields.",
+  },
+  {
     path: "validation",
     type: "string, false or object",
     accepts: ["string", "false", "object"],
@@ -569,6 +635,115 @@ export const CONFIG_KEYS = [
     defaultText: "none",
     summary:
       "Visitor preferences applied to `<html>` before the first paint, each in a `fast-pref-<name>` cookie.",
+  },
+  {
+    path: "seo",
+    type: "object",
+    accepts: ["object"],
+    defaultText: "none, no SEO tags or files",
+    summary:
+      "Meta description, canonical, Open Graph and Twitter tags on every page, and a generated `sitemap.xml` and `robots.txt`.",
+  },
+  {
+    path: "seo.description",
+    type: "string",
+    accepts: ["string"],
+    defaultText: "none",
+    summary: "The meta description of a page with no `description` of its own or from a layout.",
+  },
+  {
+    path: "seo.image",
+    type: "string",
+    accepts: ["string"],
+    defaultText: "none",
+    summary:
+      "The default social preview: a path in `public/`, such as `/og.png`, or an http or https URL.",
+  },
+  {
+    path: "seo.sitemap",
+    type: "boolean",
+    accepts: ["boolean"],
+    defaultText: "true",
+    summary: "Generate `sitemap.xml` from the route table and `params()`. `false` turns it off.",
+  },
+  {
+    path: "seo.robots",
+    type: "boolean",
+    accepts: ["boolean"],
+    defaultText: "true",
+    summary: "Generate `robots.txt`, naming the sitemap. `false` turns it off.",
+  },
+  {
+    path: "app",
+    type: "object",
+    accepts: ["object"],
+    defaultText: "none, no manifest or icon tags",
+    summary:
+      "A generated `manifest.webmanifest` and the manifest, theme color and icon tags in every page.",
+  },
+  {
+    path: "app.name",
+    type: "string",
+    accepts: ["string"],
+    defaultText: "`title`",
+    summary: "The installed app's name.",
+  },
+  {
+    path: "app.shortName",
+    type: "string",
+    accepts: ["string"],
+    defaultText: "`app.name`",
+    summary: "The name under a home screen icon, where the full name does not fit.",
+  },
+  {
+    path: "app.themeColor",
+    type: "string",
+    accepts: ["string"],
+    defaultText: "none",
+    summary: "A CSS color for the browser toolbar and the installed app's title bar.",
+  },
+  {
+    path: "app.backgroundColor",
+    type: "string",
+    accepts: ["string"],
+    defaultText: "none",
+    summary: "A CSS color behind the installed app while it starts.",
+  },
+  {
+    path: "app.icons",
+    type: "object",
+    accepts: ["object"],
+    defaultText: "none",
+    summary:
+      "Icon files in `public/`, each checked to exist when `fast dev` and `fast build` start.",
+  },
+  {
+    path: "app.icons.svg",
+    type: "string",
+    accepts: ["string"],
+    defaultText: "none",
+    summary: "The browser tab icon, an SVG, such as `/icon.svg`.",
+  },
+  {
+    path: "app.icons.png192",
+    type: "string",
+    accepts: ["string"],
+    defaultText: "none",
+    summary: "A 192x192 PNG for the manifest, such as `/icon-192.png`.",
+  },
+  {
+    path: "app.icons.png512",
+    type: "string",
+    accepts: ["string"],
+    defaultText: "none",
+    summary: "A 512x512 PNG for the manifest and install prompts, such as `/icon-512.png`.",
+  },
+  {
+    path: "app.icons.apple",
+    type: "string",
+    accepts: ["string"],
+    defaultText: "none",
+    summary: "The 180x180 PNG iOS uses on the home screen, such as `/apple-touch-icon.png`.",
   },
 ] as const satisfies readonly ConfigKeyInfo[];
 

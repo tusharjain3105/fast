@@ -33,7 +33,7 @@ Fast is a **complete e2e framework** — one install, one mental model, everythi
 |---|---|
 | Runtime | Bun |
 | Language | TypeScript + TSX |
-| Linter / Formatter | oxlint / oxfmt |
+| Linter / Formatter | oxlint / `bun fmt` |
 | Server | Elysia (preferred), Hono, Express (adapters) |
 | Database | `createDb` on `bun:sqlite` (`@fast/core/server`); no bundled ORM, bring your own |
 | Auth | Better Auth (wrapped via fast/auth) |
@@ -761,6 +761,29 @@ bun fast dev
 
 ---
 
+### Fast Studio as the development environment (PRD-154)
+
+Fast is a framework with an AI-native Studio: the framework stays the product, Studio is its edge.
+`fast studio` is a separate local process (127.0.0.1, a per-run token) that supervises `fast dev`
+and works before the app exists. It runs the user's own Claude Code, with their own login, so
+Studio holds no API key and nothing is hosted.
+
+- **Generators first.** Fast's tested generators write the standard parts (config, entities,
+  routes, sign-in, sockets, flows, SEO, deploy) as MCP tools Claude calls; Claude writes the
+  domain code. Every Studio build runs `check`, `build` and the app's tests itself.
+- **Entry.** `bun create fast` asks "Build in Studio or in the terminal?" (`--studio`,
+  `--terminal`); the terminal path is unchanged.
+- **Onboarding.** One description, a conversation beside a live blueprint, Build it on its own git
+  branch, try it as each role, then keep or discard.
+- **Project settings.** Add to the description; Claude proposes only what is new and Build it adds
+  it on a new branch. Nothing existing is removed; turning a capability off deletes no code.
+- **Off switch.** Dev-only and opt-in: an app created in the terminal never starts it, and nothing
+  of it reaches a production build.
+
+See `docs/tooling/studio.mdx`.
+
+---
+
 ## 18. Project Structure (recommended)
 
 ```
@@ -782,6 +805,7 @@ fast-app/
   session.config.ts         → createSession() config
   server.ts                 → Elysia app entry point
   fast.config.ts            → defineConfig(): title, lang, folders, server and dev switches
+  env.ts                    → defineEnv(): typed environment variables, checked at startup
 ```
 
 ### `fast.config.ts`
@@ -796,6 +820,23 @@ export default defineConfig({
 });
 ```
 The file and every key are optional. `FastConfig` types every key Fast reads, each with its default in the hover docs; `defineConfig` is an identity function that exists for the type. Loading checks the file against the same key list: an unknown key at any depth stops `fast dev`, `fast start` and `fast build` with the closest known key (`unknown key "publicdir". Did you mean "publicDir"?`), and a wrong type names the key path. Every shell writes `<html lang="en">` and a `width=device-width, initial-scale=1` viewport meta unless `lang` or `viewport` says otherwise; `false` leaves either out. `fast config` prints each resolved key, its value and whether it came from the file or a default; `--json` prints the object. create-fast writes the file above with the app's name, plus a commented `security` example.
+
+### `env.ts`
+```ts
+import { defineEnv, number, string, url } from "@fast/core/env";
+
+export const env = defineEnv({
+  server: { DATABASE_URL: url(), SESSION_SECRET: string(), PORT: number().default(3000) },
+  client: { PUBLIC_API_URL: url().optional() },
+});
+```
+Opt-in: without `env.ts` nothing is checked or inlined and `process.env` works as before. With it, app code imports `env` instead of reading `process.env`: values are coerced (`env.PORT` is a `number`), the object is frozen, and the built-in `string()`, `number()`, `boolean()`, `url()` and `oneOf([...])` take `.optional()` and `.default(v)`; any Standard Schema validator (zod, valibot) works too. `fast dev` and `fast start` check every key before any route loads, list each missing or invalid one with what it expected, and exit 1; in dev an edit to `.env` or `env.ts` re-runs the check into the error overlay. Values are never printed. Only `client` keys reach the browser: each starts with `PUBLIC_`, `fast build` validates and inlines them, and a server key read in browser-bound code fails the build and the dev compile with its file, line and key (reads in loaders, handlers, `rpc()` bodies and `_middleware` are server-only). `fast env example` writes `.env.example` (each key, its type, whether it is required, no values); `--check` fails when it is stale. create-fast writes both files. See `docs/tooling/env.mdx`.
+
+### Deploying
+```ts
+export default defineConfig({ server: { health: "/healthz" } });
+```
+Opt-in: `server.health` answers `200 {"status":"ok"}` with `Cache-Control: no-store` ahead of middleware, routes, the page cache, compression and Studio, and `503 {"status":"stopping"}` once `fast start` gets SIGTERM or SIGINT, while requests in flight finish (capped at 5 seconds). A route file at the same path stops startup naming both. create-fast asks "Add deployment files (Dockerfile, CI)?" (default yes, `--deploy` / `--no-deploy`): yes writes a multi-stage `Dockerfile` on `oven/bun` pinned to the app's Bun version (frozen-lockfile install and `fast build`, then a slim runtime running `fast start` as a non-root user, with a `HEALTHCHECK` on the route), a `.dockerignore` that keeps `.env*` out of the image, a GitHub Actions workflow (install, lint, build, type-check, test) with read-only permissions and SHA-pinned actions, and sets `server.health`. Environment variables come from `docker run` and are checked by `env.ts` at startup. See `docs/tooling/deploying.mdx`.
 
 ### Security headers and CSP
 Every app serves a strict Content-Security-Policy and the recommended security headers with no configuration, in `fast dev` and `fast start` alike: `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, a `Permissions-Policy` denying camera, microphone, geolocation and payment, `Cross-Origin-Opener-Policy` and `Cross-Origin-Resource-Policy` `same-origin`, and HSTS from `fast start` only. The policy has no `'unsafe-inline'`: Fast owns the HTML, so it seals every inline script and style it emits with a per-response nonce (`ssr`, `client`) or a sha256 hash of the served bytes (`static`, `isr`, `ppr`), and `'strict-dynamic'` trusts what those load. A `<script src>` written in JSX is trusted when it is same-origin or its origin is in `security.csp.scriptSrc`; inline `<script>` and `<style>` in app code and raw HTML stay blocked. The `security` block in `fast.config.ts` only adds sources to the baseline, is typed so `'unsafe-inline'` is an error, and turns things off by name (`csp: false`, `headers: false`, a header set to `false`); `csp.reportOnly` reports without blocking. Violations in `fast dev` appear in the overlay and the terminal. See `docs/server/security-headers.mdx`.

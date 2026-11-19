@@ -1,7 +1,7 @@
 import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 
-import { matchPath, type RouteParams } from "../../core/src/router/match-path";
+import { matchSegments, pathSegments, type RouteParams } from "../../core/src/router/match-path";
 import type { HttpMethod } from "../../core/src/router/routes";
 import type { RequestType } from "../../core/src/server/request-type";
 import type { RouteEntry } from "./route-table";
@@ -29,20 +29,38 @@ export type ApiDecision =
 
 const NO_PARAMS: RouteParams = Object.freeze({}) as RouteParams;
 
+// Per table entry, its Allow list with and without a page at the path: the same on every
+// request, so worked out once.
+const allowLists = new WeakMap<RouteEntry, { plain: string[]; withPage: string[] }>();
+
+function allowFor(entry: RouteEntry, hasPage: boolean): string[] {
+  let lists = allowLists.get(entry);
+  if (lists === undefined) {
+    const methods = Object.keys(entry.methods);
+    // A GET handler answers HEAD too (decideApi), so HEAD is listed wherever GET is.
+    const list = (answersGet: boolean): string[] =>
+      [...new Set([...methods, ...(answersGet ? ["GET", "HEAD"] : [])])].sort();
+    lists = { plain: list(methods.includes("GET")), withPage: list(true) };
+    allowLists.set(entry, lists);
+  }
+  return hasPage ? lists.withPage : lists.plain;
+}
+
 export function planPath(
   table: readonly RouteEntry[],
   pages: readonly { path: string }[],
   pathname: string,
 ): PathPlan {
-  const entry = table.find((e) => matchPath(e.path, pathname) !== null);
-  if (entry === undefined) return { entry, params: NO_PARAMS, hasPage: false, allow: [] };
-  const params = matchPath(entry.path, pathname) ?? {};
-  const hasPage = entry.hasPage || pages.some((r) => matchPath(r.path, pathname) !== null);
-  const methods = Object.keys(entry.methods);
-  // A GET handler answers HEAD too (decideApi), so HEAD is listed wherever GET is.
-  const answersGet = hasPage || methods.includes("GET");
-  const allow = [...new Set([...methods, ...(answersGet ? ["GET", "HEAD"] : [])])].sort();
-  return { entry, params, hasPage, allow };
+  const segments = pathSegments(pathname);
+  if (segments !== null) {
+    for (const entry of table) {
+      const params = matchSegments(entry.path, segments);
+      if (params === null) continue;
+      const hasPage = entry.hasPage || pages.some((r) => matchSegments(r.path, segments) !== null);
+      return { entry, params, hasPage, allow: allowFor(entry, hasPage) };
+    }
+  }
+  return { entry: undefined, params: NO_PARAMS, hasPage: false, allow: [] };
 }
 
 /**
@@ -75,6 +93,25 @@ export function decideApi(
   if (Object.is(method, "GET") || Object.is(plan.allow.length, 0)) return { kind: "none" };
   if (Object.is(method, "HEAD") && plan.hasPage) return { kind: "none" };
   return { kind: Object.is(method, "OPTIONS") ? "options" : "not-allowed", allow: plan.allow };
+}
+
+/**
+ * Whether some pathname could match both route patterns. Exact on params and literals; a
+ * catch-all is taken to meet anything at or past its position that has a segment there.
+ */
+export function patternsOverlap(left: string, right: string): boolean {
+  const a = left.split("/").filter(Boolean);
+  const b = right.split("/").filter(Boolean);
+  for (let index = 0; ; index += 1) {
+    const x = a[index];
+    const y = b[index];
+    // One ran out: they meet only if both did. A catch-all left on the other side still
+    // needs a segment of its own, which this pathname would not have.
+    if (x === undefined || y === undefined) return x === undefined && y === undefined;
+    if (x.startsWith("*") || y.startsWith("*")) return true;
+    if (x.startsWith(":") || y.startsWith(":")) continue;
+    if (x !== y) return false;
+  }
 }
 
 export function isStaticPattern(path: string): boolean {
@@ -145,4 +182,41 @@ const JSON_INIT: ResponseInit = { headers: new Headers({ "Content-Type": "applic
 export function apiResponse(result: unknown): Response {
   if (result instanceof Response) return result;
   return new Response(JSON.stringify(result), JSON_INIT);
+}
+
+// What the URL parser leaves exactly as it is (PRD-153): a path of these characters is not
+// percent-encoded or rewritten, a host of plain labels or a dotted quad is not refused, and
+// a port up to 65535 is kept. Anything else is left to the parser.
+const PLAIN_PATH = /^\/[A-Za-z0-9\-._~!$&'()*+,;=:@%/]*$/;
+// ".", "..", or either spelled with %2e: a segment the parser resolves away.
+const DOT_SEGMENT = /\/(?:\.|%2e)(?:\.|%2e)?(?:\/|$)/i;
+const NAMED_HOST = /^(?:[a-z0-9-]+\.)*[a-z][a-z0-9-]*$/i;
+const DOTTED_QUAD =
+  /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/;
+
+function isPlainAuthority(authority: string): boolean {
+  const colon = authority.lastIndexOf(":");
+  const host = colon === -1 ? authority : authority.slice(0, colon);
+  if (colon !== -1) {
+    const port = authority.slice(colon + 1);
+    if (!/^\d{1,5}$/.test(port) || Number(port) > 65_535) return false;
+  }
+  // A punycode label the parser would decode, and could refuse.
+  if (/(?:^|\.)xn--/i.test(host)) return false;
+  return NAMED_HOST.test(host) || DOTTED_QUAD.test(host);
+}
+
+/**
+ * `new URL(url).pathname` for an http(s) URL whose pathname the parser would keep exactly as
+ * written, read without parsing it; null for any other, which the caller parses.
+ */
+export function plainPathname(url: string): string | null {
+  const scheme = url.startsWith("http://") ? 7 : url.startsWith("https://") ? 8 : -1;
+  if (scheme === -1) return null;
+  const start = url.indexOf("/", scheme);
+  if (start === -1 || !isPlainAuthority(url.slice(scheme, start))) return null;
+  const query = url.indexOf("?", start);
+  const path = query === -1 ? url.slice(start) : url.slice(start, query);
+  if (!PLAIN_PATH.test(path) || DOT_SEGMENT.test(path)) return null;
+  return path;
 }

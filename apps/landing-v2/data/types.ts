@@ -1,14 +1,7 @@
 // "n/a": the row is outside what that project is (a UI row for a server framework, a server
 // row for a build tool). "unverified": not confirmed from the project's own docs, so not claimed.
 export type CellValue =
-  | "yes"
-  | "partial"
-  | "no"
-  | "n/a"
-  | "via plugin"
-  | "soon"
-  | "text"
-  | "unverified";
+  "yes" | "partial" | "no" | "n/a" | "via plugin" | "soon" | "text" | "unverified";
 
 export interface Cell {
   value: CellValue;

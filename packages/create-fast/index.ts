@@ -1,13 +1,13 @@
 #!/usr/bin/env bun
 import { existsSync, readFileSync } from "node:fs";
-import { cp, mkdir, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 
 import kleur from "kleur";
 import prompts, { type PromptObject } from "prompts";
 
-import { initRepo } from "./git";
+import { initRepo, initRepoWithCommit } from "./git";
 import { pinFastDeps } from "./manifest";
 import {
   fastHome,
@@ -20,6 +20,16 @@ import {
   staleNotice,
   templatesLagNotice,
 } from "./releases";
+import {
+  deploySection,
+  scaffoldBlank,
+  scaffoldStudioApp,
+  STUDIO_BASE,
+  STUDIO_BASE_COMMIT,
+  typesSection,
+  upgradeSection,
+  writeDeploy,
+} from "./scaffold";
 import { copyStarter, listStarters, type Starter, startersRoot } from "./starters";
 
 const argv = Bun.argv.slice(2);
@@ -29,11 +39,15 @@ const { values, positionals } = parseArgs({
     tailwind: { type: "boolean" },
     db: { type: "boolean" },
     auth: { type: "boolean" },
+    seo: { type: "boolean" },
+    deploy: { type: "boolean" },
     git: { type: "boolean" },
     install: { type: "boolean" },
     yes: { type: "boolean", short: "y" },
     tutorial: { type: "boolean" },
     template: { type: "string" },
+    studio: { type: "boolean" },
+    terminal: { type: "boolean" },
   },
   strict: false,
 });
@@ -139,6 +153,98 @@ if (!inRepo && release === null) {
 }
 
 // ---------------------------------------------------------------------------
+// PRD-154 FR5: build in Fast Studio, or in the terminal as before (flag > prompt > terminal)
+// ---------------------------------------------------------------------------
+
+// Answers that only the terminal path asks for, so passing one means the terminal.
+const TERMINAL_CHOICES = ["tailwind", "db", "auth", "seo", "deploy"];
+
+async function resolveWhere(): Promise<"studio" | "terminal"> {
+  const terminalFlags = [
+    ...TERMINAL_CHOICES.filter((key) => flag(key) !== undefined).map((key) => `--${key}`),
+    ...(values.tutorial === true ? ["--tutorial"] : []),
+    ...(values.template !== undefined ? ["--template"] : []),
+    ...(yes ? ["--yes"] : []),
+  ];
+  if (values.studio === true && values.terminal === true) {
+    fail("--studio and --terminal cannot be used together.");
+  }
+  if (values.studio === true) {
+    const first = terminalFlags[0] ?? (flag("git") === false ? "--no-git" : undefined);
+    if (first !== undefined) {
+      fail(
+        first === "--no-git"
+          ? "--no-git does not apply with --studio: Studio keeps its checkpoints in git."
+          : `${first} is a terminal choice; with --studio you describe the app in Studio instead.`,
+      );
+    }
+    return "studio";
+  }
+  if (values.terminal === true || terminalFlags.length > 0) return "terminal";
+  // Piped input, CI or a script: the terminal path, exactly as before this question existed.
+  if (process.stdin.isTTY !== true || process.stdout.isTTY !== true) return "terminal";
+  const where = await ask({
+    type: "select",
+    message: "Build in Studio or in the terminal?",
+    choices: [
+      {
+        title: "In Fast Studio",
+        description: "Describe the app; your Claude Code plans and builds it with you",
+        value: "studio",
+      },
+      { title: "In the terminal", description: "Pick features here, then code", value: "terminal" },
+    ],
+    initial: 0,
+  });
+  if (where === undefined) abort();
+  return where as "studio" | "terminal";
+}
+
+/** The Studio path: the base app Studio builds on, installed and committed, and how to open it. */
+async function createForStudio(): Promise<void> {
+  const doInstall = flag("install") !== false;
+  console.log(
+    kleur.blue(`\n⚡ Creating a new Fast app for Studio in ${kleur.bold(targetDir)}...\n`),
+  );
+  try {
+    await mkdir(targetDir, { recursive: true });
+    await scaffoldStudioApp({ targetDir, name, ...STUDIO_BASE, release });
+    if (doInstall) {
+      console.log(kleur.dim("Installing dependencies...\n"));
+      await Bun.spawn(["bun", "install"], { cwd: targetDir, stdout: "inherit", stderr: "inherit" })
+        .exited;
+      await Bun.spawn(["bun", "run", "types"], {
+        cwd: targetDir,
+        stdout: "inherit",
+        stderr: "inherit",
+      }).exited;
+    }
+    await initRepoWithCommit(targetDir, STUDIO_BASE_COMMIT);
+  } catch (err) {
+    console.error(kleur.red("\nFailed to create project:"), err);
+    process.exit(1);
+  }
+  console.log(kleur.green("\n✨ Project created!\n"));
+  console.log(kleur.dim("  Included: ") + summary({ ...STUDIO_BASE, useGit: true }));
+  console.log();
+  console.log(kleur.cyan("Open it in Fast Studio:\n"));
+  console.log(kleur.cyan(`  cd ${name}`));
+  if (!doInstall) console.log(kleur.cyan("  bun install"));
+  console.log(kleur.cyan("  bunx fast studio --open\n"));
+  console.log(
+    kleur.dim(
+      "  Studio asks what to build. Your own Claude Code plans it with you and builds it on a\n" +
+        "  git branch; nothing reaches main until you keep it. Without --open it prints the URL.\n",
+    ),
+  );
+}
+
+if ((await resolveWhere()) === "studio") {
+  await createForStudio();
+  process.exit(0);
+}
+
+// ---------------------------------------------------------------------------
 // How to start: tutorial, template, or blank (flag > prompt > blank)
 // ---------------------------------------------------------------------------
 let allStarters: Starter[] = [];
@@ -152,7 +258,7 @@ async function resolveStart(all: Starter[]): Promise<Starter | null> {
   const tutorial = all.find((starter) => starter.kind === "tutorial") ?? null;
   const templates = all.filter((starter) => starter.kind === "template");
   const available = templates.length === 0 ? "none yet" : templates.map((s) => s.name).join(", ");
-  const blankFlags = ["tailwind", "db", "auth"].filter((key) => flag(key) !== undefined);
+  const blankFlags = ["tailwind", "db", "auth", "seo"].filter((key) => flag(key) !== undefined);
   const wantsTutorial = values.tutorial === true;
   const templateArg = values.template;
 
@@ -248,85 +354,24 @@ const useAuth =
   start === null
     ? await resolveConfirm("auth", "Add a protected /admin area (middleware demo)?", false)
     : false;
+// PRD-127: placeholders for search and link previews, which `fast build` reminds about.
+const useSeo = start === null ? await resolveConfirm("seo", "Set up SEO?", true) : false;
+// PRD-130: a Dockerfile, a CI workflow and the health route they poll. Starters get them too.
+const useDeploy = await resolveConfirm("deploy", "Add deployment files (Dockerfile, CI)?", true);
 const useGit = await resolveConfirm("git", "Initialise a git repository?", true);
 const doInstall = await resolveConfirm("install", "Install dependencies now?", true);
 
 // ---------------------------------------------------------------------------
 // Scaffold
 // ---------------------------------------------------------------------------
-const templates = templatesDir;
-
-async function scaffoldBlank(): Promise<void> {
-  await cp(join(templates, "base"), targetDir, { recursive: true });
-  // Written here, not shipped as a template file: package packers drop a .gitignore.
-  // .fast holds build output, flows.db and the dev mail catcher's messages.
-  await writeFile(
-    join(targetDir, ".gitignore"),
-    ["node_modules", "dist", ".fast", ".env", "*.db", "*.db-*", ""].join("\n"),
-  );
-
-  // Overlays — copied over the base (overwrite where files collide).
-  // Each feature has a plain variant and, where it renders UI, a tailwind one
-  // copied over it.
-  const overlays: string[] = [];
-  if (useTailwind) overlays.push("tailwind");
-  if (useDb) overlays.push("db", ...(useTailwind ? ["db-tailwind"] : []));
-  if (useAuth) overlays.push("auth", ...(useTailwind ? ["auth-tailwind"] : []));
-  for (const overlay of overlays) {
-    await cp(join(templates, overlay), targetDir, { recursive: true });
-  }
-  await writeNavLinks(join(targetDir, "routes", "_layout.tsx"), navLinks({ useDb, useAuth }), {
-    useTailwind,
-  });
-  await writeTitles(targetDir, name);
-
-  // package.json — name, workspace deps, scripts, and feature devDeps.
-  const pkgPath = join(targetDir, "package.json");
-  const pkg = JSON.parse(await Bun.file(pkgPath).text());
-  pkg.name = name;
-  const pinned = pinFastDeps(pkg, release);
-  pkg.dependencies = pinned.dependencies;
-  pkg.devDependencies = pinned.devDependencies;
-  if (pinned.overrides !== undefined) pkg.overrides = pinned.overrides;
-  // Scripts, because `fast` is not on PATH inside a project: every command the
-  // next steps and README mention has to run as `bun run <name>`.
-  pkg.scripts = {
-    ...pkg.scripts,
-    dev: "fast dev",
-    build: "fast build",
-    start: "fast start",
-    ...(useDb ? { "db:migrate": "fast db:migrate", "db:seed": "fast db:seed" } : {}),
-    ...(release !== null ? { upgrade: "fast upgrade" } : {}),
-  };
-
-  if (useTailwind) {
-    pkg.devDependencies = {
-      ...pkg.devDependencies,
-      "@tailwindcss/postcss": "^4.2.1",
-      // PRD-131: icons for the UI kit, compiled to inline SVG (`~icons/lucide`).
-      "@iconify-json/lucide": "^1.2.146",
-      postcss: "^8.5.8",
-      tailwindcss: "^4.2.1",
-    };
-  }
-  await writeFile(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
-
-  // Extras
-  await writeFile(
-    join(targetDir, ".env.example"),
-    "# Environment variables for your Fast app\n# DATABASE_URL=./db/app.db\n",
-  );
-  await writeFile(
-    join(targetDir, "README.md"),
-    readme(name, { useTailwind, useDb, useAuth, fromRelease: release !== null }),
-  );
-}
 
 async function scaffoldStarter(starter: Starter): Promise<void> {
   await copyStarter(starter.dir, targetDir);
   const pkgPath = join(targetDir, "package.json");
   const pkg = pinFastDeps(JSON.parse(await Bun.file(pkgPath).text()), release);
   pkg.name = name;
+  // The README's `bun run types`, for a starter made before it had one.
+  pkg.scripts = { types: "fast types", ...pkg.scripts };
   if (release !== null) pkg.scripts = { ...pkg.scripts, upgrade: "fast upgrade" };
   await writeFile(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`);
 
@@ -334,15 +379,30 @@ async function scaffoldStarter(starter: Starter): Promise<void> {
   const readme = existsSync(readmePath) ? await Bun.file(readmePath).text() : "";
   const body = readme.startsWith("# ") ? readme.slice(readme.indexOf("\n") + 1) : `\n${readme}`;
   const upgrade = release === null ? "" : `\n${upgradeSection()}\n`;
-  await writeFile(readmePath, `# ${name}\n${body.trimEnd()}\n${upgrade}`);
+  // A starter with a database names it in DATABASE_URL, as the db option does.
+  const useDb = pkg.scripts?.["db:migrate"] !== undefined;
+  const deploy = useDeploy ? `\n${deploySection(name, useDb, release)}\n` : "";
+  const types = `\n${typesSection()}\n`;
+  await writeFile(readmePath, `# ${name}\n${body.trimEnd()}\n${types}${deploy}${upgrade}`);
+  if (useDeploy) await writeDeploy(targetDir, name, { useDb, release });
 }
 
 console.log(kleur.blue(`\n⚡ Creating a new Fast project in ${kleur.bold(targetDir)}...\n`));
 
 try {
   await mkdir(targetDir, { recursive: true });
-  if (start === null) await scaffoldBlank();
-  else await scaffoldStarter(start);
+  if (start === null) {
+    await scaffoldBlank({
+      targetDir,
+      name,
+      useTailwind,
+      useDb,
+      useAuth,
+      useSeo,
+      useDeploy,
+      release,
+    });
+  } else await scaffoldStarter(start);
 
   if (useGit) {
     await initRepo(targetDir);
@@ -351,19 +411,28 @@ try {
     console.log(kleur.dim("Installing dependencies...\n"));
     await Bun.spawn(["bun", "install"], { cwd: targetDir, stdout: "inherit", stderr: "inherit" })
       .exited;
+    // So the app type-checks before its first dev or build run.
+    await Bun.spawn(["bun", "run", "types"], {
+      cwd: targetDir,
+      stdout: "inherit",
+      stderr: "inherit",
+    }).exited;
   }
 
   // Summary
   console.log(kleur.green("\n✨ Project created!\n"));
   const included =
     start === null
-      ? summary({ useTailwind, useDb, useAuth, useGit })
-      : `${start.title} ${start.kind}${useGit ? ", git" : ""}`;
+      ? summary({ useTailwind, useDb, useAuth, useSeo, useDeploy, useGit })
+      : `${start.title} ${start.kind}${useDeploy ? ", Dockerfile and CI" : ""}${useGit ? ", git" : ""}`;
   console.log(kleur.dim("  Included: ") + included);
   console.log();
   console.log(kleur.cyan("Next steps:\n"));
   console.log(kleur.cyan(`  cd ${projectName}`));
-  if (!doInstall) console.log(kleur.cyan("  bun install"));
+  if (!doInstall) {
+    console.log(kleur.cyan("  bun install"));
+    console.log(kleur.cyan("  bun run types        # route types for tsc and the editor"));
+  }
   const steps =
     start === null
       ? [
@@ -379,108 +448,20 @@ try {
   process.exit(1);
 }
 
-function navLinks(o: { useDb: boolean; useAuth: boolean }): { href: string; label: string }[] {
-  const links: { href: string; label: string }[] = [];
-  if (o.useDb) links.push({ href: "/todos", label: "Todos" });
-  if (o.useAuth) links.push({ href: "/admin", label: "Admin" });
-  return links;
-}
-
-/**
- * Replaces the `{/* fast:nav *\/}` marker line in the layout with a link per
- * chosen feature, styled like the links already there. The marker is removed
- * even when there is nothing to add, so no project ships with it.
- */
-async function writeNavLinks(
-  layoutPath: string,
-  links: { href: string; label: string }[],
-  o: { useTailwind: boolean },
-): Promise<void> {
-  const layout = await Bun.file(layoutPath).text();
-  const marker = /^( *)\{\/\* fast:nav \*\/\}\n/m;
-  const match = marker.exec(layout);
-  if (match === null) return;
-  const indent = match[1] ?? "";
-  const style = o.useTailwind
-    ? 'className="text-sm text-muted-foreground hover:text-foreground"'
-    : 'style={{ color: "#38bdf8", textDecoration: "none" }}';
-  const markup = links
-    .map((l) => `${indent}<a href="${l.href}" ${style}>\n${indent}  ${l.label}\n${indent}</a>\n`)
-    .join("");
-  await writeFile(layoutPath, layout.replace(marker, markup));
-}
-
-/**
- * PRD-125 and PRD-126: the app's name as the title and in the titleTemplate of the
- * template's fast.config.ts, which ships "My App".
- */
-async function writeTitles(dir: string, appName: string): Promise<void> {
-  const configPath = join(dir, "fast.config.ts");
-  const config = await Bun.file(configPath).text();
-  await writeFile(
-    configPath,
-    config
-      .replace('"My App"', JSON.stringify(appName))
-      .replace('"%s | My App"', JSON.stringify(`%s | ${appName}`)),
-  );
-}
-
 function summary(o: {
   useTailwind: boolean;
   useDb: boolean;
   useAuth: boolean;
+  useSeo: boolean;
+  useDeploy: boolean;
   useGit: boolean;
 }): string {
   const parts = ["Fast core"];
   if (o.useTailwind) parts.push("Tailwind + UI kit");
   if (o.useDb) parts.push("SQLite database + todos page");
   if (o.useAuth) parts.push("protected /admin");
+  if (o.useSeo) parts.push("SEO tags, sitemap and robots.txt");
+  if (o.useDeploy) parts.push("Dockerfile, CI and /healthz");
   if (o.useGit) parts.push("git");
   return parts.join(", ");
-}
-
-function upgradeSection(): string {
-  return [
-    "## Staying up to date",
-    "`bun run dev`, `bun run build` and `bun run start` say when a newer local Fast release exists.",
-    "```bash\nbun run upgrade      # move @fast/* to the newest release and reinstall\n```",
-  ].join("\n\n");
-}
-
-function readme(
-  name: string,
-  o: { useTailwind: boolean; useDb: boolean; useAuth: boolean; fromRelease: boolean },
-): string {
-  const sections = [
-    `# ${name}\n\nA [Fast](https://github.com/tusharjain3105/fast) app.`,
-    [
-      "## Develop",
-      "```bash\nbun run dev\n```",
-      "- App: http://localhost:3000\n- Fast Studio: http://localhost:3000/__studio",
-      "Any other Fast command runs as `bunx fast <command>`, for example `bunx fast db:rollback`.",
-    ].join("\n\n"),
-  ];
-  if (o.useDb) {
-    sections.push(
-      [
-        "## Database",
-        "```bash\nbun run db:migrate   # apply migrations\nbun run db:seed      # seed data\n```",
-        "`/todos` reads and writes the database through server functions in `server/todos.server.ts`. Explore the schema and run queries in Studio's Database panel.",
-      ].join("\n\n"),
-    );
-  }
-  if (o.useAuth) {
-    sections.push(
-      "## Protected area\n\n`routes/admin/_middleware.ts` guards everything under `/admin` on the server. `/login` sets a demo cookie; swap it for `@fast/session` before shipping.",
-    );
-  }
-  if (o.useTailwind) {
-    sections.push(
-      '## Styling\n\nTailwind v4 with a shadcn-inspired theme. Reusable UI lives in `routes/_ui/`.\n\nIcons come from [Lucide](https://lucide.dev/icons): `import { Zap } from "~icons/lucide"` compiles to an inline SVG that follows `currentColor`. Any other [Iconify set](https://icon-sets.iconify.design) works after `bun add -d @iconify-json/<set>`. `bun run dev` and `bun run build` write their types to `.fast/icons.d.ts`, so run one before type-checking.',
-    );
-  }
-  if (o.fromRelease) {
-    sections.push(upgradeSection());
-  }
-  return `${sections.join("\n\n")}\n`;
 }

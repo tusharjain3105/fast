@@ -1,10 +1,10 @@
-import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { useDom } from "../setup/dom";
 
-if (typeof document === "undefined") GlobalRegistrator.register();
+useDom();
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
-import { compute, For, Fragment, h, query, Show, state, type State } from "@fast/core";
+import { compute, For, Fragment, h, query, Show, type State, state } from "@fast/core";
 
 import { _setSSR } from "../../src/reactivity/env";
 import { _hydrateInto, hydrateApp } from "../../src/ssr/hydrate";

@@ -536,6 +536,55 @@ describe("compileSSRTemplates() - components and control flow", () => {
 });
 
 // ---------------------------------------------------------------------------
+// PRD-49: bind: on a field of a form with an action renders its name
+// ---------------------------------------------------------------------------
+
+describe("compileSSRTemplates() - form field names", () => {
+  it("names bound fields, nested and array paths, alike in both targets", async () => {
+    const { html, ssrCode } = await expectSameRender(`
+      import { form } from "@fast/core";
+      const signup = form({
+        fields: {
+          handle: { value: "ada" },
+          agree: { value: true },
+          address: { city: { value: "Paris" } },
+          tags: { type: "array", initial: [{ label: "x" }], fields: { label: { value: "" } } },
+        },
+        action: async () => {},
+      });
+      export default function Page() {
+        return (
+          <div>
+            <input bind:value={signup.handle} />
+            <input type="checkbox" bind:checked={signup.agree} />
+            <input bind:value={signup.address.city} />
+            <input bind:value={signup.tags[0].label} />
+            <input name="own" bind:value={signup.handle} />
+          </div>
+        );
+      }
+    `);
+    expect(ssrCode).toContain("<input bind:value=");
+    expect(html).toContain('<input value="ada" name="handle"');
+    expect(html).toContain('<input type="checkbox" checked name="agree"');
+    expect(html).toContain('<input value="Paris" name="address.city"');
+    expect(html).toContain('<input value="x" name="tags.0.label"');
+    expect(html).toContain('<input name="own" value="ada"');
+  });
+
+  it("a form without an action renders no names", async () => {
+    const { html } = await expectSameRender(`
+      import { form } from "@fast/core";
+      const plain = form({ fields: { handle: { value: "" } } });
+      export default function Page() {
+        return <input bind:value={plain.handle} />;
+      }
+    `);
+    expect(html).not.toContain("name=");
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Source shape
 // ---------------------------------------------------------------------------
 

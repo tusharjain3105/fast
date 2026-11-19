@@ -12,6 +12,8 @@ import {
 import { getDevtoolsHooks, nextDevId, takePendingDevName } from "./devtools-hooks";
 import { isSSR } from "./env";
 import { getErrorOwner, guardWithOwner, runUnowned } from "./owner";
+import type { Persist } from "./persist";
+import { _persistHook } from "./persist-hook";
 import { _serverSignalWritten } from "./request-scope";
 import { _makingServerWritable, constantState, ignoredServerWrite } from "./server-writes";
 import { sharedStateGuard } from "./shared-state";
@@ -61,9 +63,14 @@ export interface MutableState<T> {
   subscribe(cb: (value: T) => void): () => void;
 }
 
-export type StateOptions = {
+export type StateOptions<T = unknown> = {
   /** false types `.value` as mutable. Runtime is identical either way. */
   readonly?: boolean;
+  /**
+   * Keep the value across reloads (PRD-140): a key for localStorage, or
+   * `{ key, storage, version, migrate }`. "cookie" storage is rendered by the server.
+   */
+  persist?: Persist<T>;
 };
 
 // state<T>(initial, options?) — reactive value you replace.
@@ -77,10 +84,24 @@ export type StateOptions = {
 //   server a state() is a constant holding its initial value.
 type StateSubscriber<T> = { cb: (value: T) => void; active: boolean };
 
-export function state<T>(initial: T, options: StateOptions & { readonly: false }): MutableState<T>;
-export function state<T>(initial: T, options?: StateOptions): State<T>;
-export function state<T>(initial: T, _options?: StateOptions): MutableState<T> {
-  let _value = initial;
+export function state<T>(
+  initial: T,
+  options: StateOptions<NoInfer<T>> & { readonly: false },
+): MutableState<T>;
+export function state<T>(initial: T, options?: StateOptions<NoInfer<T>>): State<T>;
+export function state<T>(initial: T, options?: StateOptions<T>): MutableState<T> {
+  const persisted =
+    options?.persist === undefined
+      ? null
+      : _persistHook(
+          options.persist,
+          initial,
+          () => true,
+          (value) => value,
+        );
+  let _value = persisted === null ? initial : persisted.start;
+  // Cookie storage on the server: each request renders its own stored value.
+  const serverRead = persisted?.serverValue ?? null;
   const serverWritable = _makingServerWritable();
 
   // Effects registered via the tracking context (used by compute()).
@@ -163,11 +184,13 @@ export function state<T>(initial: T, _options?: StateOptions): MutableState<T> {
           if (ownerId) hooks.recordEdge(__devId, ownerId);
         }
       }
+      if (serverRead !== null && isSSR) return serverRead() ?? _value;
       return _value;
     },
 
     // Read the current value without registering a tracking dependency.
     peek(): T {
+      if (serverRead !== null && isSSR) return serverRead() ?? _value;
       return _value;
     },
 
@@ -182,6 +205,7 @@ export function state<T>(initial: T, _options?: StateOptions): MutableState<T> {
       // Server computes track nothing: a new epoch makes them re-read this write.
       if (isSSR) _serverSignalWritten();
       queueNotification(notify);
+      persisted?.written();
     },
 
     subscribe(cb: (value: T) => void): () => void {
@@ -219,6 +243,13 @@ export function state<T>(initial: T, _options?: StateOptions): MutableState<T> {
   // keeps the plain setter above with no check in it.
   const guard = sharedStateGuard("state");
   if (guard !== null) guardWrites(signal, guard);
+
+  persisted?.connect({
+    apply: (value) => {
+      signal.value = value;
+    },
+    current: () => _value,
+  });
 
   return markSignal(signal);
 }

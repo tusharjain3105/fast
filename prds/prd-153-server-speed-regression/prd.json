@@ -1,0 +1,52 @@
+[
+  {
+    "category": "non-functional",
+    "description": "Attribution: measure the Fast/Elysia ratio per route at commits from 693608d (2026-10-14) to main, name the commits that cost each route, and confirm or rule out every suspect in the Overview (FR1)",
+    "steps": [
+      "Step 1: Add the bench --against elysia mode with --quick, with tests for its target filter, ratio maths and exit code (FR4), so attribution runs are cheap and comparable",
+      "Step 2: Run it at a bisected set of commits on a quiet machine (load guard passing) and write the per-commit ratio table",
+      "Step 3: Profile main on json, params and ssr to confirm the costs the bisection points at"
+    ],
+    "passes": true
+  },
+  {
+    "category": "non-functional",
+    "description": "Cost ledger: server CPU per request for raw Bun.serve, Elysia and Fast on every bench route (bare and batteries), Fast broken down by stage; a per-route budget and the stages whose removal reaches parity, or a report that parity needs a weaker default",
+    "steps": [
+      "Step 1: A stage-timing harness (instrumented build or per-stage microbenchmarks) that runs interleaved with Elysia and raw Bun",
+      "Step 2: The ledger table per route in the solution note, with the parity gap and its candidate stages",
+      "Step 3: Go or stop decision recorded"
+    ],
+    "passes": true
+  },
+  {
+    "category": "non-functional",
+    "description": "SSR under middleware: pages under any _middleware.ts take the compiled page path (one nonce pass, no per-request path lookups); batteries-ssr closes most of its gap, security behaviour unchanged",
+    "steps": [
+      "Step 1: Tests pinning SSR output, nonces and headers under middleware",
+      "Step 2: Implement, ledger numbers in the commit",
+      "Step 3: Run every suite"
+    ],
+    "passes": true
+  },
+  {
+    "category": "non-functional",
+    "description": "Cheaper default stages and pattern routes: compression check, CSRF and body limit on bodiless requests, headers built once, pattern routes from Bun's match where provably equivalent, middleware residual investigated; json and params reach parity within the spread",
+    "steps": [
+      "Step 1: Tests pinning each stage's behaviour",
+      "Step 2: One commit per cause with ledger numbers",
+      "Step 3: Run every suite"
+    ],
+    "passes": false
+  },
+  {
+    "category": "non-functional",
+    "description": "Like-for-like bench row (Fast with security defaults off via config only, labelled) next to the default comparison; CPU-per-request guard with a per-route budget; final numbers and docs",
+    "steps": [
+      "Step 1: Add the row and the guard to bench with tests",
+      "Step 2: Final ledger and, on a quiet machine, a saved requests-per-second run",
+      "Step 3: bench/README.md and the solution note"
+    ],
+    "passes": false
+  }
+]

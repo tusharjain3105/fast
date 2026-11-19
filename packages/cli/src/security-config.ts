@@ -2,6 +2,7 @@
 // after each key's type check; readSecurityConfig fills in the defaults the server sends.
 
 import type {
+  FastAutoPatchConfig,
   FastCspConfig,
   FastHstsConfig,
   FastSecurityConfig,
@@ -181,6 +182,40 @@ export const SECURITY_VALUE_CHECKS: Record<string, (value: unknown) => void> = {
 /** `security.hideErrors` of a validated config. `fast dev` never hides an error. */
 export function readHideErrors(security: unknown): boolean {
   return (security as FastSecurityConfig | undefined)?.hideErrors ?? true;
+}
+
+/** What `security.autoPatch` lets act: a severity's shields, and whether it swaps code. */
+export interface AutoPatchSettings {
+  critical: boolean;
+  high: boolean;
+  medium: boolean;
+  low: boolean;
+  code: boolean;
+}
+
+/**
+ * `security.autoPatch` of a validated config (PRD-159). Unset is critical shields only; an
+ * object keeps critical on unless it says `critical: false`.
+ */
+export function readAutoPatch(security: unknown): AutoPatchSettings {
+  const autoPatch = (security as FastSecurityConfig | undefined)?.autoPatch;
+  if (autoPatch === false) {
+    return { critical: false, high: false, medium: false, low: false, code: false };
+  }
+  if (autoPatch === true)
+    return { critical: true, high: true, medium: true, low: true, code: true };
+  return {
+    critical: (autoPatch as FastAutoPatchConfig | undefined)?.critical ?? true,
+    high: (autoPatch as FastAutoPatchConfig | undefined)?.high ?? false,
+    medium: (autoPatch as FastAutoPatchConfig | undefined)?.medium ?? false,
+    low: (autoPatch as FastAutoPatchConfig | undefined)?.low ?? false,
+    code: (autoPatch as FastAutoPatchConfig | undefined)?.code ?? false,
+  };
+}
+
+/** Whether `security.autoPatch` leaves anything to fetch the feed for. */
+export function autoPatchEnabled(settings: AutoPatchSettings): boolean {
+  return settings.critical || settings.high || settings.medium || settings.low;
 }
 
 /** `security.csrf` of a validated config. */

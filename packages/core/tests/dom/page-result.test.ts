@@ -1,9 +1,9 @@
 // PRD-134: a page or layout may return a string, number, nothing or an array,
 // and renders the same on the server, while hydrating and on client navigation.
 
-import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { useDom } from "../setup/dom";
 
-if (typeof document === "undefined") GlobalRegistrator.register();
+useDom();
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 

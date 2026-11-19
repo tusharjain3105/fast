@@ -10,14 +10,14 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 
 import MagicString from "magic-string";
-import { parseSync } from "oxc-parser";
 
+import { parseSync } from "./oxc";
 import {
   parseSvgDocument,
   parseSvgMarkup,
   type SvgChild,
-  type SvgNode,
   svgErrorLocation,
+  type SvgNode,
 } from "./svg";
 
 export const ICON_PREFIX = "~icons/";

@@ -1,0 +1,4 @@
+DROP TABLE IF EXISTS station_neighbours;
+DROP TABLE IF EXISTS train_stops;
+DROP TABLE IF EXISTS trains;
+DROP TABLE IF EXISTS stations;

@@ -45,7 +45,8 @@ test.describe("loader export", () => {
     const reply = await request.get("/__fast/data/loader/1");
     expect(reply.headers()["content-type"]).toContain("application/json");
     expect(reply.headers()["cache-control"]).toBe("no-store");
-    expect(reply.headers()["vary"]).toBe("X-Fast-Nav, X-Fast-Loader");
+    // fast start compresses JSON, so it also varies on Accept-Encoding (PRD-143); fast dev does not.
+    expect(reply.headers()["vary"]).toMatch(/^X-Fast-Nav, X-Fast-Loader(, Accept-Encoding)?$/);
   });
 
   test("the first load uses the server's data and fetches nothing", async ({ page }) => {

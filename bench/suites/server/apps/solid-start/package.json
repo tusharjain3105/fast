@@ -1,0 +1,17 @@
+{
+  "name": "bench-server-solid-start",
+  "private": true,
+  "type": "module",
+  "description": "PRD-79 server suite: the HTTP routes in SolidStart: API routes, a page server-rendered on every request, and public/. Built with vite build (Nitro, node-server preset), served by node .output/server/index.mjs.",
+  "scripts": {
+    "build": "vite build",
+    "start": "node .output/server/index.mjs"
+  },
+  "dependencies": {
+    "@solidjs/router": "1.0.1",
+    "@solidjs/start": "2.2.1",
+    "nitro": "3.0.261103-rc",
+    "solid-js": "1.9.18",
+    "vite": "8.3.6"
+  }
+}

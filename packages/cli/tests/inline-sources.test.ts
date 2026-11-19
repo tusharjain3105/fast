@@ -17,8 +17,8 @@ import { h } from "../../core/src/dom/h";
 import { _INLINE_MARK, _PER_REQUEST_MARK } from "../../core/src/ssr/inline-sources";
 import { _clearISRCache } from "../../core/src/ssr/isr";
 import {
-  INLINE_SOURCES_FILE,
   injectAssetTags,
+  INLINE_SOURCES_FILE,
   prerenderStaticRoutes,
   PROD_BOOT_SCRIPT,
   readInlineSourcesFile,

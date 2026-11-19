@@ -1,7 +1,5 @@
 import { Database } from "bun:sqlite";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, spyOn } from "bun:test";
-
-import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 
 import { MemoryAdapter } from "../../../cache/src/adapters/memory";
 import { RedisAdapter } from "../../../cache/src/adapters/redis";
@@ -34,15 +32,6 @@ import { objectSchema } from "./helpers";
 
 // PRD-150 task 3 (FR5): GET /_fast/flow/<name> streams a run's changes to every open page
 // of it. Subscribing is authorized as an event is; pushes carry rev and no errors.
-
-let restoreDom = false;
-beforeAll(() => {
-  restoreDom = GlobalRegistrator.isRegistered;
-  if (restoreDom) void GlobalRegistrator.unregister();
-});
-afterAll(() => {
-  if (restoreDom) GlobalRegistrator.register();
-});
 
 let store: FlowStore;
 let clock: number;

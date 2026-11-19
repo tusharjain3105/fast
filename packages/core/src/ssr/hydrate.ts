@@ -27,11 +27,11 @@ import {
 } from "../dom/events";
 import type { FastComponent } from "../dom/h";
 import {
+  type DebouncedClickValue,
   registerBlurWithin,
   registerClickOutside,
   registerDebouncedChange,
   registerDebouncedClick,
-  type DebouncedClickValue,
   registerFocusWithin,
   registerHidden,
   registerResize,
@@ -52,19 +52,27 @@ import {
   _getEventHandlerMap,
   _getHydrationRegistry,
   _getHydrationScopes,
-  _isDev as isDev,
   _resetEventRegistry,
   _resetSSRRegistry,
   _setHydrating,
-  _setHydrationRoot,
   _setHydrationData,
+  _setHydrationRoot,
   _setSSRStringMode,
 } from "../reactivity/env";
+import {
+  _beginPersistedHydration,
+  _restorePersistedAfterHydration,
+} from "../reactivity/persist-hook";
 
 // Coerce signal value to display string.
 function stringify(val: unknown): string {
   if (val === null || val === undefined) return "";
   return String(val);
+}
+
+// A value a reactive child renders as one text node: neither markup nor nothing.
+function isText(val: unknown): boolean {
+  return val !== null && val !== undefined && val !== false && typeof val !== "object";
 }
 
 // Convert a camelCase style property name to its CSS kebab-case equivalent.
@@ -126,8 +134,7 @@ export function hydrate(
     for (const marker of markers) {
       if (!marker.end) continue;
       const signal = signals[marker.id] as
-        | { value?: unknown; subscribe?: (fn: (v: unknown) => void) => unknown }
-        | undefined;
+        { value?: unknown; subscribe?: (fn: (v: unknown) => void) => unknown } | undefined;
       if (!signal || typeof signal.subscribe !== "function") continue;
 
       const start = marker.start;
@@ -148,7 +155,7 @@ export function hydrate(
             node = next;
           }
           el.insertBefore(document.createTextNode(expected), end);
-          if (isDev()) {
+          if (process.env.NODE_ENV !== "production") {
             console.warn(
               `[fast] hydration mismatch (text ${marker.id}): server "${current}" != client "${expected}" — patched`,
             );
@@ -156,7 +163,22 @@ export function hydrate(
         }
       }
 
+      // The text node this binding owns: the server's, or one it made. Never a Text node
+      // the app returned as the value, which is the app's to change.
+      const first = start.nextSibling;
+      let owned: Text | null = first instanceof Text && first.nextSibling === end ? first : null;
+
       const unsubscribe = signal.subscribe((val: unknown) => {
+        if (
+          isText(val) &&
+          owned !== null &&
+          start.nextSibling === owned &&
+          owned.nextSibling === end
+        ) {
+          owned.data = stringify(val);
+          return;
+        }
+        owned = null;
         // Remove all nodes between the start/end markers.
         let node: ChildNode | null = start.nextSibling;
         while (node && node !== end) {
@@ -178,7 +200,8 @@ export function hydrate(
         } else if (val instanceof Node) {
           el.insertBefore(val, end);
         } else {
-          el.insertBefore(document.createTextNode(stringify(val)), end);
+          owned = document.createTextNode(stringify(val));
+          el.insertBefore(owned, end);
         }
       });
       keepUntilScopeDisposed(scopes[marker.id] ?? null, unsubscribe);
@@ -249,7 +272,7 @@ function attachCollectedBindings(root: ParentNode): void {
     if (!el) {
       // Hydration mismatch (structural): the client expected an interactive
       // element the server DOM doesn't contain. Warn in dev and skip.
-      if (isDev()) {
+      if (process.env.NODE_ENV !== "production") {
         console.warn(
           `[fast] hydration mismatch: expected element [data-fast-ev="${id}"] not found in server DOM`,
         );
@@ -414,10 +437,12 @@ export function hydrateApp(Page: FastComponent): void {
 
   // Phase 0: Parse SSR state for hydration
   const stateEl = document.getElementById("fast-state");
+  _beginPersistedHydration({});
   if (stateEl) {
     try {
       const data = JSON.parse(stateEl.textContent || "{}");
       _setHydrationData(data);
+      _beginPersistedHydration(data);
     } catch (e) {
       console.error("[fast] Failed to parse SSR hydration state:", e);
     }
@@ -463,6 +488,8 @@ export function hydrateApp(Page: FastComponent): void {
   // Last, so every handler sees its subtree's events and reactive props attached.
   fireMountLifecycles(root);
   hydrateHoles(holes);
+  // Stored values the server could not render, applied now that the DOM matches (PRD-140).
+  _restorePersistedAfterHydration(true);
 }
 
 const hydratedApps = new WeakMap<ParentNode, CleanupScope>();
@@ -493,6 +520,7 @@ export function _hydrateInto(
   insert?: () => void,
 ): void {
   _setHydrationData(state);
+  _beginPersistedHydration(state);
 
   _resetSSRRegistry();
   _resetEventRegistry();
@@ -527,4 +555,5 @@ export function _hydrateInto(
   for (const el of mountRoots) _markAllLinks(el);
   for (const el of mountRoots) fireMountLifecycles(el);
   hydrateHoles(holes);
+  _restorePersistedAfterHydration(false);
 }

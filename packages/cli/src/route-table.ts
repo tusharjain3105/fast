@@ -30,6 +30,8 @@ export interface RouteEntry {
   flowSteps?: string[];
   /** Method name to the file that exports it. */
   methods: Partial<Record<HttpMethod, string>>;
+  /** Methods whose handler never reads `body`: their request is not parsed (PRD-88 FR4). */
+  ignoresBody?: HttpMethod[];
 }
 
 export interface RouteTable {
@@ -50,6 +52,8 @@ export interface RouteManifestEntry {
   navigation?: string;
   flowSteps?: string[];
   methods: Partial<Record<HttpMethod, string>>;
+  /** Absent in an older build, whose handlers then all have their body parsed. */
+  ignoresBody?: HttpMethod[];
 }
 
 export interface RouteManifest {
@@ -78,6 +82,7 @@ export function tableFromEntries(entries: ScannedRouteEntry[]): RouteTable {
       navigation: entry.navigation,
       ...(entry.flowSteps === undefined ? {} : { flowSteps: entry.flowSteps }),
       methods: entry.methods,
+      ...(entry.ignoresBody === undefined ? {} : { ignoresBody: entry.ignoresBody }),
     })),
   };
 }
@@ -106,6 +111,7 @@ export function manifestFor(table: RouteTable, projectRoot: string): RouteManife
         ...(route.navigation === undefined ? {} : { navigation: route.navigation }),
         ...(route.flowSteps === undefined ? {} : { flowSteps: route.flowSteps }),
         methods,
+        ...(route.ignoresBody === undefined ? {} : { ignoresBody: route.ignoresBody }),
       };
     }),
   };
@@ -143,6 +149,7 @@ export function fromManifest(manifest: RouteManifest): RouteTable {
       navigation: entry.navigation,
       ...(entry.flowSteps === undefined ? {} : { flowSteps: entry.flowSteps }),
       methods: entry.methods,
+      ...(entry.ignoresBody === undefined ? {} : { ignoresBody: entry.ignoresBody }),
     };
   });
   return { routes };

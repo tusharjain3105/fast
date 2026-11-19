@@ -14,9 +14,11 @@ import {
   encode,
   mergePending,
   planChange,
+  planProjectChange,
   shouldIgnore,
   stampImports,
   styleTag,
+  watchesOutsideRoutes,
 } from "../src/hmr";
 
 describe("encode", () => {
@@ -468,5 +470,112 @@ describe("clientScript, refreshing a generated stylesheet", () => {
     // render it. An update is different: the stylesheet simply belongs to
     // another page, and reloading would undo the swap that just succeeded.
     expect(script).toContain("if (found === null) return;");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Files outside the routes directory
+// ---------------------------------------------------------------------------
+//
+// Components, stores and helpers often live in components/, lib/ or stores/.
+// Only routes/ was watched, so an edit there did nothing at all: no swap, no
+// reload, and the server kept rendering the old code.
+
+describe("watchesOutsideRoutes", () => {
+  it("watches source folders beside routes", () => {
+    expect(watchesOutsideRoutes("components/badge.tsx", "routes", "public")).toBe(true);
+    expect(watchesOutsideRoutes("stores/global.store.ts", "routes", "public")).toBe(true);
+    expect(watchesOutsideRoutes("lib/theme.css", "routes", "public")).toBe(true);
+  });
+
+  it("leaves the routes directory to its own watcher", () => {
+    expect(watchesOutsideRoutes("routes/index.tsx", "routes", "public")).toBe(false);
+    expect(watchesOutsideRoutes("src/app/index.tsx", "src/app", "public")).toBe(false);
+  });
+
+  it("skips dependencies, generated output and dot folders", () => {
+    for (const path of [
+      "node_modules/zod/index.js",
+      ".fast/route-map.ts",
+      ".git/index",
+      "dist/server.js",
+      "public/app.js",
+      "test-results/x.ts",
+      "playwright-report/index.ts",
+      "coverage/lcov.ts",
+    ]) {
+      expect(watchesOutsideRoutes(path, "routes", "public")).toBe(false);
+    }
+  });
+
+  it("skips files that are neither modules nor stylesheets", () => {
+    // A SQLite write next to the app would otherwise reload the page on every query.
+    expect(watchesOutsideRoutes("db/app.sqlite", "routes", "public")).toBe(false);
+    expect(watchesOutsideRoutes("db/app.sqlite-wal", "routes", "public")).toBe(false);
+    expect(watchesOutsideRoutes("drizzle/0001_init.sql", "routes", "public")).toBe(false);
+    expect(watchesOutsideRoutes("types/env.d.ts", "routes", "public")).toBe(false);
+  });
+
+  it("skips editor artefacts", () => {
+    expect(watchesOutsideRoutes("components/badge.tsx~", "routes", "public")).toBe(false);
+  });
+});
+
+describe("planProjectChange", () => {
+  const noGraph = { affectedBy: (m: string) => [m], reloadOnly: () => false };
+
+  it("swaps a component the browser loaded", () => {
+    const graph = {
+      affectedBy: (m: string) => [m, "routes/index.tsx"],
+      reloadOnly: () => false,
+    };
+    expect(
+      planProjectChange("components/badge.tsx", graph, "4", ["routes/global.css"], {
+        browser: true,
+        server: true,
+      }),
+    ).toEqual({
+      kind: "update",
+      modules: ["components/badge.tsx", "routes/index.tsx"],
+      version: "4",
+      styles: ["routes/global.css"],
+    });
+  });
+
+  it("reloads for a module only the server loaded", () => {
+    // A query helper the page renders through: no browser copy to swap, but
+    // the next render differs.
+    expect(
+      planProjectChange("lib/queries.ts", noGraph, "1", [], { browser: false, server: true }),
+    ).toEqual({ kind: "reload" });
+  });
+
+  it("ignores a module the running app never loaded", () => {
+    // A test, a script or a seed file is not part of the page.
+    expect(
+      planProjectChange("e2e/home.spec.ts", noGraph, "1", [], { browser: false, server: false }),
+    ).toBeNull();
+  });
+
+  it("reloads when a layout imports the module", () => {
+    const graph = {
+      affectedBy: (m: string) => [m, "routes/_layout.tsx"],
+      reloadOnly: (m: string) => m.endsWith("_layout.tsx"),
+    };
+    expect(
+      planProjectChange("stores/global.store.ts", graph, "1", [], { browser: true, server: true }),
+    ).toEqual({ kind: "reload" });
+  });
+
+  it("swaps a stylesheet the page imported, by its project path", () => {
+    expect(
+      planProjectChange("styles/theme.css", noGraph, "1", [], { browser: true, server: false }),
+    ).toEqual({ kind: "css", href: "styles/theme.css" });
+  });
+
+  it("ignores a stylesheet the page never imported", () => {
+    expect(
+      planProjectChange("styles/unused.css", noGraph, "1", [], { browser: false, server: false }),
+    ).toBeNull();
   });
 });

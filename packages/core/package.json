@@ -1,6 +1,6 @@
 {
   "name": "@fast/core",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "files": [
     "src"
   ],
@@ -29,6 +29,7 @@
     },
     "./testing": "./src/testing.ts",
     "./config": "./src/config/index.ts",
+    "./env": "./src/env/index.ts",
     "./elysia": "./src/adapters/elysia.ts"
   },
   "scripts": {

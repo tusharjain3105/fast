@@ -28,3 +28,49 @@ export async function initRepo(dir: string): Promise<void> {
     env: isolatedGitEnv(),
   }).exited;
 }
+
+// Only when the user has no identity configured, as Fast Studio's own commits do.
+const FALLBACK_IDENTITY = ["-c", "user.name=Fast Studio", "-c", "user.email=studio@fast.invalid"];
+
+async function gitIn(dir: string, args: string[]): Promise<{ ok: boolean; out: string }> {
+  const proc = Bun.spawn(["git", ...args], {
+    cwd: dir,
+    stdout: "pipe",
+    stderr: "pipe",
+    env: isolatedGitEnv(),
+  });
+  const [out, err, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  return { ok: code === 0, out: code === 0 ? out : err };
+}
+
+/**
+ * A new repository on `main` holding everything in `dir` as one commit, made without hooks or
+ * signing. Fast Studio reads that commit's subject (STUDIO_BASE_COMMIT) to know the app is new.
+ */
+export async function initRepoWithCommit(dir: string, subject: string): Promise<void> {
+  const init = await gitIn(dir, ["init", "-q", "-b", "main"]);
+  if (!init.ok) throw new Error(`git init failed: ${init.out.trim()}`);
+  const email = await gitIn(dir, ["config", "user.email"]);
+  const identity = email.ok && email.out.trim() !== "" ? [] : FALLBACK_IDENTITY;
+  const add = await gitIn(dir, ["add", "-A"]);
+  if (!add.ok) throw new Error(`git add failed: ${add.out.trim()}`);
+  const commit = await gitIn(dir, [
+    ...identity,
+    "-c",
+    "core.hooksPath=/dev/null",
+    "-c",
+    "commit.gpgsign=false",
+    "commit",
+    "-q",
+    "--no-verify",
+    "-m",
+    subject,
+    "-m",
+    "Made-by: Fast Studio",
+  ]);
+  if (!commit.ok) throw new Error(`git commit failed: ${commit.out.trim()}`);
+}

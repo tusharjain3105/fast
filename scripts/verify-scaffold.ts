@@ -1,13 +1,22 @@
-// bun run verify:scaffold [--mode repo|release|all] [--only <combo>] [--keep]
+// bun run verify:scaffold [--mode repo|release|all] [--only <combo>] [--keep] [--docker]
 //
 // End to end check that create-fast produces working apps. For each option
-// combination it scaffolds, installs, type-checks, lints, migrates and seeds,
-// then drives the app in a real browser under `fast dev` and again under
+// combination it scaffolds, installs, type-checks, lints, checks .env.example,
+// migrates and seeds, then drives the app in a real browser under `fast dev` and again under
 // `fast build` + `fast start`.
 //
 //   repo     scaffold inside apps/, on workspace:* deps (the checkout)
 //   release  scaffold in a temp dir outside the repo, installing tarballs packed
 //            from the checkout into a temp FAST_HOME. ~/.fast is never touched.
+//
+// Each app with deployment files has its CI workflow linted by actionlint (ACTIONLINT names the
+// binary). Skipped with a notice only when it is not installed; one that is installed but does
+// not run fails the check.
+//
+// --docker (PRD-130): for each release-mode app with deployment files, also build its image with
+// the command its Dockerfile documents, run it, wait for the health check, fetch / and /healthz,
+// and stop it. Opt-in because it pulls the Bun image and takes minutes; without Docker it is
+// skipped with a notice. Every image, container and volume it makes is removed.
 //
 // Exits 1 if anything fails. Used by the /sync-create-fast skill.
 
@@ -36,15 +45,27 @@ interface Combo {
   tailwind: boolean;
   db: boolean;
   auth: boolean;
+  /** PRD-127: the "Set up SEO?" answer; a starter carries its own seo block. */
+  seo: boolean;
+  /** PRD-130: the "Add deployment files (Dockerfile, CI)?" answer. */
+  deploy: boolean;
   starter?: string;
 }
 
 const COMBOS: Combo[] = [
-  { name: "plain", tailwind: false, db: false, auth: false },
-  { name: "plain-full", tailwind: false, db: true, auth: true },
-  { name: "tailwind", tailwind: true, db: false, auth: false },
-  { name: "tailwind-full", tailwind: true, db: true, auth: true },
-  { name: "blog", tailwind: true, db: true, auth: false, starter: "blog" },
+  { name: "plain", tailwind: false, db: false, auth: false, seo: false, deploy: true },
+  { name: "plain-full", tailwind: false, db: true, auth: true, seo: true, deploy: true },
+  { name: "tailwind", tailwind: true, db: false, auth: false, seo: true, deploy: false },
+  { name: "tailwind-full", tailwind: true, db: true, auth: true, seo: false, deploy: true },
+  {
+    name: "blog",
+    tailwind: true,
+    db: true,
+    auth: false,
+    seo: true,
+    deploy: true,
+    starter: "blog",
+  },
 ];
 
 const { values } = parseArgs({
@@ -52,6 +73,7 @@ const { values } = parseArgs({
     mode: { type: "string", default: "all" },
     only: { type: "string" },
     keep: { type: "boolean", default: false },
+    docker: { type: "boolean", default: false },
   },
 });
 const modes = values.mode === "all" ? ["repo", "release"] : [values.mode ?? "repo"];
@@ -355,11 +377,129 @@ async function serveAndCheck(
         /<svg [^>]*viewBox="0 0 24 24"[^>]*aria-hidden="true"/.test(home),
       );
     }
+    await checkSeo(app, label, base, combo);
+    await checkManifest(app, label, base, combo);
     await browserFlow(app, label, base, combo);
   } finally {
     server.kill();
     await server.exited;
   }
+}
+
+/**
+ * PRD-127: with "Set up SEO?" answered yes the app serves the head tags, a sitemap and a
+ * robots.txt naming it; answered no, it serves the template's robots.txt and no sitemap.
+ */
+async function checkSeo(app: string, label: string, base: string, combo: Combo): Promise<void> {
+  const text = async (path: string): Promise<{ status: number; body: string }> => {
+    const res = await fetch(`${base}${path}`).catch(() => null);
+    return { status: res?.status ?? 0, body: res === null ? "" : await res.text() };
+  };
+  const home = await text("/");
+  const robots = await text("/robots.txt");
+  const sitemap = await text("/sitemap.xml");
+  if (!combo.seo) {
+    record(
+      app,
+      `${label} no SEO tags or sitemap`,
+      !home.body.includes('<meta name="description"') &&
+        sitemap.status === 404 &&
+        robots.status === 200 &&
+        !robots.body.includes("Sitemap:"),
+      `sitemap ${sitemap.status}`,
+    );
+    return;
+  }
+  if (combo.starter !== undefined) {
+    // A starter sets no server.origin: tags without canonical URLs, and no sitemap yet.
+    record(
+      app,
+      `${label} serves the SEO head tags`,
+      /<meta name="description" content="[^"]+">/.test(home.body) &&
+        home.body.includes('<meta property="og:title"') &&
+        robots.status === 200 &&
+        sitemap.status === 404,
+      `sitemap ${sitemap.status}, robots ${robots.status}`,
+    );
+    return;
+  }
+  const origin = "https://example.com";
+  record(
+    app,
+    `${label} serves the SEO head tags`,
+    /<meta name="description" content="[^"]+">/.test(home.body) &&
+      home.body.includes(`<link rel="canonical" href="${origin}/">`) &&
+      home.body.includes(`<meta property="og:image" content="${origin}/og.png">`),
+  );
+  record(
+    app,
+    `${label} serves sitemap.xml and robots.txt`,
+    sitemap.status === 200 &&
+      sitemap.body.includes(`<loc>${origin}/</loc>`) &&
+      // The auth option's admin page exports sitemap = false.
+      !sitemap.body.includes("/admin</loc>") &&
+      robots.status === 200 &&
+      robots.body.includes(`Sitemap: ${origin}/sitemap.xml`),
+    `sitemap ${sitemap.status}, robots ${robots.status}`,
+  );
+  const og = await fetch(`${base}/og.png`).catch(() => null);
+  record(app, `${label} serves the placeholder og.png`, og?.status === 200);
+}
+
+const ICON_TYPES: Record<string, string> = { svg: "image/svg+xml", png: "image/png" };
+
+/**
+ * PRD-128: every combination serves a manifest named for the app, each icon it lists and the
+ * Apple touch icon, with the manifest, theme color and icon tags in the page.
+ */
+async function checkManifest(
+  app: string,
+  label: string,
+  base: string,
+  combo: Combo,
+): Promise<void> {
+  const res = await fetch(`${base}/manifest.webmanifest`).catch(() => null);
+  let manifest: {
+    name?: string;
+    start_url?: string;
+    display?: string;
+    icons?: { src: string; sizes: string; type: string }[];
+  } = {};
+  try {
+    manifest = JSON.parse((await res?.text()) ?? "") as typeof manifest;
+  } catch {
+    // Reported below.
+  }
+  const name = combo.starter === undefined ? `verify-${combo.name}` : "Blog";
+  const icons = manifest.icons ?? [];
+  record(
+    app,
+    `${label} serves manifest.webmanifest`,
+    res?.status === 200 &&
+      (res.headers.get("content-type") ?? "").startsWith("application/manifest+json") &&
+      manifest.name === name &&
+      manifest.start_url === "/" &&
+      manifest.display === "standalone" &&
+      ["any", "192x192", "512x512"].every((size) => icons.some((icon) => icon.sizes === size)),
+    `${res?.status ?? "no response"} ${JSON.stringify(manifest).slice(0, 80)}`,
+  );
+  const bad: string[] = [];
+  for (const src of [...icons.map((icon) => icon.src), "/apple-touch-icon.png"]) {
+    const icon = await fetch(`${base}${src}`).catch(() => null);
+    const type = ICON_TYPES[src.split(".").at(-1) ?? ""] ?? "";
+    if (icon?.status !== 200 || !(icon.headers.get("content-type") ?? "").startsWith(type)) {
+      bad.push(`${src} ${icon?.status ?? "no response"}`);
+    }
+  }
+  record(app, `${label} serves every icon`, bad.length === 0, bad.join(", "));
+  const home = await (await fetch(`${base}/`)).text().catch(() => "");
+  const tags = [
+    '<link rel="manifest" href="/manifest.webmanifest">',
+    '<meta name="theme-color" content="#0f172a">',
+    '<link rel="icon" href="/icon.svg" type="image/svg+xml">',
+    '<link rel="apple-touch-icon" href="/apple-touch-icon.png">',
+  ].filter((tag) => !home.includes(tag));
+  record(app, `${label} carries the manifest and icon tags`, tags.length === 0, tags.join(", "));
 }
 
 /**
@@ -463,26 +603,62 @@ async function verify(mode: string, combo: Combo, port: number, home: string): P
           combo.tailwind ? "--tailwind" : "--no-tailwind",
           combo.db ? "--db" : "--no-db",
           combo.auth ? "--auth" : "--no-auth",
+          combo.seo ? "--seo" : "--no-seo",
           "--no-git",
           "--no-install",
         ];
+  flags.push(combo.deploy ? "--deploy" : "--no-deploy");
   try {
     if (!(await expectCommand(app, "scaffold", ["bun", CREATE_FAST, name, ...flags], parent, env)))
       return;
     const installDir = mode === "repo" ? REPO : appDir;
     if (!(await expectCommand(app, "install", ["bun", "install"], installDir, env))) return;
+    // PRD-88: what create-fast runs after its own install, so a fresh app type-checks before
+    // any dev or build run has generated .fast/.
+    await expectCommand(app, "types", ["bun", "run", "types"], appDir, env);
+    await expectCommand(
+      app,
+      "type-check before dev or build",
+      ["bun", "x", "tsc", "--noEmit", "-p", "."],
+      appDir,
+      env,
+    );
     await expectCommand(app, "lint", ["bun", "x", "oxlint"], appDir, env);
+    await expectCommand(app, "format", ["bun", "run", "format"], appDir, env);
     const fast = join(appDir, "node_modules", ".bin", "fast");
     await checkConfig(app, appDir, fast, combo.starter === undefined ? name : "Blog", env);
+    // PRD-129: every scaffold ships env.ts, and its .env.example is what env.ts writes.
+    await expectCommand(
+      app,
+      "env example up to date",
+      ["bun", fast, "env", "example", "--check"],
+      appDir,
+      env,
+    );
     if (combo.db) {
       await expectCommand(app, "db:migrate", ["bun", fast, "db:migrate"], appDir, env);
       await expectCommand(app, "db:seed", ["bun", fast, "db:seed"], appDir, env);
     }
     await serveAndCheck(app, "dev", appDir, ["dev"], port, combo, env);
-    // After the first `fast dev`, as in the README: it writes .fast/icons.d.ts, which types
-    // the UI option's `~icons/lucide` imports (PRD-131).
+    // Again after `fast dev`, which rewrites .fast/ from the routes it served.
     await expectCommand(app, "type-check", ["bun", "x", "tsc", "--noEmit", "-p", "."], appDir, env);
-    if (await expectCommand(app, "build", ["bun", fast, "build"], appDir, env)) {
+    const built = await sh(["bun", fast, "build"], appDir, env);
+    record(
+      app,
+      "build",
+      built.code === 0,
+      built.code === 0 ? "" : (built.output.trim().split("\n").at(-1) ?? ""),
+    );
+    // PRD-127: the scaffold's placeholders are named until the developer replaces them.
+    if (combo.seo && combo.starter === undefined) {
+      record(
+        app,
+        "build warns about the SEO placeholders",
+        built.output.includes("server.origin is still the placeholder") &&
+          built.output.includes('seo.description still starts with "TODO"'),
+      );
+    }
+    if (built.code === 0) {
       // `fast start` runs in production, where the blog template requires a real secret.
       const startEnv = {
         ...env,
@@ -490,12 +666,274 @@ async function verify(mode: string, combo: Combo, port: number, home: string): P
       };
       await serveAndCheck(app, "start", appDir, ["start"], port + 1, combo, startEnv);
     }
+    await checkDeploy(app, mode, appDir, combo, home);
   } finally {
     if (!values.keep) {
       rmSync(mode === "repo" ? appDir : parent, { recursive: true, force: true });
     } else {
       console.log(`  kept ${appDir}`);
     }
+  }
+}
+
+/** PRD-130: the deployment files are there exactly when asked for, and, with --docker, work. */
+async function checkDeploy(
+  app: string,
+  mode: string,
+  appDir: string,
+  combo: Combo,
+  home: string,
+): Promise<void> {
+  const files = ["Dockerfile", ".dockerignore", ".github/workflows/ci.yml"];
+  const present = files.filter((file) => existsSync(join(appDir, file)));
+  record(
+    app,
+    combo.deploy ? "deployment files written" : "no deployment files",
+    present.length === (combo.deploy ? files.length : 0),
+    present.join(", "),
+  );
+  if (!combo.deploy) return;
+  await lintWorkflow(app, appDir);
+  if (!values.docker) {
+    dockerNotice("pass --docker to build and run the images");
+    return;
+  }
+  // Inside the repo the app's @fast deps are workspace links, which no image can install.
+  if (mode !== "release") return;
+  if ((await sh(["docker", "info"], appDir)).code !== 0) {
+    dockerNotice("Docker is not running");
+    return;
+  }
+  await dockerContextCheck(app, appDir);
+  await dockerCheck(app, appDir, combo, home);
+}
+
+// Files .dockerignore must keep out of the build context, nested as a real app would have them.
+const PLANTED = [
+  "sub/.env",
+  "sub/.env.production",
+  ".env.example",
+  "sub/k.pem",
+  "certs/tls.key",
+  "db/app.db",
+  "db/app.db-wal",
+  "data/x.sqlite",
+  "routes/.DS_Store",
+  ".vscode/settings.json",
+  "coverage/lcov.info",
+];
+
+/** What `docker build` is sent: an image that lists its context, built and removed. */
+async function dockerContextCheck(app: string, appDir: string): Promise<void> {
+  const planted = PLANTED.filter((rel) => !existsSync(join(appDir, rel)));
+  for (const rel of planted) {
+    mkdirSync(join(appDir, rel, ".."), { recursive: true });
+    writeFileSync(join(appDir, rel), "planted by verify:scaffold\n");
+  }
+  const tag = `fast-verify-context-${crypto.randomUUID().slice(0, 8)}`;
+  const dir = mkdtempSync(join(tmpdir(), "fast-verify-context-"));
+  const dockerfile = join(dir, "Dockerfile");
+  writeFileSync(
+    dockerfile,
+    `FROM oven/bun:${Bun.version}-slim\nCOPY . /ctx\nRUN find /ctx -type f | sed 's#^/ctx/#CTX #'\n`,
+  );
+  try {
+    const built = await sh(
+      ["docker", "build", "--progress=plain", "--no-cache", "-t", tag, "-f", dockerfile, "."],
+      appDir,
+    );
+    const sent = new Set(
+      built.output
+        .split("\n")
+        .map((line) => / CTX (.+)$/.exec(line)?.[1]?.trim())
+        .filter((rel): rel is string => rel !== undefined),
+    );
+    const leaked = PLANTED.filter((rel) => sent.has(rel));
+    record(
+      app,
+      "docker context leaves out nested secrets and databases",
+      built.code === 0 && sent.has("routes/index.tsx") && leaked.length === 0,
+      built.code === 0
+        ? `${sent.size} files sent; leaked: ${leaked.join(", ") || "none"}`
+        : (built.output.trim().split("\n").at(-1) ?? ""),
+    );
+  } finally {
+    await sh(["docker", "rmi", "-f", tag], appDir);
+    rmSync(dir, { recursive: true, force: true });
+    for (const rel of planted) rmSync(join(appDir, rel), { force: true });
+  }
+}
+
+const ACTIONLINT = process.env.ACTIONLINT ?? "actionlint";
+// null until probed; then why it cannot run (a broken install fails every app), or "".
+let actionlintProblem: string | null = null;
+let actionlintAbsent = false;
+
+async function lintWorkflow(app: string, appDir: string): Promise<void> {
+  if (actionlintProblem === null) {
+    actionlintAbsent = Bun.which(ACTIONLINT) === null && !existsSync(ACTIONLINT);
+    if (actionlintAbsent) {
+      console.log(`  note: ${ACTIONLINT} is not installed, workflows not linted`);
+      actionlintProblem = "";
+    } else {
+      // Present but failing, such as a version manager shim with no version set.
+      const probe = await sh([ACTIONLINT, "-version"], appDir);
+      actionlintProblem = probe.code === 0 ? "" : (probe.output.trim().split("\n")[0] ?? "");
+    }
+  }
+  if (actionlintAbsent) return;
+  if (actionlintProblem !== "") {
+    record(
+      app,
+      "actionlint runs",
+      false,
+      `${ACTIONLINT} is installed but fails: ${actionlintProblem}`,
+    );
+    return;
+  }
+  const linted = await sh([ACTIONLINT, join(".github", "workflows", "ci.yml")], appDir);
+  record(app, "actionlint passes the CI workflow", linted.code === 0, linted.output.trim());
+}
+
+let dockerNoticeShown = false;
+function dockerNotice(reason: string): void {
+  if (dockerNoticeShown) return;
+  dockerNoticeShown = true;
+  console.log(`  note: Docker check skipped (${reason})`);
+}
+
+async function dockerCheck(app: string, appDir: string, combo: Combo, home: string): Promise<void> {
+  const id = `fast-verify-${combo.name}-${crypto.randomUUID().slice(0, 8)}`;
+  const image = id;
+  const volume = `${id}-data`;
+  const dockerfile = readFileSync(join(appDir, "Dockerfile"), "utf8");
+  // The build command the Dockerfile documents, with this run's own tag.
+  const documented = /^# Build: +(docker build .*)$/m.exec(dockerfile)?.[1] ?? "";
+  const expectedContext = `--build-context fast-releases=${join(home, "releases")}`;
+  record(
+    app,
+    "docker: Dockerfile names the releases context",
+    documented.includes(expectedContext),
+  );
+  const buildArgs = documented
+    .replace(/-t \S+/, `-t ${image}`)
+    .split(" ")
+    .filter((part) => part !== "");
+  const runEnv =
+    combo.starter === "blog"
+      ? ["-e", "SESSION_SECRET=verify-scaffold-docker-secret-0123456789abcdef"]
+      : [];
+  const volumeArgs = combo.db ? ["-v", `${volume}:/app/data`] : [];
+  try {
+    const built = await sh(buildArgs, appDir);
+    if (
+      !record(
+        app,
+        "docker build",
+        built.code === 0,
+        built.code === 0 ? "" : built.output.trim().split("\n").slice(-5).join(" | "),
+      )
+    )
+      return;
+    const size = (
+      await sh(["docker", "image", "inspect", "-f", "{{.Size}}", image], appDir)
+    ).output.trim();
+    record(app, "docker image size", true, `${(Number(size) / 1_000_000).toFixed(0)} MB`);
+    if (combo.db) {
+      const migrated = await sh(
+        [
+          "docker",
+          "run",
+          "--rm",
+          ...volumeArgs,
+          ...runEnv,
+          image,
+          "bun",
+          "node_modules/.bin/fast",
+          "db:migrate",
+        ],
+        appDir,
+      );
+      record(
+        app,
+        "docker db:migrate on the volume",
+        migrated.code === 0,
+        migrated.code === 0 ? "" : (migrated.output.trim().split("\n").at(-1) ?? ""),
+      );
+    }
+    const ran = await sh(
+      [
+        "docker",
+        "run",
+        "-d",
+        "--name",
+        id,
+        "-p",
+        "127.0.0.1::3000",
+        ...volumeArgs,
+        ...runEnv,
+        image,
+      ],
+      appDir,
+    );
+    if (!record(app, "docker run", ran.code === 0, ran.output.trim())) return;
+    const user = (await sh(["docker", "exec", id, "id", "-u"], appDir)).output.trim();
+    record(app, "docker runs as a non-root user", user !== "" && user !== "0", `uid ${user}`);
+    let health = "";
+    for (let i = 0; i < 90 && health !== "healthy" && health !== "unhealthy"; i++) {
+      await Bun.sleep(1000);
+      health = (
+        await sh(["docker", "inspect", "-f", "{{.State.Health.Status}}", id], appDir)
+      ).output.trim();
+    }
+    const logs =
+      health === "healthy" ? "" : (await sh(["docker", "logs", "--tail", "5", id], appDir)).output;
+    record(app, "docker health check reaches healthy", health === "healthy", `${health} ${logs}`);
+    const port =
+      (await sh(["docker", "port", id, "3000/tcp"], appDir)).output
+        .trim()
+        .split("\n")[0]
+        ?.split(":")
+        .at(-1) ?? "";
+    const base = `http://127.0.0.1:${port}`;
+    const page = await fetch(`${base}/`).catch(() => null);
+    record(app, "docker serves /", page?.status === 200, String(page?.status ?? "no response"));
+    if (combo.db && combo.starter === undefined) {
+      const todos = await fetch(`${base}/todos`).catch(() => null);
+      record(
+        app,
+        "docker serves /todos from the volume's database",
+        todos?.status === 200,
+        String(todos?.status ?? "no response"),
+      );
+    }
+    const healthz = await fetch(`${base}/healthz`).catch(() => null);
+    const body = healthz === null ? "" : await healthz.text();
+    record(
+      app,
+      "docker serves /healthz",
+      healthz?.status === 200 &&
+        body === '{"status":"ok"}' &&
+        healthz.headers.get("cache-control") === "no-store",
+      `${healthz?.status ?? "no response"} ${body}`,
+    );
+    // docker stop sends SIGTERM and kills after 10s; 143 is the server exiting on the signal.
+    const stopping = Date.now();
+    await sh(["docker", "stop", id], appDir);
+    const seconds = ((Date.now() - stopping) / 1000).toFixed(1);
+    const exit = (
+      await sh(["docker", "inspect", "-f", "{{.State.ExitCode}}", id], appDir)
+    ).output.trim();
+    record(
+      app,
+      "docker stop exits cleanly on SIGTERM",
+      exit === "143" && Number(seconds) < 9,
+      `exit ${exit} after ${seconds}s`,
+    );
+  } finally {
+    await sh(["docker", "rm", "-f", id], appDir);
+    await sh(["docker", "rmi", "-f", image], appDir);
+    if (combo.db) await sh(["docker", "volume", "rm", "-f", volume], appDir);
   }
 }
 

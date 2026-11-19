@@ -53,6 +53,7 @@ export {
   defineSocket,
   type ServerSocket,
   type SocketDefinition,
+  typed,
   type UpgradeContext,
 } from "./socket/define";
 export { publish } from "./socket/publish";

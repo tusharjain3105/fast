@@ -483,3 +483,20 @@ describe("buildServerBundle(): bundle the server entry for production", () => {
     expect(result.success).toBe(false);
   });
 });
+
+// PRD-127 review 1: the build writes param values encoded; a request finds the file whether
+// its path came encoded or not.
+describe("staticFilePath(): param values", () => {
+  it("maps a raw or an encoded segment to the encoded file", () => {
+    const encoded = join("/dist/static", "p", "a%26b", "index.html");
+    expect(staticFilePath("/p/a&b", "/dist/static")).toBe(encoded);
+    expect(staticFilePath("/p/a%26b", "/dist/static")).toBe(encoded);
+    expect(staticFilePath("/p/h%C3%A9llo", "/dist/static")).toBe(
+      join("/dist/static", "p", "h%C3%A9llo", "index.html"),
+    );
+  });
+
+  it("a segment that does not decode has no file", () => {
+    expect(staticFilePath("/p/%E0%A4%A", "/dist/static")).toBeNull();
+  });
+});

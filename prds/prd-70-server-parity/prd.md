@@ -21,7 +21,7 @@ Comments from review and what changed in this plan:
 
 | Comment | Decision | Where |
 |---|---|---|
-| Routes should be declared by named exports, not `route.ts` / `page.tsx` | A file under `pages/` is a route; its exports decide what it serves. `page` and `route` stop being special names | Principle 1, block 1, PRD-74 |
+| Routes should be declared by named exports, not `route.ts` / `page.tsx` | A file under `routes/` is a route; its exports decide what it serves. `page` and `route` stop being special names | Principle 1, block 1, PRD-74 |
 | Keep a file-based option | The URL comes from the file path by default; `export const path` overrides it | Block 1, PRD-74 |
 | Only `_layout` is a reasonable special file; keep `_middleware.ts` | Special files are `_layout` and `_middleware` only. 404 and error pages are `_layout` exports, not new files | Principle 5, blocks 4 and 5 |
 | Routing change first | PRD-74 lands before the rest of 69, 68 and this series | Roadmap |
@@ -42,7 +42,7 @@ Comments from review and what changed in this plan:
 | Is `publish("chat")` typed? (2026-10-11) | Not yet. Topic names and message types generated from each socket's `ws.join` literals and `send` schema; dynamic names stay untyped | Block 8, PRD-88 FR3 |
 | `getQuery`/`getBody` to make it faster? (2026-10-11) | Same API, parsed only if the handler reads `body` (found by the route scan), by Content-Type; `query` lazy | FR2, PRD-88 FR4 |
 | `path` should use `[id]` like file names (2026-10-11) | `path` takes `[id]` and `[...rest]`; `:id` refused | PRD-88 FR1 |
-| How will prerendering work? Loader should return a query (2026-10-11) | `entries()` plus build-time loaders under static, ISR and PPR; a loader may return a `query()` | PRD-89 |
+| How will prerendering work? Loader should return a query (2026-10-11) | `params()` plus build-time loaders under static, ISR and PPR; a loader may return a `query()` | PRD-89 |
 | New-app defaults: error reporting and logging hooks (user, 2026-10-18, picked from the production-defaults list) | No new PRD: FR6's optional `onError` export and FR7's request id and log line are the hooks. When this PRD ships, create-fast writes a `_middleware.ts` with a commented `onError` stub | FR6, FR7, Migration |
 | Who types `fast.config.ts` (2026-10-18) | PRD-126 owns `FastConfig` and its validator; PRD-73's server section adds its keys to that type | PRD-73 row in Roadmap |
 
@@ -50,7 +50,7 @@ Comments from review and what changed in this plan:
 
 Fast keeps what already makes it different and closes the rest:
 
-1. **Files are the router, exports decide.** A file under `pages/` is a route;
+1. **Files are the router, exports decide.** A file under `routes/` is a route;
    its URL is its path (or `export const path`), and its exports (`default`,
    `GET`, `loader`, `socket`) decide what it serves (PRD-74). No `app.get(...)`
    chains in app code.
@@ -104,13 +104,13 @@ app.get("/users/:id", ({ params: { id } }) => findUser(id));
 
 // Fast today: the file path is the URL, exports decide (PRD-38). Works, kept.
 // The older pages/users/[id]/route.ts and page.tsx names are aliases PRD-74 removes.
-// pages/users/[id].tsx
+// routes/users/[id].tsx
 export async function GET({ params }: RouteHandlerContext) {
   return findUser(params.id);
 }
 
 // Fast proposed: one file serves every audience of one URL
-// pages/users/[id].tsx  ->  /users/:id
+// routes/users/[id].tsx  ->  /users/[id]
 import type { Ctx, LoaderArgs } from "./$types";   // generated, typed from this file's path
 export async function loader({ params }: LoaderArgs) {   // page data, per request
   return { user: await findUser(params.id) };
@@ -123,13 +123,13 @@ export async function GET({ params }: Ctx): Promise<User> {  // JSON
 }
 export async function PUT({ params, body }: Ctx) { ... }
 
-// pages/legacy-profile.tsx  ->  /u/:id   (override the file path)
-export const path = "/u/:id";
+// routes/legacy-profile.tsx  ->  /u/[id]   (override the file path)
+export const path = "/u/[id]";
 export default function Profile() { ... }
 
-// pages/index.tsx -> /      pages/blog/index.tsx -> /blog
-// pages/files/[...rest].tsx -> /files/*  (params.rest: string[])
-// pages/_layout.tsx, pages/_middleware.ts, pages/_ui/*: not routes
+// routes/index.tsx -> /      routes/blog/index.tsx -> /blog
+// routes/files/[...rest].tsx -> /files/*  (params.rest: string[])
+// routes/_layout.tsx, routes/_middleware.ts, routes/_ui/*: not routes
 ```
 
 ### 2. Body, validation and types
@@ -191,7 +191,7 @@ app.use("/admin", requireAuth);
 app.derive(({ cookie }) => ({ user: readUser(cookie) }))
    .onBeforeHandle(({ user }) => { if (!user) return status(401); });
 
-// Fast today: pages/admin/_middleware.ts, applies to everything under admin/ (kept)
+// Fast today: routes/admin/_middleware.ts, applies to everything under admin/ (kept)
 const middleware: Middleware = async (ctx, next) => {
   if (ctx.user === null) return redirectResponse("/login");
   return next();
@@ -199,7 +199,7 @@ const middleware: Middleware = async (ctx, next) => {
 export default middleware;
 
 // Fast proposed: the same file, plus per-export use and ctx.locals
-// pages/posts/[id].tsx
+// routes/posts/[id].tsx
 export const DELETE = route({ use: [requireRole("admin")] }, async ({ params, locals }) => {
   await deletePost(params.id, locals.user);
   return noContent();
@@ -227,12 +227,12 @@ app.onError(({ code, error }) => (code === "NOT_FOUND" ? "Not here" : error));
 // request id, and answered; the server keeps serving.
 throw error(404, "Post not found");          // anywhere in the request path
 
-// Optional, like Express's error middleware: pages/_middleware.ts
+// Optional, like Express's error middleware: routes/_middleware.ts
 export function onError(err: unknown, ctx: Ctx) {
   reportToSentry(err, { requestId: ctx.requestId });   // observe; the response is already handled
 }
 
-// Optional: pages/_layout.tsx exports. Defaults exist when these are missing.
+// Optional: routes/_layout.tsx exports. Defaults exist when these are missing.
 export function NotFound() { ... }
 export function ErrorPage({ status, message }: ErrorProps) { ... }
 // Production hides 500 messages (PRD-78); dev shows the overlay as today.
@@ -270,10 +270,10 @@ app.use(cors()).use(rateLimit()).use(staticPlugin());
 
 // Fast today: none built in
 
-// Fast proposed: pages/_middleware.ts
+// Fast proposed: routes/_middleware.ts
 export default compose(
   cors({ origin: ["https://app.example.com"] }),
-  rateLimit({ window: "1m", max: 100, store: cache }),   // opt-in (PRD-72)
+  rateLimit({ window: "1m", max: 100, store: cache }),   // opt-in (PRD-72; `cors()` is PRD-107)
 );
 // Security headers and strict CSP are on with no code (PRD-77); relax or switch
 // them off in fast.config.ts. Compression, ETag/304 and public/ are server
@@ -291,14 +291,14 @@ app.ws("/chat", { message(ws, msg) { ws.publish("room", msg); } });
 // Elysia also has: message schemas, an upgrade hook, typed ws.data, a typed
 // Eden client. Fast today has none of these.
 
-// Fast today: pages/chat/ws.ts exports open/message/close; ws adds
+// Fast today: routes/chat/ws.ts exports open/message/close; ws adds
 // join/leave/broadcast/broadcastAll over Bun pub/sub, 30s heartbeat, a throwing
 // handler drops the connection not the server. Messages are untyped strings,
 // an upgrade cannot be refused, and handlers cannot publish (riffline keeps a
 // Set of sockets to work around it).
 
 // Fast proposed: a socket export on the route file (PRD-74), schemas both ways
-// pages/chat.tsx  ->  GET /chat is the page, an Upgrade on /chat is the socket
+// routes/chat.tsx  ->  GET /chat is the page, an Upgrade on /chat is the socket
 export const socket = defineSocket({
   receive: z.object({ text: z.string().max(500) }),          // client -> server
   send: z.object({ from: z.string(), text: z.string() }),    // server -> client
@@ -317,7 +317,7 @@ export const socket = defineSocket({
 publish("lobby", { from: "system", text: "Deploy finished" }); // "lobby" and the message checked (PRD-88)
 
 // Browser: typed by the route map, reactive, reconnects with backoff
-const chat = socket("/chat");          // types come from pages/chat.tsx's socket export
+const chat = socket("/chat");          // types come from routes/chat.tsx's socket export
 chat.status;                           // state: "connecting" | "open" | "closed"
 chat.last;                             // state: last { from, text } received
 chat.send({ text: "hi" });             // type error if the shape is wrong
@@ -422,12 +422,12 @@ principle 3.
 | Per-route middleware | yes | yes | no | `route({ use })` | 71 |
 | Typed client for routes | no | Eden | rpc() only | `rpc()` stays; route client deferred | 71 |
 | OpenAPI | by hand | plugin | no | generated, opt-in | 71 |
-| CORS | lib | plugin | no | `cors()` | 72 |
+| CORS | lib | plugin | no | `cors()` | 107 |
 | Security headers and CSP | helmet | plugin | no | on by default, relaxed or off in `fast.config.ts` | 77 |
 | Rate limiting | lib | plugin | no | `rateLimit()`, opt-in, memory or Redis store | 72 |
 | Compression | lib | plugin | no | default for text types | 72 |
 | ETag / 304 | yes | partial | hashed assets only | default for GET | 72 |
-| `public/` static dir, full MIME | yes | plugin | no, 4 MIME types | yes | 72 |
+| `public/` static dir, full MIME | yes | plugin | no, 4 MIME types | yes | 106 |
 | Request id | lib | plugin | no | built in, echoed, on errors and logs | 70 |
 | Request timeline (phases, db, cache, rpc) | OpenTelemetry setup | plugins | dev total time only | built in, `Server-Timing`, Studio waterfall | 70 |
 | Per-route metrics | prom-client | plugin | no | `/__fast/metrics`, token in production | 70 |
@@ -463,7 +463,8 @@ the runtime match it: a catch-all is `string[]` under its own name
 (`[...rest].tsx` gives `params.rest`).
 
 **FR2 Body parsing.** By content type: JSON, `application/x-www-form-urlencoded`,
-`multipart/form-data` (files as `File`), text. Malformed input is a 400. The
+`multipart/form-data` (files as `File`), text. Malformed input is a 400. The body is
+parsed only if the handler reads `body` (found by the route scan; PRD-88 FR4); `query` is lazy. The
 body-size cap (default, configurable, off switch, 413) is PRD-78's; the
 parser applies it and does not define its own.
 
@@ -525,6 +526,9 @@ server; throw in a `setTimeout` kills the server. These six become the tests.
 - **Cost.** With everything on, PRD-68's bench drops no more than 3%, a
   sub-budget inside NFR1's 5% per PRD.
 
+**Migration.** When this PRD ships, `create-fast` writes a `_middleware.ts` with a commented
+`onError` stub, so new apps see the hook (FR6, FR7).
+
 ## Non-functional requirements
 
 - **NFR1 Speed.** Each PRD in this series reruns PRD-68's `bun run bench`;
@@ -539,11 +543,11 @@ server; throw in a `setTimeout` kills the server. These six become the tests.
 | Order | PRD | Scope |
 |---|---|---|
 | 1 | 74 | Routes from exports: `path` override, `socket`, `loader`, no `page`/`route` aliases |
-| 2 | 69 | Rest of it: browser loads only the visited route; `apps/blog` drafts private |
+| 2 | 69 | Rest of it: browser loads only the visited route (the `apps/blog` drafts part shipped, app since removed) |
 | 3 | 68 | Remove Elysia, benchmark and load test. Runs PRD-79's `bench server`, so PRD-79 tasks 1 and 3 land first |
 | 4 | 70 | This: context (extending PRD-74's), body parsing, response helpers, errors (extending PRD-74's) and crash safety, request id and timeline, query and catch-all fixes. The body cap and hidden errors are PRD-78's |
 | 5 | 71 | `route()` with Standard Schema validation, per-export `use`, OpenAPI |
-| 6 | 72 | Production middleware and defaults (opt-in `cors()` and `rateLimit()`, compression, ETag), `public/`, graceful shutdown, worker supervision. Security headers and CSP are PRD-77's |
+| 6 | 72 | Production middleware and defaults (opt-in `rateLimit()`, compression, ETag), graceful shutdown, worker supervision. `cors()` moved to PRD-107 and `public/` to PRD-106. Security headers and CSP are PRD-77's |
 | 7 | 73 | `createApp()`, `app.fetch` testing, `fast.config.ts` server section, migration guide, typed `navigate()` and `<a href>` checking against the route map (from retired PRD-50) |
 | 8 | 75 | `fromExpress(mw)`: run Express and Connect middleware, with a tested compatibility list |
 | 9 | 76 | gRPC services over Connect (Connect, gRPC-Web, native gRPC on HTTP/2), protobuf, mutual TLS, encrypted payloads |
@@ -551,7 +555,7 @@ server; throw in a `setTimeout` kills the server. These six become the tests.
 ### PRD-75 sketch: Express middleware
 
 ```ts
-// pages/_middleware.ts
+// routes/_middleware.ts
 import { fromExpress } from "@fast/core/express";
 import passport from "passport";
 import { expressMiddleware } from "@apollo/server/express4";
@@ -583,7 +587,7 @@ export default compose(
 ```ts
 // orders.proto -> `fast proto` generates gen/orders_pb.ts (protobuf-es)
 
-// pages/rpc/orders.ts  (served at /orders.v1.OrderService/<Method>)
+// routes/rpc/orders.ts  (served at /orders.v1.OrderService/<Method>)
 import { OrderService } from "../../gen/orders_pb";
 
 export const service = defineService(OrderService, {

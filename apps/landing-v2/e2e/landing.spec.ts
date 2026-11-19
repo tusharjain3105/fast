@@ -207,11 +207,11 @@ test.describe("landing-v2 page", () => {
     });
     // Every element in the pane is the very same object as before the click.
     expect(result.sameElements).toBe(true);
-    // Of every node, only the score's text and the pane's own write counter were replaced: each
-    // is one text node, and each reads a signal the click wrote.
+    // Of every node, only the score's text and the pane's own write counter changed: each is
+    // one text node, edited in place (PRD-143), and each reads a signal the click wrote.
     expect(result.owners).toEqual(["score", "writes"]);
     expect(result.total - result.untouched).toBe(2);
-    expect(result.added).toBe(2);
+    expect(result.added).toBe(0);
 
     // The flash comes from a MutationObserver on the pane: it marks what the DOM really wrote.
     await expect(pane.locator(".flash")).toHaveCount(1);

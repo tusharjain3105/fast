@@ -13,6 +13,7 @@ import { dirname, join, relative, resolve } from "node:path";
 
 import { plugin } from "bun";
 
+import { withRpcIds } from "../../../cli/src/rpc-modules";
 import { _renderOutletSSR } from "../../../core/src/dom/layout-outlet";
 import { _setPreferenceSpecs } from "../../../core/src/preferences/server";
 import { readPreferenceSpecs } from "../../../core/src/preferences/spec";
@@ -56,6 +57,11 @@ plugin({
       return { contents: code, loader: "tsx" };
     });
     build.onLoad({ filter: /\.css$/ }, () => ({ contents: "export default {};", loader: "js" }));
+    // As the server loads a .server module: its rpc() exports carry their ids (PRD-49).
+    build.onLoad({ filter: /\.server\.ts$/ }, async (args) => ({
+      contents: withRpcIds(appDir, args.path, await Bun.file(args.path).text()),
+      loader: "ts",
+    }));
     if (fixture.memoryDb === true) {
       build.onLoad({ filter: /[\\/]db[\\/]index\.ts$/ }, async (args) => {
         const source = await Bun.file(args.path).text();

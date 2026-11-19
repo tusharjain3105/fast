@@ -1,11 +1,14 @@
 #!/usr/bin/env bun
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 import kleur from "kleur";
 
 import { FLOW_LINK_PATH } from "../../core/src/flow/link";
+// PRD-140: the server renders cookie-persisted state per request, so it has persist's code
+// from the start; a browser page gets it only when the app uses it.
+import "../../core/src/reactivity/persist";
 import { FLOW_EVENT_PATH } from "../../core/src/flow/payload-key";
 import { _flowPageTitle, _flowStepClaimed, _markFlowStep } from "../../core/src/flow/steps";
 import { createMiddlewareDispatch } from "../../core/src/middleware/dispatch";
@@ -20,7 +23,13 @@ import {
 import type { MiddlewareEntry } from "../../core/src/middleware/types";
 import { layoutChain } from "../../core/src/router/layout-chain";
 import { LOADER_STATE_KEY, pageProps } from "../../core/src/router/loader";
-import { matchPath, type RouteParams } from "../../core/src/router/match-path";
+import {
+  matchPath,
+  matchSegments,
+  pathSegments,
+  type RouteParams,
+} from "../../core/src/router/match-path";
+import { canonicalUrl, type PageSeo, resolveSeo, seoHeadHtml } from "../../core/src/router/seo";
 import {
   assertTitleTemplate,
   DEFAULT_TITLE,
@@ -30,11 +39,13 @@ import {
 import { lazyRequestContext, withRequestContext } from "../../core/src/rpc/context";
 import { handleRpcRequest, RPC_PATH } from "../../core/src/rpc/endpoint";
 import {
+  _csrfIssued,
   _responseSetCookies,
-  _runWithResponseCookies,
   type ResponseCookies,
 } from "../../core/src/server/cookie";
 import { _csrfRefusal, _hasValidCsrfToken, _needsCsrfCheck } from "../../core/src/server/csrf";
+// Also installs the hooks <Form> renders the CSRF token and a posted form's state through.
+import { _formPostState, answerFormPost, isFormBody } from "../../core/src/server/form-post";
 import {
   errorDetail,
   GENERIC_ERROR_MESSAGE,
@@ -47,11 +58,14 @@ import {
   isHttpError,
   isRedirectError,
 } from "../../core/src/server/http-error";
+import { _runInResponseScope } from "../../core/src/server/response-scope";
 import { annotateTrace, createTraceBuffer, enableTracing, span } from "../../core/src/server/trace";
 import { _setPublisher } from "../../core/src/socket/publish";
 import { _openPageScope, runWithServerUrl } from "../../core/src/ssr/server-url";
 import { hiddenResponseFailure, isOwnResponseFailure } from "../../core/src/validation/response";
+import cliPackage from "../package.json" with { type: "json" };
 import { readVerbatimModuleSyntax, transpileForBrowser } from "./browser-transpile";
+import { clientDefine, serverDefine, serverDefineFlags } from "./build-define";
 import {
   auditClientBundle,
   collectAuditInput,
@@ -74,17 +88,27 @@ import {
   type HmrMessage,
   mergePending,
   planChange,
+  planProjectChange,
   shouldIgnore as shouldIgnoreChange,
   stampImports,
   styleTag as hmrStyleTag,
+  watchesOutsideRoutes,
 } from "./hmr";
 import { HMR_REGISTRY_STUB, isHmrRegistryModule } from "./hmr-stub";
 import { ImportGraph, projectImports } from "./import-graph";
-import { layoutRegistrations } from "./layout-imports";
 import { readLatestRelease, shouldCheckForUpdate, updateNotice } from "./releases";
 import { resolveSourceFile } from "./resolve-source";
 import { loaderReply, navPartialReply, runLoader } from "./route-loader";
-import { findServerModules, registerServerModules } from "./rpc-modules";
+import { routeRegistrations } from "./route-registrations";
+import {
+  findServerModules,
+  moduleNameFor,
+  registerServerModules,
+  rpcIdsPlugin,
+  withRpcIds,
+} from "./rpc-modules";
+import { hasDotSegment } from "./served-paths";
+import { evictServerModules } from "./server-module-cache";
 import { buildServerModuleStub, isServerModuleSpecifier } from "./server-modules";
 import {
   admitsUpgrade,
@@ -111,11 +135,6 @@ const pkgCoreDir = resolve(pkgCliDir, "..", "core");
 const pkgCompilerDir = resolve(pkgCliDir, "..", "compiler");
 const pkgAuthDir = resolve(pkgCliDir, "..", "auth");
 
-/** A client route registration's `flowSteps` field, empty for a page without step paths. */
-function flowStepsField(steps: readonly string[] | undefined): string {
-  return steps === undefined ? "" : `, flowSteps: ${JSON.stringify(steps)}`;
-}
-
 /** Where an app replaces Fast's link pages: `routes/_flow-link.<ext>`. */
 const FLOW_LINK_PAGE_EXTENSIONS = ["tsx", "ts", "jsx", "js"] as const;
 
@@ -135,6 +154,8 @@ const { positionals, values: globalValues } = parseArgs({
     version: { type: "boolean", short: "v" },
     // `fast config --json` prints the resolved object instead of the table.
     json: { type: "boolean" },
+    // `fast env example --check` compares instead of writing.
+    check: { type: "boolean" },
   },
 });
 
@@ -150,11 +171,16 @@ const command = positionals[0];
     env: process.env,
   });
   if (rerun !== null) {
-    const child = Bun.spawn([process.execPath, process.argv[1] as string, ...rerun.args], {
-      cwd: rerun.cwd,
-      env: { ...process.env, [RERUN_ENV]: "1" },
-      stdio: ["inherit", "inherit", "inherit"],
-    });
+    const { forwardedExecArgv } = await import("./run-in-app");
+    const bunFlags = forwardedExecArgv(process.execArgv, process.cwd());
+    const child = Bun.spawn(
+      [process.execPath, ...bunFlags, process.argv[1] as string, ...rerun.args],
+      {
+        cwd: rerun.cwd,
+        env: { ...process.env, [RERUN_ENV]: "1" },
+        stdio: ["inherit", "inherit", "inherit"],
+      },
+    );
     for (const signal of ["SIGINT", "SIGTERM"] as const) {
       process.on(signal, () => child.kill(signal));
     }
@@ -162,9 +188,8 @@ const command = positionals[0];
   }
 }
 
-const cliVersion = (
-  JSON.parse(readFileSync(join(pkgCliDir, "package.json"), "utf8")) as { version: string }
-).version;
+// Imported, not read from disk: a `fast build --compile` binary has no package.json beside it.
+const cliVersion = cliPackage.version;
 
 if (globalValues.version === true) {
   console.log(cliVersion);
@@ -184,12 +209,15 @@ if (!command) {
   console.log("  dev      Start development server");
   console.log("  build    Build for production");
   console.log("  config   Print the resolved fast.config.ts (--json for an object)");
+  console.log("  types    Write .fast/routes.d.ts and ./$types for tsc, then exit");
+  console.log("  env      Write .env.example from env.ts (env example [--check])");
   console.log("  db       Database management");
   // PRD-151: offered only to an app with flows; `fast flows --db <path>` still works anywhere.
   const { findFlowFiles } = await import("./flows");
   if (findFlowFiles(process.cwd()).length > 0) {
     console.log("  flows    Flow runs: list, show, retry, cancel, send, advance, upgrade");
   }
+  console.log("  patch    Security advisories for the installed @fast/*: list, --status, update");
   console.log("  studio   Open Fast Studio");
   console.log("  upgrade  Move this app to the newest local Fast release\n");
   process.exit(0);
@@ -311,6 +339,23 @@ const monorepoStubPlugin: import("bun").BunPlugin = {
   },
 };
 
+// PRD-154 step 4: Studio's dev-only sign-in endpoint stays out of a `--compile` binary, which
+// bundles the CLI. The server bundle no longer holds the CLI at all (PRD-159): it loads
+// @fast/cli from node_modules, where `fast start` never imports the endpoint (dev only).
+const devOnlyStubPlugin: import("bun").BunPlugin = {
+  name: "fast-dev-only",
+  setup(build) {
+    build.onResolve({ filter: /(^|\/)studio\/dev-sign-in$|^\.\/dev-sign-in$/ }, (args) => ({
+      path: args.path,
+      namespace: "fast-dev-only",
+    }));
+    build.onLoad({ filter: /.*/, namespace: "fast-dev-only" }, () => ({
+      contents: "export function withStudioFrame(options) { return options; }\n",
+      loader: "js",
+    }));
+  },
+};
+
 const _nodeStubPlugin: import("bun").BunPlugin = {
   name: "node-stubs",
   setup(build) {
@@ -385,16 +430,39 @@ function compileErrorModule(error: unknown): Response {
   });
 }
 
+// PRD-129: a bundled server's boot module imports env.ts ahead of its routes, with
+// defineEnv() deferring, so `fast start` lists every problem rather than the first import
+// throwing. Nothing when the app has no env.ts.
+function envBootImports(pkgCoreDir: string, projectPath: string): string {
+  const envFile = join(projectPath, "env.ts");
+  if (!existsSync(envFile)) return "";
+  const defer = join(pkgCoreDir, "src", "env", "defer.ts");
+  return `import ${JSON.stringify(defer)};\nimport ${JSON.stringify(envFile)};\n`;
+}
+
 let _ssrPluginReady: Promise<void> | null = null;
 function ensureSsrPlugin(
   pkgCoreDir: string,
   pkgCompilerDir: string,
   devtoolsEnabled: boolean,
-  projectRoot?: string,
+  projectPath: string,
 ): Promise<void> {
   _ssrPluginReady ??= (async () => {
     if (process.env.FAST_TRACE_PLUGIN === "1") console.log("[ssr-plugin] registering");
     const { plugin } = await import("bun");
+    const { transform } = await import("../../compiler/src/index");
+    // Ahead of the .tsx loader below: Bun hands a file to the first onLoad that matches.
+    plugin(
+      rpcIdsPlugin(projectPath, (path, source) => {
+        const { code, ssrFallback } = transform(path, source, {
+          devtools: devtoolsEnabled,
+          ssr: ssrTemplates,
+          icons: iconOptions,
+        });
+        warnSsrFallback(path, ssrFallback);
+        return code;
+      }),
+    );
     plugin({
       name: "monorepo-runtime-ssr",
       setup(build) {
@@ -430,7 +498,7 @@ function ensureSsrPlugin(
             // hydration adopts the server's markup only if both sides agree.
             const { code, ssrFallback } = transform(filePathOnly, source, {
               devtools: devtoolsEnabled,
-              root: projectRoot,
+              root: projectPath,
               ssr: ssrTemplates,
               icons: iconOptions,
             });
@@ -472,6 +540,46 @@ const fastCompilerPlugin: import("bun").BunPlugin = {
     });
   },
 };
+
+// PRD-152: the compile build's loader. The app's own modules get their import.meta paths
+// pointed at the app folder the binary finds at runtime; every .tsx is compiled as by
+// fastCompilerPlugin. One plugin, because Bun gives a file to the first onLoad that matches.
+function binaryAppPlugin(projectPath: string): import("bun").BunPlugin {
+  const appPrefix = `${projectPath}/`;
+  const LOADERS = { ts: "ts", tsx: "tsx", js: "js", mjs: "js", jsx: "jsx" } as const;
+  return {
+    name: "fast-binary-app",
+    setup(build) {
+      build.onLoad({ filter: /\.(tsx|ts|jsx|js|mjs)$/ }, async (args: { path: string }) => {
+        const extension = args.path.slice(args.path.lastIndexOf(".") + 1) as keyof typeof LOADERS;
+        let source = await Bun.file(args.path).text();
+        const inApp =
+          args.path.startsWith(appPrefix) &&
+          !args.path.includes("/node_modules/") &&
+          !args.path.startsWith(`${appPrefix}.fast/`);
+        if (inApp) {
+          const { rewriteImportMeta } = await import("./binary-paths");
+          source = rewriteImportMeta(source, args.path.slice(appPrefix.length));
+          // A .server module's rpc() exports carry their ids, as under fast start (PRD-49).
+          if (isServerModuleSpecifier(args.path))
+            source = withRpcIds(projectPath, args.path, source);
+        }
+        if (extension !== "tsx") return { contents: source, loader: LOADERS[extension] };
+        try {
+          const { transform } = await import("../../compiler/src/index");
+          const { code, ssrFallback } = transform(args.path, source, {
+            ssr: ssrTemplates,
+            icons: iconOptions,
+          });
+          warnSsrFallback(args.path, ssrFallback);
+          return { contents: code, loader: "tsx" };
+        } catch (error) {
+          throw compileError(error);
+        }
+      });
+    },
+  };
+}
 
 // Resolve the SQLite file path the project's db/index.ts is configured with, so
 // `db:migrate`/`db:rollback` target the SAME database the app and Studio read. Falls
@@ -780,33 +888,41 @@ export default function Page() {
     const { createLruCache } = await import("../../core/src/ssr/lru");
     const { isConstantRouteSource, prebuildResponse, readConstantRoutes, readsPlainContext } =
       await import("./constant-routes");
+    const { _leaveUncompressed, createCompressor, createStaticBudget, readCompression } =
+      await import("./compression");
     const { trackRequestReads } = await import("../../core/src/ssr/request-reads");
     const { serverStorage } = await import("../../core/src/server/context");
     // PRD-35.5 — production static-file serving + immutable client-asset caching.
     const {
       staticFilePath,
       IMMUTABLE_CACHE_CONTROL,
+      bootScriptFor,
+      builtModuleUrl,
       HYDRATE_ROOT_ATTRIBUTE,
+      modulePreloadLinks,
       PROD_BOOT_SCRIPT,
       INLINE_SOURCES_FILE,
+      readClientManifest,
       readInlineSourcesFile,
     } = await import("./build");
     // PRD-77: Fast's inline blocks are marked as the document is built, then
     // sealed per response with a nonce or hashes.
     const {
       _attachInlineSources,
-      _collectInlineSources,
       _INLINE_MARK,
       _inlinePolicyFor,
       _inlineSourcesOf,
       _trustAppScripts,
+      _fillMarks,
       _mergeInlineSources,
+      _newNonce,
       _sealInline,
       _sealUnmarked,
+      _splitAtMarks,
       _unmarkInline,
     } = await import("../../core/src/ssr/inline-sources");
     type InlineSources = import("../../core/src/ssr/inline-sources").InlineSources;
-    const { _setSecurityHeaders, commonSecurityHeaders, cspHeaders, isHtmlResponse } =
+    const { _setSecurityHeaders, commonSecurityHeaders, createCspHeaders, isHtmlResponse } =
       await import("../../core/src/security/headers");
     type CspAdditions = import("../../core/src/security/headers").CspAdditions;
     const {
@@ -817,8 +933,7 @@ export default function Page() {
       readJsonLimits,
       readSecurityConfig,
     } = await import("./security-config");
-    const { configureJsonGuard, parseJsonBody } =
-      await import("../../core/src/validation/body-guard");
+    const { configureJsonGuard } = await import("../../core/src/validation/body-guard");
     const { configureValidation } = await import("../../core/src/validation/mode");
     const {
       createDevEndpointCheck,
@@ -827,8 +942,8 @@ export default function Page() {
       validationOverlayScript,
     } = await import("./validation-check");
     type EndpointProblem = import("./validation-check").EndpointProblem;
-    const { validationProblem } = await import("../../core/src/validation/error");
-    const { bunMaxRequestBodySize, limitBody } = await import("./body-limit");
+    const { bunMaxRequestBodySize, limitBody, passesUnread } = await import("./body-limit");
+    const { parseRequestBody } = await import("./request-body");
     // Imported once here, not per request: an import() of a loaded module still
     // resolves the specifier and awaits a promise on every call.
     const { getRequestType } = await import("../../core/src/server/request-type");
@@ -836,6 +951,7 @@ export default function Page() {
     const { _routes, matchRoute, registerRoutes } = await import("../../core/src/router/routes");
     const { _setSSRUrl } = await import("../../core/src/router/url");
     const { _renderOutletSSR } = await import("../../core/src/dom/layout-outlet");
+    const { _scriptTrustMarks } = await import("../../core/src/dom/h");
     const { _pageResultSSR } = await import("../../core/src/dom/page-result");
     const { _renderPageInScope, renderToString } = await import("../../core/src/ssr/render");
     const {
@@ -845,11 +961,24 @@ export default function Page() {
       isStaticPattern,
       isThenable,
       listFiles,
+      patternsOverlap,
+      plainPathname,
       planPath,
     } = await import("./dispatch-plan");
 
     // Accept optional project path argument (e.g. `fast dev examples/my-app`)
     const projectPath = positionals[1] ? pathResolve(process.cwd(), positionals[1]) : process.cwd();
+    // PRD-159: a production server never runs on two copies of @fast/core. A binary holds
+    // its one copy inside, whatever sits on disk beside it.
+    if (!isDev) {
+      const { embeddedApp } = await import("./embedded-app");
+      const { duplicateCoreProblem } = await import("./core-identity");
+      const problem = embeddedApp() === null ? duplicateCoreProblem(projectPath, pkgCoreDir) : null;
+      if (problem !== null) {
+        console.error(kleur.red(`✗ ${problem}`));
+        process.exit(1);
+      }
+    }
     const { loadFastConfig, pagesIgnoredHint, resolveRoutesDir } = await import("./routes-dir");
     const { isInvalidConfig } = await import("./config");
     let fastConfig: Record<string, unknown> | undefined;
@@ -864,6 +993,64 @@ export default function Page() {
       }
       console.warn(kleur.yellow(`[config] Failed to load fast.config.ts: ${e}`));
     }
+    // PRD-159 FR3: when advisories may swap code, `fast start` supervises the server as a
+    // worker process it can replace with a patched one (autopatch/supervisor.ts). Never in
+    // `fast dev`, never for a --compile binary, never inside a worker.
+    // PRD-159: a worker of the autopatch supervisor. Read once and removed, so nothing this
+    // process starts (a flow step, a child process the app spawns) believes it is a worker.
+    const workerRole = !isDev && process.env.FAST_WORKER === "1";
+    const workerSharedPort = process.env.FAST_WORKER_PORT;
+    delete process.env.FAST_WORKER;
+    delete process.env.FAST_WORKER_PORT;
+    if (!isDev && !workerRole) {
+      const { startSupervisorIfWanted } = await import("./autopatch/launch");
+      await startSupervisorIfWanted({
+        projectPath,
+        config: fastConfig,
+        port: parseInt((globalValues.port as string | undefined) ?? process.env.PORT ?? "3000", 10),
+        packageDirs: {
+          "@fast/core": pkgCoreDir,
+          "@fast/cli": pkgCliDir,
+          "@fast/compiler": pkgCompilerDir,
+        },
+        log: (line) => console.warn(kleur.yellow(line)),
+      });
+    }
+    // PRD-128: each app icon must be in public/. `fast start` serves the copy the build checked.
+    const appManifest = await import("./app-manifest");
+    const { checkAppIconFiles } = appManifest;
+    if (isDev) {
+      try {
+        checkAppIconFiles(fastConfig, projectPath);
+      } catch (e) {
+        console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
+        process.exit(1);
+      }
+    }
+    // PRD-129: env.ts is checked before any route loads, and a bad environment stops the
+    // server. A bundled server imported env.ts in its boot module, ahead of its routes.
+    const {
+      ENV_FILE,
+      envClientModule,
+      envFilePath,
+      envModuleMatcher,
+      envOverlayScript,
+      isDotenvFile,
+      loadAppEnv,
+      recordedEnv,
+    } = await import("./env-check");
+    const { _envState } = await import("../../core/src/env");
+    let appEnv =
+      (globalThis as Record<string, unknown>).__FAST_MANIFEST__ === undefined
+        ? await loadAppEnv(projectPath)
+        : recordedEnv();
+    _envState().mode = "throw";
+    if (appEnv !== null && appEnv.problem !== null) {
+      console.error(kleur.red(appEnv.problem));
+      process.exit(1);
+    }
+    // In dev, an edit to .env or env.ts re-runs the check into this, which the overlay shows.
+    let envProblem: string | null = null;
     // PRD-117 and PRD-116: before any route or store module loads, since the
     // shared-state check is decided when each state() or store() is made.
     // `fast start` never warns.
@@ -898,6 +1085,12 @@ export default function Page() {
       console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
       process.exit(1);
     }
+    // PRD-127: the seo block; null leaves every shell, partial and client entry as it was.
+    const { readSeoConfig, seoConfigStatements } = await import("./seo-config");
+    const siteSeo = readSeoConfig(fastConfig);
+    // PRD-128: the app block; null leaves every shell as it was and serves no manifest.
+    const siteApp = appManifest.readAppConfig(fastConfig);
+    const appTags = appManifest.appHeadTags(siteApp);
     // PRD-126: `<html lang>` and the viewport meta in every shell.
     const { htmlOpenTag, readDocumentConfig, ssrHtmlOpenTag, viewportTag } =
       await import("./document-config");
@@ -942,10 +1135,13 @@ export default function Page() {
     let fillOrigin: string | null;
     // PRD-68: whether `fast start` may serve handlers proven constant as static Responses.
     let constantRoutes: boolean;
+    // PRD-143: whether `fast start` compresses text responses. `fast dev` never does.
+    let compression: boolean;
     try {
       cacheConfig = readCacheConfig(fastConfig?.cache, DEFAULT_CACHE_MAX_ENTRIES);
       fillOrigin = readFillOrigin(fastConfig?.server);
       constantRoutes = readConstantRoutes(fastConfig?.server);
+      compression = readCompression(fastConfig?.server);
     } catch (e) {
       console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
       process.exit(1);
@@ -973,7 +1169,8 @@ export default function Page() {
     // manifest.ts imports every route source, and without one routes load from
     // source, so the compiler plugin has to be in place first or Bun caches them
     // under its plain JSX transform.
-    if (!isDev && !manifestPreset) await ensureSsrPlugin(pkgCoreDir, pkgCompilerDir, false);
+    if (!isDev && !manifestPreset)
+      await ensureSsrPlugin(pkgCoreDir, pkgCompilerDir, false, projectPath);
     if (!isDev && !manifestPreset && existsSync(manifestPath)) {
       try {
         const manifestMod = await import(manifestPath);
@@ -1001,8 +1198,7 @@ export default function Page() {
       flowLinkPage?: { filePath: string; load: () => PageModule | Promise<PageModule> } | null;
     }
     const manifest = (globalThis as Record<string, unknown>).__FAST_MANIFEST__ as
-      | FastManifest
-      | undefined;
+      FastManifest | undefined;
     const { writeRouteMap } = await import("./route-map");
     const { writeIconTypes } = await import("./icon-types");
     const { noteLegacyAliases } = await import("./route-table");
@@ -1057,6 +1253,113 @@ export default function Page() {
     } catch (e) {
       console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
       process.exit(1);
+    }
+
+    // ---- PRD-127: generated sitemap.xml and robots.txt in `fast dev` ----
+    const seoNoticesShown = new Set<string>();
+    function devSeoPlan(): import("./seo-files").SeoFilesPlan | null {
+      if (!isDev || siteSeo === null) return null;
+      const publicFolder = publicDir.resolvePublicDir(projectPath, fastConfig?.publicDir);
+      const plan = seoFilesModule.planSeoFiles({
+        sitemap: siteSeo.sitemap,
+        robots: siteSeo.robots,
+        origin: siteSeo.config.origin,
+        publicDir: publicFolder,
+        publicName: publicFolder === null ? "public" : relative(projectPath, publicFolder),
+        // Reached only when no route answered the path.
+        routeAt: () => false,
+      });
+      for (const file of plan.overridden) {
+        if (seoNoticesShown.has(file)) continue;
+        seoNoticesShown.add(file);
+        console.log(kleur.dim(`[seo] ${file} is served in place of the generated one.`));
+      }
+      return plan;
+    }
+    const seoFilesModule = await import("./seo-files");
+    devSeoPlan();
+
+    async function devSeoFile(req: Request, pathname: string): Promise<Response | null> {
+      if (req.method !== "GET" && req.method !== "HEAD") return null;
+      const isSitemap = pathname === seoFilesModule.SITEMAP_PATH;
+      if (!isSitemap && pathname !== seoFilesModule.ROBOTS_PATH) return null;
+      const plan = devSeoPlan();
+      const origin = siteSeo?.config.origin;
+      if (plan === null) return null;
+      if (isSitemap) {
+        if (!plan.sitemap || origin === undefined) return null;
+        const paths = await seoFilesModule.sitemapPaths(
+          routes.map((r) => ({
+            path: r.path,
+            load: async () => {
+              const mod = await loadRouteModule(r.filePath);
+              return { params: mod.params, sitemap: mod.sitemap };
+            },
+          })),
+          // Once per message: the sitemap is rebuilt on every request.
+          (message) => {
+            if (seoNoticesShown.has(message)) return;
+            seoNoticesShown.add(message);
+            console.warn(kleur.yellow(message));
+          },
+        );
+        return new Response(seoFilesModule.sitemapXml(paths, origin), {
+          headers: { "Content-Type": "application/xml; charset=utf-8" },
+        });
+      }
+      if (!plan.robots) return null;
+      return new Response(seoFilesModule.robotsTxt(plan.sitemapUrl), {
+        headers: { "Content-Type": "text/plain; charset=utf-8" },
+      });
+    }
+
+    // ---- PRD-128: the generated manifest.webmanifest in `fast dev` ----
+    let manifestNoticeShown = false;
+    function devManifestPlan(): boolean {
+      const publicFolder = publicDir.resolvePublicDir(projectPath, fastConfig?.publicDir);
+      const plan = appManifest.planManifest({
+        publicDir: publicFolder,
+        publicName: publicFolder === null ? "public" : relative(projectPath, publicFolder),
+        // Reached only when no route answered the path.
+        routeAt: () => false,
+      });
+      if (plan.overridden !== null && !manifestNoticeShown) {
+        manifestNoticeShown = true;
+        console.log(kleur.dim(`[app] ${plan.overridden} is served in place of the generated one.`));
+      }
+      return plan.generate;
+    }
+    if (isDev && siteApp !== null) devManifestPlan();
+
+    function devManifest(req: Request, pathname: string): Response | null {
+      if (siteApp === null || pathname !== appManifest.MANIFEST_PATH) return null;
+      if (req.method !== "GET" && req.method !== "HEAD") return null;
+      if (!devManifestPlan()) return null;
+      return new Response(appManifest.manifestJson(siteApp), {
+        headers: { "Content-Type": "application/manifest+json; charset=utf-8" },
+      });
+    }
+
+    const GENERATED_PATHS = new Set([
+      seoFilesModule.SITEMAP_PATH,
+      seoFilesModule.ROBOTS_PATH,
+      appManifest.MANIFEST_PATH,
+    ]);
+
+    /**
+     * A generated file in `fast dev`, unless a route has exactly its path, as the build
+     * decides. A pattern route such as `/:slug` does not claim it; a public file wins later.
+     */
+    async function devGeneratedFile(req: Request, pathname: string): Promise<Response | null> {
+      if (!GENERATED_PATHS.has(pathname)) return null;
+      if (routes.some((route) => route.path === pathname)) return null;
+      const table = await routeTableFor().catch((): RouteEntry[] => []);
+      if (table.some((entry) => entry.path === pathname)) return null;
+      if (siteSeo !== null) {
+        const generated = await devSeoFile(req, pathname);
+        if (generated !== null) return generated;
+      }
+      return devManifest(req, pathname);
     }
 
     function placeholderPage(): null {
@@ -1167,13 +1470,31 @@ export default function Page() {
       studioConfigInput as boolean | { path?: string } | undefined,
       isDev,
     );
+    // PRD-154: under `fast studio`, its origins may frame the app's pages and hear its Alt-clicks.
+    // Loopback origins only, whatever the environment says.
+    const studioFrameOrigins = isDev
+      ? (process.env.FAST_STUDIO_ORIGINS ?? "")
+          .split(/\s+/)
+          .filter((origin) => /^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d{1,5}$/.test(origin))
+      : [];
+    // PRD-154 step 4: Studio's "Viewing as" signs the framed app in through a dev-only endpoint
+    // keyed by Studio. The key is taken out of the environment before any app code loads.
+    const studioSignInKey = process.env.FAST_STUDIO_SIGN_IN_KEY ?? "";
+    delete process.env.FAST_STUDIO_SIGN_IN_KEY;
+    const studioFrame =
+      studioFrameOrigins.length === 0 ? null : await import("./studio/dev-sign-in");
+    const studioFrameImport =
+      studioFrameOrigins.length === 0
+        ? ""
+        : `import { startStudioFrame } from "/@fast/core/devtools/studio-frame.ts";\n        startStudioFrame(${JSON.stringify(studioFrameOrigins)});\n        `;
 
     // Next-style floating dev launcher — injected into every page in dev when Studio is
     // enabled. Self-contained vanilla JS (no framework deps): a draggable "⚡ Studio"
     // pill that opens Studio in a new tab; ✕ minimizes it to a dot; position + state
     // persist in localStorage. Absent from production builds (Studio is dev-only).
-    const studioLauncherScript = studioCfg.enabled
-      ? `<script${_INLINE_MARK}>
+    const studioLauncherScript =
+      studioCfg.enabled && studioFrameOrigins.length === 0
+        ? `<script${_INLINE_MARK}>
 (function(){
   if (window.__FAST_STUDIO_LAUNCHER__) return;
   window.__FAST_STUDIO_LAUNCHER__ = true;
@@ -1243,7 +1564,7 @@ export default function Page() {
   if (document.body) mount(); else document.addEventListener("DOMContentLoaded", mount);
 })();
 </script>`
-      : "";
+        : "";
     // Request traces for Studio (PRD-81). Only a dev server with Studio on records
     // them: a built server never calls enableTracing, so span() stays a no-op.
     const traceBuffer = studioCfg.enabled ? createTraceBuffer() : null;
@@ -1418,8 +1739,7 @@ export default function Page() {
                   >;
                   pageMeta[p.filePath] = {
                     renderMode: mod.renderMode as
-                      | import("../../core/src/router/routes").RenderMode
-                      | undefined,
+                      import("../../core/src/router/routes").RenderMode | undefined,
                     navigation: mod.navigation as string | undefined,
                     hasGuard: typeof mod.guard === "function",
                   };
@@ -1813,7 +2133,14 @@ export default function Page() {
       // No chain can cover any path, so the dispatch would only call the handler,
       // and a synchronous answer stays synchronous.
       if (middlewareEntries.length === 0) return handler();
-      return dispatchMiddleware(req, async () => handler());
+      return dispatchMiddleware(req, () => {
+        // A promise either way, as an async wrapper made it, without a frame of its own.
+        try {
+          return Promise.resolve(handler());
+        } catch (error: unknown) {
+          return Promise.reject(error);
+        }
+      });
     }
 
     const { devLoader, fromManifest, loadExport, manifestLoader, readExport, tableFromEntries } =
@@ -1879,6 +2206,45 @@ export default function Page() {
       }
     }
 
+    // ---- PRD-130: server.health, answered ahead of everything else ----
+    const healthModule = await import("./health");
+    let health: import("./health").HealthRoute | null = null;
+    {
+      const healthPath = healthModule.readHealthPath(fastConfig?.server);
+      if (healthPath !== null) {
+        const table =
+          routeIndex !== null ? tableFromEntries(routeIndex.entries()).routes : (prodTable ?? []);
+        const conflict = healthModule.healthConflict(
+          healthPath,
+          table.map((entry) => ({
+            path: entry.path,
+            file: entry.file.startsWith(projectPath)
+              ? relative(projectPath, entry.file)
+              : entry.file,
+          })),
+        );
+        // Checked once at startup: a route or public file added under a running fast dev is
+        // shadowed by the health route until the next start.
+        const publicFolder = isDev
+          ? publicDir.resolvePublicDir(projectPath, fastConfig?.publicDir)
+          : pathResolve(projectPath, ".fast", "dist", publicDir.BUILT_PUBLIC_DIR);
+        const publicClash =
+          publicFolder === null
+            ? null
+            : healthModule.healthPublicConflict(
+                healthPath,
+                publicDir.listPublicFiles(publicFolder).map((file) => file.url),
+                isDev ? relative(projectPath, publicFolder) : "public",
+              );
+        for (const problem of [conflict, publicClash]) {
+          if (problem === null) continue;
+          console.error(kleur.red(`✗ ${problem}`));
+          process.exit(1);
+        }
+        health = healthModule.createHealthRoute(healthPath);
+      }
+    }
+
     async function routeTableFor(): Promise<RouteEntry[]> {
       if (routeIndex !== null) return tableFromEntries(routeIndex.entries()).routes;
       if (prodTableError !== null) throw prodTableError;
@@ -1907,6 +2273,47 @@ export default function Page() {
         return layoutChain(routesDir, pageFile, (file) => relative(projectPath, file) in built);
       }
       return layoutChain(routesDir, pageFile, (file) => existsSync(builtLayoutPath(file)));
+    }
+
+    /**
+     * The dev boot script's route registrations (PRD-69): `current` and its layouts are
+     * imported up front, every other route registers a loader for when it is visited.
+     */
+    function devRouteRegistrations(
+      current: LoadableRoute,
+      browserPath: (file: string) => string,
+    ): { imports: string[]; entries: string[] } {
+      const pageExports = new Map(
+        (routeIndex?.files() ?? []).map((file) => [file.filePath, file.exports.names]),
+      );
+      return routeRegistrations(
+        routes.map((r) => ({
+          path: r.path,
+          file: r.filePath,
+          layouts: layoutFilesFor(r),
+          serverNav: r.serverNav === true,
+          loader: r.loader === true,
+          flowSteps: r.flowSteps,
+        })),
+        {
+          specifier: browserPath,
+          preloadUrl: browserPath,
+          exportsOf: (file) => pageExports.get(file) ?? routeIndex?.layoutExports(file) ?? [],
+          seo: siteSeo !== null,
+          eager: routes.findIndex(
+            (r) => Object.is(r.filePath, current.filePath) && Object.is(r.path, current.path),
+          ),
+        },
+      );
+    }
+
+    /** A built page's boot script, with its route and layout chunks preloaded (PRD-69). */
+    function prodBootScript(route: LoadableRoute): string {
+      // A build from before the client manifest boots from its unhashed entry, unpreloaded.
+      if (clientManifest === null) return PROD_BOOT_SCRIPT;
+      const files = [pathResolve(projectPath, route.filePath), ...layoutFilesFor(route)];
+      const urls = files.flatMap((file) => builtModuleUrl(clientManifest, projectPath, file) ?? []);
+      return modulePreloadLinks(urls) + bootScriptFor(clientManifest.entry);
     }
 
     /** Loads a layout file's module: from source in dev, from the build otherwise. */
@@ -1954,10 +2361,54 @@ export default function Page() {
       });
     }
 
+    /**
+     * The page's description and image (PRD-127), resolved like its title; undefined
+     * without a seo block, so nothing is resolved or cached for an app that has none.
+     */
+    function pageSeo(
+      pageModule: PageModule,
+      layoutModules: readonly PageModule[],
+      params: RouteParams,
+      data: unknown,
+    ): PageSeo | undefined {
+      if (siteSeo === null) return undefined;
+      return resolveSeo({
+        page: { description: pageModule.description, image: pageModule.image },
+        layouts: layoutModules.map((layoutModule) => ({
+          description: layoutModule.description,
+          image: layoutModule.image,
+        })),
+        params,
+        data,
+        config: siteSeo.config,
+      });
+    }
+
+    /** The shell's SEO tags for a page at `pathname`; empty without a seo block. */
+    function seoTagsFor(
+      title: string | undefined,
+      seo: PageSeo | undefined,
+      pathname: string,
+    ): string {
+      if (siteSeo === null) return "";
+      return seoHeadHtml({
+        title: title ?? DEFAULT_TITLE,
+        ...seo,
+        url: canonicalUrl(pathname, siteSeo.config.origin),
+      });
+    }
+
     const prodApiHook = !isDev && existsSync(apiHookPath);
     const clientDistDir = pathResolve(projectPath, ".fast", "dist", "client");
     const staticDistDir = pathResolve(projectPath, ".fast", "dist", "static");
     const clientFiles = isDev ? new Set<string>() : listFiles(clientDistDir);
+    // PRD-69: the hashed entry and chunk URLs `fast build` wrote, and which files are hashed.
+    const clientManifest = isDev
+      ? null
+      : readClientManifest(pathResolve(projectPath, ".fast", "dist"));
+    const hashedClientFiles = new Set(
+      (clientManifest?.hashed ?? []).map((url) => join(clientDistDir, url)),
+    );
     const staticFiles = isDev ? new Set<string>() : listFiles(staticDistDir);
     // The hashes `fast build` took from each pre-rendered page's bytes.
     const prerenderedSources = isDev ? {} : readInlineSourcesFile(staticDistDir);
@@ -1984,14 +2435,24 @@ export default function Page() {
       json: "application/json",
     };
 
-    function serveClientFile(distPath: string): Response {
+    function serveClientFile(distPath: string, req: Request): Response {
       const ext = distPath.split(".").pop();
       const headers: Record<string, string> = {
         "Content-Type": ASSET_TYPES[ext ?? ""] ?? "application/octet-stream",
       };
-      // Content-hashed client code (js/css) is safe to cache forever.
-      if (Object.is(ext, "js") || Object.is(ext, "css")) {
+      // Only a name that changes with its content may be cached forever. Anything else
+      // (a build from before hashing, a hand-copied file) is revalidated on every use, or
+      // a returning visitor would mix chunks from two builds.
+      if (hashedClientFiles.has(distPath)) {
         headers["Cache-Control"] = IMMUTABLE_CACHE_CONTROL;
+        return new Response(Bun.file(distPath), { headers });
+      }
+      const stats = statSync(distPath);
+      const etag = `W/"${stats.size.toString(36)}-${Math.floor(stats.mtimeMs).toString(36)}"`;
+      headers["Cache-Control"] = "no-cache";
+      headers.ETag = etag;
+      if (Object.is(req.headers.get("if-none-match"), etag)) {
+        return new Response(null, { status: 304, headers });
       }
       return new Response(Bun.file(distPath), { headers });
     }
@@ -2071,6 +2532,8 @@ export default function Page() {
 
     /** A page document, its marked inline blocks sealed for this response. */
     function sealedPage(html: string, renderMode: string, init: ResponseInit): Response {
+      // PRD-153: with no policy to name them, a nonce or hash would only be noise in the page.
+      if (!isDev && security.csp === false) return new Response(_unmarkInline(html), init);
       // In dev a hashed page lends its dev tooling a nonce: HMR rewrites style text.
       const sealed = _sealInline(html, _inlinePolicyFor(renderMode), { lendNonce: isDev });
       return _attachInlineSources(new Response(sealed.html, init), sealed.sources);
@@ -2134,7 +2597,7 @@ export default function Page() {
         );
       }
       try {
-        return apiResponse(result);
+        return ownJson(result);
       } catch (e) {
         return apiFailure(at, e, handler);
       }
@@ -2188,40 +2651,36 @@ export default function Page() {
 
     type ApiHandler = (ctx: unknown) => unknown;
 
+    /** A handler's context for a URL already parsed: `query` is built on first read (PRD-88). */
+    function urlContext(
+      req: Request,
+      url: URL,
+      params: RouteParams,
+      body: unknown,
+    ): Record<string, unknown> {
+      // As the URL was before the handler could change it, as when it was built up front.
+      const search = url.search;
+      let query: Record<string, string> | undefined;
+      return {
+        request: req,
+        url,
+        params,
+        get query(): Record<string, string> {
+          query ??= Object.is(search, "") ? {} : Object.fromEntries(new URLSearchParams(search));
+          return query;
+        },
+        set query(value: Record<string, string>) {
+          query = value;
+        },
+        body,
+        locals: {},
+      };
+    }
+
     /** Runs a route handler with `Fast.server`: the middleware's scope, or one of its own. */
     function inRequestScope<T>(req: Request, fn: () => T): T {
       if (serverStorage.getStore() !== undefined) return fn();
       return serverStorage.run(lazyRequestContext(req), fn);
-    }
-
-    // application/json or a +json type, in any case and with any parameters.
-    function isJsonType(type: string | null): boolean {
-      if (type === null) return false;
-      const essence = type.split(";")[0]?.trim().toLowerCase() ?? "";
-      return Object.is(essence, "application/json") || essence.endsWith("+json");
-    }
-
-    /**
-     * `ctx.body`: the body parsed as JSON when its Content-Type says JSON, else undefined. Read from a copy, so the handler
-     * can still read the request itself (`formData()`, `text()`). A body the guard refuses
-     * (PRD-145 FR4) is answered 400 here, so no handler or schema sees it. Malformed JSON
-     * stays undefined, as before: a handler may read the raw text itself.
-     */
-    async function parsedBody(req: Request): Promise<{ body: unknown } | { refused: Response }> {
-      if (req.body === null || !isJsonType(req.headers.get("content-type"))) {
-        return { body: undefined };
-      }
-      let text: string;
-      try {
-        text = await req.clone().text();
-      } catch {
-        return { body: undefined };
-      }
-      const read = parseJsonBody(text);
-      if (read.ok) return { body: read.value };
-      if (read.malformed) return { body: undefined };
-      const issue = { path: ["body", ...read.issue.path], message: read.issue.message };
-      return { refused: validationProblem(400, [issue]) };
     }
 
     function invokeApi(
@@ -2250,51 +2709,52 @@ export default function Page() {
       method: string,
       handlerFile: string,
       handler: unknown,
+      readsBody: boolean,
     ): Response | Promise<Response> {
       try {
         if (typeof handler !== "function") {
           throw new Error(`${handlerFile} exports ${method}, but not as a function.`);
         }
         const fn = handler as ApiHandler;
-        const query = queryOf(url);
-        if (!Object.is(method, "GET") && !Object.is(method, "HEAD")) {
-          return callApiWithBody(req, url, params, query, method, handlerFile, fn);
+        if (readsBody && !Object.is(method, "GET") && !Object.is(method, "HEAD")) {
+          return callApiWithBody(req, url, params, method, handlerFile, fn);
         }
-        const ctx = { request: req, url, params, query, body: undefined, locals: {} };
+        const ctx = urlContext(req, url, params, undefined);
         return settleApi(url, invokeApi(fn, ctx, method, handlerFile), fn);
       } catch (e) {
         return apiFailure(url, e, handler);
       }
     }
 
-    async function callApiWithBody(
+    function callApiWithBody(
       req: Request,
-      url: URL | undefined,
+      url: URL,
       params: RouteParams,
-      query: Record<string, string>,
       method: string,
       handlerFile: string,
       handler: ApiHandler,
     ): Promise<Response> {
-      const at = url ?? req;
+      const at = url;
+      const failed = (e: unknown): Response => apiFailure(at, e, handler);
+      let parsing: Promise<Awaited<ReturnType<typeof parseRequestBody>>>;
       try {
-        const parsed = await parsedBody(req);
-        if ("refused" in parsed) return parsed.refused;
-        const body = parsed.body;
-        const ctx =
-          url === undefined
-            ? lazyContext(req, params, body)
-            : { request: req, url, params, query, body, locals: {} };
-        return await settleApi(at, invokeApi(handler, ctx, method, handlerFile), handler);
+        parsing = parseRequestBody(req);
       } catch (e) {
-        return apiFailure(at, e, handler);
+        return Promise.resolve(failed(e));
       }
+      return parsing
+        .then((parsed) => {
+          if ("refused" in parsed) return parsed.refused;
+          const ctx = urlContext(req, url, params, parsed.body);
+          return settleApi(at, invokeApi(handler, ctx, method, handlerFile), handler);
+        })
+        .then(undefined, failed);
     }
 
     /**
      * A handler `fast start` resolved at startup, for a static path with no
-     * middleware and no page competing for the method: nothing is matched,
-     * parsed or wrapped before it runs. `plain` says the handler was proven to
+     * page competing for the method: nothing is matched or parsed before it
+     * runs, and any middleware chain runs around it (answerDirectChained). `plain` says the handler was proven to
      * read no url or query, so its context needs no lazy accessors.
      */
     function answerDirect(
@@ -2302,8 +2762,9 @@ export default function Page() {
       method: string,
       handler: ApiHandler,
       plain: boolean,
+      readsBody: boolean,
     ): Response | Promise<Response> {
-      if (!Object.is(method, "GET") && !Object.is(method, "HEAD")) {
+      if (readsBody && !Object.is(method, "GET") && !Object.is(method, "HEAD")) {
         return answerDirectWithBody(req, handler, plain);
       }
       try {
@@ -2317,28 +2778,48 @@ export default function Page() {
       }
     }
 
+    /** answerDirect inside the chain covering the request, as the planned route runs it. */
+    function answerDirectChained(
+      req: Request,
+      method: string,
+      handler: ApiHandler,
+      plain: boolean,
+      readsBody: boolean,
+    ): Response | Promise<Response> {
+      if (middlewareEntries.length === 0)
+        return answerDirect(req, method, handler, plain, readsBody);
+      return withMiddleware(req, () => answerDirect(req, method, handler, plain, readsBody));
+    }
+
     function directContext(req: Request, body: unknown, plain: boolean): unknown {
       return plain ? { request: req, params: {}, body, locals: {} } : lazyContext(req, {}, body);
     }
 
-    // As callApiWithBody with no tracing and no URL. settleApi already
-    // catches, so its result is returned rather than awaited.
-    async function answerDirectWithBody(
+    // As callApiWithBody with no tracing and no URL, on one step after the body is read.
+    // settleApi already catches, so its result is returned rather than awaited.
+    function answerDirectWithBody(
       req: Request,
       handler: ApiHandler,
       plain: boolean,
     ): Promise<Response> {
-      const parsed = await parsedBody(req);
-      if ("refused" in parsed) return parsed.refused;
-      try {
-        return settleApi(
-          req,
-          inRequestScope(req, () => handler(directContext(req, parsed.body, plain))),
-          handler,
-        );
-      } catch (e) {
-        return apiFailure(req, e, handler);
-      }
+      return parseRequestBody(req).then((parsed) => {
+        if ("refused" in parsed) return parsed.refused;
+        try {
+          return settleApi(
+            req,
+            inRequestScope(req, () => handler(directContext(req, parsed.body, plain))),
+            handler,
+          );
+        } catch (e) {
+          return apiFailure(req, e, handler);
+        }
+      });
+    }
+
+    /** Whether `method`'s handler on `entry` may read `body`; unknown is yes (PRD-88 FR4). */
+    function readsBodyOf(entry: RouteEntry | undefined, method: string): boolean {
+      type Method = import("../../core/src/router/routes").HttpMethod;
+      return entry?.ignoresBody?.includes(method as Method) !== true;
     }
 
     function answerApi(
@@ -2347,11 +2828,12 @@ export default function Page() {
       params: RouteParams,
       method: string,
       handlerFile: string,
+      readsBody: boolean,
     ): Response | Promise<Response> {
       const preloaded = prodModules.get(handlerFile);
       if (preloaded === undefined) {
         return loadExport(loadRouteModule, handlerFile, method).then(
-          (handler) => callApi(req, url, params, method, handlerFile, handler),
+          (handler) => callApi(req, url, params, method, handlerFile, handler, readsBody),
           (e: unknown) => apiFailure(url, e),
         );
       }
@@ -2361,7 +2843,7 @@ export default function Page() {
       } catch (e) {
         return apiFailure(url, e);
       }
-      return callApi(req, url, params, method, handlerFile, handler);
+      return callApi(req, url, params, method, handlerFile, handler, readsBody);
     }
 
     // The route exists but does not answer this method. 405 with an Allow
@@ -2396,7 +2878,8 @@ export default function Page() {
       return copy;
     }
 
-    type ProdPlan = import("./dispatch-plan").PathPlan & {
+    type PathPlan = import("./dispatch-plan").PathPlan;
+    type ProdPlan = PathPlan & {
       /** The built client file this pathname names, when there is one. */
       clientFile: string | null;
       /** The pre-rendered page this pathname names, when there is one. */
@@ -2408,24 +2891,49 @@ export default function Page() {
       } | null;
     };
 
+    /**
+     * The plan for a pathname. The file and page lookups are made on first read: a request a
+     * route handler answers never reads them.
+     */
     function prodPlanFor(pathname: string): ProdPlan {
-      const plan = planPath(prodTable ?? [], routes, pathname);
-      const distPath = pathResolve(clientDistDir, pathname.replace(/^\/+/, ""));
-      const staticHtml = staticFilePath(pathname, staticDistDir);
-      const match = matchRoute(pathname);
+      return withLookups(planPath(prodTable ?? [], routes, pathname), pathname);
+    }
+
+    function withLookups(plan: PathPlan, pathname: string): ProdPlan {
+      let clientFile: string | null | undefined;
+      let staticHtml: string | null | undefined;
+      let page: ProdPlan["page"] | undefined;
       return {
         ...plan,
-        clientFile:
-          distPath.startsWith(clientDistDir) && clientFiles.has(distPath) ? distPath : null,
-        staticHtml: staticHtml !== null && staticFiles.has(staticHtml) ? staticHtml : null,
-        page:
-          match === null
-            ? null
-            : {
-                route: match.route as LoadableRoute,
-                params: match.params as RouteParams,
-                step: match.step,
-              },
+        get clientFile(): string | null {
+          if (clientFile === undefined) {
+            const distPath = pathResolve(clientDistDir, pathname.replace(/^\/+/, ""));
+            clientFile =
+              distPath.startsWith(clientDistDir) && clientFiles.has(distPath) ? distPath : null;
+          }
+          return clientFile;
+        },
+        get staticHtml(): string | null {
+          if (staticHtml === undefined) {
+            const file = staticFilePath(pathname, staticDistDir);
+            staticHtml = file !== null && staticFiles.has(file) ? file : null;
+          }
+          return staticHtml;
+        },
+        get page(): ProdPlan["page"] {
+          if (page === undefined) {
+            const match = matchRoute(pathname);
+            page =
+              match === null
+                ? null
+                : {
+                    route: match.route as LoadableRoute,
+                    params: match.params as RouteParams,
+                    step: match.step,
+                  };
+          }
+          return page;
+        },
       };
     }
 
@@ -2440,18 +2948,43 @@ export default function Page() {
      * handlers and 405s, then built client files, pre-rendered pages, server
      * rendered pages, and 404.
      */
-    function answerPlanned(req: Request, url: URL, plan: ProdPlan): Response | Promise<Response> {
+    // A plan with no file and page lookups gets them only once the dispatch reaches them: a
+    // request a route handler answers never builds them (PRD-153).
+    function answerPlanned(
+      req: Request,
+      url: URL,
+      plan: ProdPlan | PathPlan,
+    ): Response | Promise<Response> {
       const method = req.method.toUpperCase();
+      if (isPageFormPost(req, plan)) {
+        return afterChain(
+          withMiddleware(req, () =>
+            answerPagePost(req, url, () => refuseMethod(method, url, plan.allow)),
+          ),
+        );
+      }
       const decision = decideApi(plan, method, () => getRequestType(req));
       if (decision.kind === "handler") {
         const params = freshParams(plan.params);
         const exported = decision.exportName ?? method;
-        return withMiddleware(req, () => answerApi(req, url, params, exported, decision.file));
+        const readsBody = readsBodyOf(plan.entry, exported);
+        return withMiddleware(req, () =>
+          answerApi(req, url, params, exported, decision.file, readsBody),
+        );
       }
       if (decision.kind !== "none") {
         return withMiddleware(req, () => refuseMethod(method, url, decision.allow));
       }
-      if (plan.clientFile !== null) return serveClientFile(plan.clientFile);
+      return answerUnhandled(
+        req,
+        url,
+        "clientFile" in plan ? plan : withLookups(plan, url.pathname),
+      );
+    }
+
+    /** answerPlanned past the route handlers: built files, pre-rendered and rendered pages. */
+    function answerUnhandled(req: Request, url: URL, plan: ProdPlan): Response | Promise<Response> {
+      if (plan.clientFile !== null) return serveClientFile(plan.clientFile, req);
       // A client navigation's data or partial request is answered by the route, not the file.
       if (plan.staticHtml !== null && !isNavigationFetch(req)) {
         const htmlFile = Bun.file(plan.staticHtml);
@@ -2501,12 +3034,25 @@ export default function Page() {
           : filePath;
         return buildFlowModuleStub(shown, raw, "/@fast/core/flow/client-handle.ts");
       }
-      if (!filePath.startsWith(routesDir)) return raw;
-      if (process.env.FAST_NO_STRIP === "1") return raw;
-      // No fallback to the raw source: it would ship the handlers' server code to
-      // the browser. A parse error throws, and the caller answers with it.
-      const { stripServerExports } = await import(join(pkgCompilerDir, "src/index"));
-      return (stripServerExports(filePath, raw) as { code: string }).code;
+      // PRD-129: env.ts reaches the browser as its client values only.
+      const envPath = appEnv === null ? null : envFilePath(projectPath);
+      if (appEnv !== null && envPath !== null && Object.is(filePath, envPath)) {
+        return envClientModule(appEnv.client);
+      }
+      let source = raw;
+      if (filePath.startsWith(routesDir) && process.env.FAST_NO_STRIP !== "1") {
+        // No fallback to the raw source: it would ship the handlers' server code to
+        // the browser. A parse error throws, and the caller answers with it.
+        const { stripServerExports } = await import(join(pkgCompilerDir, "src/index"));
+        source = (stripServerExports(filePath, raw) as { code: string }).code;
+      }
+      if (appEnv === null || envPath === null) return source;
+      const { inlineEnvReads } = await import("../../compiler/src/index");
+      return inlineEnvReads(relative(projectPath, filePath), source, {
+        isEnvModule: envModuleMatcher(envPath, filePath),
+        client: appEnv.client,
+        serverKeys: appEnv.serverKeys,
+      }).code;
     }
 
     function remapImports(code: string, currentFilePath: string): string {
@@ -2662,6 +3208,11 @@ export default function Page() {
      * `title` is the page's resolved raw title; undefined is "Fast App". `html` replaces
      * the opening `<html>` tag. The preferences head script comes first in `<head>`.
      */
+    function devEnvScript(): string {
+      const script = isDev ? envOverlayScript(envProblem) : "";
+      return script === "" ? "" : `\n    ${script}`;
+    }
+
     function devValidationScript(): string {
       if (endpointCheck === null) return "";
       refreshEndpointIssues();
@@ -2673,17 +3224,17 @@ export default function Page() {
       ssrStyles: string,
       importMap: { imports: Record<string, string> } | null,
       spaBootScript: string,
-      options: { hydrate?: boolean; title?: string; html?: string } = {},
+      options: { hydrate?: boolean; title?: string; seoTags?: string; html?: string } = {},
     ): DocumentShell {
-      const { hydrate = false, title, html = htmlOpen } = options;
+      const { hydrate = false, title, seoTags = "", html = htmlOpen } = options;
       return {
         head: `
 <!DOCTYPE html>
 ${html}
 <head>
-    <meta charset="UTF-8">${documentConfig.preferenceHead}${DEV_HEAD_SCRIPT}${devValidationScript()}
+    <meta charset="UTF-8">${documentConfig.preferenceHead}${DEV_HEAD_SCRIPT}${devValidationScript()}${devEnvScript()}
     ${viewportMeta}
-    ${titleTag(title)}
+    ${titleTag(title)}${seoTags}${appTags}
     ${ssrStyles}
 ${prodCssLinks}    <style${_INLINE_MARK}>
       a.active { color: #fbbf24 !important; }
@@ -2763,7 +3314,10 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
           const metaModule = tracing
             ? await span(pageFile, "load", loadPageModule)
             : await loadPageModule();
-          const pageRenderMode = metaModule.renderMode || "ssr";
+          // PRD-49: a form post's render is this visitor's alone, whatever the page caches.
+          const formPostStatus = formPostRenders.get(req);
+          const pageRenderMode =
+            formPostStatus === undefined ? metaModule.renderMode || "ssr" : "ssr";
           if (tracing) {
             annotateTrace({
               kind: "page",
@@ -2874,18 +3428,15 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
                 full.replace(/<script id="fast-state"[\s\S]*?<\/script>/, ""),
               );
 
-              const title = pageTitle(
-                metaModule,
-                await loadLayoutModules(),
-                layoutFiles,
-                routeParams,
-                navLoad.kind === "data" ? navLoad.data : undefined,
-              );
+              const navLayouts = await loadLayoutModules();
+              const navData = navLoad.kind === "data" ? navLoad.data : undefined;
+              const title = pageTitle(metaModule, navLayouts, layoutFiles, routeParams, navData);
+              const seo = pageSeo(metaModule, navLayouts, routeParams, navData);
 
               return navPartialReply({
                 html: partialHtml,
                 // The default too, so a client navigation never keeps the last page's title.
-                head: { title: title ?? DEFAULT_TITLE },
+                head: { title: title ?? DEFAULT_TITLE, ...seo },
                 state: navState,
               });
             }
@@ -2894,6 +3445,8 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
           // Filled in by renderFactory while it awaits the page module's
           // queries, then embedded in the page's hydration state below.
           const hydrationState: Record<string, unknown> = {};
+          // The posted values and errors, so a page whose script did load keeps showing them.
+          if (formPostStatus !== undefined) Object.assign(hydrationState, _formPostState());
 
           // A cache fill is served to every later visitor, so what its loader
           // and render read from the request is recorded and makes the result
@@ -3015,6 +3568,11 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
               markInline: true,
               title: async (data) =>
                 pageTitle(metaModule, await loadLayoutModules(), layoutFiles, routeParams, data),
+              seo:
+                siteSeo === null
+                  ? undefined
+                  : async (data) =>
+                      pageSeo(metaModule, await loadLayoutModules(), routeParams, data),
               onRequestRead: (reads, phase) =>
                 warnRequestRead(pageFile, pageRenderMode, reads, phase),
             });
@@ -3033,30 +3591,18 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
           }
           const tSsr = performance.now() - tSsrStart - tCompile;
 
-          // Generate client-side route registration code.
-          // Each page (except _layout.tsx) gets an import + registerRoutes entry.
-          // Only the dev boot script reads it; a build boots from client-entry.js.
-          const routeImports: string[] = [];
-          const routeEntries: string[] = [];
+          // Client-side route registrations, for the dev boot script only; a build boots
+          // from client-entry.js. This page's route and its layouts are imported up front,
+          // every other route when it is visited (PRD-69).
           const browserPath = (file: string): string =>
             `/${routesName}${file.replace(routesDir, "").split("\\").join("/")}`;
-          const layoutsByRoute = layoutRegistrations(
-            isDev ? routes.map((r) => layoutFilesFor(r)) : [],
-            browserPath,
-            (file) => routeIndex?.layoutExports(file) ?? [],
-          );
-          for (let i = 0; isDev && i < routes.length; i++) {
-            const r = routes[i];
-            routeImports.push(`import * as Route${i} from "${browserPath(r.filePath)}";`);
-            // The server already parsed `navigation`, so the client does not read it off the module.
-            routeEntries.push(
-              `{ path: "${r.path}", page: Route${i}.default, title: Route${i}.title${layoutsByRoute.fields[i]}, serverNav: ${r.serverNav === true}, loader: ${r.loader === true}${flowStepsField(r.flowSteps)} }`,
-            );
-          }
+          const { imports: routeImports, entries: routeEntries } = isDev
+            ? devRouteRegistrations(route, browserPath)
+            : { imports: [], entries: [] };
 
           const layoutImport = [
-            ...layoutsByRoute.imports,
             ...titleConfigStatements(titleConfig),
+            ...seoConfigStatements(siteSeo),
             ...ariaCurrentStatements(fastConfig),
           ].join("\n        ");
 
@@ -3135,21 +3681,26 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
         // registry is off is invisible to the swap, and the update then reports
         // success having replaced nothing.
         import { _setHmrEnabled } from "/@fast/core/hmr/registry.ts";
+        // Persist sets up synchronously in dev, as in a build of an app that uses it (PRD-140).
+        import "/@fast/core/reactivity/persist.ts";
         _setHmrEnabled(true);
-        ${studioBridgeImport}import { registerRoutes, hydrateApp, initRouter, Outlet } from "@fast/core/client";
+        ${studioFrameImport}${studioBridgeImport}import { _loadRouteFor, registerRoutes, hydrateApp, initRouter, Outlet } from "@fast/core/client";
         ${layoutImport}
         ${routeImports.join("\n        ")}
 
-        // Register all file-system routes for client-side navigation
+        // Every file route, for client-side navigation: this page's is imported above, the
+        // others load when visited (PRD-69).
         registerRoutes([${routeEntries.join(", ")}]);
 
-        // Intercept same-origin <a> clicks for SPA navigation (no full reload)
-        initRouter();
+        if (await _loadRouteFor(location.pathname)) {
+          // Intercept same-origin <a> clicks for SPA navigation (no full reload)
+          initRouter();
 
-        // Hydrate the existing SSR DOM instead of wiping it
-        hydrateApp(Outlet);
+          // Hydrate the existing SSR DOM instead of wiping it
+          hydrateApp(Outlet);
 
-        console.log("⚡ Fast: Hydrated!");
+          console.log("⚡ Fast: Hydrated!");
+        }
     </script>`;
               } else {
                 spaBootScript = `<script type="module"${_INLINE_MARK}>
@@ -3158,24 +3709,29 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
         // registry is off is invisible to the swap, and the update then reports
         // success having replaced nothing.
         import { _setHmrEnabled } from "/@fast/core/hmr/registry.ts";
+        // Persist sets up synchronously in dev, as in a build of an app that uses it (PRD-140).
+        import "/@fast/core/reactivity/persist.ts";
         _setHmrEnabled(true);
-        ${studioBridgeImport}import { registerRoutes, Outlet } from "@fast/core/client";
+        ${studioFrameImport}${studioBridgeImport}import { _loadRouteFor, registerRoutes, Outlet } from "@fast/core/client";
         ${layoutImport}
         ${routeImports.join("\n        ")}
 
-        // Register all file-system routes for client-side navigation
+        // Every file route, for client-side navigation: this page's is imported above, the
+        // others load when visited (PRD-69).
         registerRoutes([${routeEntries.join(", ")}]);
 
-        // Mount SPA (Wipe DOM - CSR mode)
-        const root = document.getElementById("root");
-        root.innerHTML = "";
-        root.appendChild(Outlet());
+        if (await _loadRouteFor(location.pathname)) {
+          // Mount SPA (Wipe DOM - CSR mode)
+          const root = document.getElementById("root");
+          root.innerHTML = "";
+          root.appendChild(Outlet());
 
-        console.log("⚡ Fast: SPA mounted!");
+          console.log("⚡ Fast: SPA mounted!");
+        }
     </script>`;
               }
             } else {
-              spaBootScript = PROD_BOOT_SCRIPT;
+              spaBootScript = prodBootScript(route);
             }
           }
 
@@ -3202,6 +3758,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
           const shell = documentShell(ssrStyles, importMap, spaBootScript, {
             hydrate: hydratePage && (pageRenderMode === "ssr" || isCachedPage),
             title: rendered.title,
+            seoTags: seoTagsFor(rendered.title, rendered.seo, url.pathname),
             html: pageRenderMode === "ssr" ? ssrHtmlOpen(req) : htmlOpen,
           });
           const html = shell.head + ssrContent + shell.tail;
@@ -3226,6 +3783,12 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
             });
           }
 
+          if (formPostStatus !== undefined) {
+            return sealedPage(html, pageRenderMode, {
+              status: formPostStatus,
+              headers: { "Content-Type": "text/html", "Cache-Control": "private, no-store" },
+            });
+          }
           return sealedPage(html, pageRenderMode, {
             headers: { ...rendered.headers, "Content-Type": "text/html" },
           });
@@ -3294,6 +3857,58 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
     // Settles once every .server module is registered. The server listens before the
     // modules finish importing, and a call in that gap would find no function: a 400.
     let rpcModulesReady: Promise<unknown> = Promise.resolve();
+
+    // ---- PRD-49: a <Form> posted without JavaScript ----
+    // The status a form post's render answers with; its render is never cached.
+    const formPostRenders = new WeakMap<Request, number>();
+
+    /** A form-encoded POST to a page no POST handler answers: a <Form> posted natively. */
+    function isPageFormPost(req: Request, plan: PathPlan): boolean {
+      return (
+        Object.is(req.method.toUpperCase(), "POST") &&
+        plan.hasPage &&
+        plan.entry?.methods.POST === undefined &&
+        isFormBody(req)
+      );
+    }
+
+    /**
+     * Answers a <Form> post (CSRF and the body limit already passed): the action id is
+     * looked up before any app code runs, then core decodes, validates and calls it.
+     * A body naming no action keeps the answer the page gave before PRD-49.
+     */
+    async function answerPagePost(
+      req: Request,
+      url: URL,
+      refuse: () => Response,
+    ): Promise<Response> {
+      await rpcModulesReady;
+      const match = matchRoute(url.pathname);
+      if (match === null) return refuse();
+      const route = match.route as LoadableRoute;
+      // Each render gets the post's own copy (its body still readable), forced fresh.
+      const render = (status: number, fresh: Request): Promise<Response> => {
+        formPostRenders.set(fresh, status);
+        return renderMatched(
+          fresh,
+          url,
+          route,
+          freshParams(match.params as RouteParams),
+          match.step,
+        );
+      };
+      const answered = await answerFormPost(req, {
+        page: route.path,
+        discover: async (fresh) => {
+          await render(200, fresh);
+        },
+        render,
+        hideErrors,
+        onError: (error, requestId) =>
+          logFailure(`[form] ${url.pathname} action threw`, error, requestId),
+      });
+      return answered ?? refuse();
+    }
 
     // PRD-150: the flow event endpoint, set once flows have started; an app with no flow
     // has no such route, so the path falls through to the app like any other.
@@ -3471,7 +4086,18 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
         }
 
         if (prodTable !== null) {
-          return answerPlanned(req, url, prodPlans.get(url.pathname) ?? prodPlanFor(url.pathname));
+          return answerPlanned(
+            req,
+            url,
+            prodPlans.get(url.pathname) ?? planPath(prodTable ?? [], routes, url.pathname),
+          );
+        }
+
+        // PRD-127 and PRD-128: ahead of the pattern routes, which would otherwise shadow
+        // them, as the built copies are ahead of them in `fast start`.
+        if (isDev) {
+          const generated = await devGeneratedFile(req, url.pathname);
+          if (generated !== null) return generated;
         }
 
         // --- File-based API routes (GET/POST/... exports) ---
@@ -3500,9 +4126,13 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
             const method = req.method.toUpperCase();
             const plan = planPath(table, routes, url.pathname);
             const decision = decideApi(plan, method, () => getRequestType(req));
-            if (decision.kind === "handler") {
+            if (isPageFormPost(req, plan)) {
+              const refuse = (): Response => refuseMethod(method, url, plan.allow);
+              answer = () => answerPagePost(req, url, refuse).then(privateIfCookie);
+            } else if (decision.kind === "handler") {
               const exported = decision.exportName ?? method;
-              answer = () => answerApi(req, url, plan.params, exported, decision.file);
+              const readsBody = readsBodyOf(plan.entry, exported);
+              answer = () => answerApi(req, url, plan.params, exported, decision.file, readsBody);
             } else if (decision.kind !== "none") {
               answer = () => refuseMethod(method, url, decision.allow);
             }
@@ -3519,7 +4149,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
         // the manifest could not be read; otherwise answerPlanned served them.
         if (!isDev) {
           const plan = prodPlanFor(url.pathname);
-          if (plan.clientFile !== null) return serveClientFile(plan.clientFile);
+          if (plan.clientFile !== null) return serveClientFile(plan.clientFile, req);
           // PRD-35.2/35.5 — serve pre-rendered static pages directly (no SSR).
           // A request for a route path (e.g. /about) maps to
           // .fast/dist/static/about/index.html when that route was pre-rendered.
@@ -3564,6 +4194,9 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
               headers: { "Content-Type": "application/javascript" },
             });
           }
+
+          // No handler below serves a dotfile: .env files, .git, .fast internals.
+          if (hasDotSegment(url.pathname)) return new Response("Not Found", { status: 404 });
 
           // Serve CSS files and CSS imports
           if (
@@ -3635,6 +4268,7 @@ export default undefined;
                 entrypoints: [resolvedPath],
                 target: "browser",
                 format: "esm",
+                define: clientDefine("development"),
                 plugins: [monorepoStubPlugin, _nodeStubPlugin],
               });
 
@@ -3982,12 +4616,13 @@ export default undefined;
       if (prodTable === null || prodApiHook || tracing) return null;
       const hasSockets = prodTable.some((entry) => entry.socketFile !== undefined);
       // Methods a static path answers straight from its handler. Unknown when a
-      // middleware could cover it, or a page could claim a GET by request type.
+      // page could claim a GET by request type. With middleware, the chain runs around the
+      // handler as the planned route runs it (PRD-153).
       // Per method: the handler, and whether a plain context serves it.
-      function directHandlers(plan: ProdPlan | null): Map<string, [ApiHandler, boolean]> {
-        const direct = new Map<string, [ApiHandler, boolean]>();
+      function directHandlers(plan: ProdPlan | null): Map<string, [ApiHandler, boolean, boolean]> {
+        const direct = new Map<string, [ApiHandler, boolean, boolean]>();
         if (plan === null || plan.entry === undefined) return direct;
-        if (middlewareEntries.length > 0 || middlewareLoadError !== null) return direct;
+        if (middlewareLoadError !== null) return direct;
         for (const [method, file] of Object.entries(plan.entry.methods)) {
           if (file === undefined || (Object.is(method, "GET") && plan.hasPage)) continue;
           const handler = prodModules.get(file)?.[method];
@@ -3995,7 +4630,7 @@ export default undefined;
           // The bundled server's sources on disk may not be what it runs.
           const plain =
             !manifestPreset && readsPlainContext(pathResolve(projectPath, file), method);
-          direct.set(method, [handler as ApiHandler, plain]);
+          direct.set(method, [handler as ApiHandler, plain, readsBodyOf(plan.entry, method)]);
         }
         // HEAD with no export of its own and no page runs GET, as decideApi says.
         const get = direct.get("GET");
@@ -4004,19 +4639,40 @@ export default undefined;
         }
         return direct;
       }
-      function routeFor(plan: ProdPlan | null): (req: Request, server: AppServer) => AppAnswer {
+      // Whether a socket route could ask for an upgrade on a path this pattern matches.
+      function socketCouldMatch(pattern: string): boolean {
+        return (prodTable ?? []).some(
+          (entry) => entry.socketFile !== undefined && patternsOverlap(entry.path, pattern),
+        );
+      }
+      /**
+       * `path` is the static path a plan was made for. With one, only a socket that could
+       * match it sends an upgrade to the fetch: for any other, the fetch would find no socket
+       * and answer as this route does, so the Upgrade header is not read (PRD-153).
+       */
+      function routeFor(
+        plan: ProdPlan | null,
+        path: string | null,
+      ): (req: Request, server: AppServer) => AppAnswer {
         const direct = directHandlers(plan);
+        const upgrades = path === null ? hasSockets : socketCouldMatch(path);
         return (req, server) => {
           // Only the fetch upgrades a socket.
-          if (hasSockets && Object.is(req.headers.get("upgrade")?.toLowerCase(), "websocket")) {
+          if (upgrades && Object.is(req.headers.get("upgrade")?.toLowerCase(), "websocket")) {
             return fetchApp(req, server);
           }
           const handler = direct.get(req.method);
-          if (handler !== undefined) return answerDirect(req, req.method, handler[0], handler[1]);
+          if (handler !== undefined) {
+            return answerDirectChained(req, req.method, handler[0], handler[1], handler[2]);
+          }
           const url = new URL(req.url);
           if (plan !== null) return answerPlanned(req, url, plan);
           if (isFrameworkPath(url.pathname)) return fetchApp(req, server);
-          return answerPlanned(req, url, prodPlans.get(url.pathname) ?? prodPlanFor(url.pathname));
+          return answerPlanned(
+            req,
+            url,
+            prodPlans.get(url.pathname) ?? planPath(prodTable ?? [], routes, url.pathname),
+          );
         };
       }
       /**
@@ -4042,10 +4698,12 @@ export default undefined;
           return null;
         }
         const page = prerenderedResponse(readFileSync(plan.staticHtml), plan.staticHtml);
-        return byMethod(routeFor(plan), { GET: page, HEAD: page });
+        return byMethod(routeFor(plan, path), { GET: page, HEAD: page });
       }
 
       type PageComponent = (props: Record<string, unknown>) => Node;
+      // sealedPage's init for an ssr page; Bun copies it into each response.
+      const CHAINED_PAGE_INIT: ResponseInit = { headers: { "Content-Type": "text/html" } };
 
       /** `planned` for every routed method, but those `answers` covers. */
       function byMethod(planned: AppRoute, answers: MethodRoutes): MethodRoutes {
@@ -4077,15 +4735,17 @@ export default undefined;
 
       /**
        * A server-rendered page answered without renderPage's general pipeline,
-       * for a page with nothing to load or await and no middleware, socket or
-       * handler that could claim the request. Its document shell is built
-       * once, and a synchronous render answers synchronously. A navigation
-       * fetch and every method but GET still take the planned route.
+       * for a page with nothing to load or await and no socket or handler that
+       * could claim the request. Its document shell is built once, and a
+       * synchronous render answers synchronously. A navigation fetch and every
+       * method but GET still take the planned route. Under middleware the chain
+       * runs around the render, and the page is answered as renderPage answers
+       * it: no headers until the chain is done, its nonce attached (PRD-153).
        */
       function ssrPage(path: string, plan: ProdPlan): MethodRoutes | null {
         if (plan.page === null || plan.clientFile !== null || plan.staticHtml !== null) return null;
         if (logRenders || manifest === undefined) return null;
-        if (middlewareEntries.length > 0 || middlewareLoadError !== null) return null;
+        if (middlewareLoadError !== null) return null;
         if (plan.entry?.methods.GET !== undefined || plan.entry?.methods.HEAD !== undefined) {
           return null;
         }
@@ -4111,8 +4771,11 @@ export default undefined;
         const Page = pageModule.default as PageComponent;
         // A static path with no loader: the title is the same on every request.
         let title: string | undefined;
+        let seoTags: string;
         try {
           title = pageTitle(pageModule, layoutModules, layoutFiles, freshParams(params), undefined);
+          const seo = pageSeo(pageModule, layoutModules, freshParams(params), undefined);
+          seoTags = seoTagsFor(title, seo, path);
         } catch {
           // A malformed layout titleTemplate: the general path reports it per request.
           return null;
@@ -4120,12 +4783,68 @@ export default undefined;
         const { head, tail } = documentShell(
           "",
           null,
-          pageModule.hydrate === false ? "" : PROD_BOOT_SCRIPT,
-          { hydrate: pageModule.hydrate !== false, title },
+          pageModule.hydrate === false ? "" : prodBootScript(route),
+          { hydrate: pageModule.hydrate !== false, title, seoTags },
         );
-        const planned = routeFor(plan);
+        const planned = routeFor(plan, path);
 
-        function respond(content: string, request: Request): Response {
+        // With no preferences the shell is the same on every request: split at its marks
+        // once, it is sealed by joining the parts with the response's nonce (PRD-153).
+        const shell =
+          documentConfig.preferences.length === 0
+            ? { head: _splitAtMarks(head), tail: _splitAtMarks(tail) }
+            : null;
+
+        const chained = middlewareEntries.length > 0;
+        const plainShell =
+          shell === null ? null : { head: shell.head.join(""), tail: shell.tail.join("") };
+
+        // Under middleware: the page as sealedPage makes it, its sources attached for the
+        // headers the server adds once the chain has answered.
+        function respondChained(
+          content: string,
+          marked: boolean,
+          parts: { head: string[]; tail: string[] },
+          plain: { head: string; tail: string },
+        ): Response {
+          if (security.csp === false) {
+            const unmarked = marked ? _unmarkInline(content) : content;
+            return new Response(plain.head + unmarked + plain.tail, CHAINED_PAGE_INIT);
+          }
+          const nonce = _newNonce();
+          const attribute = ` nonce="${nonce}"`;
+          const html =
+            parts.head.join(attribute) +
+            (marked ? _fillMarks(content, attribute) : content) +
+            parts.tail.join(attribute);
+          const source = `'nonce-${nonce}'`;
+          return _attachInlineSources(new Response(html, CHAINED_PAGE_INIT), {
+            scriptSrc: [source],
+            styleSrc: [source],
+          });
+        }
+
+        // `marksBefore`: the script marks count when the render began. Unchanged, the
+        // content has no mark of its own and is not searched for one.
+        function respond(content: string, request: Request, marksBefore: number): Response {
+          if (shell !== null && plainShell !== null && chained) {
+            return respondChained(content, _scriptTrustMarks() !== marksBefore, shell, plainShell);
+          }
+          if (shell !== null) {
+            if (security.csp === false) {
+              const unmarked =
+                _scriptTrustMarks() !== marksBefore ? _unmarkInline(content) : content;
+              return ownPage(shell.head.join("") + unmarked + shell.tail.join(""), null);
+            }
+            const nonce = _newNonce();
+            const attribute = ` nonce="${nonce}"`;
+            const marked = _scriptTrustMarks() !== marksBefore;
+            const html =
+              shell.head.join(attribute) +
+              (marked ? _fillMarks(content, attribute) : content) +
+              shell.tail.join(attribute);
+            return ownPage(html, nonce);
+          }
           // The shell is made once per route; only its <html> tag follows the request. Split,
           // not String.replace: the tag holds cookie values, where "$'" would be a pattern.
           const at = head.indexOf(htmlOpen);
@@ -4147,23 +4866,29 @@ export default undefined;
         ): Response | Promise<Response> {
           try {
             _setSSRUrl(url.pathname + url.search, route.path);
+            const marksBefore = _scriptTrustMarks();
             const content = _renderPageInScope(
               () => _renderOutletSSR({ layouts, page: Page, params: freshParams(params) }),
               { styles: scope.styles, state: {} },
             );
             return typeof content === "string"
-              ? respond(content, scope.request)
-              : content.then((html) => respond(html, scope.request), renderFailed);
+              ? respond(content, scope.request, marksBefore)
+              : content.then((html) => respond(html, scope.request, marksBefore), renderFailed);
           } catch (err) {
             return renderFailed(err);
           }
         }
+        function answer(req: Request): Response | Promise<Response> {
+          const url = new URL(req.url);
+          const scope = _openPageScope(req, route.path, url);
+          return serverStorage.run(scope, () => render(url, scope));
+        }
         return byMethod(planned, {
           GET: (req, server) => {
             if (isNavigationFetch(req)) return planned(req, server);
-            const url = new URL(req.url);
-            const scope = _openPageScope(req, route.path, url);
-            return serverStorage.run(scope, () => render(url, scope));
+            if (!chained) return answer(req);
+            // After the chain: a middleware may have set a cookie on the page.
+            return afterChain(withMiddleware(req, () => answer(req)));
           },
         });
       }
@@ -4198,7 +4923,7 @@ export default undefined;
           ),
         );
         if (response === null) return null;
-        const others = methodRoutes(plan) ?? byMethod(routeFor(plan), {});
+        const others = methodRoutes(path, plan) ?? byMethod(routeFor(plan, path), {});
         return { ...others, GET: response, HEAD: response };
       }
 
@@ -4208,17 +4933,95 @@ export default undefined;
        * up first. The other methods take the planned route. Not used where a
        * socket could ask for an upgrade, which only the fetch performs.
        */
-      function methodRoutes(plan: ProdPlan): MethodRoutes | null {
-        if (hasSockets) return null;
+      function methodRoutes(path: string, plan: ProdPlan): MethodRoutes | null {
+        if (socketCouldMatch(path)) return null;
         const direct = directHandlers(plan);
         if (direct.size === 0) return null;
         const answers: MethodRoutes = {};
-        for (const [method, [handler, plain]] of direct) {
+        for (const [method, [handler, plain, readsBody]] of direct) {
           if (!(ROUTED_METHODS as readonly string[]).includes(method)) continue;
           answers[method as (typeof ROUTED_METHODS)[number]] = (req) =>
-            answerDirect(req, method, handler, plain);
+            answerDirectChained(req, method, handler, plain, readsBody);
         }
-        return byMethod(routeFor(plan), answers);
+        return byMethod(routeFor(plan, path), answers);
+      }
+
+      /**
+       * A pattern's handlers answered from Bun's match (PRD-153): where no other route, page
+       * or socket could claim a path the pattern matches, every such path plans to this
+       * entry, so its params come from this pattern alone instead of the whole table. A
+       * middleware chain runs around the handler as the planned route runs it. A path its matcher refuses (an empty segment, a bad escape), a method it
+       * does not answer and a framework path take the planned route, as before.
+       */
+      function patternRoute(entry: RouteEntry): AppRoute | null {
+        if (entry.hasPage || middlewareLoadError !== null) return null;
+        const table = prodTable ?? [];
+        if (table.some((other) => other !== entry && patternsOverlap(other.path, entry.path))) {
+          return null;
+        }
+        if (entry.socketFile !== undefined) return null;
+        const pages = routes;
+        if (pages.some((page) => patternsOverlap(page.path, entry.path))) return null;
+        // Per method: the export that answers it, its file, the handler, and whether it
+        // may read the body.
+        const handlers = new Map<string, [string, string, ApiHandler, boolean]>();
+        for (const [method, file] of Object.entries(entry.methods)) {
+          const handler = file === undefined ? undefined : prodModules.get(file)?.[method];
+          if (file === undefined || typeof handler !== "function") continue;
+          handlers.set(method, [method, file, handler as ApiHandler, readsBodyOf(entry, method)]);
+        }
+        // HEAD with no export of its own and no page runs GET, as decideApi says.
+        const get = handlers.get("GET");
+        if (get !== undefined && entry.methods.HEAD === undefined) handlers.set("HEAD", get);
+        if (handlers.size === 0) return null;
+        const planned = routeFor(null, null);
+        // A request with no body to read, its pathname read straight from the URL where the
+        // parser would give the same one: the context parses the URL only if the handler
+        // reads it, as a static path's does (PRD-153).
+        function answerUnparsed(
+          req: Request,
+          pathname: string,
+          handler: ApiHandler,
+        ): Response | Promise<Response> | null {
+          if (isFrameworkPath(pathname)) return null;
+          const segments = pathSegments(pathname);
+          const params = segments === null ? null : matchSegments(entry.path, segments);
+          if (params === null) return null;
+          const run = (): Response | Promise<Response> => {
+            try {
+              return settleApi(
+                req,
+                inRequestScope(req, () => handler(lazyContext(req, params, undefined))),
+                handler,
+              );
+            } catch (e) {
+              return apiFailure(req, e, handler);
+            }
+          };
+          return middlewareEntries.length === 0 ? run() : withMiddleware(req, run);
+        }
+        return (req, server) => {
+          const direct = handlers.get(req.method);
+          // A flows reload replaces the page list this was proven against.
+          if (direct === undefined || routes !== pages) return planned(req, server);
+          const bodiless =
+            !direct[3] || Object.is(req.method, "GET") || Object.is(req.method, "HEAD");
+          const plain = bodiless ? plainPathname(req.url) : null;
+          if (plain !== null) return answerUnparsed(req, plain, direct[2]) ?? planned(req, server);
+          const url = new URL(req.url);
+          if (isFrameworkPath(url.pathname)) return planned(req, server);
+          const segments = pathSegments(url.pathname);
+          const params = segments === null ? null : matchSegments(entry.path, segments);
+          if (params === null) return planned(req, server);
+          const [method, file, handler, readsBody] = direct;
+          if (middlewareEntries.length === 0) {
+            return callApi(req, url, params, method, file, handler, readsBody);
+          }
+          // The chain runs around the handler as the planned route runs it.
+          return withMiddleware(req, () =>
+            callApi(req, url, params, method, file, handler, readsBody),
+          );
+        };
       }
 
       const table: Record<string, AppRoute | MethodRoutes> = {};
@@ -4226,7 +5029,7 @@ export default undefined;
         const key = bunRoutePattern(entry.path);
         if (key === null || key in table) continue;
         if (!isStaticPattern(entry.path)) {
-          table[key] = routeFor(null);
+          table[key] = patternRoute(entry) ?? routeFor(null, null);
           continue;
         }
         const plan = prodPlans.get(entry.path);
@@ -4237,8 +5040,8 @@ export default undefined;
           prebuiltPage(key, plan) ??
           ssrPage(key, plan) ??
           constantRoute(key, plan) ??
-          methodRoutes(plan) ??
-          routeFor(plan);
+          methodRoutes(key, plan) ??
+          routeFor(plan, key);
       }
       return table;
     }
@@ -4247,6 +5050,7 @@ export default undefined;
     // Wraps the fetch (and with it the middleware chain, Studio and every framework
     // path) and each of fast start's routes, so no path is answered without them.
     const securityHeaders = commonSecurityHeaders(security, !isDev);
+    const pageCsp = createCspHeaders(security);
 
     // Only the origins Fast's own dev tooling needs: the HMR and Studio sockets on
     // this host, and the fonts Studio's page loads.
@@ -4254,7 +5058,11 @@ export default undefined;
       if (!isDev) return undefined;
       const url = new URL(req.url);
       const socket = `${Object.is(url.protocol, "https:") ? "wss" : "ws"}://${url.host}`;
-      if (!isStudioPath(url.pathname, studioCfg.mountPath)) return { connectSrc: [socket] };
+      if (!isStudioPath(url.pathname, studioCfg.mountPath)) {
+        return studioFrameOrigins.length === 0
+          ? { connectSrc: [socket] }
+          : { connectSrc: [socket], frameAncestors: studioFrameOrigins };
+      }
       return {
         connectSrc: [socket],
         styleSrc: ["https://fonts.googleapis.com"],
@@ -4294,10 +5102,7 @@ export default undefined;
       const inline = _inlineSourcesOf(response) ?? _mergeInlineSources(collected);
       if (isDev && req !== null && inline !== undefined) warnOwnPolicy(req, response);
       const extra = req === null ? undefined : devAdditions(req);
-      return _setSecurityHeaders(response, [
-        ...cspHeaders(security, inline, extra),
-        ...securityHeaders,
-      ]);
+      return _setSecurityHeaders(response, [...pageCsp(inline, extra), ...securityHeaders]);
     }
 
     /**
@@ -4322,21 +5127,56 @@ export default undefined;
       return target;
     }
 
+    /** `response` with `Cache-Control: private, no-store`, copied when its headers are fixed. */
+    function privateResponse(response: Response): Response {
+      try {
+        response.headers.set("Cache-Control", "private, no-store");
+        return response;
+      } catch {
+        const copy = new Response(response.body, response);
+        copy.headers.set("Cache-Control", "private, no-store");
+        return copy;
+      }
+    }
+
     function secureAnswer<A extends unknown[]>(
       answer: (req: Request, ...rest: A) => AppAnswer,
     ): (req: Request, ...rest: A) => AppAnswer {
       return (req, ...rest) => {
         const collected: InlineSources[] = [];
         const cookies: ResponseCookies = { request: req, jar: undefined };
-        const result = _runWithResponseCookies(cookies, () =>
-          _collectInlineSources(collected, () => answer(req, ...rest)),
+        // One scope for the jar and the inline sources (PRD-153).
+        const result = _runInResponseScope({ cookies, inline: collected }, () =>
+          answer(req, ...rest),
         );
         const finish = (response: Response | undefined): Response | undefined =>
-          response === undefined
-            ? undefined
-            : secured(withSetCookies(response, cookies), collected, req);
+          finishSecured(req, response, cookies, collected);
         return result instanceof Promise ? result.then(finish) : finish(result);
       };
+    }
+
+    /** What secureAnswer does with the response once the app has answered. */
+    function finishSecured(
+      req: Request,
+      response: Response | undefined,
+      cookies: ResponseCookies,
+      collected: readonly InlineSources[],
+    ): Response | undefined {
+      if (response === undefined) return undefined;
+      // PRD-143: a response holding the visitor's CSRF token is theirs alone: no shared
+      // cache keeps it, cookie or not, and it is never compressed (BREACH).
+      const issued = _csrfIssued(cookies);
+      if (ownResponses.has(response)) {
+        const noCookie = cookies.jar === undefined || _responseSetCookies(cookies).length === 0;
+        if (!issued && noCookie) return response;
+        // Now the visitor's own, answered as any response: the compressor leaves it
+        // alone, so it gets no Vary.
+        ownResponses.delete(response);
+        if (ownVary.length > 0) response.headers.delete("Vary");
+      }
+      const own = withSetCookies(response, cookies);
+      const answered = secured(issued ? privateResponse(own) : own, collected, req);
+      return issued ? _leaveUncompressed(answered) : answered;
     }
 
     // ---- PRD-78: request bodies over security.bodyLimit are a 413, inside the headers ----
@@ -4382,6 +5222,8 @@ export default undefined;
       try {
         const table = await routeTableFor();
         const plan = planPath(table, routes, pathname);
+        // PRD-49: a <Form> posted to its page is checked like any form post.
+        if (isPageFormPost(req, plan)) return true;
         const decision = decideApi(plan, req.method.toUpperCase(), () => getRequestType(req));
         if (Object.is(decision.kind, "not-allowed")) return false;
         if (decision.kind !== "handler") return true;
@@ -4408,9 +5250,147 @@ export default undefined;
       };
     }
 
+    // ---- PRD-143: compression, on what sealing and the headers finished ----
+    const compressor = !isDev && compression ? createCompressor() : null;
+
+    // ---- PRD-153: the responses Fast builds itself, built whole ----
+    // A route handler's JSON and a plain ssr page are made with the headers the wrapping
+    // below would add. With no middleware nothing can change one before it is sent, so the
+    // wrapping takes it as finished: no header is read or set again. With one, the
+    // headers are still made up front and the wrapping checks them as before.
+    const ownResponses = new WeakSet<Response>();
+    const ownFinished = !isDev && middlewareEntries.length === 0 && middlewareLoadError === null;
+    // Compression adds Vary to every text response it may encode; up front only where the
+    // response is finished, since a cookie or a middleware can still take it out of that.
+    const ownVary: [string, string][] =
+      ownFinished && compressor !== null ? [["Vary", "Accept-Encoding"]] : [];
+    const ownJsonHeaders = new Headers([
+      ["Content-Type", "application/json"],
+      ...securityHeaders,
+      ...ownVary,
+    ]);
+    const ownJsonInit: ResponseInit = { headers: ownJsonHeaders };
+
+    /** apiResponse, with the security headers (and Vary) already on a JSON answer. */
+    function ownJson(result: unknown): Response {
+      if (isDev || result instanceof Response) return apiResponse(result);
+      const response = new Response(JSON.stringify(result), ownJsonInit);
+      if (ownFinished) ownResponses.add(response);
+      return response;
+    }
+
+    /** A plain ssr page under `fast start`, its policy (when on) for `nonce`, finished. */
+    function ownPage(html: string, nonce: string | null): Response {
+      const source = nonce === null ? null : `'nonce-${nonce}'`;
+      const policy = source === null ? [] : pageCsp({ scriptSrc: [source], styleSrc: [source] });
+      const response = new Response(html, {
+        headers: [["Content-Type", "text/html"], ...policy, ...securityHeaders, ...ownVary],
+      });
+      ownResponses.add(response);
+      return response;
+    }
+
+    function compressedAnswer<A extends unknown[]>(
+      answer: (req: Request, ...rest: A) => AppAnswer,
+    ): (req: Request, ...rest: A) => AppAnswer {
+      if (compressor === null) return answer;
+      const encoder = compressor;
+      return (req, ...rest) => {
+        const result = answer(req, ...rest);
+        const finish = (
+          response: Response | undefined,
+        ): Response | Promise<Response> | undefined =>
+          response === undefined ? undefined : finishCompressed(encoder, req, response);
+        return result instanceof Promise ? result.then(finish) : finish(result);
+      };
+    }
+
+    function finishCompressed(
+      encoder: import("./compression").Compressor,
+      req: Request,
+      response: Response,
+    ): Response | Promise<Response> {
+      return ownResponses.has(response)
+        ? encoder.respondFinished(req, response)
+        : encoder.respond(req, response);
+    }
+
+    /**
+     * A route's request in one closure (PRD-153): the CSRF check, the body cap, the response
+     * scope, the headers and compression, as the general path applies them, without a
+     * closure per layer. A GET or HEAD is never checked for CSRF and Bun reads no body for
+     * it. A request the CSRF check applies to, or one whose body the cap must refuse or
+     * count, takes the general path, which answers it as before.
+     */
+    function directRoute(answer: AppRoute, general: AppRoute): AppRoute {
+      const encoder = compressor;
+      const limit = bodyLimit;
+      return (req, server) => {
+        const method = req.method;
+        if (Object.is(method, "GET") || Object.is(method, "HEAD")) {
+          if (limit !== false && req.headers.get("content-length") !== null) {
+            return general(req, server);
+          }
+        } else {
+          if (csrf && _needsCsrfCheck(req)) return general(req, server);
+          if (limit !== false && !passesUnread(req, limit)) return general(req, server);
+        }
+        const collected: InlineSources[] = [];
+        const cookies: ResponseCookies = { request: req, jar: undefined };
+        const result = _runInResponseScope({ cookies, inline: collected }, () =>
+          answer(req, server),
+        );
+        const finish = (
+          response: Response | undefined,
+        ): Response | Promise<Response> | undefined => {
+          const answered = finishSecured(req, response, cookies, collected);
+          if (answered === undefined || encoder === null) return answered;
+          return finishCompressed(encoder, req, answered);
+        };
+        return result instanceof Promise ? result.then(finish) : finish(result);
+      };
+    }
+
     function secureRoute<R extends AppRoute | Response>(route: R): R {
       if (route instanceof Response) return secured(route, [], null) as R;
-      return secureAnswer(limited(csrfChecked(route as AppRoute))) as R;
+      const general = compressedAnswer(secureAnswer(limited(csrfChecked(route as AppRoute))));
+      return directRoute(route as AppRoute, general) as R;
+    }
+
+    /** Bun's static Responses, each compressed once now and answered per encoding. */
+    async function compressedRoutes<R extends AppRoute | Response>(
+      table: Record<string, R | Partial<Record<string, R>>>,
+    ): Promise<Record<string, R | Partial<Record<string, R>>>> {
+      if (compressor === null) return table;
+      const encoder = compressor;
+      // PRD-106's budget: what the public files already hold, and what is kept here.
+      const budget = createStaticBudget(
+        publicDir.readMemoryLimits(fastConfig?.publicMaxMemoryBytes),
+        publicServer?.heldBytes() ?? 0,
+      );
+      // GET and HEAD often share one Response; it is compressed once.
+      const done = new Map<Response, R>();
+      async function once(route: R): Promise<R> {
+        if (!(route instanceof Response)) return route;
+        const known = done.get(route);
+        if (known !== undefined) return known;
+        const answered = (await encoder.staticRoute(route, budget)) as R;
+        done.set(route, answered);
+        return answered;
+      }
+      const out: Record<string, R | Partial<Record<string, R>>> = {};
+      for (const [key, route] of Object.entries(table)) {
+        if (typeof route === "function" || route instanceof Response) {
+          out[key] = await once(route as R);
+          continue;
+        }
+        const byMethod: Partial<Record<string, R>> = {};
+        for (const [method, answer] of Object.entries(route)) {
+          if (answer !== undefined) byMethod[method] = await once(answer);
+        }
+        out[key] = byMethod;
+      }
+      return out;
     }
 
     // Bun's static routes are headed once here: their headers are the same on every request.
@@ -4439,8 +5419,12 @@ export default undefined;
 
     const securedOptions = {
       ...serveOptions,
-      fetch: secureAnswer(
-        limited(csrfChecked(serveOptions.fetch as (req: Request, server: AppServer) => AppAnswer)),
+      fetch: compressedAnswer(
+        secureAnswer(
+          limited(
+            csrfChecked(serveOptions.fetch as (req: Request, server: AppServer) => AppAnswer),
+          ),
+        ),
       ),
       maxRequestBodySize: bunMaxRequestBodySize(bodyLimit),
     } as typeof serveOptions;
@@ -4455,6 +5439,10 @@ export default undefined;
       _setDevMailSink({ save: (record) => caught.save(record) });
       devMailFile = caught;
     }
+
+    // Run on SIGINT and SIGTERM before the process exits, within SHUTDOWN_LIMIT_MS.
+    const shutdownTasks: (() => Promise<void>)[] = [];
+    const SHUTDOWN_LIMIT_MS = 5000;
 
     // PRD-149: before the server answers, so a route's flow.start() wakes the runner.
     const { isFlowsRefusal, startFlows } = await import("./flows");
@@ -4539,47 +5527,238 @@ export default undefined;
         ),
       );
       // Leases are released on the way out, so another process takes the rows at once.
-      const exitCodes = { SIGINT: 130, SIGTERM: 143 } as const;
-      for (const signal of ["SIGINT", "SIGTERM"] as const) {
-        process.once(signal, () => {
-          const stopped = flowsRuntime.stop().catch((error: unknown) => {
-            console.error(kleur.red("[flows] stopping the runner failed:"), error);
-          });
-          void Promise.race([stopped, Bun.sleep(5000)]).finally(() =>
-            process.exit(exitCodes[signal]),
-          );
-        });
-      }
+      const runtime = flowsRuntime;
+      shutdownTasks.push(() =>
+        runtime.stop().catch((error: unknown) => {
+          console.error(kleur.red("[flows] stopping the runner failed:"), error);
+        }),
+      );
     }
 
     const appRoutes = isDev ? null : prodRoutes();
-    const server = Bun.serve<WsData>(
-      isDev
-        ? withTracing(securedOptions, untracedPrefixes, {
-            beforeApp: (req) => dryRunGate.wait(req),
-            afterResponse:
-              requestDetails === null
-                ? undefined
-                : (id, req, res) => {
-                    void captureRequestDetails(req, res)
-                      .then((details) => requestDetails.set(id, details))
-                      .catch(() => undefined);
-                  },
-          })
-        : // Studio, its traces and dry runs are dev-only, so production has no wrapper.
-          ({
-            ...securedOptions,
-            // PRD-106: public files first, so an app route at the same key wins
-            // (fast build refuses one).
-            routes: secureRoutes<AppRoute | Response>({
-              ...publicServer?.routes(isFrameworkPath),
-              ...appRoutes,
-            }),
-            // fast start already sets NODE_ENV=production; said here too so Bun's
-            // own dev error pages can never be what a production request sees.
-            development: false,
-          } as typeof serveOptions),
+    const prodRouteTable = isDev
+      ? null
+      : await compressedRoutes(
+          secureRoutes<AppRoute | Response>({
+            ...publicServer?.routes(isFrameworkPath),
+            ...appRoutes,
+          }),
+        );
+    // Registered before the server listens, so a signal during startup is handled too. The health
+    // route's 503 and the drain are fast start's: fast dev stops at once, as before.
+    let listening: import("bun").Server<WsData> | null = null;
+    const reportsShutdown = health !== null && !isDev;
+    if (reportsShutdown || shutdownTasks.length > 0) {
+      const exitCodes = { SIGINT: 130, SIGTERM: 143 } as const;
+      let shuttingDown = false;
+      for (const signal of ["SIGINT", "SIGTERM"] as const) {
+        process.on(signal, () => {
+          // A second signal quits at once. Said explicitly: as PID 1 in a container, a signal
+          // with no handler is ignored rather than fatal.
+          if (shuttingDown) process.exit(exitCodes[signal]);
+          shuttingDown = true;
+          void healthModule
+            .shutdownSequence({
+              health: reportsShutdown ? health : null,
+              tasks: shutdownTasks,
+              pending: () =>
+                listening === null
+                  ? 0
+                  : servers.reduce((sum, each) => sum + each.pendingRequests, 0),
+              limitMs: SHUTDOWN_LIMIT_MS,
+            })
+            .finally(() => process.exit(exitCodes[signal]));
+        });
+      }
+    }
+    // PRD-130: outside the tracing wrapper too, so Studio never sees a health poll.
+    function healthFirst(options: typeof serveOptions): typeof serveOptions {
+      if (health === null) return options;
+      const route = health;
+      const fetch = options.fetch as (req: Request, server: AppServer) => AppAnswer;
+      const routes = (options as { routes?: Record<string, unknown> }).routes;
+      return {
+        ...options,
+        fetch: healthModule.withHealth(route, fetch),
+        // Bun's routes run before the fetch, so a pattern route would otherwise claim the path.
+        ...(routes === undefined || routes === null
+          ? {}
+          : { routes: { ...routes, [route.path]: (req: Request) => route.answer(req) } }),
+      } as typeof serveOptions;
+    }
+    // PRD-159: under the autopatch supervisor, a worker serves on a private loopback port until
+    // the supervisor has checked it, then joins the shared port. Only then is /__fast/health a
+    // route: plain `fast start` is unchanged.
+    const underSupervisor = workerRole;
+    let advisoryFeedStatus: () =>
+      import("../../core/src/advisories/loader").AdvisoryStatus | null = () => null;
+    const workerModule = underSupervisor ? await import("./autopatch/worker") : null;
+    const overlayModule = underSupervisor ? await import("./autopatch/overlay") : null;
+    const fastHealthInstalled: Record<string, string> = {};
+    for (const [name, dir] of [
+      ["@fast/core", pkgCoreDir],
+      ["@fast/cli", pkgCliDir],
+      ["@fast/compiler", pkgCompilerDir],
+    ] as const) {
+      try {
+        fastHealthInstalled[name] = (
+          JSON.parse(readFileSync(join(dir, "package.json"), "utf8")) as { version: string }
+        ).version;
+      } catch {
+        // Not installed beside the CLI: not reported.
+      }
+    }
+    // PRD-159 FR4: shields from the verified feed, outermost. Empty until a feed brings some,
+    // and then the servers are reloaded with the stage in front (applyShields below).
+    const { createShieldStage } = await import("./shield-stage");
+    const shieldStage = createShieldStage((line) => console.warn(kleur.yellow(line)));
+    const { readAutoPatch } = await import("./security-config");
+    const shieldSettings = readAutoPatch(fastConfig?.security);
+    const shieldSeverities = new Set(
+      (["critical", "high", "medium", "low"] as const).filter(
+        (severity) => shieldSettings[severity],
+      ),
     );
+    // `{ ok: true }` for anyone (a load balancer may poll it); versions and the feed only for
+    // this machine with no proxy in front. A route, so no other request pays for it.
+    function withFastHealth(options: typeof serveOptions): typeof serveOptions {
+      if (workerModule === null || overlayModule === null) return options;
+      const worker = workerModule;
+      const overlay = overlayModule;
+      const routes = (options as { routes?: Record<string, unknown> }).routes ?? {};
+      const answer = (req: Request, server: AppServer): Response =>
+        worker.healthAnswer(server.requestIP(req)?.address, req.headers, () =>
+          worker.fastHealth(
+            fastHealthInstalled,
+            overlay.servedPatches(),
+            advisoryFeedStatus(),
+            shieldStage.status(),
+          ),
+        );
+      return { ...options, routes: { ...routes, "/__fast/health": answer } } as typeof serveOptions;
+    }
+    const finalServeOptions = withFastHealth(
+      healthFirst(
+        isDev
+          ? withTracing(
+              studioFrame === null
+                ? securedOptions
+                : studioFrame.withStudioFrame(securedOptions, {
+                    key: /^[A-Za-z0-9_-]{43}$/.test(studioSignInKey) ? studioSignInKey : null,
+                    origins: studioFrameOrigins,
+                  }),
+              untracedPrefixes,
+              {
+                beforeApp: (req) => dryRunGate.wait(req),
+                afterResponse:
+                  requestDetails === null
+                    ? undefined
+                    : (id, req, res) => {
+                        void captureRequestDetails(req, res)
+                          .then((details) => requestDetails.set(id, details))
+                          .catch(() => undefined);
+                      },
+              },
+            )
+          : // Studio, its traces and dry runs are dev-only, so production has no wrapper.
+            ({
+              ...securedOptions,
+              // PRD-106: public files first, so an app route at the same key wins
+              // (fast build refuses one).
+              routes: prodRouteTable,
+              // fast start already sets NODE_ENV=production; said here too so Bun's
+              // own dev error pages can never be what a production request sees.
+              development: false,
+            } as typeof serveOptions),
+      ),
+    );
+    // Every server this process answers on: one, or a worker's private and shared ones.
+    const servers: import("bun").Server<WsData>[] = [];
+    // A new feed may bring, change or retire shields: each server is reloaded with the stage in
+    // front, or with its own options again once none is active.
+    function applyShields(
+      feed: import("../../core/src/advisories/feed").AdvisoryFeed | null,
+    ): void {
+      const running: Record<string, string> = {};
+      for (const patch of overlayModule?.servedPatches() ?? []) running[patch.name] = patch.version;
+      const changed = shieldStage.update(feed, {
+        installed: fastHealthInstalled,
+        running,
+        severities: shieldSeverities,
+      });
+      if (!changed) return;
+      const options = shieldStage.wrap(finalServeOptions);
+      for (const each of servers) each.reload(options as Parameters<typeof each.reload>[0]);
+    }
+    // PRD-159: the signed advisory feed, read before the server listens and checked in the
+    // background, in `fast dev` and an unsupervised `fast start`: its shields are applied here.
+    // A worker's supervisor holds the feed and sends it (onStatus above). Code swaps run only
+    // under the supervisor.
+    // PRD-159 FR5: in fast dev, one line each when the installed @fast/* has an advisory, or
+    // when autopatch left a patch release newer than the lockfile (production ran it).
+    let devFeed: import("../../core/src/advisories/feed").AdvisoryFeed | null = null;
+    let noteDrift: (() => void) | null = null;
+    if (!underSupervisor && shieldSeverities.size > 0) {
+      const { ADVISORY_FEED_ENV, createAdvisoryLoader, feedSourceFrom } =
+        await import("../../core/src/advisories/loader");
+      const source = feedSourceFrom(process.env[ADVISORY_FEED_ENV], projectPath);
+      if (source.kind !== "off") {
+        const { advisoryKeySet } = await import("../../core/src/advisories/keys");
+        const interval = Number(process.env.FAST_ADVISORY_INTERVAL_MS ?? "");
+        const mirror = (process.env[ADVISORY_FEED_ENV] ?? "") !== "";
+        const loader = createAdvisoryLoader({
+          source,
+          keySet: advisoryKeySet(),
+          cacheFile: join(projectPath, ".fast", "cache", "advisories.json"),
+          log: (line) => console.warn(kleur.yellow(line)),
+          intervalMs:
+            mirror && Number.isFinite(interval) && interval >= 1000 ? interval : undefined,
+          onUpdate: (feed) => {
+            applyShields(feed);
+            devFeed = feed;
+            noteDrift?.();
+          },
+        });
+        loader.start();
+        // The cached feed is read before the server listens, so its shields are in force from
+        // the first request; the network check runs in the background.
+        await loader.cached();
+        applyShields(loader.current());
+        devFeed = loader.current();
+        advisoryFeedStatus = () => loader.status();
+        if (isDev) studioContext.getShields = () => shieldStage.status();
+      }
+    }
+    if (isDev) {
+      const drift = await import("./patch-advisories");
+      const printed = new Set<string>();
+      noteDrift = (): void => {
+        const lines = drift.driftWarnings(
+          devFeed,
+          drift.readInstalledFast(projectPath),
+          drift.patchesFolder(projectPath, process.env),
+        );
+        for (const line of lines) {
+          if (printed.has(line)) continue;
+          printed.add(line);
+          console.warn(kleur.yellow(`[advisories] ${line}`));
+        }
+      };
+      noteDrift();
+    }
+
+    const server = Bun.serve<WsData>(
+      underSupervisor
+        ? ({
+            ...shieldStage.wrap(finalServeOptions),
+            port: 0,
+            hostname: "127.0.0.1",
+          } as typeof serveOptions)
+        : shieldStage.wrap(finalServeOptions),
+    );
+    listening = server;
+    servers.push(server);
+
     // Startup allocated the plans, modules and file lists once; collect the rest now.
     if (!isDev) Bun.gc(false);
 
@@ -4591,13 +5770,22 @@ export default undefined;
       ws: import("bun").ServerWebSocket<UserSocketData>,
       definition: ReturnType<typeof readSocketDefinition>,
     ): ReturnType<typeof createServerSocket> {
-      return createServerSocket(ws, (topic, frame) => server.publish(topic, frame), definition);
+      return createServerSocket(
+        ws,
+        (topic, frame) => {
+          for (const each of servers) each.publish(topic, frame);
+        },
+        definition,
+      );
     }
 
     // publish() from any handler, loader or rpc reaches this server's sockets.
-    _setPublisher((topic, frame) => {
-      server.publish(topic, frame);
-    });
+    _setPublisher(
+      (topic, frame) => {
+        for (const each of servers) each.publish(topic, frame);
+      },
+      (topic) => servers.reduce((sum, each) => sum + each.subscriberCount(topic), 0),
+    );
 
     // Import every .server module and register its rpc() exports. The server
     // learns what is callable by looking at what the built module exported,
@@ -4614,7 +5802,51 @@ export default undefined;
     rpcModulesReady = registering;
     const rpcCount = await registering;
 
-    console.log(kleur.cyan(`\n🌍 Server active at http://localhost:${server.port}`));
+    let publicPort = server.port;
+    if (underSupervisor && workerModule !== null) {
+      const sharedPort = Number(workerSharedPort ?? port);
+      const smokeRoutes = (prodTable ?? [])
+        .filter((entry) => entry.hasPage && !/[[:*]/.test(entry.path))
+        .map((entry) => entry.path)
+        .slice(0, 3);
+      publicPort = await workerModule.workerHandshake({
+        privatePort: server.port ?? 0,
+        routes: smokeRoutes,
+        listen: () => {
+          const shared = Bun.serve<WsData>({
+            ...shieldStage.wrap(finalServeOptions),
+            port: sharedPort,
+            reusePort: true,
+          } as typeof serveOptions);
+          servers.push(shared);
+          // The private port was for the supervisor's checks only.
+          server.stop(false);
+          servers.splice(servers.indexOf(server), 1);
+          return shared.port ?? sharedPort;
+        },
+        // Told by the supervisor once a newer worker serves the shared port.
+        drain: async () => {
+          for (const each of servers) each.stop(false);
+          const deadline = Date.now() + 30_000;
+          while (
+            servers.some((each) => each.pendingRequests > 0 || each.pendingWebSockets > 0) &&
+            Date.now() < deadline
+          ) {
+            await Bun.sleep(20);
+          }
+          await Promise.race([
+            Promise.all(shutdownTasks.map((task) => task().catch(() => undefined))),
+            Bun.sleep(SHUTDOWN_LIMIT_MS),
+          ]);
+          process.exit(0);
+        },
+        onStatus: (status, feed) => {
+          advisoryFeedStatus = () => status;
+          applyShields(feed);
+        },
+      });
+    }
+    console.log(kleur.cyan(`\n🌍 Server active at http://localhost:${publicPort}`));
     if (isDev) {
       if (studioCfg.enabled) {
         console.log(
@@ -4623,7 +5855,7 @@ export default undefined;
       }
       console.log(kleur.dim(`   Live reload: ws://localhost:${server.port}${HMR_PATH}`));
     }
-    console.log(kleur.dim(`   --port / -p to change (current: ${server.port})\n`));
+    console.log(kleur.dim(`   --port / -p to change (current: ${publicPort})\n`));
     if (rpcCount > 0) {
       console.log(kleur.dim(`   Server functions: ${rpcCount} module(s) registered\n`));
     }
@@ -4637,6 +5869,77 @@ export default undefined;
 
       // Closed together on exit, so no watcher outlives the server.
       const devWatchers: { close(): void }[] = [];
+      // What every source change does on the server, whichever watcher saw it.
+      // `routesFile` is set for a file under the routes directory, whose route
+      // table entry may have changed with it.
+      function applySourceChange(
+        message: HmrMessage,
+        path: string,
+        log: string,
+        routesFile: string | null,
+      ): void {
+        const note =
+          message.kind === "css"
+            ? " (style swap, no reload)"
+            : message.kind === "update"
+              ? ` (hot update: ${message.modules.length} module(s))`
+              : "";
+        console.log(kleur.yellow(log) + kleur.dim(note));
+        // A .server module changed, so its rpc() exports have to be read
+        // again. Without this an edited server function keeps answering with
+        // the body it had when the server started.
+        if (/\.server\.[jt]sx?$/.test(path)) {
+          void registerServerModules(projectPath, reportRpcFailure);
+        }
+        // Tailwind output is memoised per stylesheet and is derived from the
+        // class names in every scanned file, so any source edit can change it.
+        // Without this the server keeps serving the CSS it built at boot: the
+        // edit you just made never arrives, and neither does a style for a
+        // class you just wrote.
+        cssCache.clear();
+        // A stylesheet may have just been added, deleted, or had its Tailwind
+        // import added or removed, any of which changes what a later component
+        // edit has to refresh.
+        if (message.kind === "css") {
+          void findGeneratedStylesheets(routesDir).then((styles) => {
+            generatedStyles = styles;
+          });
+        }
+        // A stylesheet cannot change a route or a rendered page, so leave the
+        // route table and the render caches alone for one. A module change
+        // can do both, whether or not the browser answers it with a swap:
+        // the next full load has to serve the new code.
+        if (message.kind !== "css") {
+          devGeneration += 1;
+          if (routesFile !== null) routeIndex?.update(routesFile);
+          if (routeIndex !== null) {
+            writeRouteMap(projectPath, routeIndex.files());
+            noteLegacyAliases(
+              [...routeIndex.files(), ...routeIndex.legacyFiles()],
+              routesDir,
+              aliasHintsSeen,
+              (line) => console.log(kleur.yellow(line)),
+              routesName,
+            );
+            noteRouteExports(routeIndex);
+          }
+          try {
+            routes = pageRoutesFrom(routeIndex?.entries() ?? []);
+          } catch (e) {
+            // Reported here and again by the request that meets the broken table.
+            console.error(kleur.red(`[routes] ${e instanceof Error ? e.message : String(e)}`));
+          }
+          pageCaches.pages.clear();
+          pageCaches.shells.clear();
+          _clearISRCache();
+          warnedRequestReads.clear();
+          // A middleware may have been added, edited, broken or fixed.
+          void reloadMiddleware();
+          refreshEndpointIssues(true);
+        }
+        scheduleHmr(message);
+      }
+
       const appWatcher = watch(routesDir, { recursive: true }, (event, filename) => {
         // An editor's temp or backup file is not a source edit, and letting one
         // through means its non-stylesheet name queues a reload that supersedes
@@ -4651,69 +5954,67 @@ export default undefined;
             generatedStyles,
             routesName,
           );
-          const note =
-            message.kind === "css"
-              ? " (style swap, no reload)"
-              : message.kind === "update"
-                ? ` (hot update: ${message.modules.length} module(s))`
-                : "";
-          console.log(kleur.yellow(`[hmr] ${event}: ${filename}`) + kleur.dim(note));
-          // A .server module changed, so its rpc() exports have to be read
-          // again. Without this an edited server function keeps answering with
-          // the body it had when the server started.
-          if (/\.server\.[jt]sx?$/.test(filename)) {
-            void registerServerModules(projectPath, reportRpcFailure);
-          }
-          // Tailwind output is memoised per stylesheet and is derived from the
-          // class names in every scanned file, so any source edit can change it.
-          // Without this the server keeps serving the CSS it built at boot: the
-          // edit you just made never arrives, and neither does a style for a
-          // class you just wrote.
-          cssCache.clear();
-          // A stylesheet may have just been added, deleted, or had its Tailwind
-          // import added or removed, any of which changes what a later component
-          // edit has to refresh.
-          if (message.kind === "css") {
-            void findGeneratedStylesheets(routesDir).then((styles) => {
-              generatedStyles = styles;
-            });
-          }
-          // A stylesheet cannot change a route or a rendered page, so leave the
-          // route table and the render caches alone for one. A module change
-          // can do both, whether or not the browser answers it with a swap:
-          // the next full load has to serve the new code.
-          if (message.kind !== "css") {
-            devGeneration += 1;
-            routeIndex?.update(join(routesDir, filename));
-            if (routeIndex !== null) {
-              writeRouteMap(projectPath, routeIndex.files());
-              noteLegacyAliases(
-                [...routeIndex.files(), ...routeIndex.legacyFiles()],
-                routesDir,
-                aliasHintsSeen,
-                (line) => console.log(kleur.yellow(line)),
-                routesName,
-              );
-              noteRouteExports(routeIndex);
-            }
-            try {
-              routes = pageRoutesFrom(routeIndex?.entries() ?? []);
-            } catch (e) {
-              // Reported here and again by the request that meets the broken table.
-              console.error(kleur.red(`[routes] ${e instanceof Error ? e.message : String(e)}`));
-            }
-            pageCaches.pages.clear();
-            pageCaches.shells.clear();
-            _clearISRCache();
-            warnedRequestReads.clear();
-            // A middleware may have been added, edited, broken or fixed.
-            void reloadMiddleware();
-            refreshEndpointIssues(true);
-          }
-          scheduleHmr(message);
+          const file = join(routesDir, filename);
+          // Pages are imported with a fresh ?v= per change, but what they import
+          // is not, so the server would keep rendering an edited component.
+          if (message.kind !== "css") evictServerModules(file, projectPath);
+          applySourceChange(message, filename, `[hmr] ${event}: ${filename}`, file);
         }
       });
       devWatchers.push(appWatcher);
+
+      // Components, stores and helpers beside routes/: components/, lib/, stores/.
+      const { resolvePublicDir } = await import("./public-dir");
+      const publicRoot = resolvePublicDir(projectPath, fastConfig?.publicDir, routesDir);
+      const publicName = publicRoot === null ? "" : relative(projectPath, publicRoot);
+      // PRD-129: with an env.ts, an edit to .env or env.ts re-runs the check. Without one,
+      // process.env stays as Bun loaded it.
+      const { createDotenvReloader } = await import("./dotenv");
+      // Made only once the app has an env.ts: without one, the .env files are Bun's alone.
+      let reloadDotenv: (() => void) | null =
+        envFilePath(projectPath) === null ? null : createDotenvReloader(projectPath, process.env);
+      let envRecheck: Promise<void> = Promise.resolve();
+      async function recheckEnv(dotenvChanged: boolean): Promise<void> {
+        const envPath = envFilePath(projectPath);
+        if (envPath === null) return;
+        reloadDotenv ??= createDotenvReloader(projectPath, process.env);
+        if (dotenvChanged) reloadDotenv();
+        // The routes' copy of env.ts holds the old values; they import it again.
+        evictServerModules(envPath, projectPath);
+        appEnv = await loadAppEnv(projectPath, { fresh: true });
+        const problem = appEnv?.problem ?? null;
+        const changed = !Object.is(problem, envProblem);
+        envProblem = problem;
+        devGeneration += 1;
+        pageCaches.pages.clear();
+        pageCaches.shells.clear();
+        _clearISRCache();
+        if (problem !== null && changed) console.error(kleur.red(`[env] ${problem}`));
+        if (problem === null && changed) console.log(kleur.green("[env] environment is valid"));
+        scheduleHmr({ kind: "reload" });
+      }
+      const projectWatcher = watch(projectPath, { recursive: true }, (event, filename) => {
+        if (!filename) return;
+        const path = filename.split("\\").join("/");
+        if (path === ENV_FILE || isDotenvFile(path)) {
+          const dotenvChanged = isDotenvFile(path);
+          envRecheck = envRecheck
+            .then(() => recheckEnv(dotenvChanged))
+            .catch((e: unknown) => {
+              console.error(kleur.red(`[env] ${e instanceof Error ? e.message : String(e)}`));
+            });
+        }
+        if (!watchesOutsideRoutes(path, routesName, publicName)) return;
+        const isCss = /\.css$/i.test(path);
+        const evicted = isCss ? [] : evictServerModules(join(projectPath, path), projectPath);
+        const message = planProjectChange(path, importGraph, String(Date.now()), generatedStyles, {
+          browser: importGraph.has(path),
+          server: evicted.length > 0,
+        });
+        if (message === null) return;
+        applySourceChange(message, path, `[hmr] ${event}: ${path}`, null);
+      });
+      devWatchers.push(projectWatcher);
 
       // Watch framework core source — trigger reload on core changes
       const coreWatcher = watch(coreSrcDir, { recursive: true }, (event, filename) => {
@@ -4758,7 +6059,7 @@ export default undefined;
     const { resolve: pathResolve, join } = await import("node:path");
     const { rm } = await import("node:fs/promises");
     const { scanRoutes } = await import("../../core/src/router/scanner");
-    const { HYDRATE_ROOT_ATTRIBUTE, PROD_BOOT_SCRIPT } = await import("./build");
+    const { bootScriptFor, HYDRATE_ROOT_ATTRIBUTE, preloadPlaceholder } = await import("./build");
 
     const projectPath = positionals[1] ? pathResolve(process.cwd(), positionals[1]) : process.cwd();
     const { loadFastConfig, resolveRoutesDir } = await import("./routes-dir");
@@ -4774,6 +6075,41 @@ export default undefined;
         process.exit(1);
       }
       console.warn(kleur.yellow(`[config] Failed to load fast.config.ts: ${e}`));
+    }
+    // PRD-128: each app icon must be in public/, which the build copies for `fast start`.
+    const appManifest = await import("./app-manifest");
+    const { checkAppIconFiles } = appManifest;
+    const siteApp = appManifest.readAppConfig(fastConfig);
+    try {
+      checkAppIconFiles(fastConfig, projectPath);
+    } catch (e) {
+      console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
+      process.exit(1);
+    }
+    // PRD-129: the build inlines the client keys, so they must be valid here. Server keys are
+    // checked by fast start: a secret need not exist on the build machine.
+    const { envClientModule, envFilePath, envModuleMatcher, loadAppEnv } =
+      await import("./env-check");
+    const buildEnv = await loadAppEnv(projectPath, { mode: "client" });
+    if (buildEnv !== null && buildEnv.problem !== null) {
+      console.error(kleur.red(buildEnv.problem));
+      process.exit(1);
+    }
+    // Pre-rendering imports routes, and with them env.ts: the same rule applies there.
+    if (buildEnv !== null) {
+      const { _envState } = await import("../../core/src/env");
+      _envState().mode = "client";
+    }
+    const buildEnvPath = envFilePath(projectPath);
+    /** A browser-bound module with its env.ts reads inlined, or the error naming a server key. */
+    async function clientEnvReads(path: string, source: string): Promise<string> {
+      if (buildEnv === null || buildEnvPath === null) return source;
+      const { inlineEnvReads } = await import("../../compiler/src/index");
+      return inlineEnvReads(relative(projectPath, path), source, {
+        isEnvModule: envModuleMatcher(buildEnvPath, path),
+        client: buildEnv.client,
+        serverKeys: buildEnv.serverKeys,
+      }).code;
     }
     // Pre-rendered pages render as `fast start` would (PRD-117).
     {
@@ -4799,6 +6135,13 @@ export default undefined;
       console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
       process.exit(1);
     }
+    // PRD-127: null without a seo block, which leaves the build's output as it was.
+    const { readSeoConfig, seoConfigStatements, seoPlaceholderWarnings } =
+      await import("./seo-config");
+    const siteSeo = readSeoConfig(fastConfig);
+    for (const warning of seoPlaceholderWarnings(fastConfig)) {
+      console.warn(kleur.yellow(`⚠ ${warning}`));
+    }
     let routesDir: string;
     let routesName: string;
     const ssrConfig = await import("./ssr-templates-config");
@@ -4818,7 +6161,7 @@ export default undefined;
 
     // The static pre-render imports route modules into this process, and must
     // render them the way `fast start` and `fast dev` do (PRD-104).
-    await ensureSsrPlugin(pkgCoreDir, pkgCompilerDir, false);
+    await ensureSsrPlugin(pkgCoreDir, pkgCompilerDir, false, projectPath);
 
     // Clear old build
     await rm(outDir, { recursive: true, force: true }).catch(() => {});
@@ -4892,52 +6235,57 @@ export default undefined;
 
     // Generate client-entry.ts so Bun.build incorporates the routing and @fast/core
     const clientEntryPath = pathResolve(outDir, "client-entry.ts");
-    const routeImports: string[] = [];
-    const routeEntries: string[] = [];
-    // Absolute paths for import resolution in the generated temp file.
-    const layoutsByRoute = layoutRegistrations(
-      layoutChains,
-      (file) => file,
-      (file) => routeIndex.layoutExports(file),
-    );
+    // PRD-69: every route loads its page and layouts when visited, the page a visitor lands
+    // on included. Each is an entrypoint, so its import is the chunk Bun writes for it; the
+    // URL `<a prefetch>` preloads is written in once the build has named that chunk.
     const pageExports = new Map(routeIndex.files().map((f) => [f.filePath, f.exports.names]));
-    for (let i = 0; i < routes.length; i++) {
-      const r = routes[i];
-      // Named only when exported, so the bundler has no missing name to warn about.
-      const hasTitle = pageExports.get(r.filePath)?.includes("title") === true;
-      routeImports.push(
-        hasTitle
-          ? `import Route${i}, { title as Route${i}Title } from ${JSON.stringify(r.filePath)};`
-          : `import Route${i} from ${JSON.stringify(r.filePath)};`,
-      );
-      routeEntries.push(
-        `{ path: "${r.path}", page: Route${i}${hasTitle ? `, title: Route${i}Title` : ""}${layoutsByRoute.fields[i]}, serverNav: ${r.serverNav}, loader: ${r.loader}${flowStepsField(r.flowSteps)} }`,
-      );
-    }
+    const { entries: routeEntries } = routeRegistrations(
+      routes.map((r, i) => ({
+        path: r.path,
+        file: r.filePath,
+        layouts: layoutChains[i] ?? [],
+        serverNav: r.serverNav,
+        loader: r.loader,
+        flowSteps: r.flowSteps,
+      })),
+      {
+        specifier: (file) => file,
+        preloadUrl: (file) => preloadPlaceholder(projectPath, file),
+        exportsOf: (file) => pageExports.get(file) ?? routeIndex.layoutExports(file),
+        seo: siteSeo !== null,
+      },
+    );
 
+    // PRD-140: persist's code ships only with an app whose source uses it; first, so a
+    // module-level persisted state finds it installed.
+    const { appUsesPersist } = await import("./persist-usage");
+    const persistImport = appUsesPersist(projectPath)
+      ? `import ${JSON.stringify(pathResolve(pkgCoreDir, "src", "reactivity", "persist.ts"))};\n`
+      : "";
     const clientEntrySource = `
 // Auto-generated SPA Boot Script
-import { registerRoutes, Outlet } from "@fast/core";
-import { hydrateApp, initRouter } from "@fast/core/client";
-${[...layoutsByRoute.imports, ...titleConfigStatements(titleConfig), ...ariaCurrentStatements(fastConfig)].join("\n")}
-${routeImports.join("\n")}
+${persistImport}import { registerRoutes, Outlet } from "@fast/core";
+import { _loadRouteFor, hydrateApp, initRouter } from "@fast/core/client";
+${[...titleConfigStatements(titleConfig), ...seoConfigStatements(siteSeo), ...ariaCurrentStatements(fastConfig)].join("\n")}
 
+// Every route loads its modules when visited, this page's first (PRD-69).
 registerRoutes([
   ${routeEntries.join(",\n  ")}
 ]);
 
-// Same-origin links are client navigations on every page mode, as in dev.
-initRouter();
-
 const root = document.getElementById("root");
-// An SSR, static, ISR or PPR page keeps its server HTML: it is hydrated, not re-rendered.
-if (root && root.hasAttribute(${JSON.stringify(HYDRATE_ROOT_ATTRIBUTE)})) {
-  hydrateApp(Outlet);
-  console.log("⚡ Fast: Production page hydrated!");
-} else if (root) {
-  root.innerHTML = "";
-  root.appendChild(Outlet());
-  console.log("⚡ Fast: Production SPA mounted!");
+if (await _loadRouteFor(location.pathname)) {
+  // Same-origin links are client navigations on every page mode, as in dev.
+  initRouter();
+  // An SSR, static, ISR or PPR page keeps its server HTML: it is hydrated, not re-rendered.
+  if (root && root.hasAttribute(${JSON.stringify(HYDRATE_ROOT_ATTRIBUTE)})) {
+    hydrateApp(Outlet);
+    console.log("⚡ Fast: Production page hydrated!");
+  } else if (root) {
+    root.innerHTML = "";
+    root.appendChild(Outlet());
+    console.log("⚡ Fast: Production SPA mounted!");
+  }
 }
 `;
     await Bun.write(clientEntryPath, clientEntrySource);
@@ -5019,7 +6367,10 @@ if (root && root.hasAttribute(${JSON.stringify(HYDRATE_ROOT_ATTRIBUTE)})) {
         (route.navigation === undefined
           ? ""
           : `, navigation: ${JSON.stringify(route.navigation)}`) +
-        (route.flowSteps === undefined ? "" : `, flowSteps: ${JSON.stringify(route.flowSteps)}`);
+        (route.flowSteps === undefined ? "" : `, flowSteps: ${JSON.stringify(route.flowSteps)}`) +
+        (route.ignoresBody === undefined
+          ? ""
+          : `, ignoresBody: ${JSON.stringify(route.ignoresBody)}`);
       return (
         `{ path: ${JSON.stringify(route.path)}, file: ${JSON.stringify(route.file)}, ` +
         `hasPage: ${route.hasPage}, hasLoader: ${route.hasLoader}${optional}, ` +
@@ -5174,12 +6525,42 @@ export const flowLinkPage = ${flowLinkEntry};
             // Route modules lose their GET/POST/... exports on the way to the
             // browser. Scoped to the routes directory: elsewhere an uppercase GET export is
             // just a name.
-            const source = args.path.startsWith(routesDir)
+            const stripped = args.path.startsWith(routesDir)
               ? stripServerExports(args.path, raw).code
               : raw;
+            const source = await clientEnvReads(args.path, stripped);
             const { code } = transform(args.path, source, { icons: iconOptions });
             routeTimings.set(args.path, performance.now() - tStart);
             return { contents: code, loader: "tsx" };
+          } catch (error) {
+            throw compileError(error);
+          }
+        });
+        // PRD-129: with an env.ts, the app's other modules are checked too, and env.ts
+        // itself ships as its client values only.
+        if (buildEnv === null) return;
+        build.onLoad({ filter: /\.(ts|js|jsx|mjs)$/ }, async (args: { path: string }) => {
+          const inApp =
+            args.path.startsWith(`${projectPath}/`) &&
+            !args.path.includes("/node_modules/") &&
+            !args.path.startsWith(`${projectPath}/.fast/`);
+          if (!inApp) return undefined;
+          if (Object.is(args.path, buildEnvPath)) {
+            return { contents: envClientModule(buildEnv.client), loader: "js" as const };
+          }
+          const loader = args.path.endsWith(".ts")
+            ? "ts"
+            : args.path.endsWith(".jsx")
+              ? "jsx"
+              : "js";
+          try {
+            const raw = await Bun.file(args.path).text();
+            const { stripServerExports } = await import("../../compiler/src/index");
+            const stripped =
+              args.path.startsWith(routesDir) && loader === "ts"
+                ? stripServerExports(args.path, raw).code
+                : raw;
+            return { contents: await clientEnvReads(args.path, stripped), loader };
           } catch (error) {
             throw compileError(error);
           }
@@ -5211,10 +6592,13 @@ export const flowLinkPage = ${flowLinkEntry};
       format: "esm",
       splitting: true,
       minify: true,
-      // Content-hash shared chunks and CSS assets (where the bulk of code lives)
-      // so they can be served immutable. Entry stubs keep stable, route-namespaced
-      // paths so the SPA boot script and asset manifest can reference them.
+      // Dev-only code reads process.env.NODE_ENV: a constant here, so it is dropped.
+      define: clientDefine("production"),
+      // Every output is content-hashed, so each can be served immutable: a stable name
+      // would let a returning visitor mix one build's chunks with another's (PRD-69). The
+      // client manifest records the names for the boot script and preloads.
       naming: {
+        entry: "[dir]/[name]-[hash].[ext]",
         chunk: "[name]-[hash].[ext]",
         asset: "[name]-[hash].[ext]",
       },
@@ -5283,6 +6667,22 @@ export const flowLinkPage = ${flowLinkEntry};
       const manifestJsonPath = writeAssetManifest(assetManifest, outDir);
       console.log(kleur.dim(`📦 Asset manifest → ${manifestJsonPath}`));
 
+      const { builtModuleUrl, finishClientBuild } = await import("./build");
+      let clientManifest: import("./build").ClientManifest;
+      try {
+        clientManifest = finishClientBuild({
+          outputs: buildResult.outputs.map((o) => ({ path: o.path, kind: o.kind, hash: o.hash })),
+          clientDir: clientOutDir,
+          outDir,
+          projectRoot: projectPath,
+          entryFile: clientEntryPath,
+          modules: [...routes.map((r) => r.filePath), ...layoutFiles],
+        });
+      } catch (e) {
+        console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
+        process.exit(1);
+      }
+
       // -------------------------------------------------------------------
       // PRD-35.2 — Static pre-render: render render:'static' routes to HTML
       // files under dist/static so they can be served without SSR.
@@ -5300,7 +6700,10 @@ export const flowLinkPage = ${flowLinkEntry};
         // oxlint-disable-next-line typescript/no-explicit-any -- layouts take children
         layouts: Array<(props: any) => Node>;
         title: unknown;
-        layoutTitles: import("../../core/src/router/title").TitleModule[];
+        description: unknown;
+        image: unknown;
+        layoutTitles: (import("../../core/src/router/title").TitleModule &
+          import("../../core/src/router/seo").SeoModule)[];
       }> = [];
       for (const [i, r] of routes.entries()) {
         try {
@@ -5322,12 +6725,22 @@ export const flowLinkPage = ${flowLinkEntry};
               (layoutModule) => layoutModule.default as (typeof staticRoutes)[number]["layouts"][0],
             ),
             title: mod.title,
+            description: mod.description,
+            image: mod.image,
             layoutTitles: layoutModules.map((layoutModule) => ({
               title: layoutModule.title,
               titleTemplate: layoutModule.titleTemplate,
+              description: layoutModule.description,
+              image: layoutModule.image,
             })),
           });
         } catch (err) {
+          // PRD-129: a server key unset at build time stops the build, naming the page.
+          const { isEnvBuildError } = await import("../../core/src/env");
+          if (isEnvBuildError(err)) {
+            console.error(kleur.red(`✗ ${r.path}: ${err.message}`));
+            process.exit(1);
+          }
           console.warn(kleur.yellow(`  ⚠ Skipped static pre-render for ${r.path}: ${err}`));
         }
       }
@@ -5337,17 +6750,94 @@ export const flowLinkPage = ${flowLinkEntry};
         // A pre-rendered page that reads preference(name) renders its default (PRD-144).
         const { _setPreferenceSpecs } = await import("../../core/src/preferences/server");
         _setPreferenceSpecs(documentConfig.preferences);
-        const staticResults = await prerenderStaticRoutes(staticRoutes, {
-          outputDir: pathResolve(outDir, "static"),
-          manifest: assetManifest,
-          onSkip: (path) => skippedStaticPaths.push(path),
-          bootScript: PROD_BOOT_SCRIPT,
-          titleConfig,
-          document: documentConfig,
-          scriptSrc: appScriptSources(readSecurityConfig(fastConfig?.security)),
-        });
+        let staticResults: Awaited<ReturnType<typeof prerenderStaticRoutes>>;
+        try {
+          staticResults = await prerenderStaticRoutes(staticRoutes, {
+            outputDir: pathResolve(outDir, "static"),
+            manifest: assetManifest,
+            onSkip: (path) => skippedStaticPaths.push(path),
+            bootScript: bootScriptFor(clientManifest.entry),
+            titleConfig,
+            seo: siteSeo?.config,
+            appTags: appManifest.appHeadTags(siteApp),
+            document: documentConfig,
+            scriptSrc: appScriptSources(readSecurityConfig(fastConfig?.security)),
+            preloads: (filePath) => {
+              const i = routes.findIndex((r) => Object.is(r.filePath, filePath));
+              return [filePath, ...(layoutChains[i] ?? [])].flatMap(
+                (file) => builtModuleUrl(clientManifest, projectPath, file) ?? [],
+              );
+            },
+          });
+        } catch (err) {
+          const { isEnvBuildError } = await import("../../core/src/env");
+          const { isParamValueError } = await import("./build");
+          if (!isEnvBuildError(err) && !isParamValueError(err)) throw err;
+          console.error(kleur.red(`✗ ${err.message}`));
+          process.exit(1);
+        }
         for (const res of staticResults) {
           console.log(kleur.dim(`  [static] ${res.path.padEnd(25, " ")} → ${res.file}`));
+        }
+      }
+
+      // PRD-127: sitemap.xml and robots.txt beside the copied public files, which
+      // `fast start` serves as it serves those. A hand-written file or a route wins.
+      if (siteSeo !== null) {
+        const seoFiles = await import("./seo-files");
+        const builtPublic = pathResolve(outDir, "public");
+        const plan = seoFiles.planSeoFiles({
+          sitemap: siteSeo.sitemap,
+          robots: siteSeo.robots,
+          origin: siteSeo.config.origin,
+          publicDir: builtPublic,
+          publicName: "public",
+          routeAt: (path) => routeTable.routes.some((route) => route.path === path),
+        });
+        if (siteSeo.sitemap && siteSeo.config.origin === undefined) {
+          console.warn(
+            kleur.yellow(
+              "⚠ No sitemap.xml written: set server.origin in fast.config.ts so its URLs can be absolute.",
+            ),
+          );
+        }
+        mkdirSync(builtPublic, { recursive: true });
+        if (plan.sitemap && siteSeo.config.origin !== undefined) {
+          const paths = await seoFiles.sitemapPaths(
+            routes.map((r) => ({
+              path: r.path,
+              load: async () => {
+                const mod = (await import(r.filePath)) as Record<string, unknown>;
+                return { params: mod.params, sitemap: mod.sitemap };
+              },
+            })),
+            (message) => console.warn(kleur.yellow(`⚠ ${message}`)),
+          );
+          const file = pathResolve(builtPublic, "sitemap.xml");
+          writeFileSync(file, seoFiles.sitemapXml(paths, siteSeo.config.origin));
+          console.log(kleur.dim(`🗺  sitemap.xml (${paths.length} URLs) → ${file}`));
+        }
+        if (plan.robots) {
+          writeFileSync(
+            pathResolve(builtPublic, "robots.txt"),
+            seoFiles.robotsTxt(plan.sitemapUrl),
+          );
+        }
+      }
+
+      // PRD-128: manifest.webmanifest beside the copied public files, as the seo files are.
+      if (siteApp !== null) {
+        const builtPublic = pathResolve(outDir, "public");
+        const plan = appManifest.planManifest({
+          publicDir: builtPublic,
+          publicName: "public",
+          routeAt: (path) => routeTable.routes.some((route) => route.path === path),
+        });
+        if (plan.generate) {
+          mkdirSync(builtPublic, { recursive: true });
+          const file = pathResolve(builtPublic, "manifest.webmanifest");
+          writeFileSync(file, appManifest.manifestJson(siteApp));
+          console.log(kleur.dim(`📱 manifest.webmanifest → ${file}`));
         }
       }
 
@@ -5356,18 +6846,63 @@ export const flowLinkPage = ${flowLinkEntry};
       // boots the production server (Bun target), embedding the route manifest.
       // -------------------------------------------------------------------
       const serverBootPath = pathResolve(outDir, "server-boot.ts");
-      const cliEntryPath = pathResolve(pkgCoreDir, "..", "cli", "src", "index.ts");
-      const serverBootSource = `// Auto-generated by Fast build — production server entry.
-import * as manifest from ${JSON.stringify(manifestPath)};
+      const serverArgvPath = pathResolve(outDir, "server-argv.ts");
+      const serverSetupPath = pathResolve(outDir, "server-setup.ts");
+      const serverEnvDeferPath = pathResolve(outDir, "server-env-defer.ts");
+      const { serverBundleMarkSource } = await import("./embedded-app");
+      // PRD-159: the bundle holds the app; Fast is imported from node_modules at start.
+      const envFile = pathResolve(projectPath, "env.ts");
+      await Bun.write(
+        serverEnvDeferPath,
+        `import { _envState } from "@fast/core/env";\n_envState().mode = "defer";\n`,
+      );
+      const envImports = existsSync(envFile)
+        ? `import ${JSON.stringify(serverEnvDeferPath)};\nimport ${JSON.stringify(envFile)};\n`
+        : "";
+      // Imports run before a module's body, so argv and the manifest are set in modules of
+      // their own, imported ahead of the CLI, which reads both as it loads.
+      await Bun.write(
+        serverArgvPath,
+        `process.argv = [process.argv[0], "fast", "start", ${JSON.stringify(projectPath)}];\n`,
+      );
+      await Bun.write(
+        serverSetupPath,
+        `${envImports}import * as manifest from ${JSON.stringify(manifestPath)};
 (globalThis as any).__FAST_MANIFEST__ = manifest;
-process.argv = [process.argv[0], "fast", "start", ${JSON.stringify(projectPath)}];
-import ${JSON.stringify(cliEntryPath)};
+${serverBundleMarkSource()}`,
+      );
+      // A dynamic import: a static one of an external package is hoisted above the bundled
+      // argv and setup modules, and the CLI would run before either.
+      const serverBootSource = `// Auto-generated by Fast build: production server entry.
+import ${JSON.stringify(serverArgvPath)};
+import ${JSON.stringify(serverSetupPath)};
+try {
+  await import("@fast/cli");
+} catch (error) {
+  const missing = error as { code?: unknown; specifier?: unknown };
+  if (missing?.code !== "ERR_MODULE_NOT_FOUND" || missing.specifier !== "@fast/cli") throw error;
+  console.error("Fast is not installed beside this build: the server bundle loads @fast/cli and @fast/core from node_modules; list both in the app's dependencies and install them.");
+  process.exit(1);
+}
 `;
       await Bun.write(serverBootPath, serverBootSource);
+      const { transform: compileTsx } = await import("../../compiler/src/index");
       const serverResult = await buildServerBundle({
         entry: serverBootPath,
         outFile: pathResolve(outDir, "server", "index.js"),
-        plugins: [monorepoStubPlugin, fastCompilerPlugin],
+        plugins: [
+          // First: a .server module's rpc() exports carry their ids in the bundle (PRD-49).
+          rpcIdsPlugin(projectPath, (path, source) => {
+            const { code, ssrFallback } = compileTsx(path, source, {
+              ssr: ssrTemplates,
+              icons: iconOptions,
+            });
+            warnSsrFallback(path, ssrFallback);
+            return code;
+          }),
+          monorepoStubPlugin,
+          fastCompilerPlugin,
+        ],
       });
       if (serverResult.success) {
         console.log(kleur.dim(`🚀 Server bundle → ${pathResolve(outDir, "server", "index.js")}`));
@@ -5376,7 +6911,9 @@ import ${JSON.stringify(cliEntryPath)};
         for (const log of serverResult.logs) console.warn(`    ${log.message}`);
       }
       const { unlink } = await import("node:fs/promises");
-      await unlink(serverBootPath).catch(() => {});
+      for (const file of [serverBootPath, serverArgvPath, serverSetupPath, serverEnvDeferPath]) {
+        await unlink(file).catch(() => {});
+      }
     }
 
     // Server code in the client bundle is a security failure, not a warning, so
@@ -5410,17 +6947,53 @@ import ${JSON.stringify(cliEntryPath)};
 
       const binaryEntry = pathResolve(projectPath, "server-entry.ts");
       const setupEntry = pathResolve(projectPath, "setup.ts");
-      const setupSource = `
-import * as manifest from ${JSON.stringify(manifestPath)};
+      // The app is found when the binary runs, never at the path it was built in (PRD-152):
+      // FAST_APP_DIR, else the app folder the binary sits in (<app>/.fast/dist/bin/), else the
+      // working directory. It changes there first, in a module of its own: imports run before
+      // a module's body, and the app's modules may open files relative to the app.
+      const locateEntry = pathResolve(projectPath, "locate.ts");
+      await Bun.write(
+        locateEntry,
+        `import { existsSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+const besideBinary = resolve(dirname(process.execPath), "..", "..", "..");
+const appDir = process.env.FAST_APP_DIR
+  ? resolve(process.env.FAST_APP_DIR)
+  : existsSync(resolve(besideBinary, ".fast", "dist")) ? besideBinary : process.cwd();
+process.chdir(appDir);
+(globalThis as any).__FAST_APP_DIR__ = appDir;
+process.env.FAST_RERUN_IN_APP = "1";
+process.argv = [process.argv[0], "fast", "start", appDir];
+`,
+      );
+      // The app's own files the start path would import from disk travel inside the binary.
+      const { embeddedAppSource } = await import("./embedded-app");
+      const { findFlowFiles } = await import("./flows");
+      const configFile = pathResolve(projectPath, "fast.config.ts");
+      const dbFile = ["db/index.ts", "db/index.js"]
+        .map((file) => pathResolve(projectPath, file))
+        .find((file) => existsSync(file));
+      const setupSource = `${envBootImports(pkgCoreDir, projectPath)}import * as manifest from ${JSON.stringify(manifestPath)};
 (globalThis as any).__FAST_MANIFEST__ = manifest;
-process.argv = [process.argv[0], "fast", "start", ${JSON.stringify(projectPath)}];
-console.log("[binary] argv spoofed");
+${embeddedAppSource({
+  configFile: existsSync(configFile) ? configFile : null,
+  flowFiles: findFlowFiles(projectPath).map((file) => ({
+    path: relative(projectPath, file),
+    file,
+  })),
+  dbFile: dbFile ?? null,
+  serverModules: findServerModules(projectPath).map((file) => ({
+    name: moduleNameFor(projectPath, file),
+    file,
+  })),
+})}
 `;
       await Bun.write(setupEntry, setupSource);
 
       const cliPath = pathResolve(pkgCoreDir, "..", "cli", "src", "index.ts");
       const entrySource = [
         "// Fast Standalone Binary Entrypoint",
+        `import ${JSON.stringify(locateEntry)};`,
         `import ${JSON.stringify(setupEntry)};`,
         `import { _isFastCLI } from ${JSON.stringify(cliPath)};`,
         'console.log("⚡ Fast Standalone Server Starting...");',
@@ -5443,7 +7016,8 @@ console.log("[binary] argv spoofed");
           target: "bun",
           packages: "bundle",
           minify: true,
-          plugins: [monorepoStubPlugin, fastCompilerPlugin],
+          define: serverDefine(),
+          plugins: [devOnlyStubPlugin, monorepoStubPlugin, binaryAppPlugin(projectPath)],
         });
 
         if (bundledResult.success) {
@@ -5451,7 +7025,9 @@ console.log("[binary] argv spoofed");
           await Bun.write(bundledFile, bundledResult.outputs[0]);
 
           // 2. Compile that single file into the binary
-          execSync(`bun build ${bundledFile} --compile --outfile ${binOutPath}`, {
+          // This step inlines process.env.NODE_ENV too unless told to keep the read.
+          const keepNodeEnv = serverDefineFlags().join(" ");
+          execSync(`bun build ${bundledFile} --compile ${keepNodeEnv} --outfile ${binOutPath}`, {
             stdio: "inherit",
           });
           console.log(kleur.green(`✅ Standalone binary generated at ${binOutPath}`));
@@ -5460,14 +7036,17 @@ console.log("[binary] argv spoofed");
           const { unlinkSync } = await import("node:fs");
           unlinkSync(binaryEntry);
           unlinkSync(setupEntry);
+          unlinkSync(locateEntry);
           // Keep bundled file for inspection
           // unlinkSync(bundledFile);
         } else {
           console.error(kleur.red("Bundling before compilation failed:"));
           for (const log of bundledResult.logs) console.error(log.message);
+          process.exit(1);
         }
       } catch (err) {
         console.error(kleur.red("Binary compilation failed."), err);
+        process.exit(1);
       }
     }
 
@@ -5487,6 +7066,19 @@ console.log("[binary] argv spoofed");
   case "upgrade": {
     await runUpgrade(positionals[1] ?? process.cwd());
     break;
+  }
+
+  // PRD-159 FR5: `fast patch [--dry-run | --status [--port n] | --force]`.
+  case "patch": {
+    const { runPatchCommand } = await import("./patch-command");
+    const code = await runPatchCommand({
+      projectPath: process.cwd(),
+      args: process.argv.slice(process.argv.indexOf("patch") + 1),
+      env: process.env,
+      log: (line) => console.log(line),
+      error: (line) => console.error(kleur.red(line)),
+    });
+    process.exit(code);
   }
 
   // PRD-149: `fast flows upgrade <flow>`; PRD-151: list, show, retry, cancel, send, advance.
@@ -5511,6 +7103,72 @@ console.log("[binary] argv spoofed");
   }
 
   // PRD-126: the resolved fast.config.ts, each value marked as from the file or a default.
+  // PRD-129: .env.example from env.ts. It documents and does not check, so it runs whether
+  // or not the environment is valid; `--check` exits 1 when the file is out of date.
+  case "env": {
+    if (positionals[1] !== "example") {
+      console.error(kleur.red("Usage: fast env example [path] [--check]"));
+      process.exit(1);
+    }
+    const { resolve: pathResolve } = await import("node:path");
+    const {
+      existsSync: exists,
+      readFileSync: read,
+      writeFileSync: write,
+    } = await import("node:fs");
+    const projectPath = positionals[2] ? pathResolve(process.cwd(), positionals[2]) : process.cwd();
+    const { ENV_FILE, loadAppEnv } = await import("./env-check");
+    const { describeEnv } = await import("../../core/src/env");
+    const { envExampleText } = await import("./env-example");
+    const loaded = await loadAppEnv(projectPath, { mode: "defer" });
+    if (loaded === null) {
+      console.error(kleur.red(`No ${ENV_FILE} in ${projectPath}: nothing to write.`));
+      process.exit(1);
+    }
+    // env.ts threw, or never called defineEnv(): there is nothing to document. A missing or
+    // invalid value is no problem here.
+    const { _envState } = await import("../../core/src/env");
+    if (_envState().last === undefined) {
+      console.error(kleur.red(loaded.problem ?? `${ENV_FILE} did not call defineEnv().`));
+      process.exit(1);
+    }
+    const rows = describeEnv(loaded.definition);
+    const text = envExampleText(rows);
+    const examplePath = pathResolve(projectPath, ".env.example");
+    if (globalValues.check === true) {
+      const current = exists(examplePath) ? read(examplePath, "utf8") : null;
+      if (current !== text) {
+        console.error(
+          kleur.red(
+            `.env.example is out of date with ${ENV_FILE}. Run \`fast env example\` and commit the result.`,
+          ),
+        );
+        process.exit(1);
+      }
+      console.log(kleur.green(`.env.example is up to date with ${ENV_FILE}.`));
+      break;
+    }
+    write(examplePath, text);
+    console.log(
+      kleur.green(`Wrote .env.example (${rows.length} variable${rows.length === 1 ? "" : "s"}).`),
+    );
+    break;
+  }
+
+  case "types": {
+    const projectPath = positionals[1] ? resolve(process.cwd(), positionals[1]) : process.cwd();
+    const { loadFastConfig } = await import("./routes-dir");
+    const { writeAppTypes } = await import("./types-command");
+    try {
+      const count = writeAppTypes(projectPath, await loadFastConfig(projectPath));
+      console.log(kleur.green(`✓ Types written for ${count} route${count === 1 ? "" : "s"}`));
+    } catch (e) {
+      console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
+      process.exit(1);
+    }
+    break;
+  }
+
   case "config": {
     const projectPath = positionals[1] ? resolve(process.cwd(), positionals[1]) : process.cwd();
     const { loadFastConfig } = await import("./routes-dir");
@@ -5618,27 +7276,88 @@ console.log("[binary] argv spoofed");
     console.log("  db:rollback  Revert the most recent migration");
     console.log("  db:seed      Run db/seed.ts (--reset to clear first)\n");
     break;
+  // PRD-154 FR1: Studio as its own process, supervising `fast dev`. `fast studio mcp [dir]`
+  // is the Fast MCP server over stdio, for Claude Code's --mcp-config.
   case "studio": {
-    // Studio is served by the dev server at /__studio; this just points there.
-    const studioPort = (globalValues.port as string | undefined) ?? process.env.PORT ?? "3000";
-    const studioUrl = `http://localhost:${studioPort}/__studio`;
-    console.log(kleur.cyan(`🎨 Fast Studio: ${studioUrl}`));
-    console.log(
-      kleur.dim(
-        "   (Studio runs inside the dev server. Start it with `bunx fast dev` if it isn't running.)",
-      ),
-    );
-    try {
+    const { parseArgs: parseStudioArgs } = await import("node:util");
+    const { values: studioValues, positionals: studioPositionals } = parseStudioArgs({
+      args: process.argv.slice(process.argv.indexOf("studio") + 1),
+      allowPositionals: true,
+      strict: true,
+      options: {
+        port: { type: "string", short: "p" },
+        host: { type: "string" },
+        "unsafe-host": { type: "boolean" },
+        open: { type: "boolean" },
+        "no-open": { type: "boolean" },
+      },
+    });
+    const cliEntry = join(pkgCliDir, "src", "index.ts");
+    if (studioPositionals[0] === "mcp") {
+      const { serveMcpStdio } = await import("./studio/supervisor");
+      await serveMcpStdio({
+        root: resolve(process.cwd(), studioPositionals[1] ?? "."),
+        cliEntry,
+        version: cliVersion,
+      });
+      break;
+    }
+    const root = resolve(process.cwd(), studioPositionals[0] ?? ".");
+    const { DEFAULT_STUDIO_PORT, resolveBindHost, shouldOpenBrowser } =
+      await import("./studio/bind");
+    const bind = resolveBindHost({
+      host: studioValues.host,
+      unsafeHost: studioValues["unsafe-host"] === true,
+    });
+    if (!bind.ok) {
+      console.error(kleur.red(bind.error));
+      process.exit(1);
+    }
+    if (bind.warning !== null) console.error(kleur.yellow(`⚠ ${bind.warning}`));
+    const port = Number(studioValues.port ?? DEFAULT_STUDIO_PORT);
+    if (!Number.isInteger(port) || port < 0 || port > 65535) {
+      console.error(kleur.red(`--port must be a port number, not ${studioValues.port}`));
+      process.exit(1);
+    }
+    const { startSupervisor } = await import("./studio/supervisor");
+    const studio = await startSupervisor({
+      root,
+      host: bind.host,
+      port,
+      cliEntry,
+      version: cliVersion,
+      onDevLine: (line, stream) =>
+        (stream === "stderr" ? process.stderr : process.stdout).write(
+          `${kleur.dim("[app]")} ${line}\n`,
+        ),
+      onNote: (line, level) =>
+        level === "warn"
+          ? console.error(kleur.yellow(`⚠ ${line}`))
+          : console.log(kleur.dim(`[studio] ${line}`)),
+    });
+    console.log(kleur.cyan(`\n🎨 Fast Studio: ${studio.url}`));
+    console.log(kleur.dim(`   ${root}`));
+    const { mcpConfigFile } = await import("./studio/supervisor");
+    console.log(kleur.dim(`   Claude Code: claude --mcp-config ${mcpConfigFile(root)}`));
+    const wantsOpen = studioValues.open === true && studioValues["no-open"] !== true;
+    if (
+      shouldOpenBrowser({ open: wantsOpen, isTTY: process.stdout.isTTY === true, env: process.env })
+    ) {
       const opener =
         process.platform === "darwin"
           ? "open"
           : process.platform === "win32"
             ? "start"
             : "xdg-open";
-      Bun.spawn([opener, studioUrl], { stdout: "ignore", stderr: "ignore" });
-    } catch {
-      /* best-effort browser open */
+      try {
+        Bun.spawn([opener, studio.url], { stdout: "ignore", stderr: "ignore" });
+      } catch {
+        // Best effort: the URL is printed above.
+      }
     }
+    const { attachProcessCleanup } = await import("./studio/supervisor");
+    attachProcessCleanup(studio);
+    await new Promise<never>(() => {});
     break;
   }
   default:

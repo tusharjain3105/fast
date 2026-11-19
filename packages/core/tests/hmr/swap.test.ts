@@ -6,9 +6,9 @@
 // render, look right, and hold the wrong data. Every one of those cases has to
 // end in a reload instead.
 
-import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { useDom } from "../setup/dom";
 
-if (typeof document === "undefined") GlobalRegistrator.register();
+useDom();
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 

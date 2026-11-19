@@ -144,3 +144,36 @@ import { x } from "./helpers";`;
     expect(readRouteExports("page.tsx", source).flowImports).toEqual(["../flows/login.flow"]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// PRD-88 FR3: topic names a socket joins or broadcasts to
+// ---------------------------------------------------------------------------
+
+describe("readRouteExports(): socket topics", () => {
+  it("collects literal topics from join, broadcast and broadcastAll", () => {
+    const result = readRouteExports(
+      "chat.ts",
+      `import { defineSocket } from "@fast/core";
+const ROOM = "lobby";
+export const socket = defineSocket({
+  open(ws) { ws.join("chat"); ws.join(ROOM); },
+  message(ws, msg) {
+    ws.broadcast("news", msg);
+    ws.broadcastAll("chat", msg);
+    ws.join(\`room:\${msg.id}\`);
+  },
+});`,
+    );
+    expect(result.topics).toEqual(["chat", "lobby", "news"]);
+  });
+
+  it("ignores join on something that is not a callback's socket", () => {
+    const result = readRouteExports(
+      "list.ts",
+      `const parts = ["a", "b"];
+export function GET() { return parts.join(","); }
+export const socket = { open(ws) { ws.join(dynamicName()); } };`,
+    );
+    expect(result.topics).toEqual([]);
+  });
+});

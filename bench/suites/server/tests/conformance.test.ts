@@ -8,7 +8,14 @@ import {
   signSession,
   verifySession,
 } from "../apps/shared/batteries";
-import { BATTERIES_SHELL_TAIL, ECHO_BODY, expectedSsrBody } from "../apps/shared/page";
+import {
+  BATTERIES_SHELL_TAIL,
+  ECHO_BODY,
+  expectedSsrBody,
+  expectedSsrMarkup,
+  SHELL_HEAD,
+  SHELL_TAIL,
+} from "../apps/shared/page";
 import {
   BARE_PROFILE,
   BATTERIES_HEADERS,
@@ -19,10 +26,17 @@ import {
   fetchHeaderNames,
   fetchRoutes,
   fetchSocketEcho,
+  FULL_STACK_PROFILE,
+  normalizeMarkup,
+  profileFor,
+  responseBytes,
   ROUTES,
   SOCKET_ROUTES,
+  withoutAssetHashes,
+  withoutNonces,
 } from "../src/conformance";
 import type { RouteSpec } from "../src/conformance";
+import { checkSecurityConformance } from "../src/security-conformance";
 import { prepareTarget, SERVER_TARGETS, startServer } from "../src/servers";
 import type { RunningServer, ServerTarget } from "../src/servers";
 
@@ -46,27 +60,179 @@ describe("server conformance: the seven routes", () => {
     expect(ssr?.body).toContain("Item 99 &amp; &lt;more&gt;");
   });
 
-  it("measures Fast, Elysia, Hono, and Express on Node and on Bun, bare and with batteries", () => {
-    expect(SERVER_TARGETS.map((target) => target.id)).toEqual([
+  it("measures Fast, Elysia, Hono, Express on Node and on Bun, Next.js and SolidStart, bare and with batteries", () => {
+    const defaults = SERVER_TARGETS.filter((target) => target.optIn !== true);
+    expect(defaults.map((target) => target.id)).toEqual([
       "fast",
       "elysia",
+      "elysia-secure",
       "hono",
       "express-node",
       "express-bun",
+      "nextjs",
+      "solid-start",
       "fast-batteries",
       "elysia-batteries",
+      "elysia-secure-batteries",
       "hono-batteries",
       "express-batteries",
     ]);
     expect(
-      SERVER_TARGETS.filter((target) => target.batteries === true).map((target) => target.id),
-    ).toEqual(["fast-batteries", "elysia-batteries", "hono-batteries", "express-batteries"]);
+      defaults.filter((target) => target.batteries === true).map((target) => target.id),
+    ).toEqual([
+      "fast-batteries",
+      "elysia-batteries",
+      "elysia-secure-batteries",
+      "hono-batteries",
+      "express-batteries",
+    ]);
+    // PRD-153's equal-security comparison: Fast with its defaults, Elysia with the same added.
+    expect(
+      SERVER_TARGETS.filter((target) => target.equalSecurity === true).map((target) => target.id),
+    ).toEqual(["fast", "elysia-secure", "fast-batteries", "elysia-secure-batteries"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Full-stack frameworks: /ssr holds the list inside the framework's own document
+// ---------------------------------------------------------------------------
+
+describe("server conformance: the full-stack profile", () => {
+  it("Next.js and SolidStart run on Node, checked as full-stack; every other target stays exact", () => {
+    const fullStack = SERVER_TARGETS.filter((target) => target.conformance === "full-stack");
+    expect(fullStack.map((target) => `${target.id} ${target.runtime.name}`)).toEqual([
+      "nextjs node",
+      "solid-start node",
+    ]);
+    expect(fullStack.some((target) => target.batteries === true || target.sockets === true)).toBe(
+      false,
+    );
+    for (const target of SERVER_TARGETS.filter((candidate) => !fullStack.includes(candidate))) {
+      expect({ id: target.id, profile: profileFor(target) }).toEqual({
+        id: target.id,
+        profile: target.batteries === true ? BATTERIES_PROFILE : BARE_PROFILE,
+      });
+    }
+    expect(profileFor({ conformance: "full-stack" })).toBe(FULL_STACK_PROFILE);
+  });
+
+  it("relaxes /ssr only, to contain the list markup; every other route is the bare one", () => {
+    const ssr = FULL_STACK_PROFILE.routes.find((route) => route.name === "ssr");
+    expect(ssr).toMatchObject({ match: "contains", body: expectedSsrMarkup(), type: "text/html" });
+    expect(expectedSsrBody()).toBe(`${SHELL_HEAD}${expectedSsrMarkup()}${SHELL_TAIL}`);
+    expect(FULL_STACK_PROFILE.routes.filter((route) => route.name !== "ssr")).toEqual(
+      ROUTES.filter((route) => route.name !== "ssr"),
+    );
+  });
+
+  it("normalizeMarkup(): drops Solid's hydration keys and writes a text > bare, nothing else", () => {
+    expect(
+      normalizeMarkup('<li data-hk="0000000100000000010" data-id="0">a &amp; &lt;b&gt;</li>'),
+    ).toBe('<li data-id="0">a &amp; &lt;b></li>');
+    expect(normalizeMarkup('<li data-id="0">a</li>')).toBe('<li data-id="0">a</li>');
+  });
+
+  describe("a full-stack server", () => {
+    const fixture = (...args: string[]): ServerTarget => ({
+      id: "full-stack",
+      framework: { name: "fixture", version: "0.0.0" },
+      runtime: { name: "bun", version: Bun.version },
+      cwd: join(import.meta.dir, "fixtures"),
+      conformance: "full-stack",
+      command: () => [process.execPath, "full-stack-server.ts", ...args],
+    });
+
+    it("its own document around the list, with Solid's keys and a bare >: conforms", async () => {
+      const server = await startServer(fixture());
+      try {
+        expect(await checkConformance(server.url, FULL_STACK_PROFILE)).toEqual([]);
+        // The exact check would refuse it: the relaxation is the full-stack mode's alone.
+        const exact = await checkConformance(server.url, BARE_PROFILE);
+        expect(exact.map((problem) => problem.split(":")[0])).toEqual(["ssr"]);
+        const ssr = ROUTES.find((route) => route.name === "ssr");
+        if (ssr === undefined) throw new Error("no ssr route");
+        expect(await responseBytes(server.url, ssr)).toBeGreaterThan(expectedSsrMarkup().length);
+      } finally {
+        await server.stop();
+      }
+    }, 30_000);
+
+    it("a list that differs: fails, naming /ssr and its size", async () => {
+      const server = await startServer(fixture("--wrong-list"));
+      try {
+        const found = await checkConformance(server.url, FULL_STACK_PROFILE);
+        expect(found).toHaveLength(1);
+        expect(found[0]).toMatch(/^ssr: body \(\d+ bytes\) does not contain the expected markup/);
+      } finally {
+        await server.stop();
+      }
+    }, 30_000);
   });
 });
 
 // ---------------------------------------------------------------------------
 // Batteries: the same routes with every common server feature on
 // ---------------------------------------------------------------------------
+
+describe("server conformance: per-response nonces", () => {
+  it("withoutNonces(): drops each nonce attribute, the only part of a body not compared", () => {
+    expect(
+      withoutNonces(
+        '<style nonce="a1+/=">x</style><script type="module" src="/e.js" nonce="b2"></script>',
+      ),
+    ).toBe('<style>x</style><script type="module" src="/e.js"></script>');
+    expect(withoutNonces(expectedSsrBody())).toBe(expectedSsrBody());
+  });
+});
+
+describe("server conformance: per-build asset hashes", () => {
+  it("withoutAssetHashes(): reads each built chunk's 8-character hash as zeros", () => {
+    expect(
+      withoutAssetHashes(
+        '<link rel="modulepreload" href="/routes/ssr-52408htk.js"><script type="module" src="/.fast/dist/client-entry-a1b2c3d4.js"></script>',
+      ),
+    ).toBe(
+      '<link rel="modulepreload" href="/routes/ssr-00000000.js"><script type="module" src="/.fast/dist/client-entry-00000000.js"></script>',
+    );
+    expect(withoutAssetHashes(expectedSsrBody())).toBe(expectedSsrBody());
+  });
+
+  it("withoutAssetHashes(): keeps the chunk name, and leaves text, JSON and short suffixes alone", () => {
+    expect(withoutAssetHashes('<script src="/.fast/dist/other-entry-52408htk.js"></script>')).toBe(
+      '<script src="/.fast/dist/other-entry-00000000.js"></script>',
+    );
+    for (const body of [
+      '<link rel="modulepreload" href="/routes/ssr-5240.js">',
+      "<p>build-52408htk.js</p>",
+      '{"file":"ssr-52408htk.js"}',
+    ]) {
+      expect(withoutAssetHashes(body)).toBe(body);
+    }
+  });
+
+  it("a Fast page with hashed chunks conforms; one with a different body still fails", async () => {
+    const hashed = expectedSsrBody()
+      .replace("ssr-00000000.js", "ssr-52408htk.js")
+      .replace("client-entry-00000000.js", "client-entry-9zq81mxa.js");
+    const ssr = ROUTES.filter((route) => route.name === "ssr");
+    const serve = (page: string): ReturnType<typeof Bun.serve> =>
+      Bun.serve({
+        port: 0,
+        fetch: () => new Response(page, { headers: { "content-type": "text/html" } }),
+      });
+    const good = serve(hashed);
+    const bad = serve(hashed.replace("Item 99", "Item 98"));
+    try {
+      expect(await checkConformance(good.url.origin, { routes: ssr })).toEqual([]);
+      const problems = await checkConformance(bad.url.origin, { routes: ssr });
+      expect(problems).toHaveLength(1);
+      expect(problems[0]).toMatch(/^ssr: body differs/);
+    } finally {
+      good.stop(true);
+      bad.stop(true);
+    }
+  });
+});
 
 describe("server conformance: the batteries profile", () => {
   it("loads the five routes plus /me, not the static files, and checks the error, auth, CORS and id answers", () => {
@@ -115,17 +281,26 @@ describe("server conformance: every implementation", () => {
   const problems = new Map<string, string[]>();
   const echoes = new Map<string, string>();
   const socketProblems = new Map<string, string[]>();
+  const securityProblems = new Map<string, string[]>();
   const socketTargets = SERVER_TARGETS.filter((target) => target.sockets === true);
+  // The equal-security targets, and plain Elysia to show the checks tell the two apart.
+  const securityChecked = SERVER_TARGETS.filter(
+    (target) => target.equalSecurity === true || target.id === "elysia",
+  );
 
   beforeAll(async () => {
     for (const target of SERVER_TARGETS) {
-      const profile = target.batteries === true ? BATTERIES_PROFILE : BARE_PROFILE;
+      const profile = profileFor(target);
       prepareTarget(target);
       const server = await startServer(target);
       try {
         bodies.set(target.id, await fetchRoutes(server.url, profile));
         headerNames.set(target.id, await fetchHeaderNames(server.url, profile));
         problems.set(target.id, await checkConformance(server.url, profile));
+        if (securityChecked.includes(target)) {
+          const cookie = target.batteries === true ? SESSION_COOKIE : undefined;
+          securityProblems.set(target.id, await checkSecurityConformance(server.url, { cookie }));
+        }
         if (target.sockets === true) {
           echoes.set(target.id, await fetchSocketEcho(server.url));
           socketProblems.set(target.id, await checkSocketConformance(server.url));
@@ -141,6 +316,26 @@ describe("server conformance: every implementation", () => {
       expect(problems.get(target.id)).toEqual([]);
     });
   }
+
+  for (const target of SERVER_TARGETS.filter((each) => each.equalSecurity === true)) {
+    it(`${target.id}: passes security conformance`, () => {
+      expect(securityProblems.get(target.id)).toEqual([]);
+    });
+  }
+
+  it("plain Elysia fails every security check: it is the out-of-the-box row", () => {
+    const found = securityProblems.get("elysia") ?? [];
+    for (const check of [
+      "GET /json",
+      "GET /ssr",
+      "cross-site",
+      "Content-Length",
+      "chunked",
+      "__proto__",
+    ]) {
+      expect(found.some((problem) => problem.includes(check))).toBe(true);
+    }
+  });
 
   it("only the bare Fast and Elysia apps serve the WebSocket routes", () => {
     expect(socketTargets.map((target) => target.id)).toEqual(["fast", "elysia"]);
@@ -177,11 +372,26 @@ describe("server conformance: every implementation", () => {
   }
 
   it("the bare apps return byte-identical bodies on every route", () => {
+    const bare = SERVER_TARGETS.filter((target) => target.batteries !== true);
     expectSameBodies(
-      SERVER_TARGETS.filter((target) => target.batteries !== true).map((target) => target.id),
+      bare.filter((target) => target.conformance !== "full-stack").map((target) => target.id),
       "fast",
       ROUTES,
     );
+  });
+
+  it("the full-stack apps return byte-identical bodies on every route but /ssr, which is larger", () => {
+    const fullStack = SERVER_TARGETS.filter((target) => target.conformance === "full-stack");
+    expectSameBodies(
+      fullStack.map((target) => target.id),
+      "fast",
+      ROUTES.filter((route) => route.name !== "ssr"),
+    );
+    for (const target of fullStack) {
+      const ssr = bodies.get(target.id)?.ssr ?? "";
+      expect(normalizeMarkup(ssr)).toContain(normalizeMarkup(expectedSsrMarkup()));
+      expect(ssr.length).toBeGreaterThan(expectedSsrBody().length);
+    }
   });
 
   it("batteries change no body but the page state a root _middleware.ts adds", () => {

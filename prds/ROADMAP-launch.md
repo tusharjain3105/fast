@@ -17,7 +17,7 @@ little new itself.
 ## Now and next
 
 **Owner:** one PM session keeps this section current after every merge, new PRD or handover.
-Other sessions report to it rather than editing this file. Last updated 2026-10-11.
+Other sessions report to it rather than editing this file. Last updated 2026-11-06.
 
 ### In flight
 
@@ -27,29 +27,32 @@ Other sessions report to it rather than editing this file. Last updated 2026-10-
 | PRD-86: a compute shown in two places updates in both | merged `59054dc` | Done: unit 2222, e2e 102 + 15 + 18 + 21 + 8 | |
 | PRD-87 task 1: `onMount` after hydration | merged `73bff86` | Done: unit 2210, e2e 102 + 15 + 18 + 21 | Task 2 queued |
 | PRD-40 search modal fix | merged `c449e14` | Done: 8 of 8 | Follow-ups in PRD-40 task 4 |
-| PRD-85: Studio Live canvas and mini studio | branch `feat/prd-85-live-canvas`, worktree `build-cwd` | Task 1 done (`e13a6fb`); tasks 2-5 not started | Tasks 1-5 in order, paused during benchmark windows |
+| PRD-85 (no folder on `main` yet): Studio Live canvas and mini studio | branch `feat/prd-85-live-canvas`, worktree `build-cwd` | Task 1 done (`e13a6fb`); tasks 2-5 not started | Tasks 1-5 in order, paused during benchmark windows |
 
 ### Next, in order
 
-0. PRD-104 fast start renders with the Fast compiler (production skips every compiler transform today).
+00. PRD-153 parked 2026-11-06 (user: features first, then resync for performance). Done: `bench server --against elysia` (PR #32) and round 1 of fixes (PR #33): Fast/Elysia now 0.88 to 1.08 on bare routes, 0.72 to 0.83 on batteries; the csp-off nonce bug is fixed. Left: middleware dispatch (about 5 us per request, every batteries loss) and the per-request server context. Resumes with PRD-91, 94, 90 and 92 in the performance resync.
+0. PRD-104 fast start renders with the Fast compiler (done).
 1. PRD-103 done (merged `44a1a15`, 2026-10-15). PRD-110 nested layouts and PRD-111 `fast start` hydrates SSR pages done
    (2026-10-15). PRD-112 `bind:` and reads on imported stores done (2026-10-16). PRD-113 imported reads stay plain done (2026-10-16). Then, from the user's
    `apps/sample` auth UI: PRD-114 optional-chain reads reactive (done 2026-10-17), PRD-115 route groups `(name)` (done 2026-10-17), PRD-116
    dev warning for module-level state written during a server render (done 2026-10-17). Server-state guide rewritten with tests (2026-10-17, `c129ee2`); it found four
    framework bugs. PRD-117 done (2026-10-17): on the server `state`/`store` are constants and writes are
    ignored; reactivity is browser-only. Seven open questions in its solution note.
-   PRD-118 done (2026-10-17): a branch swapped in at hydration renders its children. PRD-119 done (2026-10-18): dev warnings keep route-group folders in paths. PRD-120 done (2026-10-18): `class` is typed and joins with `className`. PRD-121 done (2026-10-18): `LayoutProps` types a layout's children. PRD-122 done (2026-10-18): `fast dev` says when Fast itself changed. PRD-123 done (2026-10-18): `state()` values are typed read-only; mutate with `store()`. PRD-124 done (2026-10-18): a `const` from a store stays reactive; `snapshot(fn)` reads without tracking. PRD-125 done (2026-10-18): page titles in served HTML and client navigation, layout `titleTemplate`. Em dash sweep of test names done (2026-10-18). Next the production-defaults track (user approved 2026-10-18), in order: PRD-126 typed config (done 2026-10-18: `defineConfig`, one validator, `fast config`, `lang` and viewport), PRD-131 icons (done 2026-10-19: `~icons/<set>/<name>`, typed, inline SVG, allowlist-sanitized `?component`), PRD-132 `searchParam()` (done 2026-10-19), PRD-134 page return values (done 2026-10-19), PRD-133 `data-*` and active links (done 2026-10-19, links stay on the SSR fast path), PRD-135 `searchParam()` parity with nuqs (done 2026-10-20: parsers, throttled URL, typed links), PRD-137 `batch()` settles every signal before notifying (done 2026-10-20), PRD-77 headers and CSP (done 2026-10-24: strict CSP and headers by default, typed `security` config; leak fix hotfixed 2026-10-23), PRD-78 request boundary (done 2026-10-26), PRD-145 validated input (done 2026-10-27), PRD-149 to 151 flows (done 2026-10-28), PRD-49 forms submit with JavaScript off (user 2026-10-23), PRD-139 queries with the same key share one request and result (user 2026-10-23), PRD-140 persisted `state()` and `store()` (user 2026-10-23), PRD-143 HTML sent once and compressed (user 2026-10-24), PRD-144 user preferences right on the first paint, every render mode (done 2026-10-28), PRD-141 reactive work cleaned up on unmount, `query().dispose()` (done 2026-10-25), PRD-129 typed env, PRD-127 SEO, PRD-128 web manifest, PRD-130 deploy kit. Then page `meta`, smart prefetching. Next the hydration and reactivity track: PRD-87 task 2 (done 2026-10-24: `For` rows fire `onUnmount`, `onMount` only in the document), PRD-91 (effects do
+   PRD-118 done (2026-10-17): a branch swapped in at hydration renders its children. PRD-119 done (2026-10-18): dev warnings keep route-group folders in paths. PRD-120 done (2026-10-18): `class` is typed and joins with `className`. PRD-121 done (2026-10-18): `LayoutProps` types a layout's children. PRD-122 done (2026-10-18): `fast dev` says when Fast itself changed. PRD-123 done (2026-10-18): `state()` values are typed read-only; mutate with `store()`. PRD-124 done (2026-10-18): a `const` from a store stays reactive; `snapshot(fn)` reads without tracking. PRD-125 done (2026-10-18): page titles in served HTML and client navigation, layout `titleTemplate`. Em dash sweep of test names done (2026-10-18). Next the production-defaults track (user approved 2026-10-18), in order: PRD-126 typed config (done 2026-10-18: `defineConfig`, one validator, `fast config`, `lang` and viewport), PRD-131 icons (done 2026-10-19: `~icons/<set>/<name>`, typed, inline SVG, allowlist-sanitized `?component`), PRD-132 `searchParam()` (done 2026-10-19), PRD-134 page return values (done 2026-10-19), PRD-133 `data-*` and active links (done 2026-10-19, links stay on the SSR fast path), PRD-135 `searchParam()` parity with nuqs (done 2026-10-20: parsers, throttled URL, typed links), PRD-137 `batch()` settles every signal before notifying (done 2026-10-20), PRD-77 headers and CSP (done 2026-10-24: strict CSP and headers by default, typed `security` config; leak fix hotfixed 2026-10-23), PRD-78 request boundary (done 2026-10-26), PRD-145 validated input (done 2026-10-27), PRD-149 to 151 flows (done 2026-10-28), PRD-49 forms submit with JavaScript off (done 2026-11-06), PRD-139 queries with the same key share one request and result (done 2026-11-05, PR #24), PRD-140 persisted `state()` and `store()` (done), PRD-143 HTML sent once and compressed (done 2026-11-05, PR #24; also fixed `fast build` baking one CSRF token into prebuilt pages), PRD-144 user preferences right on the first paint, every render mode (done 2026-10-28), PRD-141 reactive work cleaned up on unmount, `query().dispose()` (done 2026-10-25), PRD-129 typed env (done 2026-11-06), PRD-127 SEO (done 2026-11-06), PRD-128 web manifest (done 2026-11-07), PRD-130 deploy kit (done 2026-11-07). Then page `meta`, smart prefetching. Next the hydration and reactivity track: PRD-87 task 2 (done 2026-10-24: `For` rows fire `onUnmount`, `onMount` only in the document), PRD-91 (effects do
    not pile up; the client suite shows 24 MB kept after run-clear against 1.2 to 2.4 MB), PRD-94
    (`For` touches only what changed; swap rows 174.8 ms against Solid 20.4), PRD-90 (linear
    hydration, proven with the `self` suite).
-2. PRD-88 route types (PRD-97 `routes/` is done, merged `17e338c`).
-3. PRD-69 lazy client routes, proven on `apps/starters/blog`.
+2. PRD-88 route types (done 2026-11-07).
+3. PRD-69 lazy client routes (done 2026-11-07).
 4. PRD-89 and PRD-102 designs together (loaders that return `query()`, async components and streaming), for user approval. PRD-101 (Dynamic children) is a small bug fix that can run any time.
 4b. PRD-100 @fast/auth on Fast's server and in the browser (after PRD-68 and PRD-88), then PRD-98 create-fast's auth option.
 5. PRD-79 tasks 4 and 5 (reference app suite, `/benchmarks` page).
 6. PRD-92 production server ships no dev code, then the Phase 3 table below.
 7. PRD-138 e2e suites from different checkouts do not collide on a port (Shipped 2026-10-25; hit during PRD-136, 2026-10-20). A small dev-tooling fix that can run any time.
 8. Flows, the USP (approved 2026-10-25; started now on the user's word, ahead of the post-beta slot in PRD-149's Q9): PRD-149 the engine (no unbuilt dependencies), then PRD-150 the page side (after PRD-149, PRD-78 and PRD-145), then PRD-151 Studio and `fast flows` (after PRD-149).
+9. PRD-154 Studio workbench, owner of PRD-154 to 158 (approved 2026-11-07): `fast studio` becomes where the app is built, not only inspected. Design canvas first (PRD-154 task 1), approved by the user before any build. Positioning: a framework with an AI-native Studio, local, the user's own Claude, generators first. Runs after PRD-88 and PRD-69.
+10. PRD-159 autopatch (approved 2026-11-16; decisions 1a, 2a, 3B for now): running apps swap in signed Fast patch releases with no downtime, shields cover the gap, `fast patch` makes it permanent. Tasks 1 to 4 build and test with a local feed after PRD-154 step 4 merges; task 5 goes live once Fast is public. Hardware 2-of-3 keys replace the single key after launch.
 
 ### Decisions taken by the PM on the user's delegation (2026-10-11), for later review
 
@@ -140,8 +143,7 @@ PRD order:
 
 PRD-103 (static, ISR and PPR pages hydrate, `export const hydrate = false` opts out), `main`
 fast-forwarded to `693608d` and pushed on 2026-10-15 with the user's yes.
-PRD-74 (routes from exports), PRD-84 (SSR evaluates once, `For` hydrates by row), PRD-69 task 2
-(blog drafts, app since removed), the `create-fast` git isolation fix, the 0.x release renumbering.
+PRD-74 (routes from exports), PRD-84 (SSR evaluates once, `For` hydrates by row), PRD-69 (blog drafts, app since removed; the task is gone from `prd.json`), the `create-fast` git isolation fix, the 0.x release renumbering.
 
 ### Loose ends with no owner yet
 
@@ -234,7 +236,7 @@ PRD-74 (routes from exports), PRD-84 (SSR evaluates once, `For` hydrates by row)
   100k writes to one state -> compute pair did not finish in two minutes). Owned by PRD-91.
 - `{cond.value && <X/>}` remounts X on every write to X's own dependencies, resetting X's local state
   (the outer compute tracks X's inner compute; found in PRD-95's final review). Needs its own PRD.
-- Unkeyed `<For>` after hydration: replacing `["x","y"]` with `["p","q","r"]` renders "xyr" (PRD-94).
+- Unkeyed `<For>` after hydration: replacing `["x","y"]` with `["p","q","r"]` renders "xyr". PRD-94 does not fix it (its FR3 keeps unkeyed matching as is); it needs its own PRD.
 - The built server bundle `.fast/dist/server/index.js` crashes on boot (ENOENT `.fast/dist/package.json`);
   `fast start` does not use it (PRD-92).
 - `ctx.cookies.set()` stores the value but nothing writes a `Set-Cookie` header, although
@@ -242,7 +244,7 @@ PRD-74 (routes from exports), PRD-84 (SSR evaluates once, `For` hydrates by row)
 - A 500 response carries the error message in production too (`routeFailed`, `invokeRouteHandler`),
   although the docs say it is not exposed (PRD-78 owns hiding it).
 - Debounced events written as `[fn, 500]` or `onDebouncedChange:500` lose their handler at
-  hydration (the compiler wraps them in an IIFE); hydration also hard-codes 300 ms (PRD-96).
+  hydration (the compiler wraps them in an IIFE); hydration also hard-codes 300 ms (no PRD owns this yet; PRD-96 does not cover it).
 
 - Docs that disagree with the code (found 2026-10-11 while building the Fast Field Guide); also `docs/routing/export-based-routing.mdx` says `export const Page` works as a page, but the scanner only accepts `default` (found by the changelog work): ISR
   (`handleISRRequest(cacheKey, revalidateSeconds, renderFn)`, apps use `renderMode = "isr"` plus
@@ -268,7 +270,7 @@ Established on 2026-10-09 by running and reading, not by memory.
 | No CI at all | No `.github/`. Releases are local tarballs from `bun run release`; nothing outside this machine runs a test |
 | Local tags already say v1 | `v1.0.0`, `v1.0.1`, and every `package.json` reads `1.0.1`. Never published, so nothing depends on them |
 | The remote repository is not reachable from the active GitHub account | `origin` is `tusharjain3105/fast`; `gh repo view` from `tushar-tequity` cannot resolve it |
-| The website is built but its PRDs are not ticked | `apps/website/pages` has landing, docs, compare and eight examples; PRDs 40 to 44 read 0 tasks passing |
+| The website is built but its PRDs are not ticked | `apps/website/routes` has landing, docs, compare and eight examples; PRDs 40 to 44 read 2 of 24 tasks passing (PRD-42 tasks 1 and 2) |
 | Security PRD numbers collide | `ROADMAP-security-by-default.md` drafts PRD-58 and PRD-59. 58 is reserved by gap closure, and 59 is the shipped binding PRD. Renumbered below to PRD-77 and PRD-78 |
 
 ## The critical path
@@ -362,7 +364,7 @@ route and server surface that PRD-56's hygiene pass then freezes.
 | PRD-79 tasks 1 to 3 | The `bench/` harness, the `self` suite (PRD-55), and the client and `server` suites, which PRD-68's gate reads | Medium |
 | PRD-68 | Fast's own server: Elysia removed from every package, proven faster | Medium, breaking |
 | PRD-70 | Server parity: context, body parsing, response helpers, errors, crash safety, request id and timeline | Large |
-| PRD-54 | One database layer: `@fast/core/server` stays, `@fast/db` goes, plus `db:new` and typed rows | Small, breaking |
+| PRD-54 | One database layer: `@fast/core/server` stays (`@fast/db` already removed by PRD-108), plus `db:new` and typed rows | Small, breaking |
 | PRD-80 | Fresh data after a change: route data reloads on navigation, `invalidate(key)` | Medium, after the route loader |
 | PRD-92 | The production server bundle ships no compiler, dev server, HMR or Studio code | Small |
 | PRD-56 + PRD-60 | Public API hygiene (every underscore export promoted, hidden or removed) merged with production preflight, since both own "`fast start` serves a stale build" | Medium |
@@ -415,7 +417,7 @@ All of these are true before the announcement, each checked rather than remember
 
 The rest of the gap-closure roadmap, in its dependency order:
 
-- **PRD-49** form progressive enhancement, after PRD-78.
+- **PRD-49** form progressive enhancement (done 2026-11-06).
 - **PRD-50** is retired: PRD-74 delivers the route map and typed params before the freeze, and
   PRD-73 delivers typed `navigate()` and `<a href>` checking.
 - **PRD-51** stable hydration identity, then **PRD-52** streaming SSR and **PRD-58** hot replacement

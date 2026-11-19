@@ -8,6 +8,17 @@ in a collapsed Commits list. `bun run release` turns the Unreleased section into
 
 ## Unreleased
 
+### Security
+
+- **Shields from Fast's signed advisory feed (PRD-159).** `fast start` and `fast dev` refuse
+  exploit-shaped requests named by a verified advisory, ahead of routing and middleware, for the
+  severities `security.autoPatch` enables (critical by default). `fast dev` now reads the feed too
+  and caches it in `.fast/cache/advisories.json`. Turn it off with `security.autoPatch: false` or
+  `FAST_ADVISORY_FEED=off`. No production key is pinned yet, so no feed is trusted or fetched until
+  the feed goes live. See `docs/security/patches.mdx`.
+
+## v0.2.3 (2026-11-08)
+
 Since v0.2.2, built on the `feat/export-routes` branch: 114 commits plus 21 merges, 2026-10-10 to
 2026-10-11.
 
@@ -99,8 +110,47 @@ Since v0.2.2, built on the `feat/export-routes` branch: 114 commits plus 21 merg
   are rebuilt after hydration with ids matching.
   - How to upgrade: rebuild so pre-rendered and ISR pages carry the markers, and update any test
     that compares server HTML exactly.
+- **`export const path` uses the file-name syntax (PRD-88).** A path override names params as file
+  and folder names do: `"/u/[id]"`, `"/docs/[...rest]"`. `:id`, `*rest` and a bare `*` stop
+  startup naming the file and the bracket form to write. The route map key is the override as
+  written, so `Ctx<"/u/[id]">` replaces `Ctx<"/u/:id">`.
+  - How to upgrade: rewrite each override in brackets, as the startup error shows.
+- **`ctx.body` follows Content-Type, and only for a handler that reads it (PRD-88).** A plain
+  handler's `body` was parsed only for JSON. It is now also a urlencoded or multipart form as an
+  object (repeated names as arrays, files as `File`, no `_csrf` field) and a `text/*` body as a
+  string; a form with a prototype key or over the JSON limits is a 400. A handler the route scan
+  proves never reads `body` (`POST({ request })`) gets the request unread, so it can stream it;
+  one it cannot read (the context passed on, a `route()` call) is parsed first. `query` is built
+  on first read.
+  - How to upgrade: a plain handler that relied on `body` being `undefined` for a form or text
+    post reads `body` as the parsed value now; one that reads the request itself is unchanged.
 
 ### Added
+
+- **`fast studio` runs Studio as its own process, with a Fast MCP server (PRD-154).** It binds
+  127.0.0.1 (default port 4700), prints `http://127.0.0.1:<port>/?token=...`, refuses every request
+  without that per-run token or with a foreign Host or Origin, and supervises the app's `fast dev`:
+  restarted with backoff after a crash, started once a `routes/` folder exists. `/mcp` (Streamable
+  HTTP) and `fast studio mcp [dir]` (stdio) give Claude Code read tools (`list_routes`,
+  `read_schema`, `read_config`, `last_error`, `recent_requests`, `trace`, `project_status`) and
+  build tools (`create_entity`, `add_route`, `add_auth`, `add_socket`, `add_flow`, `add_seo`,
+  `add_deploy`) that write plain Fast code, never overwrite without `overwrite: true`, and record
+  what they wrote in `.fast/studio/provenance.json`. Studio at `/__studio` inside `fast dev` is
+  unchanged.
+  - How to upgrade: `fast studio` used to print and open `http://localhost:3000/__studio`. That URL
+    still works under `fast dev`; `fast studio` now starts the supervisor and opens a browser only
+    with `--open`.
+- **Route types without the path: `./$types` and `fast types` (PRD-88).** `fast dev`, `fast build`
+  and the new `fast types` write `.fast/types/`, laid over the routes by tsconfig
+  `rootDirs: [".", ".fast/types"]`, so a route imports `Ctx`, `LoaderArgs`, `PageProps`, `Params`
+  and `Route` from `./$types`. A folder whose route files take different params names each
+  file's `./<stem>.$types` instead. `fast types` writes the types and exits, for a fresh checkout
+  or CI before `tsc`; create-fast runs it after install and adds `bun run types`.
+- **Typed `publish()` and `typed<T>()` (PRD-88).** Topics a socket joins or broadcasts to by a
+  literal are listed in `.fast/routes.d.ts` with that socket's `send` type: `publish("chat", msg)`
+  checks the topic and the message, a name built at run time takes anything. At run time
+  `publish()` passes the joined sockets' `send` schema, as `ws.broadcast` does. `typed<T>()`
+  declares a socket's message type with no schema, keeping `ws.data` inferred from `upgrade`.
 
 - **Loaders (PRD-74).** `export async function loader(args)` runs on the server for every request,
   is awaited, and its value reaches the page as `data`, serialized for hydration and fetched with
@@ -113,7 +163,7 @@ Since v0.2.2, built on the `feat/export-routes` branch: 114 commits plus 21 merg
   `{ error }` JSON with that status; from a loader, a plain status page on a full load or JSON on a
   client navigation, after which the router loads the URL in full; from a socket's `upgrade`, the
   message as text.
-- **Path override and a typed route map (PRD-74).** `export const path = "/u/:handle"` serves a file
+- **Path override and a typed route map (PRD-74).** `export const path = "/u/[handle]"` serves a file
   at another URL; two files claiming one URL stop startup naming both. `fast dev` and `fast build`
   write `.fast/routes.d.ts`, so `Ctx<"/users/[id]">`, `LoaderArgs<...>` and the browser `socket()`
   accept only mapped paths and type `params` from them.
@@ -260,6 +310,830 @@ Since v0.2.2, built on the `feat/export-routes` branch: 114 commits plus 21 merg
   `apps/blog` got the drafts privacy fix the blog template already had (PRD-69).
 - Lint, format and `tsc` check only tracked files.
 - The `pm` skill replaces `/pickup`, and runs a fresh reviewer against the PRD after each task.
+
+<details><summary>Commits</summary>
+
+- Merge pull request #47 from tusharjain3105/feat/prd-154-studio-shell
+- docs(prds): PRD-154 step 2 solution note
+- fix(cli): what verifying against the real claude found
+- fix(cli): a turn reads as finished only once its files are listed
+- test(cli): a turn in a repo whose git config names a program runs no git
+- fix(cli): cap what a Claude turn can make Studio keep, and throttle its writes
+- fix(cli): end a Studio turn's whole process tree, with a timeout
+- fix(cli): give the claude process a minimal environment
+- fix(cli): keep Studio's cookie from the app frame and trust only its messages
+- fix(cli): never put secrets in a Studio checkpoint
+- fix(cli): run a Studio turn's checks and tests in Claude Code's sandbox
+- fix(cli): load only Studio's own Claude settings in a turn
+- fix(cli): keep Claude's writes out of git, packages and secrets, and harden Studio's git
+- test(cli): give the flow step-path reload 30 s under parallel load
+- feat(cli): Studio workbench shell served by fast studio
+- feat(cli): Claude bridge for fast studio
+- Merge pull request #46 from tusharjain3105/feat/prd-154-studio
+- docs(prds): PRD-154 step 1 done, solution note
+- fix(docs): fast studio's security limits and hardened build tools
+- fix(cli): body limits, [::1] binding and an atomic provenance ledger
+- fix(cli): keep Studio's post-token redirect on Studio
+- fix(cli): create Studio's session file 0600 and its folder 0700
+- fix(cli): refuse reserved words and keep only generated code that parses
+- fix(cli): fast studio cleans up on every exit and after a dead Studio
+- fix(cli): add_route writes a page title only as a string literal
+- fix(cli): never write through a symlink in Studio's build tools
+- fix(cli): redact secrets in read_config by word, whole value and URL
+- docs: fast studio and the Fast MCP server (PRD-154)
+- feat(cli): fast studio supervisor (PRD-154 FR1)
+- feat(cli): Fast MCP server and its tools (PRD-154 FR7)
+- refactor(create-fast): generators as importable functions
+- docs(prds): PRD-154 design approved, Claude surfaces, build order
+- Merge pull request #45 from tusharjain3105/feat/prd-69-lazy-routes
+- docs(prds): PRD-69 done, solution note, roadmap
+- fix(core): one full load for a failed route load under a kept layout (PRD-69 review 4)
+- fix(core): fetch a lazy route's data alongside its modules (PRD-69 review 3)
+- fix(core,cli): give a built page's modulepreload links the CSP nonce or hash (PRD-69 review 2)
+- fix(cli): content-hash every client file and cache only hashed ones forever (PRD-69 review 1)
+- feat(core,cli): load route modules when their route is visited (PRD-69)
+- Merge pull request #44 from tusharjain3105/feat/prd-88-route-types
+- docs(prds): PRD-88 done, solution note, roadmap
+- docs: CHANGELOG for PRD-88 (PRD-88 review 6)
+- fix(cli): cover CSRF, body caps and prototype fields for lazy bodies (PRD-88 review 5)
+- docs: publish() to a topic no socket joined is not schema-checked (PRD-88 review 4)
+- fix(core): amortize the publish() topic pruning (PRD-88 review 3)
+- fix(cli): parse a form body once, from its bytes (PRD-88 review 2)
+- fix(cli): fast types writes route types so a fresh app type-checks (PRD-88 review 1)
+- feat(cli): parse the body only for a handler that reads it (PRD-88 FR4)
+- feat(core): publish() typed from socket topics, typed<T>() message types (PRD-88 FR3)
+- feat(cli): generated ./$types per route, typed without the path (PRD-88 FR2)
+- feat(core): export const path takes [id] and [...rest], refuses :id and *rest (PRD-88 FR1)
+- Merge pull request #43 from tusharjain3105/docs/prd-154-ai-native
+- docs(prds): PRD-154 AI-native: Claude builds with Fast's MCP tools, build on a branch, proof panel
+- Merge pull request #42 from tusharjain3105/docs/prd-154-decisions
+- docs(prds): PRD-154 approved: onboarding model, describe first, positioning; on the launch roadmap
+- Merge pull request #41 from tusharjain3105/docs/prd-154-studio
+- docs(prds): PRD-154 Studio workbench (draft) and the 50-site reality check
+- Merge pull request #40 from tusharjain3105/feat/prd-130-deploy-kit
+- docs(prds): PRD-130 done, solution note, roadmap
+- fix(cli): shutdown signal handlers before the server listens, a second signal quits (PRD-130 review 4)
+- fix(scripts): verify:scaffold fails on an actionlint that is installed but broken (PRD-130 review 3)
+- fix(cli): server.health refuses /__ paths and a public file at its path (PRD-130 review 2)
+- fix(create-fast): .dockerignore patterns match at any depth (PRD-130 review 1)
+- fix(create-fast): no template-curly lint warnings in the deploy files (PRD-130)
+- feat(create-fast): a GitHub Actions workflow and the Deploying docs (PRD-130 task 3)
+- feat(create-fast): ask "Add deployment files (Dockerfile, CI)?" (PRD-130 task 2)
+- feat(cli): opt-in server.health route, 503 once shutting down (PRD-130 task 1)
+- Merge pull request #39 from tusharjain3105/feat/prd-128-manifest
+- docs(prds): PRD-128 done, solution note, roadmap
+- fix(cli): the icon check matches what the public folder serves (PRD-128 review 4)
+- fix(cli): a color function needs a number and no newline (PRD-128 review 3)
+- fix(cli): pin manifest-src with a user source and the app block on (PRD-128 review 2)
+- fix(cli): a root dynamic route no longer shadows the generated files in fast dev (PRD-128 review 1)
+- feat(create-fast): every scaffold ships the app block and an icon set; docs (PRD-128)
+- feat(cli): manifest.webmanifest served and built, and the app tags in every shell (PRD-128)
+- feat(core,cli): app config block, validated, with each icon file checked (PRD-128)
+- Merge pull request #38 from tusharjain3105/feat/prd-127-seo
+- docs(prds): PRD-127 done, solution note, roadmap
+- fix(cli): sitemap.xml holds at most 50,000 URLs
+- fix(cli): refuse params() values that are not a URL segment
+- fix(cli): a params() that throws leaves its page out of sitemap.xml
+- fix(core): canonical URL drops a trailing slash, as the sitemap does
+- fix(cli): pre-rendered paths encode param values, matching canonical and sitemap
+- docs: SEO page; the website and the blog starter adopt the seo block
+- feat(create-fast,cli): "Set up SEO?" writes placeholders, fast build names them
+- feat(cli): sitemap.xml and robots.txt generated from the route table
+- feat(core,cli): SEO head tags in every shell, nav partial and client navigation
+- feat(core,cli): seo config block, page description and image resolved like titles
+- Merge pull request #37 from tusharjain3105/fix/server-bundle-start
+- fix(cli): the server bundle starts the production server
+- Merge pull request #36 from tusharjain3105/feat/prd-129-typed-env
+- docs(prds): PRD-129 done, solution note, roadmap
+- docs: the env compile check does not follow shadowing (PRD-129 review 7)
+- fix(cli): fast dev reads no .env file itself without an env.ts (PRD-129 review 6)
+- fix(cli): a static page reading an unset server key fails fast build (PRD-129 review 5)
+- fix(core): .optional() keeps a default set before it (PRD-129 review 4)
+- fix(compiler): env check follows namespace imports and refuses re-exports (PRD-129 review 3)
+- fix(core): env never prints a Standard Schema message or a thrown error (PRD-129 review 2)
+- fix(cli): fast dev never serves a dotfile or dot folder (PRD-129 review 1)
+- feat(cli): fast env example, and env.ts in every scaffold (PRD-129)
+- feat(compiler): env.ts client boundary, PUBLIC_ keys inlined and server keys refused (PRD-129)
+- feat(cli): fast dev and fast start check env.ts before any route loads (PRD-129)
+- feat(core): @fast/core/env, defineEnv and the built-in validators (PRD-129)
+- Merge pull request #35 from tusharjain3105/feat/prd-49-forms
+- docs(prds): PRD-49 done, solution note, roadmaps
+- fix(cli): pin the no-JS form post's boundaries in tests (PRD-49 review 5)
+- fix(core): a no-JS post's number fields take finite decimals only (PRD-49 review 4)
+- fix(core): <Form> runs a user onSubmit first (PRD-49 review 3)
+- fix(core): decode a no-JS post against the poster's own render (PRD-49 review 1, 2)
+- docs: forms without JavaScript and server functions as form actions (PRD-49)
+- feat(core): same form with JavaScript, e2e, blog and templates on <Form> (PRD-49)
+- feat(cli): answer a <Form> posted without JavaScript (PRD-49)
+- feat(core): <Form of>, field names and action ids for no-JS forms (PRD-49)
+- Merge pull request #34 from tusharjain3105/docs/roadmap-features-first
+- docs(prds): park PRD-153 after round 1, features first
+- Merge pull request #33 from tusharjain3105/feat/prd-153-fixes
+- test(cli): pin csp:false ISR/PPR, chunked 413, nonce in content (PRD-153)
+- perf(cli): a pattern route's handler request builds no file or page lookups (PRD-153)
+- perf(cli): answer a GET or HEAD through one closure, not four (PRD-153)
+- perf(core): one AsyncLocalStorage scope for a response's cookie jar and inline sources (PRD-153)
+- perf(core): split middleware prefixes once, the pathname once per request (PRD-153)
+- perf(core): parse a request's cookies straight into its jar (PRD-153)
+- perf(core): span() outside a trace adds no async frame (PRD-153)
+- perf(cli): limitBody reads no Transfer-Encoding on a bodyless GET or HEAD (PRD-153)
+- perf(cli): build Fast's own JSON and page responses with their headers, Vary included (PRD-153)
+- perf(core): seal an ssr page by joining its shell's parts with the nonce, policy made once (PRD-153)
+- perf(cli): plan a pattern route's request without per-entry splits or file lookups (PRD-153)
+- perf(cli): read a JSON body once for ctx.body, no request clone (PRD-153)
+- fix(cli): no nonces on fast start pages with security.csp false (PRD-153)
+- Merge pull request #32 from tusharjain3105/feat/prd-153-server-speed
+- docs(prds): PRD-153 task 1 passes
+- fix(bench): --against review fixes (PRD-153 task 1)
+- feat(bench): server --against <rival> [--quick], the Fast/rival ratio check (PRD-153 task 1)
+- Merge pull request #31 from tusharjain3105/bench/next-solidstart
+- fix(bench): server conformance drops fast start's per-response nonces
+- feat(bench): Next.js and SolidStart targets in the server suite
+- Merge pull request #30 from tusharjain3105/docs/prd-perf-regression
+- docs(prds): PRD-153 Fast's server beats Elysia on every route again
+- Merge pull request #29 from tusharjain3105/fix/serial-test-leak
+- test(core): drain happy-dom's queued work before useDom() detaches
+- test(core): take happy-dom globals off when each DOM test file ends
+- test(core): spy on scrollIntoView on Element.prototype in flow steps
+- Merge pull request #28 from tusharjain3105/fix/followups-24b
+- test(flow): the link token check cannot flake
+- perf(core): dev-warning strings leave production client bundles
+- Merge pull request #27 from tusharjain3105/docs/prd-sync-audit
+- docs(prds): sync audit fixes across PRDs and roadmaps
+- docs(cache): warn never to cache per-visitor values
+- Merge pull request #26 from tusharjain3105/docs/roadmap-139-143
+- docs(prds): PRD-139 and PRD-143 done in the launch roadmap
+- Merge pull request #25 from tusharjain3105/fix/bun-fmt-parent-config
+- chore: ignore the bun fmt settings reformat in git blame
+- style: reformat with bun fmt's own settings
+- Merge pull request #24 from tusharjain3105/feat/prd-143-lean-html
+- docs(prds): PRD-143 complete, solution note
+- fix(cli): PRD-143 review, a page with a CSRF token is never shared
+- fix(cli): PRD-143 review, no Brotli work for a static route over budget
+- fix(cli): PRD-143 review, bounded and BREACH-safe compression
+- feat(core): PRD-143 review, flag a request that issued the CSRF token
+- fix(core): PRD-143 review, edit in place only the text node Fast made
+- feat(cli): PRD-143 task 2 fast start compresses text responses
+- feat(core): PRD-143 task 1 lean hydration state, text updated in place
+- chore: ignore the bun fmt reformat in git blame
+- chore: format with bun fmt instead of oxfmt
+- docs(prds): PRD-139 complete, solution note
+- fix(core): jsx and jsxDEV pass components the same children
+- fix(core): PRD-139 review, dev-only code leaves production client bundles
+- feat(core): PRD-139 task 3, share: false, the dev warning, e2e and docs
+- feat(core): PRD-139 task 2, keyed queries share one run per server request
+- feat(core): PRD-139 task 1, keyed queries share one request and one result in the browser
+- test(bench): ignore the per-response CSP nonce in the fast /ssr shell check
+- Merge branch 'fix/hmr-imported-modules'
+- fix(cli): HMR picks up edits to imported components
+- Merge branch 'feat/rail-connect'
+- Merge branch 'feat/prd-140-persisted-state'
+- Merge branch 'feat/prd-140-persisted-state' into feat/rail-connect
+- docs(rail-connect): bring the spec in line with what shipped
+- docs(reactivity): persist's cost per page and writing before the restore
+- docs(rail-connect): a guide to the code
+- Merge branch 'feat/rail-connect'
+- Merge branch 'feat/prd-140-persisted-state'
+- Merge branch 'feat/prd-140-persisted-state' into feat/rail-connect
+- style(core): format the PRD-140 persist hook and its test
+- chore(compiler): drop an unused lint directive in oxc.ts
+- Merge branch 'feat/rail-connect'
+- Merge branch 'feat/prd-152-compile-binary'
+- Merge branch 'feat/prd-140-persisted-state'
+- Merge branch 'feat/prd-140-persisted-state' into feat/rail-connect
+- perf(core): PRD-140 persist code ships only with apps that use it
+- feat(rail-connect): recent searches and a passenger draft that survives a reload (PRD-140)
+- Merge branch 'feat/prd-152-compile-binary' into feat/rail-connect
+- Merge branch 'feat/prd-140-persisted-state' into feat/rail-connect
+- docs(prds): PRD-140 passes, solution note
+- docs(reactivity): Persisting sections for state and store (PRD-140)
+- test(e2e): persisted state reload, cookie first paint and tabs (PRD-140)
+- feat(core): persist option on state() and store() (PRD-140)
+- docs(rail-connect): the --compile gap is fixed by PRD-152 (86/86 on the binary)
+- fix(cli): PRD-152 the --compile binary starts and runs from anywhere
+- docs(prds): PRD-152 compile binary that starts and runs from anywhere
+- feat(rail-connect): language-model trip planner over any OpenAI-compatible endpoint
+- docs(rail-connect): M7 calls
+- fix(rail-connect): M7 review fixes
+- test(rail-connect): the whole e2e suite against a production build
+- perf(rail-connect): planner connections 10-30x faster, station page 240 KB to 77 KB, indexes for console and clock queries
+- test(rail-connect): Tatkal window, late webhook refund, reload mid-payment, paying without JavaScript
+- feat(rail-connect): rate limits on the public API, planner, suggestions, PNR and disputes
+- test(rail-connect): every guarded server function through the real middleware
+- docs(rail-connect): M7 plan
+- fix(rail-connect): M6 review fixes
+- docs(rail-connect): M6 calls
+- fix(rail-connect): typing shows right after a send; console dispute labels; M6 screenshots
+- feat(rail-connect): refund approvals, roles, outbox and audit log pages
+- feat(rail-connect): live dispute chat for passenger and console
+- feat(rail-connect): dispute flow and the passenger's dispute pages
+- feat(rail-connect): console bookings and runs, prepare a chart early
+- feat(rail-connect): operations console shell, access rules, audit log
+- fix(rail-connect): M5 review fixes
+- docs(rail-connect): M5 close-out
+- feat(rail-connect): book a planned trip with one payment
+- feat(rail-connect): trip planner page
+- feat(rail-connect): planner ranking and explanations (rules adapter)
+- feat(rail-connect): planner: connections and nearby-station transfers
+- feat(rail-connect): planner: split the same train at a halt
+- fix(rail-connect): M4 review fixes
+- docs(rail-connect): M4 close-out
+- feat(rail-connect): find a train's running status
+- feat(rail-connect): live running status (PPR + SSE)
+- feat(rail-connect): running-status simulator
+- fix(rail-connect): M3 review fixes
+- feat(rail-connect): cancel from the booking page, promotions seen live
+- feat(rail-connect): clock flow and chart preparation
+- feat(rail-connect): cancellation and the refund flow
+- feat(rail-connect): cancellation charges and refunds
+- feat(rail-connect): per-passenger places and promotion
+- fix(rail-connect): M2 review fixes
+- docs(rail-connect): M2 close-out
+- feat(rail-connect): public PNR status, IRCTC style
+- feat(rail-connect): booking and payment flows with a simulated gateway
+- feat(rail-connect): live availability and fares in search
+- feat(rail-connect): seat inventory sold per segment
+- feat(rail-connect): fare calculator
+- feat(rail-connect): sign-in flow, session middleware and account menu
+- feat(rail-connect): accounts, sign-in limits, session and notify outbox
+- fix(rail-connect): review fixes for station names, midnight halts, import report, LIKE
+- docs(rail-connect): M1 close-out
+- feat(rail-connect): train, station and about pages, public read API
+- feat(rail-connect): search results with URL state
+- feat(rail-connect): station picker and home search
+- feat(rail-connect): station, train and search queries
+- feat(rail-connect): network schema and datameet importer
+- feat(rail-connect): rail rules and coach templates
+- feat(rail-connect): ui primitives, formatting and app shell
+- feat(rail-connect): visual identity and design tokens
+- feat(rail-connect): app scaffold, config and e2e harness
+- Merge branch 'feat/prd-144': PRD-144 first-paint preferences
+- docs(prds): PRD-144 passes, solution note
+- fix: preference cache isolation tests, script-missing fallback, cookie and CSS value hardening (PRD-144 review)
+- fix: e2e covers a flow page and cached pages under preferences (PRD-144)
+- fix: a cached page that reads a preference stays cached (PRD-144)
+- Merge main (3855db8) into feat/prd-144
+- Merge branch 'feat/prd-143': PRD draft
+- Merge branch 'feat/prd-140': PRD draft
+- Merge branch 'feat/prd-139': PRD-139 draft
+- Merge branch 'feat/prd-49': PRD-49 draft
+- Merge branch 'feat/prd-150': PRD-150 flow pages
+- docs(prds): PRD-150 task 5 passes, solution note
+- fix: starter sign-in settles a throwing check, stale pending tries expire (PRD-150 task 5)
+- fix: starter sign-in limits claimed before the check, prune, docs (PRD-150 task 5 re-review)
+- fix: starter login per-account limits, secure clears devices, scaffold covers login (PRD-150 task 5 review)
+- docs(prds): PRD-150 task 5 review brief
+- feat: blog starter login as a flow, flow e2e U1 to U18, docs (PRD-150 task 5)
+- docs(prds): PRD-150 task 4 passes, decisions log, task 5 brief
+- fix: link code path result on throw, warn on unreadable flow steps (PRD-150 task 4 re-review)
+- fix: flow links claimed atomically, origin required in production, step paths only with urls (PRD-150 task 4 review)
+- docs(prds): PRD-150 task 4 review brief
+- feat: flow email links, step urls, screens and focus (PRD-150 task 4)
+- docs(prds): PRD-150 task 4 decisions 14b to 21a
+- docs(prds): PRD-150 task 3 passes, decisions log, task 4 brief
+- fix: flow form return path, plain-post detection, CSRF order (PRD-150 task 3 review)
+- docs(prds): PRD-150 task 3 forms review brief
+- feat: flow forms work without JavaScript (PRD-150 task 3)
+- docs(prds): PRD-150 decisions 11a to 13a, task 3 forms brief
+- docs(prds): PRD-150 task 3 live updates verified, decisions log
+- fix: visitor keyed use hides the run id, stream re-check timeout (PRD-150 task 3 re-review)
+- fix: flow live stream re-authorizes, missing-run answers, teardown tests (PRD-150 task 3 review)
+- docs(prds): PRD-150 task 3 part 1 review brief
+- docs(prds): regenerate index
+- feat: flow pages update live over SSE, isPending per event (PRD-150 task 3)
+- docs(prds): PRD-150 isPending decision, task 3 live-updates brief
+- docs(prds): PRD-150 task 2 passes, decisions log
+- fix: flow event cookie, probe order, first-run window and handle timing (PRD-150 task 2 review)
+- feat: flow pages send events through a typed handle and endpoint (PRD-150 task 2)
+- docs(prds): PRD-150 visitor run id stays in the cookie; signed-out user pages render initial
+- docs(prds): PRD-150 task 1 passes, decisions log
+- fix: flow.use() never caches a run, 5xx render errors stay hidden, dev warns off server nav (PRD-150 task 1 review)
+- feat: flow.use() renders a run's real state on the server (PRD-150 task 1)
+- docs(prds): PRD-149 design sections adopted by PRD-150 marked approved
+- Merge branch 'feat/prd-145': PRD-145 validated input
+- docs(prds): PRD-145 complete, solution note
+- fix: empty file parts are absent, form docs and the Next.js proxy row (PRD-145 form bodies review)
+- feat: route() body schemas take form and text bodies (PRD-145)
+- docs(prds): PRD-145 form and text bodies through body schemas
+- fix: export ResponseValidationError, verify the Valibot JSON Schema wrap, schema-first docs examples (PRD-145 task 5 review)
+- docs: validation page, schema-first server functions and API routes (PRD-145 task 5)
+- feat: migrate the blog starter, templates and landing examples to schemas (PRD-145 task 5)
+- docs(prds): PRD-145 task 2 passes with rpc response schemas
+- fix: only the answering handler's own response check sends declared fields (PRD-145 task 2 nested route failures)
+- fix: ambiguous rpc() pairs fail the build check, only an endpoint's own response check sends declared fields (PRD-145 task 2 rpc review)
+- feat: rpc(schema, fn, { response }) sends only declared fields (PRD-145 task 2)
+- docs(prds): PRD-145 task 4 passes, decisions log
+- fix: fast dev re-lists server modules every 30 s of page traffic, listing cache in a tested helper (PRD-145 task 4 dev listing)
+- fix: route() needs an input schema to be trusted, request body reads and arguments count as input (PRD-145 task 4 review)
+- feat: validation setting, build error and dev overlay for endpoints without schemas (PRD-145 task 4)
+- Merge branch 'feat/prd-78': PRD-78 request boundary
+- docs(prds): PRD-145 rpc response syntax, open schemas and returned Response decided
+- docs(prds): PRD-145 task 3 passes, decisions log
+- fix: body guard walks only JSON values, binary bodies and frames pass (PRD-145 task 3 binary bodies)
+- fix: body guard covers sockets and Elysia, limits rpc arguments not the envelope (PRD-145 task 3 review)
+- feat: body guard refuses prototype keys and over-limit JSON before schemas and handlers (PRD-145 task 3)
+- docs(prds): PRD-145 task 2 route decisions logged
+- fix: key patterns, unfollowable $refs and cycles fail safe (PRD-145 task 2 review)
+- feat: response schemas send only declared fields (PRD-145 task 2)
+- docs(prds): PRD-145 task 1 passes, decisions log
+- fix: hide validator throws, wait for rpc modules, null-proto query (PRD-145 task 1 review)
+- Merge branch 'feat/prd-78' into feat/prd-145
+- fix(e2e): csrf spec tells start from dev without a fixed port (PRD-78)
+- feat: route() and rpc(schema, fn) check input against Standard Schemas (PRD-145 task 1)
+- docs(prds): PRD-78 complete, solution note
+- Merge origin/main into feat/prd-78
+- Merge pull request #19 from tusharjain3105/feat/prd-151
+- fix(flows): PRD-151 PR review fixes
+- docs(prds): PRD-151 passes, solution note
+- fix(flows): PRD-151 review fixes
+- feat(flows): PRD-151 task 4 dev mail catcher, Mail panel and docs
+- feat(cli): PRD-151 task 3 fast flows list, show, retry, cancel, send, advance
+- feat(studio): PRD-151 task 2 run search, timeline and actions
+- feat(studio): PRD-151 task 1 flow graph with live run counts
+- docs(prds): PRD-151 review-decisions file
+- docs(prds): PRD-149 task 5 passes, solution note
+- fix(core): PRD-149 task 5 review fixes for replays, retention and types
+- feat(core): testFlow, retention, masking, case studies and flows docs (PRD-149 task 5)
+- docs(prds): PRD-149 task 4 passes
+- fix(core,cli): PRD-149 task 4 review fixes for pinned versions
+- feat(core,cli): flow server API and pinned versions (PRD-149 task 4)
+- docs(prds): PRD-149 task 3 passes
+- fix(core): flow runner review fixes (PRD-149 task 3)
+- feat(core,cli): flow timers, named effects and the runner (PRD-149 task 3)
+- docs(prds): PRD-149 named effects, userKey, review-decisions file
+- docs(prds): PRD-149 task 2 passes
+- fix(core): flow step review fixes (PRD-149 task 2)
+- docs(prds): regenerate index
+- feat(core): the flow step, one rev-checked commit per event (PRD-149 task 2)
+- docs(prds): PRD-149 task 1 passes
+- docs(prds): PRD-149 runs pinned to the flow version they started on
+- feat(core): flow definitions, store and runs (PRD-149 task 1)
+- docs(prds): PRD-149 flows engine approved with run ids; PRD-150 flow pages and PRD-151 Studio and CLI; launch roadmap
+- docs(prds): PRD-149 link the API options comparison
+- docs(prds): PRD-149 option renamed to per, flows on static, ISR and PPR pages
+- docs(prds): PRD-149 keep U rows in order
+- docs(prds): PRD-149 first-render state and slow-network behaviour
+- docs(prds): PRD-149 U10 speed and U12 links in detail, case-study changes C1-C10
+- docs(prds): PRD-149 flows draft for review: problem, developer and user experience, engine, questions
+- docs(prds): PRD-145 validated input, PRD-146 rate limit and client IP, PRD-147 server hygiene, PRD-148 sanitizeHtml
+- feat: bodyless PUT, PATCH and DELETE skip CSRF; a 405 comes before it (PRD-78, 1b 2b)
+- fix(compiler): isSearchParamHrefCallee takes two arguments (PRD-144)
+- Merge branch 'fix/bench-shell-conformance': Fast back in the server bench, targeted-run flags, WebSocket scenarios
+- Merge branch 'feat/prd-138-e2e-ports': e2e ports per checkout (PRD-138)
+- test: tampered preference cookies leave no trace in the document (PRD-144)
+- docs(prds): PRD-78 bodyless methods and 405 before CSRF
+- fix: apply's check refuses computed keys and the listed names, worded as a guard (PRD-144)
+- fix(compiler): .applied is reactive only on a preference (PRD-144)
+- fix: a preference pattern's m flag cannot pass one line for the whole value (PRD-144)
+- style: format preferences/server.ts (PRD-144)
+- feat(landing-v2): theme as a Fast preference, static again (PRD-144 task 3)
+- refactor: keep preference()'s server side out of browser bundles (PRD-144)
+- test(e2e-prod): the 405 check sends a JSON PUT under the CSRF check (PRD-78)
+- fix(apps): bodyless posts send a JSON body under the CSRF check (PRD-78)
+- docs: the Preferences page (PRD-144 task 3)
+- feat: CSRF checks every unsafe method and untyped body; dev cookie, adapter binding, route opt-out (PRD-78)
+- test: first-frame preferences e2e in every render mode, dev and start (PRD-144 task 3)
+- feat: preference(name).applied and the FR4 size budget test (PRD-144)
+- docs(prds): PRD-144 .applied and per-preference size budget
+- fix: preference names, deleted cookies, shared targets, CSS values, slow patterns (PRD-144)
+- fix: one stored-number rule for the server and the head script (PRD-144)
+- fix: close holes in apply's self-containment check (PRD-144)
+- fix: ssr <html> tag from cookies is spliced, not String.replace (PRD-144)
+- fix(cli): ctx.body parses JSON only under a JSON Content-Type (PRD-78)
+- feat(core): cookies.set() and delete() default to Path=/ (PRD-78, decision 4a)
+- feat: preference(name), typed from fast.config.ts (PRD-144 task 2)
+- docs(prds): PRD-78 follow-up decisions 1b 2a 3a 4a 5a
+- feat: first-paint preferences in fast.config.ts (PRD-144 task 1)
+- feat: CSRF tokens for form posts (PRD-78 task 4)
+- feat: cookies set while answering reach the response; handlers read their own body (PRD-78 task 3)
+- fix(bench): ws-broadcast counts a lost own copy, conformance resends until the room is joined
+- docs(prds): PRD-144 first-paint preferences
+- fix: body cap refuses malformed Content-Length; cookie defaults survive undefined (PRD-78)
+- feat(bench): ws-echo and ws-broadcast WebSocket scenarios in the server suite
+- fix(landing-v2): light by default, theme from a cookie so the first paint is right
+- docs(prds): PRD-78 CSRF by __Host- cookie, cookies reach the response
+- feat(core): cookies default to HttpOnly, SameSite=Lax, Secure in production (PRD-78 task 3)
+- feat: fast start hides unexpected errors behind a request id (PRD-78 task 2)
+- docs(prds): PRD-142 done, solution note
+- fix(landing-v2): claims match docs and sources
+- test(landing-v2): run it in test:e2e, the SSR golden and the route scan
+- feat(landing-v2): landing page v2 with a live fine-grained demo (PRD-142)
+- docs(prds): PRD-142 landing page v2
+- docs(prds): PRD-141 on the launch roadmap
+- docs(prds): PRD-141 done, solution note
+- docs: cleanup on unmount (PRD-141)
+- test: cleanup on unmount leaves nothing behind, in units and e2e (PRD-141 task 3)
+- feat(core): query().dispose() (PRD-141 task 3)
+- docs(prds): PRD-141 task 2 passes
+- feat(core): hydrated content gets the same cleanup scopes (PRD-141 task 2)
+- docs(prds): PRD-141 task 1 passes; scope list as built
+- fix(core): a query disposed mid-flight restores its last settled error (PRD-141 task 1)
+- fix(core): disposed work never runs again; bind and onMount join their scope (PRD-141 task 1)
+- feat(core): reactive work made while rendering is disposed with its branch, row or page (PRD-141 task 1)
+- docs(prds): PRD-141 reactive work cleaned up on unmount, query().dispose()
+- feat: security.bodyLimit refuses oversized bodies before buffering (PRD-78 task 1)
+- docs(prds): PRD-78 test without PRD-49, typed keys
+- docs(prds): PRD-143 HTML sent once and compressed
+- docs(prds): PRD-77 done, solution note
+- chore(create-fast): commented security example (PRD-77)
+- docs: security headers and CSP (PRD-77)
+- test(apps): website and blog starter run under the default CSP (PRD-77 task 5)
+- fix(core): an absent handler prop writes no inline handler (PRD-77 task 5)
+- test(e2e): CSP sweep across render modes (PRD-77 task 5)
+- docs(prds): PRD-77 task 4 passes
+- fix(cli): CSP report endpoint refuses cross-site posts; tests pin production (PRD-77 task 4)
+- feat(cli): CSP violations visible in fast dev (PRD-77 task 4)
+- docs(prds): PRD-77 task 3 passes
+- fix(core): attribute name check on the client, cached, typed test (PRD-77 task 3)
+- fix(core): SSR refuses invalid attribute names; script trust checks every src spelling (PRD-77 task 3)
+- docs(prds): PRD-77 browser-created scripts documented as a strict-dynamic limit
+- fix: trust a JSX script src as it renders, never by reading HTML (PRD-77 task 3)
+- fix: app scripts under strict-dynamic, reportTo and preload checks, own-CSP warning (PRD-77 task 3)
+- docs(prds): PRD-77 app scripts under strict-dynamic, delivery wraps the handler, hotfix logged
+- feat: security headers and a typed security config (PRD-77 task 3)
+- docs(prds): PRD-77 task 2 passes
+- fix: external scripts trusted under strict-dynamic; startup hashes for prebuilt pages (PRD-77 task 2)
+- feat: nonces and hashes for every inline block Fast emits (PRD-77 task 2)
+- docs(prds): PRD-77 task 1 passes
+- docs(prds): PRD-77 style attributes, report-only, fully typed security config
+- feat(bench): --routes, --connections, --duration and --no-batteries for targeted server runs
+- docs(prds): PRD-87 done, solution note
+- fix(core): onMount fires only in the document; Switch unmount tests (PRD-87 task 2)
+- fix(core): Show keeps onMount outside For; Switch and mountApp mount what they insert (PRD-87 task 2)
+- fix(core): For fires onUnmount and onMount once per row (PRD-87 task 2)
+- fix(bench): server suite's expected shell matches fast start again
+- docs(prds): PRD-139 depends on PRD-141
+- docs(prds): PRD-49 approved, wired after PRD-78
+- docs(prds): PRD-49 draft, form progressive enhancement
+- docs(prds): PRD-138 solution note, all tasks pass
+- docs(e2e): name per-checkout ports, offset and reuse overrides in CLAUDE.md
+- docs(prds): PRD-140 persisted state() and store()
+- docs(prds): PRD-138 tasks 1 and 2 pass
+- test(e2e): fix guard test typing, cover guard skips and the start config
+- docs(prds): PRD-139 queries with the same key share one request and result
+- test(e2e): every Playwright config uses per-checkout ports and fails fast on a busy one
+- feat(e2e): per-checkout port helper for Playwright configs
+- docs(prds): PRD-138 decisions approved
+- fix(core): overlapping server renders no longer share hydration ids, state or PPR mode
+- Merge pull request #18 from tusharjain3105/docs/prd-138-e2e-ports
+- docs(prds): PRD-138 e2e ports per checkout (draft), added to the launch roadmap
+- Merge pull request #17 from tusharjain3105/docs/prd-136-approve-default-error
+- docs(prds): PRD-136 default-with-is/when error approved
+- test: deterministic searchParam debounce outlet test; drizzle scan skips temp folders
+- docs(prds): PRD-137 done, solution note
+- test(core): batch flush throw recovery and cascade-end delivery; url.ts comment (PRD-137)
+- fix(core): batch() settles every signal before notifying (PRD-137)
+- docs(prds): PRD-137 approach approved
+- docs(prds): PRD-135 done, solution note; PRD-137 batch() settles first
+- fix: searchParam href exception only for calls; same-hash click clears its target (PRD-135)
+- docs(routing): searchParam navigation, hash links, range inputs and store cleanup (PRD-135)
+- fix(core): a link navigation writes the waiting searchParam first; range inputs write at once (PRD-135)
+- docs(prds): PRD-135 navigation writes the waiting value first; range inputs write at once
+- docs(routing): searchParam links and connecting a store (PRD-135 task 3)
+- feat(core): searchParam href builders for typed links (PRD-135 task 3)
+- docs(routing): searchParam throttle and debounce text and options (PRD-135 task 2)
+- feat(core): searchParam updates readers at once and throttles the URL (PRD-135 task 2)
+- docs(prds): PRD-135 task 1 passes; int rounding and store recipe decisions
+- fix(core): searchParam int and float never write unreadable numbers (PRD-135 task 1)
+- fix(core): searchParam schema probe ignores sync throws, int rounds writes (PRD-135 task 1)
+- fix(core): searchParam parser review fixes (PRD-135 task 1)
+- feat(core): searchParam built-in parsers (PRD-135 task 1)
+- docs(prds): PRD-135 searchParam() parity with nuqs: parsers, throttled URL, typed links
+- Merge pull request #16 from tusharjain3105/feat/prd-136-switch-on-is
+- Merge main into feat/prd-136-switch-on-is
+- docs(prds): PRD-136 done, solution note, feature sheet row
+- test(e2e): wait for hydration before clicking in the switch-on spec, cover on={status.value} (PRD-136)
+- fix(core): Match props are a union, default stands alone, review tests and docs (PRD-136)
+- feat(core): Switch on and Match is hydrate like when, with docs and an e2e fixture (PRD-136)
+- feat(core): Match default and dev-time errors for mixed Switch forms (PRD-136)
+- feat(core): Switch on and Match is compare one value against many cases (PRD-136)
+- docs(prds): PRD-136 Switch on/is approved, FEATURES.tsv feature sheet
+- fix(e2e): commit the PRD-131 icons fixture routes (cherry-pick of 588b438)
+- docs(prds): PRD-133 done, roadmap updated
+- docs(prds): PRD-133 review rework and bench in the solution note
+- fix(core): a server read of url counts as reactive, as in the browser (PRD-133 review)
+- perf(core): links stay static; one pass marks the active link (PRD-133 review)
+- docs(prds): PRD-133 and PRD-134 pass, solution notes, index
+- docs: active links, aria-current and activeClass; website off data-active (PRD-133)
+- test(e2e): the user's data-[active=true] pattern, aria-current and activeClass (PRD-133)
+- feat(core): data-* is never reserved; active links get aria-current and activeClass (PRD-133)
+- docs(prds): PRD-134 done, roadmap updated
+- docs(prds): PRD-134 passes, solution note
+- feat(core): pages and layouts may return strings, numbers, nothing or arrays (PRD-134)
+- docs(prds): log icons tsconfig include follow-up
+- docs(prds): PRD-132 done, roadmap updated
+- docs(prds): PRD-132 review fixes in the solution note
+- fix(core): searchParam() review fixes (PRD-132)
+- chore: track icons/ folders despite the macOS global Icon? ignore rule
+- docs(prds): PRD-132 tasks pass, solution note, index
+- docs(routing): search params page; the navigation tab bar uses searchParam() (PRD-132)
+- feat(core): bind: debounces only typing into a searchParam(); e2e for PRD-132
+- feat(core): searchParam(), query-string state that writes without navigating (PRD-132)
+- fix(e2e): commit the PRD-131 icons fixture routes
+- docs(prds): PRD-133 data-* and active links, PRD-134 page return values
+- docs(prds): PRD-131 done, roadmap updated
+- fix(compiler): allowlist SVG sanitizer, located code point errors, live icon types (PRD-131 review)
+- docs(prds): PRD-131 tasks pass, solution note, index
+- refactor(compiler): icon import errors narrow without non-null assertions (PRD-131)
+- feat: ?component SVG imports, Lucide in create-fast's UI option, icons docs (PRD-131 task 3)
+- feat: .fast/icons.d.ts and the icons block of fast.config.ts (PRD-131 task 2)
+- feat: ~icons/ imports compile to inline SVG components (PRD-131 task 1)
+- docs(prds): PRD-132 searchParam() query-string state
+- docs(prds): PRD-126 tasks pass, solution note, index and roadmap
+- feat: create-fast, starters and the website ship a typed fast.config.ts; config docs (PRD-126 task 5)
+- feat(cli): html lang and the viewport meta in every shell (PRD-126 task 3)
+- feat(cli): one fast.config.ts validator and fast config (PRD-126 tasks 2 and 4)
+- feat(core): FastConfig and defineConfig in @fast/core/config (PRD-126 task 1)
+- docs(prds): PRD-131 icons from Iconify sets with IntelliSense
+- docs(claude): test names use a colon, no em dashes
+- test: no em dashes in test names
+- docs(prds): PRD-125 done; production-defaults track approved and ordered
+- docs(prds): PRD-125 tasks 3 to 5 pass, solution note
+- docs: page titles in the docs, PRODUCT.md, starters and website (PRD-125 task 5)
+- fix(compiler): adding to a @fast/core import that ends in a trailing comma
+- feat(core): client navigation sets document.title in every mode (PRD-125 task 4)
+- feat(cli): PRD-125 title review gaps and PM decisions
+- test(cli): deflake watchFastUpdates stop() test
+- feat(cli): SSR and nav partials send the resolved page title (PRD-125 task 3)
+- docs(prds): PRD-125 task 2 passes
+- docs(prds): promote PRD-77 and PRD-78 from the security roadmap; fold error hooks into PRD-70
+- feat(cli): config title and titleTemplate in the document shell (PRD-125 task 2)
+- docs(prds): PRD-126 to 130 production defaults for new apps
+- docs(prds): PRD-125 layout template wraps its own title (user: option A)
+- docs(prds): PRD-125 task 1 passes
+- docs(prds): PRD-125 page titles, approved
+- feat(core): title resolver with layout templates and TitleContext types (PRD-125 task 1)
+- docs(prds): PRD-124 done, roadmap updated
+- feat(core): snapshot(fn) reads without tracking, the off switch for aliases (PRD-124)
+- fix(compiler): aliases only in components that return markup; one binding, one meaning (PRD-124)
+- feat(compiler): a const taken from a store stays reactive (PRD-124)
+- docs(prds): PRD-123 done, roadmap updated
+- docs(reactivity): state() options literal and readonly compute notes (PRD-123)
+- feat(core): state() values are typed read-only (PRD-123)
+- docs(prds): PRD-124 function named snapshot() (user)
+- docs(prds): PRD-124 off switch is a peek() function (user)
+- docs(prds): PRD-122 done, roadmap updated
+- fix(cli): close fast dev's file watchers on exit (PRD-122)
+- feat(cli): fast dev says when Fast itself changed (PRD-122)
+- docs(prds): PRD-123 state() values are read-only (user: option b)
+- docs(prds): PRD-122 to 124 stale dev notice, deep state, reactive aliases
+- docs(prds): PRD-121 done, roadmap updated
+- feat(core): LayoutProps types a layout's children (PRD-121)
+- docs(prds): PRD-120 done, roadmap updated
+- fix: class is a typed JSX attribute, joined with className (PRD-120)
+- docs(prds): PRD-121 LayoutProps types a layout's children
+- docs(prds): PRD-120 class is a typed JSX attribute
+- docs(prds): PRD-119 done, roadmap updated
+- fix: stack-frame parser skips eval frames instead of swallowing them (PRD-119)
+- fix: dev warnings keep route-group folders in file paths (PRD-119)
+- docs(prds): PRD-118 done: swapped hydration branches render their children
+- fix: a swapped-in Outlet reuses boot loader data and skips an unmounted page (PRD-118)
+- fix: a branch swapped in at hydration renders its children (PRD-118)
+- docs(prds): PRD-118 swapped hydration branches render their children
+- docs(prds): PRD-117 done: state and store are constants on the server
+- fix: url outside a request scope never shows another request's URL
+- fix: close PRD-117 review gaps in server state
+- docs: server state is constant, reactivity is the browser's (PRD-117)
+- feat: state and store are constants on the server (PRD-117)
+- docs(prds): roadmap and index match PRD-117's constant-state model
+- docs(prds): PRD-117 state and store are constants on the server
+- docs(prds): roadmap records the server state bugs the guide found
+- docs: server and shared state, verified against dev and start
+- test: pin where server state lives in fast dev and fast start
+- docs(prds): PRD-116 done: dev warns on shared state written during a server render
+- fix: keep shebangs first and name the app frame in the shared-state warning (PRD-116)
+- docs: server and shared state, linked from state and store (PRD-116)
+- feat: fast dev warns when a server render writes module-level state (PRD-116)
+- docs(prds): PRD-116 warn on module-level state written during a server render
+- docs(prds): PRD-115 done: route groups
+- feat: route groups, a (name) folder adds no URL segment (PRD-115)
+- docs(prds): PRD-115 route groups
+- docs(prds): PRD-114 done: optional-chain reads and signal truthiness are reactive
+- fix: _unwrapImported unwraps only branded state() and compute() (PRD-114)
+- fix: optional-chain reads and signal truthiness are reactive (PRD-114)
+- docs(prds): PRD-114 optional-chain reads and signal truthiness are reactive
+- docs(prds): PRD-113 done: imported reads that are not reactive stay plain
+- fix: imported reads that are not reactive stay plain values (PRD-113)
+- docs(prds): PRD-113 imported reads that are not reactive stay plain values
+- docs(prds): PRD-112 done: bind: and reads on imported reactive values
+- fix: imported reads are reactive; bind: writes only store members (PRD-112)
+- fix: bind: works on imported reactive values; compile errors are never served (PRD-112)
+- docs(prds): PRD-112 bind: on imported reactive values, no untransformed fallback
+- docs(prds): PRD-111 done: fast start hydrates SSR pages
+- fix(cli): fast start hydrates SSR pages and intercepts links (PRD-111)
+- docs(prds): PRD-110 done: nested layouts render
+- docs(routing): layouts render their page through children (PRD-110)
+- feat: nested layouts render and persist across client navigation (PRD-110)
+- docs(prds): PRD-110 nested layouts render, PRD-111 fast start hydrates SSR pages
+- docs(prds): PRD-103 done: static, ISR and PPR pages hydrate
+- feat: static, ISR and PPR pages hydrate; export const hydrate = false opts out (PRD-103)
+- docs(prds): PRD-68 task 1 done: Fast faster than Elysia on every route
+- Merge PRD-68 round 4: plain context for proven handlers, faster POST and JSON, HEAD fix
+- fix(cli): contextReads sees this params and JSX tags; Allow lists HEAD with GET
+- perf(cli): plain handler context and shared JSON headers; HEAD runs GET
+- Merge PRD-68 round 3: constant routes and pre-rendered pages served natively, nav URLs
+- fix(cli): constant routes only for fresh values; navigation URLs read only (PRD-68)
+- test(cli): a cors() middleware keeps a constant route dynamic (PRD-68)
+- perf(cli): constant handlers and pre-rendered pages served natively (PRD-68)
+- docs(prds): PRD-107 done
+- Merge PRD-107: cors() and compose(); batteries bench apps
+- fix(core): cors() re-review fixes (PRD-107)
+- fix(core): cors() and compose() review fixes (PRD-107)
+- feat(core): cors() and compose() for cross-origin requests (PRD-107)
+- feat(bench): batteries scenario for the server suite
+- docs(prds): PRD-106 done
+- Merge PRD-106: public/ folder, served from memory in fast start
+- fix(cli): public/ review fixes (PRD-106)
+- perf(cli): fast start holds small public files in memory (PRD-106)
+- feat(cli): a public/ folder served at the site root (PRD-106)
+- docs(prds): PRD-108 done
+- Merge PRD-108: remove Drizzle; createDb is Fast's database layer
+- docs(prds): PRD-109 done; PRD-106, 107, 108 written; PRD-68 progress; roadmap follow-ups
+- Merge PRD-109: Route type, generated route check, near-miss export warning
+- fix(auth): one shared, loud auth migration (PRD-108 review)
+- fix(cli): PRD-109 review: near-miss files, fewer false positives, wider drift test
+- feat(core): a Route type listing every route export (PRD-109)
+- feat: remove Drizzle from Fast (PRD-108)
+- Merge PRD-68 round 2: SSR pages skip the general pipeline, per-method routes, inline renderers, pinned fill origin
+- fix(start): a cache fill defaults to the server's own origin, port included
+- perf(start): Bun dispatches on the method, renderers test common values inline
+- perf(start): server-rendered pages answer without the general pipeline
+- Merge PRD-68 stream A: fast start plans routes at startup, Bun router, sync fast path
+- fix(start): a cache fill records request fields it cannot vouch for
+- perf(cli): fast start plans routes at startup and serves them through Bun's router
+- Merge PRD-68 stream B: SSR compile target, single-pass escaping, one request scope
+- test(ssr): a cache fill records reads instead of reusing the page scope
+- fix(ssr): one scope on real requests, visible fallbacks, standalone compiler
+- fix(ssr): review of the SSR compile target
+- perf(ssr): SSR compile target, single-pass escaping, one request scope
+- Merge PRD-105 follow-ups: more reads tracked, no cost on untracked renders
+- fix(render): count refused writes as reads, and list each read once
+- fix(render): request-read follow-ups, and no cost on untracked renders
+- docs(prds): PRD-105 done
+- Merge PRD-105: cached pages are correct
+- docs(prds): PRD-68 plan to beat Elysia, measurements; caching decisions; PRD-105 review decisions
+- fix(render): watch the whole cache fill for request reads (PRD-105 review 2)
+- fix(render): never share a per-user cache fill (PRD-105 review)
+- fix(render): cached pages are correct (PRD-105)
+- docs(prds): PRD-105 cached pages are correct, rendering and caching direction
+- docs(prds): PRD-104 done
+- Merge PRD-104: fast start and fast build render with the Fast compiler
+- fix(cli): fast build pre-renders static pages with the Fast compiler
+- Merge PRD-95 task 2: ErrorBoundary catches compute and effect errors after mount
+- fix(cli): fast start renders with the Fast compiler
+- Merge PPR e2e: shell, holes per request; interactivity and prod shell tracked as fixme
+- test(e2e): PPR page with one Dynamic hole, in dev and the built app
+- fix(core): keep what a compute shows on mount owned, and guard subscribers singly
+- docs(prds): PRD-104 fast start renders with the Fast compiler
+- docs(prds): PRD-103 static, ISR and PPR pages are interactive
+- docs(prds): PRD-101 done
+- Merge PRD-101: Dynamic builds its children only for the per-request render
+- fix(compiler): thunk Dynamic children so the PPR shell never builds them
+- docs(prds): PRD-101 Dynamic children per request, PRD-102 async components design
+- fix(core): ErrorBoundary retires hidden content and keeps its owner in its subtree
+- docs(prds): log the Page export docs mismatch
+- Merge changelogs: a detailed section per release, release tool keeps the format
+- fix(routes): hint at a leftover ws.ts, and find Unreleased anywhere
+- docs(changelog): a detailed section per release, and Unreleased
+- fix(release): release the curated Unreleased section, keep the preamble on top
+- feat(core): ErrorBoundary catches compute and effect errors after mount
+- docs(prds): PRD-100 @fast/auth on Fast's server; PRD-98 waits for it
+- docs(prds): PRD-99 done
+- Merge PRD-99: imports used only as types never reach the browser
+- fix(cli): drop type-only imports from browser modules in dev
+- docs(prds): PRD-97 done
+- Merge PRD-97: routes/ replaces pages/, routesDir moves it
+- fix(cli): routesDir review follow-ups
+- refactor: move every pages/ directory to routes/
+- feat(cli): routes/ is the route directory, routesDir moves it
+- Merge tooling: tsc-tracked follows the root tsconfig include, unique temp file
+- docs(prds): PRD-88 prove publish() end to end, encode through send schema
+- fix(tooling): derive tsc-tracked file set from tsconfig include
+- docs(prds): PRD-88 schema-free socket message types (user report)
+- Merge tooling fix: tsc checks only tracked files
+- fix(tooling): tsc checks only tracked files
+- docs(prds): PRD-99 type-only imports never reach the browser
+- docs(prds): PRD-96 done, loose ends
+- Merge test fix: pin happy-dom MutationObserver callbacks in hash-scroll tests
+- Merge PRD-96: event handlers know their element, delegated events bubble
+- test(core): pin happy-dom MutationObserver callbacks in hash-scroll tests
+- fix(core): delegated dispatch survives throwing handlers, hydrates onDebouncedClick
+- docs(prds): PRD-98 create-fast auth option uses @fast/auth
+- docs(prds): PRD-93 done, PRD-95 task 1 done, PRD-42 task 1 done, loose ends
+- Merge docs sidebar: focus after a pick keeps the hash jump, click-scroll tested
+- test(website): measure the docs click-scroll only after focus lands
+- Merge PRD-95 task 1: JSX ErrorBoundary catches build throws, hydration follows the server
+- fix(website): keep focus on the docs section toggle after a hash jump
+- fix(core): delegated events bubble through every matching handler
+- Merge PRD-93: hash links scroll to their target
+- fix(compiler): keep ErrorBoundary fallbacks and function children as written, align hydration
+- feat(core): event handlers know their element
+- fix(core): hash links to a loading page are not left to the browser
+- docs(prds): PRD-97 routes/ replaces pages/
+- docs(prds): PRD-96 event handlers know their element, delegated events bubble
+- fix(compiler): thunk ErrorBoundary children and fallback so JSX throws are caught
+- docs(prds): PRD-95 ErrorBoundary catches errors from its subtree
+- fix(core): user input while a page loads cancels its hash scroll
+- fix(core): hash scroll waits for the new page to be in the DOM
+- Merge PRD-42 task 1: docs sidebar follows the hash and scrolling, readable in light mode
+- fix(website): docs sidebar focus, end-of-page section, broader tests
+- fix(website): docs sidebar follows hash and scroll, readable headings, mobile layout
+- fix(core): hash links scroll to their target
+- docs(prds): commit the PRD-79, 86 and 87 solution notes the index already lists
+- docs(prds): PRD-79 tasks 1-3 done with baseline numbers
+- Merge PRD-79 tasks 1-3: bench harness, self, client and server suites
+- docs(prds): PRD-93 hash links, PRD-94 For touches only changes, docs drift, sidebar report
+- Merge tooling fix: lint and format check only tracked files
+- fix(tooling): lint and format check only tracked files
+- docs(prds): regenerate INDEX
+- feat(bench): server suite drives 50 and 200 connections, 1000 opt-in
+- feat(bench): client and server suites with a load guard (PRD-79 task 3)
+- fix(bench): print drift and environment mismatches, lint bench
+- fix(bench): self suite measures fast build, baselines stay like for like
+- feat(bench): self suite with five scenarios and a regression fixture (PRD-79 task 2)
+- fix(bench): compare per scenario, and reject unknown suites first
+- feat(bench): one harness behind bun run bench (PRD-79 task 1)
+- docs(prds): PRD-86 done, PRD-40 search fix merged, roadmap current
+- Merge PRD-86: a compute shown in two places updates in both
+- fix(core): bring the wide compute flush within 1.2x of base
+- Merge PRD-40 search modal fix: opens, closes and navigates by keyboard
+- fix(website): search modal opens, closes and navigates by keyboard
+- docs(prds): PRD-87 task 1 done, record delegated PM decisions
+- docs(prds): one roadmap with Now and next, PRD-90 to 92, PRD-84 done
+- fix(core): one compute subscription per callback, as before
+- fix(core): keep the compute subscriber flush monomorphic
+- Merge PRD-87 task 1: onMount fires after hydration and nav partials
+- fix(prd-74): server-nav and middleware-covered pages refetch on a query-only change
+- fix(core): fire onMount when a failed server nav falls back to the client
+- Merge PRD-84 task 3: For hydrates whole server rows by boundary
+- docs(prds): PRD-74 review answers, PRD-88 route types and lazy context, PRD-89 prerendered and query loaders
+- Merge main into feat/export-routes
+- fix(core): a key For cannot encode no longer fails the render
+- fix(core): fire onMount after hydration and nav partials
+- fix(core): a compute shown in two places updates in both
+- docs(core): an unkeyed For matches rows by index
+- fix(core): For checks every keyed server row by its boundary key
+- docs(prds): PRD-87 lifecycle hooks after hydration and for For rows
+- fix(core): scope For adoption to the hydration root, rebuild stale rows
+- fix(core): For hydrates whole server rows by boundary
+- docs(prds): PRD-84 tasks 1-2 done, row markers for For, PRD-86
+- Merge PRD-84 task 1: SSR evaluates each reactive child once
+- docs(prd-74): locals, export snippet, error() and ctx.url, solution note, task 4 steps
+- fix(prd-74): final review wave, params parity, catch-all folders, remounts, caching, loader types, wrapped sockets
+- feat(prd-74): page and route are ordinary names
+- fix(prd-74): a server-nav loader route's refused partial loads in full
+- docs(prds): PRD-85 linear hydration, PRD-84 For leftover rows
+- Merge: create-fast git init runs isolated from hook GIT_* env
+- fix(prd-74): loader review round 1, error(status), url on every context
+- fix(core): evaluate each reactive child once during server rendering
+- fix(create-fast): git init the new app, not the repo of an enclosing git hook
+- fix(studio): Speed follows a page's local imports before suggesting a faster mode
+- fix(cli): dev, build and start work when run from outside the app
+- docs(prds): PRD-69 task 2 done, PRD-84 SSR single evaluation
+- Merge PRD-69 task 2: apps/blog drafts private
+- feat(prd-74): loader export, per-request route data
+- docs(prd): regenerate INDEX.md after the rebase onto main
+- fix(blog): /drafts renders no drafts on the server
+- docs(prds): apply sync decisions, rewrite website PRDs 40-44
+- chore(prd): renumber the Studio 2 PRDs 63-65 to 81-83
+- feat(studio): full request and response details in Requests (PRD-65)
+- feat(studio): call as, dry run, typed forms, save as test, apply (PRD-64)
+- fix(prd-74): a throwing socket callback drops its connection with 1011
+- feat(studio): Studio 2 shell, Requests, Speed and Playground (PRD-63 tasks 2-5)
+- fix(core): h() creates SVG elements in the SVG namespace
+- feat(studio): request traces for Studio 2 (PRD-63 task 1)
+- Merge branch 'fix/user-test-findings'
+- fix(blog): drafts by slug are 404 except to their author
+- docs(prds): approve PRD-54 (core db layer stays) and PRD-80, wire both into the roadmaps
+- feat(prd-74): socket export replaces ws.ts
+- chore: remove the blog, playground and riffline apps
+- docs(prds): draft PRD-54 one database layer and PRD-80 fresh data after a change
+- docs(prds): PRD-79 benchmarks against existing frameworks
+- docs(state): where a state is created decides whether it survives navigation
+- fix(starters): likes reach the home list, and the secret error says where it goes
+- fix(cli): built apps serve their client code from any build directory, and render a page beside route.ts
+- fix(prd-74): serve named catch-alls through the Elysia adapter
+- chore(skills): pm runs a fresh reviewer against the PRD after each task
+- feat(prd-74): path override and a generated route map
+- fix(prd-74): read navigation through as const, satisfies and parens
+- feat(prd-74): build the route table by parsing exports
+- docs(prd-74): implementation plan
+- docs(prds): sync audit bookkeeping
+- chore(skills): add pm skill, replace /pickup
+- docs(prds): nothing is forced; approve PRD-70 and PRD-74 decisions
+- docs(prds): PRD-70 matrix wording
+- docs(prds): plan gRPC, mTLS and encrypted payloads as PRD-76
+- docs(prds): plan Express middleware support as PRD-75
+- docs(prds): PRD-70 built-in request id, timeline and metrics
+- docs(prds): PRD-70 crash proof with no setup, optional onError
+- docs(prds): answer Ctx, type safety and websocket review questions in PRD-70 and 74
+- docs(prds): fold review comments into PRD-70
+- docs(prds): PRD-74 routes from exports; align 68, 69, 70
+- docs(prd): the runbook tests v0.2.2, the blog template and the 0.x renumbering
+- docs(prds): PRD-70 server style and parity plan vs Express and Elysia
+- test(prd-69): pin per-request SSR of article pages
+
+</details>
 
 ## v0.2.2 (2026-10-10)
 

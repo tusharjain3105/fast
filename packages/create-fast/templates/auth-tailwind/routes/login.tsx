@@ -1,5 +1,6 @@
 import { CSRF_FIELD, csrfToken } from "@fast/core/server";
 
+import type { PageProps } from "./$types";
 import { Button } from "./_ui/button";
 import { Card, CardBody, CardTitle } from "./_ui/card";
 
@@ -19,7 +20,7 @@ export function loader(): { csrf: string } {
 
 export const title = "Sign in";
 
-export default function Login({ data }: { data: { csrf: string } }) {
+export default function Login({ data }: PageProps<typeof loader>) {
   return (
     <Card>
       <CardTitle>Log in</CardTitle>

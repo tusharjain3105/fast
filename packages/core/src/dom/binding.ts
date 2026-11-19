@@ -39,13 +39,7 @@ function boundWriter(box: WritableBox): BoundWriter | null {
 }
 
 type ControlKind =
-  | "text"
-  | "number"
-  | "range"
-  | "checkbox"
-  | "radio"
-  | "select"
-  | "select-multiple";
+  "text" | "number" | "range" | "checkbox" | "radio" | "select" | "select-multiple";
 
 type BindingProps = Record<string, unknown> | null;
 

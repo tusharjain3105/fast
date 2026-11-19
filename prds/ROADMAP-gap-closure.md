@@ -31,7 +31,7 @@ dropped: the count went stale twice in a single day, which is the same failure `
 | No server-side middleware | PRD-48, done |
 | Routes, path params and search params are untyped | PRD-50, delivered by PRD-74 and PRD-70's roadmap item 7 |
 | No streaming SSR | PRD-52, blocked on PRD-51 |
-| No progressive enhancement for forms | PRD-49 |
+| No progressive enhancement for forms | PRD-49 (done 2026-11-06) |
 | ISR invalidation is TTL-only | PRD-53 |
 | Hot reload does not cover everything: layout edits | Reclassified. A layout reload is the correct answer |
 | Hot reload does not cover everything: a component that has only hydrated | PRD-58 |
@@ -74,9 +74,11 @@ PRD-51 stable hydration identity
    └── PRD-58 HMR for hydrated components (blocked until 51 lands)
 PRD-53 ISR on-demand invalidation (independent, small)
 PRD-54 one database layer         (independent, small, breaking)
-PRD-80 fresh data after a change  (after the route loader on fix/route-queries)
-PRD-55 benchmark harness          (start early, gates PRD-57)
-PRD-56 public API and hygiene     (needs everything above settled: 47-55, 58, 80)
+PRD-80 fresh data after a change  (after the route loader, which shipped in PRD-74)
+PRD-55 benchmark harness          (delivered by PRD-79; start early, gates PRD-57)
+PRD-77 headers and CSP            (security; ROADMAP-launch.md Phase 2)
+PRD-78 request boundary           (security; before PRD-49)
+PRD-56 public API and hygiene     (needs everything above settled: 47-55, 58, 77, 78, 80)
 PRD-57 publish to npm             (last, and irreversible)
 ```
 
@@ -140,7 +142,7 @@ is caught and becomes a 500 with the error logged and not exposed.
 
 **Size.** Medium. Mostly design, once the ordering rules are settled.
 
-### PRD-49 Form progressive enhancement
+### PRD-49 Form progressive enhancement (done 2026-11-06; see prds/prd-49-form-progressive-enhancement)
 
 **Written up as [prd-49-form-progressive-enhancement](./prd-49-form-progressive-enhancement/prd.md)** (approved 2026-10-23); the sketch below is kept as history.
 

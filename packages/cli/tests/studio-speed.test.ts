@@ -6,8 +6,8 @@ import {
   buildSpeedReport,
   localImportSources,
   percentile,
-  suggestRenderMode,
   type SpeedPage,
+  suggestRenderMode,
 } from "../src/studio/speed";
 
 let nextId = 1;

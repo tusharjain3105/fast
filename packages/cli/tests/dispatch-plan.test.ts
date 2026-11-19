@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "bun:test";
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
+import { matchPath } from "../../core/src/router/match-path";
 import {
   apiResponse,
   bunRoutePattern,
@@ -9,6 +10,8 @@ import {
   isStaticPattern,
   isThenable,
   listFiles,
+  patternsOverlap,
+  plainPathname,
   planPath,
 } from "../src/dispatch-plan";
 import type { RouteEntry } from "../src/route-table";
@@ -216,5 +219,210 @@ describe("apiResponse() - a handler's result as a response", () => {
     expect(isThenable({ then: () => undefined })).toBe(true);
     expect(isThenable({ a: 1 })).toBe(false);
     expect(isThenable(null)).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-153: planPath splits the pathname once and keeps each entry's Allow list
+// ---------------------------------------------------------------------------
+
+describe("planPath(): the same plan as matching each entry on its own", () => {
+  // planPath as it was before PRD-153: matchPath per entry, per page, and a fresh Allow list.
+  function reference(
+    table: readonly RouteEntry[],
+    pages: readonly { path: string }[],
+    pathname: string,
+  ): ReturnType<typeof planPath> {
+    const found = table.find((e) => matchPath(e.path, pathname) !== null);
+    if (found === undefined) return { entry: found, params: {}, hasPage: false, allow: [] };
+    const params = matchPath(found.path, pathname) ?? {};
+    const hasPage = found.hasPage || pages.some((r) => matchPath(r.path, pathname) !== null);
+    const methods = Object.keys(found.methods);
+    const answersGet = hasPage || methods.includes("GET");
+    const allow = [...new Set([...methods, ...(answersGet ? ["GET", "HEAD"] : [])])].sort();
+    return { entry: found, params, hasPage, allow };
+  }
+
+  const table: RouteEntry[] = [
+    ...TABLE,
+    entry("/docs/:section/:page", { methods: { GET: "routes/docs.ts", PUT: "routes/docs.ts" } }),
+    entry("/files/*rest", { methods: { GET: "routes/files.ts" } }),
+    entry("/shared/:id", { methods: { POST: "routes/shared.ts" } }),
+  ];
+  const pages = [...PAGES, { path: "/shared/:slug" }];
+  const paths = [
+    "/",
+    "/json",
+    "/json/",
+    "//json",
+    "/users/42",
+    "/users/a%20b",
+    "/users/%E0%A4%A",
+    "/users/42/x",
+    "/docs/a/b",
+    "/docs/a",
+    "/files",
+    "/files/a/b%2Fc",
+    "/files/a/%ZZ",
+    "/shared/7",
+    "/both",
+    "/page",
+    "/nowhere",
+  ];
+
+  it("matches the per-entry reference on every path", () => {
+    for (const pathname of paths) {
+      expect(planPath(table, pages, pathname)).toEqual(reference(table, pages, pathname));
+    }
+  });
+
+  it("a page at a handler's pattern adds GET and HEAD to its Allow list", () => {
+    expect(planPath(table, pages, "/shared/7").allow).toEqual(["GET", "HEAD", "POST"]);
+    expect(planPath(table, [], "/shared/7").allow).toEqual(["POST"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-153 round 2: whether two route patterns can match one pathname
+// ---------------------------------------------------------------------------
+
+describe("patternsOverlap(): whether one pathname could match both patterns", () => {
+  it("disjoint statics, lengths or literal segments do not overlap", () => {
+    expect(patternsOverlap("/users/:id", "/json")).toBe(false);
+    expect(patternsOverlap("/users/:id", "/users/:id/posts/:post")).toBe(false);
+    expect(patternsOverlap("/users/:id", "/items/:id")).toBe(false);
+    expect(patternsOverlap("/users/:id/a", "/users/:id/b")).toBe(false);
+  });
+
+  it("a param meets any segment, a catch-all any rest of at least one", () => {
+    expect(patternsOverlap("/users/:id", "/users/me")).toBe(true);
+    expect(patternsOverlap("/users/:id", "/users/:slug")).toBe(true);
+    expect(patternsOverlap("/:a/:b", "/users/:id")).toBe(true);
+    expect(patternsOverlap("/users/:id", "/users/*rest")).toBe(true);
+    expect(patternsOverlap("/users/:id", "/*")).toBe(true);
+    expect(patternsOverlap("/users/:id/x", "/users/*rest")).toBe(true);
+    // A catch-all needs a segment, so it never matches its own parent.
+    expect(patternsOverlap("/users", "/users/*rest")).toBe(false);
+    expect(patternsOverlap("/docs/*a", "/users/*b")).toBe(false);
+  });
+
+  it("never says no where some pathname matches both", () => {
+    const patterns = [
+      "/",
+      "/json",
+      "/users/:id",
+      "/users/me",
+      "/users/:id/posts/:post",
+      "/users/*rest",
+      "/:a/:b",
+      "/*all",
+      "/docs/:section/:page",
+      "/docs/*rest",
+    ];
+    const paths = [
+      "/",
+      "/json",
+      "/users",
+      "/users/me",
+      "/users/7",
+      "/users/7/posts/1",
+      "/users/7/x",
+      "/a/b",
+      "/docs/a/b",
+      "/docs/a",
+      "/docs/a/b/c",
+    ];
+    for (const left of patterns) {
+      for (const right of patterns) {
+        const both = paths.some(
+          (path) => matchPath(left, path) !== null && matchPath(right, path) !== null,
+        );
+        if (both)
+          expect(`${left} ${right} ${patternsOverlap(left, right)}`).toBe(`${left} ${right} true`);
+      }
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-153 task 4: a pattern route's pathname without a URL parse
+// ---------------------------------------------------------------------------
+
+describe("plainPathname(): the URL parser's pathname, or null when it could differ", () => {
+  const SAME = [
+    "http://localhost/users/7",
+    "http://localhost:3000/users/a%20b",
+    "http://127.0.0.1:42100/users/7?x=1&y=2",
+    "http://localhost/users/a;b=c",
+    "http://localhost/users/a@b:c",
+    "http://localhost/users/7/",
+    "http://localhost/users/%E0%A4%A",
+    "http://localhost/users/a.b",
+    "http://localhost/users/a..b",
+    "http://10.0.0.1:80/q/7?a=1#x",
+    "http://Example.COM:65535/users/7",
+    "https://example.com/",
+    "http://localhost/shop/x/y",
+    "http://localhost/users//7",
+  ];
+  for (const url of SAME) {
+    it(`agrees with new URL(): ${url}`, () => {
+      expect(plainPathname(url)).toBe(new URL(url).pathname);
+    });
+  }
+
+  // Each of these the parser rewrites (dot segments, encodes, a backslash) or reads past.
+  const REFUSED = [
+    "http://localhost/users/./7",
+    "http://localhost/users/7/.",
+    "http://localhost/users/x/..",
+    "http://localhost/users/%2e/7",
+    "http://localhost/users/%2E%2e",
+    'http://localhost/users/a"b',
+    "http://localhost/users/a{b}",
+    "http://localhost/users/a`b",
+    "http://localhost/users/a\\b",
+    "http://localhost/users/a|b",
+    "http://localhost/users/a^b",
+    "http://localhost/users/caf\u00e9",
+    "http://localhost/users/a b",
+    "http://localhost/users/a\tb",
+    "http://localhost/users/a<b>",
+    "http://localhost/users/a#b",
+    "http://a?b/users/7",
+    "http://a#b/users/7",
+    "http://a\\b/users/7",
+    "http://user@host/users/7",
+    "http://[::1]:8080/users/7",
+    "http://1.2.3.999/users/7",
+    "http://0x7f.1/users/7",
+    "http://a..b/users/7",
+    "http://xn--zz/users/7",
+    "http://localhost:99999/users/7",
+    "ws://localhost/users/7",
+    "http://localhost",
+    "localhost/users/7",
+  ];
+  for (const url of REFUSED) {
+    it(`refuses: ${JSON.stringify(url)}`, () => {
+      expect(plainPathname(url)).toBeNull();
+    });
+  }
+
+  it("never disagrees with new URL() over generated paths", () => {
+    const pieces = ["a", "7", ".", "..", "%2e", "%41", "%", ";", "@", ":", "!", "~", "-", "_", "*"];
+    let checked = 0;
+    for (const one of pieces) {
+      for (const two of pieces) {
+        for (const tail of ["", "/", "?q=1"]) {
+          const url = `http://localhost:9/users/${one}${two}/${two}${tail}`;
+          const plain = plainPathname(url);
+          if (plain === null) continue;
+          expect(plain).toBe(new URL(url).pathname);
+          checked++;
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(300);
   });
 });

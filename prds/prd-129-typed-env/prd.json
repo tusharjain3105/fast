@@ -6,7 +6,7 @@
       "Step 1: Write unit tests for each validator, coercion, default, optional, Standard Schema input and the typed frozen result",
       "Step 2: Implement @fast/core/env"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -15,7 +15,7 @@
       "Step 1: Write CLI tests for the listing, exit code 1, and the dev overlay on an .env change",
       "Step 2: Load and check env.ts at startup"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -24,7 +24,7 @@
       "Step 1: Write compiler tests for inlining and for the build error naming file, line and key",
       "Step 2: Implement the inlining and the check"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -33,6 +33,6 @@
       "Step 1: Write CLI tests for the generated file and --check; extend verify:scaffold",
       "Step 2: Implement the command, update templates and starters, write the docs, run sync-create-fast"
     ],
-    "passes": false
+    "passes": true
   }
 ]

@@ -2,13 +2,14 @@ import { componentId, componentSignature, withInstance } from "../hmr/registry";
 import { getCleanupScope, onScopeDispose } from "../reactivity/cleanup";
 import { compute } from "../reactivity/compute";
 import {
-  _isDev,
+  _forgetSSRValue,
   _nextEventId,
   _nextSSRId,
   _ssrStringMode,
   isHydrating,
   isSSR,
 } from "../reactivity/env";
+import { fieldNameOf } from "../reactivity/form-post";
 import {
   _ensureActiveLinkUpdater,
   _hasLink,
@@ -19,7 +20,7 @@ import {
   _setAuthoredAriaCurrent,
   _ssrLinkEmitted,
 } from "./active-link";
-import { bindControl, boundProp, renderBoundSSR, validateBinding, type BoundProp } from "./binding";
+import { bindControl, type BoundProp, boundProp, renderBoundSSR, validateBinding } from "./binding";
 import { escapeAttr, escapeHtml } from "./escape";
 import {
   LIFECYCLE_EVENTS,
@@ -284,7 +285,12 @@ function refusedName(key: string): boolean {
     refused = !ATTRIBUTE_NAME.test(key);
     if (nameVerdicts.size < NAME_CACHE_LIMIT) nameVerdicts.set(key, refused);
   }
-  if (refused && warnedNames.size < WARNED_LIMIT && !warnedNames.has(key) && _isDev()) {
+  if (
+    refused &&
+    warnedNames.size < WARNED_LIMIT &&
+    !warnedNames.has(key) &&
+    process.env.NODE_ENV !== "production"
+  ) {
     warnedNames.add(key);
     console.warn(
       `[fast] ${JSON.stringify(key)} is not a valid attribute name, so Fast left it out.`,
@@ -382,6 +388,9 @@ function ssrReactiveChild(child: ReactiveChild): string {
   const flat = flattenReactive(child);
   const id = _nextSSRId(flat);
   const val = flat.value;
+  // Hydration adopts a conditional's branch or a list's rows from the DOM, never
+  // from the state, so a second copy of their HTML would only cost bytes.
+  if (carriesMarkup(val)) _forgetSSRValue(id);
   // JSX conditional wrapped in compute(): already-serialized HTML.
   if (val instanceof SafeHtml) return `<!--fast:${id}-->${val.html}<!--/fast-->`;
   // Falsy conditional: an empty marker pair for hydration.
@@ -399,6 +408,11 @@ function ssrReactiveChild(child: ReactiveChild): string {
     return `<!--fast:${id}-->${arrHtml}<!--/fast-->`;
   }
   return `<!--fast:${id}-->${escapeHtml(stringify(val))}<!--/fast-->`;
+}
+
+function carriesMarkup(value: unknown): boolean {
+  if (value instanceof SafeHtml) return true;
+  return Array.isArray(value) && value.some(carriesMarkup);
 }
 
 // One child in string mode, arrays walked depth first as flat(Infinity) would.
@@ -460,6 +474,15 @@ export function _setScriptTrust(decide: ((src: string) => string) | null): void 
   scriptTrust = decide;
 }
 
+// How many marks scriptTrust has handed out in this process. A render during which it did not
+// change rendered none, so the server need not search its markup for them (PRD-153).
+let trustMarks = 0;
+
+/** The count of `<script src>` marks rendered so far. Internal. */
+export function _scriptTrustMarks(): number {
+  return trustMarks;
+}
+
 function scriptTrustAttribute(props: Props): string {
   if (scriptTrust === null || props === null || props === undefined) return "";
   if (props.nonce !== undefined) return "";
@@ -469,7 +492,9 @@ function scriptTrustAttribute(props: Props): string {
   if (spellings.length !== 1 || !Object.is(spellings[0], "src")) return "";
   const src = isReactive(props.src) ? deepResolveReactive(props.src).value : props.src;
   if (src === null || src === undefined) return "";
-  return scriptTrust(String(src));
+  const mark = scriptTrust(String(src));
+  if (mark !== "") trustMarks++;
+  return mark;
 }
 
 // Build an HTML string from tag + props + children in SSR string mode.
@@ -518,6 +543,9 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
       if (binding !== null) {
         const bound = renderBoundSSR(tag, binding.attribute, binding.box, props, escapeAttr);
         attrStr += bound.attr;
+        // PRD-49: a field of a form with an action posts under its name without JavaScript.
+        const fieldName = props.name === undefined ? fieldNameOf(binding.box) : null;
+        if (fieldName !== null) attrStr += ` name="${escapeAttr(fieldName)}"`;
         boundContent = bound.content ?? boundContent;
         boundSelected = bound.selected ?? boundSelected;
         // The marker is how hydration finds the element to bind.
@@ -921,6 +949,8 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
       } else if (binding !== null) {
         validateBinding(tag, binding.attribute, binding.box, props);
         pendingBindings.push(binding);
+        const fieldName = props.name === undefined ? fieldNameOf(binding.box) : null;
+        if (fieldName !== null) el.setAttribute("name", fieldName);
       } else if (isReactive(value)) {
         // Reactive prop value — apply immediately and re-apply on every signal change.
         // This covers reactive style strings, className, and generic attributes.
@@ -1049,6 +1079,11 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
   return el;
 }
 
+// A reactive value rendered as one text node: neither markup nor nothing.
+function isTextValue(val: unknown): boolean {
+  return val !== null && val !== undefined && val !== false && typeof val !== "object";
+}
+
 // Insert a reactive value (which may be a Node, array, or primitive) into the
 // DOM before `ref`. Collects inserted nodes into `out` for later removal.
 function insertReactiveContent(
@@ -1094,15 +1129,25 @@ function appendChildNode(parent: HTMLElement | DocumentFragment, child: Child): 
     parent.appendChild(anchor);
 
     let currentNodes: ChildNode[] = [];
+    // The text node Fast made for a primitive value: the only kind edited in place. A Text
+    // node the app returned as the value is the app's.
+    let owned: Text | null = null;
 
     function apply(val: unknown): void {
+      if (owned !== null && isTextValue(val)) {
+        owned.data = stringify(val);
+        return;
+      }
       for (const n of currentNodes) n.parentNode?.removeChild(n);
       currentNodes = [];
+      owned = null;
       if (val === null || val === undefined || val === false) return;
       const p = anchor.parentNode;
       if (!p) return;
       const ref = anchor.nextSibling;
       insertReactiveContent(p, ref, val, currentNodes);
+      const made = currentNodes[0];
+      if (isTextValue(val) && made instanceof Text) owned = made;
     }
 
     apply(source.value);

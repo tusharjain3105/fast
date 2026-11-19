@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "bun:test";
 
-import { matchPath } from "../../src/router/match-path";
+import { matchPath, matchSegments, pathSegments } from "../../src/router/match-path";
 import { _routes, matchRoute, registerRoutes } from "../../src/router/routes";
 
 const Page = (): Node => null as unknown as Node;
@@ -34,6 +34,17 @@ describe("matchPath() - params", () => {
   it("treats a malformed escape as no match rather than throwing", () => {
     expect(matchPath("/u/:name", "/u/%E0%A4%A")).toBeNull();
   });
+
+  it("a param with no escape is decodeURIComponent's own result", () => {
+    for (const segment of ["42", "a+b", "a;b", "café", "x=1&y", "~.-_!*'()", "%41", "a%2Fb"]) {
+      expect(matchPath("/u/:name", `/u/${segment}`)).toEqual({
+        name: decodeURIComponent(segment),
+      });
+      expect(matchPath("/f/*rest", `/f/${segment}/z`)).toEqual({
+        rest: [decodeURIComponent(segment), "z"],
+      });
+    }
+  });
 });
 
 describe("matchRoute() - client matching agrees with matchPath", () => {
@@ -49,5 +60,54 @@ describe("matchRoute() - client matching agrees with matchPath", () => {
   it("returns a named catch-all as an array even for one segment", () => {
     registerRoutes([{ path: "/docs/*rest", page: Page }]);
     expect(matchRoute("/docs/intro")?.params).toEqual({ rest: ["intro"] });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-153: a pathname split once, matched against many patterns
+// ---------------------------------------------------------------------------
+
+describe("matchSegments() and pathSegments(): matchPath on a split pathname", () => {
+  it("agrees with matchPath for every pattern and pathname here", () => {
+    const patterns = [
+      "/",
+      "/users/:id",
+      "/users/:id/posts/:post",
+      "/docs/*rest",
+      "/docs/*",
+      "/a/b",
+    ];
+    const pathnames = [
+      "/",
+      "/users/42",
+      "/users/42/",
+      "//users/42",
+      "/users/%E0%A4%A",
+      "/users/1/posts/x%2Fy",
+      "/docs",
+      "/docs/a/b",
+      "/a/b",
+      "/a/b/c",
+    ];
+    for (const pathname of pathnames) {
+      const segments = pathSegments(pathname);
+      for (const pattern of patterns) {
+        const split = segments === null ? null : matchSegments(pattern, segments);
+        expect(split).toEqual(matchPath(pattern, pathname));
+      }
+    }
+  });
+
+  it("a double slash has no segments: no pattern matches it", () => {
+    expect(pathSegments("/users//42")).toBeNull();
+    expect(pathSegments("/users/42/")).toEqual(["users", "42"]);
+  });
+
+  it("each call gets its own params object", () => {
+    const segments = pathSegments("/users/42") ?? [];
+    const first = matchSegments("/users/:id", segments);
+    const second = matchSegments("/users/:id", segments);
+    expect(first).toEqual(second);
+    expect(first).not.toBe(second);
   });
 });

@@ -211,6 +211,39 @@ export function cspHeaders(
   return list;
 }
 
+// Stands for the response's nonce source in a policy worked out once. A config source can
+// hold no NUL, so it cannot occur in one by chance.
+const NONCE_SOURCE_SLOT = "'nonce-\u0000'";
+
+function singleNonce(inline: InlineSources | undefined): string | null {
+  if (inline === undefined || inline.scriptSrc.length !== 1 || inline.styleSrc.length !== 1) {
+    return null;
+  }
+  const [source] = inline.scriptSrc;
+  if (source === undefined || !source.startsWith("'nonce-")) return null;
+  return Object.is(source, inline.styleSrc[0]) ? source : null;
+}
+
+/**
+ * `cspHeaders` for one server's settings. The policy for a page sealed with one nonce, the
+ * common case, is worked out once and only the nonce put in per response; any other
+ * response's policy is built as `cspHeaders` builds it.
+ */
+export function createCspHeaders(
+  settings: SecuritySettings,
+): (inline: InlineSources | undefined, extra?: CspAdditions) => [string, string][] {
+  if (settings.csp === false) return () => [];
+  const template = cspHeaders(settings, {
+    scriptSrc: [NONCE_SOURCE_SLOT],
+    styleSrc: [NONCE_SOURCE_SLOT],
+  }).map(([name, value]): [string, string[]] => [name, value.split(NONCE_SOURCE_SLOT)]);
+  return (inline, extra) => {
+    const nonce = extra === undefined ? singleNonce(inline) : null;
+    if (nonce === null) return cspHeaders(settings, inline, extra);
+    return template.map(([name, parts]): [string, string] => [name, parts.join(nonce)]);
+  };
+}
+
 /** True for a response the CSP covers: an HTML document. */
 export function isHtmlResponse(response: Response): boolean {
   return response.headers.get("content-type")?.toLowerCase().includes("text/html") ?? false;

@@ -6,14 +6,17 @@ import { state } from "../../src/reactivity/state";
 import {
   _attachInlineSources,
   _collectInlineSources,
+  _fillMarks,
   _INLINE_MARK,
   _INLINE_SLOT,
   _inlinePolicyFor,
   _inlineSourcesOf,
   _mergeInlineSources,
+  _newNonce,
   _PER_REQUEST_MARK,
   _sealInline,
   _sealUnmarked,
+  _splitAtMarks,
   _trustAppScripts,
   _unmarkInline,
 } from "../../src/ssr/inline-sources";
@@ -478,6 +481,86 @@ describe("_unmarkInline(): markup served as data, not a document", () => {
       `<script nonce="own">x()</script>`;
     expect(_unmarkInline(html)).toBe(
       `<script src="/a.js"></script><style>a{}</style><script nonce="own">x()</script>`,
+    );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-153: a shell split at its marks once, sealed per response by a join
+// ---------------------------------------------------------------------------
+
+describe("_splitAtMarks() and _fillMarks(): what _sealInline makes, without searching the shell", () => {
+  const head =
+    `<!doctype html><html><head><style${_INLINE_MARK}>a{}</style>` +
+    `<script${_PER_REQUEST_MARK}>patch()</script></head><body>`;
+  const tail = `<script type="module" src="/entry.js"${_INLINE_MARK}></script></body></html>`;
+
+  it("a nonce: the same document as sealing it whole", () => {
+    for (const content of [
+      "<main>plain</main>",
+      `<script src="/app.js"${_INLINE_MARK}></script>`,
+    ]) {
+      const sealed = _sealInline(head + content + tail, "nonce");
+      const source = sealed.sources.scriptSrc[0] ?? "";
+      const attribute = ` nonce="${source.slice("'nonce-".length, -1)}"`;
+      const joined =
+        _splitAtMarks(head).join(attribute) +
+        _fillMarks(content, attribute) +
+        _splitAtMarks(tail).join(attribute);
+      expect(joined).toBe(sealed.html);
+      expect(joined).not.toContain(_INLINE_SLOT);
+    }
+  });
+
+  it("joined with nothing: the same document as _unmarkInline", () => {
+    const content = `<p>x</p><style${_INLINE_MARK}>b{}</style>`;
+    const joined =
+      _splitAtMarks(head).join("") + _unmarkInline(content) + _splitAtMarks(tail).join("");
+    expect(joined).toBe(_unmarkInline(head + content + tail));
+  });
+
+  it("a part with no mark is one piece; _newNonce is fresh each call", () => {
+    expect(_splitAtMarks("<p>none</p>")).toEqual(["<p>none</p>"]);
+    expect(_fillMarks("<p>none</p>", ' nonce="n"')).toBe("<p>none</p>");
+    expect(_newNonce()).not.toBe(_newNonce());
+    expect(_newNonce()).toMatch(/^[A-Za-z0-9+/]{22}==$/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-69 review: a built page's <link rel="modulepreload"> tags are covered too
+// ---------------------------------------------------------------------------
+describe("_sealInline(): marked modulepreload links", () => {
+  const LINKS =
+    `<link rel="modulepreload" href="/routes/a-1.js"${_INLINE_MARK}>` +
+    `<link rel="modulepreload" href="/routes/_layout-2.js"${_INLINE_MARK}>`;
+  const PAGE = `<html><body>${LINKS}<script type="module" src="/e.js"${_INLINE_MARK}></script></body></html>`;
+
+  it("nonce: each link carries the response's nonce", () => {
+    const { html, sources } = _sealInline(PAGE, "nonce");
+    const nonce = nonceOf(sources.scriptSrc[0]);
+    expect(html).toContain(`<link rel="modulepreload" href="/routes/a-1.js" nonce="${nonce}">`);
+    expect(html).toContain(
+      `<link rel="modulepreload" href="/routes/_layout-2.js" nonce="${nonce}">`,
+    );
+    expect(html).not.toContain(_INLINE_SLOT);
+  });
+
+  it("hash: the links are added by a hashed script, which the policy lists", () => {
+    const { html, sources } = _sealInline(PAGE, "hash");
+    expect(html).not.toContain(_INLINE_SLOT);
+    expect(html).not.toContain("<link");
+    const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1] ?? "");
+    const loader = scripts.find((body) => body.includes("modulepreload"));
+    expect(loader).toBeDefined();
+    expect(loader).toContain('"/routes/a-1.js"');
+    expect(loader).toContain('"/routes/_layout-2.js"');
+    expect(sources.scriptSrc).toContain(sha256(loader ?? ""));
+  });
+
+  it("unmarked: the marks go and the links stay", () => {
+    expect(_unmarkInline(LINKS)).toBe(
+      '<link rel="modulepreload" href="/routes/a-1.js"><link rel="modulepreload" href="/routes/_layout-2.js">',
     );
   });
 });

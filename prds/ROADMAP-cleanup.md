@@ -269,7 +269,7 @@ it, and is worth doing as its own small piece of work rather than smuggled into 
 
 **`apps/website` is 10,312 lines with zero tests**, the largest untested surface in the repository.
 
-**The website PRDs claim nothing was built.** PRDs 40 through 44 hold 17 unticked tasks between
+**The website PRDs claim nothing was built.** PRDs 40 through 44 held 17 unticked tasks between
 them while `apps/website` exists and is served. Either the work was done without ticking, or it was
 done differently from the spec. The generated index now makes the discrepancy visible instead of
 reporting "Pending (0)".

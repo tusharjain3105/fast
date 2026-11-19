@@ -83,7 +83,7 @@ test.describe("an SSR page", () => {
     expect(errors).toEqual([]);
   });
 
-  test("a navigation = \"server\" route is fetched as a partial", async ({ page }) => {
+  test('a navigation = "server" route is fetched as a partial', async ({ page }) => {
     await page.goto("/");
     await markWindow(page);
     const partial = page.waitForResponse((r) => r.url().includes("/__fast/nav/server-nav"));
@@ -110,7 +110,11 @@ for (const mode of ["static", "isr"]) {
 test.describe("no dev code in the browser", () => {
   test("the page and client entry carry no HMR client or devtools", async ({ request }) => {
     const html = await (await request.get("/")).text();
-    const entry = await (await request.get("/.fast/dist/client-entry.js")).text();
+    // Content-hashed (PRD-69): the page names it.
+    const entryUrl = /\/\.fast\/dist\/client-entry-[a-z0-9]{8}\.js/.exec(html)?.[0] ?? "";
+    const response = await request.get(entryUrl);
+    expect(response.status()).toBe(200);
+    const entry = await response.text();
     for (const text of [html, entry]) {
       expect(text).not.toContain("__fast_hmr");
       expect(text).not.toContain("__FAST_DEVTOOLS__");

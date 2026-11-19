@@ -18,7 +18,7 @@ export const POST = route({ params: Params, body: z.object({ name: z.string() })
   renameUser(params.id, body.name));
 // PUT, PATCH, DELETE, HEAD, OPTIONS likewise
 
-export const path = "/u/:id";      // optional: serve this file at another URL
+export const path = "/u/[id]";      // optional: serve this file at another URL
 ```
 
 ```ts
@@ -39,11 +39,30 @@ Discrimination order:
 
 A method with no matching export returns `405` with an `Allow` header listing what the file does export. A file with a `GET` export, or a page, also lists `HEAD`, because `GET` answers `HEAD` when the file has no `HEAD` export of its own.
 
-`export const path` must be a string literal starting with `/`, built from plain segments, `:name` params and one trailing `*name` catch-all. Two files that resolve to the same URL may split capabilities (one the page, one the `GET`), but two pages, two handlers for one method, or two spellings of the same params fail at startup naming both files.
+`export const path` must be a string literal starting with `/`, built from plain segments, `[name]` params and one trailing `[...name]` catch-all, the same syntax as file and folder names. The old `:name` and `*name` forms stop startup with the bracket form to use. Two files that resolve to the same URL may split capabilities (one the page, one the `GET`), but two pages, two handlers for one method, or two spellings of the same params fail at startup naming both files.
 
 A `_`-prefixed file or folder is never a route, so the override is also how a URL starting with `_` is served: `export const path = "/_health"` in `routes/health.ts`. Paths starting with `/__` are reserved for Fast's dev tools. See [routing](introduction.mdx).
 
-`fast dev` and `fast build` write `.fast/routes.d.ts`, a route map keyed by file path (`/users/[id]`) or by the `path` override. `Ctx<"...">` and `LoaderArgs<"...">` accept only keys in that map, and type `params` from it: `[id]` and `:id` are strings, `[...rest]` and `*rest` are `string[]`. Plain `Ctx`, or no annotation at all, keeps working.
+`fast dev` and `fast build` write `.fast/routes.d.ts`, a route map keyed by file path (`/users/[id]`) or by the `path` override, and a `./$types` module for every route, so a route file types itself without writing its path:
+
+```tsx
+// routes/users/[id].tsx
+import type { Ctx, LoaderArgs, PageProps } from "./$types";
+
+export async function GET({ params }: Ctx) {}            // params.id: string
+export async function loader({ params }: LoaderArgs) {}  // same
+export default function User({ data, params }: PageProps<typeof loader>) {}
+```
+
+`./$types` exports `Params`, `Ctx`, `LoaderArgs`, `PageProps<typeof loader>` and `Route`, with `params` from the file path or from `export const path` when there is one: `[id]` is a string, `[...rest]` a `string[]`. The files live in `.fast/types/`, mirrored over the project by one tsconfig entry, which every scaffolded app has:
+
+```json
+{ "compilerOptions": { "rootDirs": [".", ".fast/types"] } }
+```
+
+So `tsc`, `bun run check` and the editor all resolve it once it has been written: `fast dev` and `fast build` keep it current, and `fast types` writes it (with `.fast/routes.d.ts`) and exits, for a fresh checkout or a CI job before `tsc`. A scaffolded app runs it after install and has it as `bun run types`. `./$types` is one module per folder. When the route files of a folder take different params (`index.tsx` beside `[id].tsx`), it names the per-file modules instead, and each file imports its own: `./[id].$types`, `./index.$types`. Every route file has one, whatever its folder holds.
+
+For code outside a route file, such as a shared helper, `Ctx<"/users/[id]">` and `LoaderArgs<"/users/[id]">` from `@fast/core` take the route's key and accept only keys in the map. Plain `Ctx`, or no annotation at all, keeps working.
 
 ### Route exports
 
@@ -61,7 +80,7 @@ Every export Fast reads from a route file. `P` is the route's key in the map.
 | `OPTIONS` | `(ctx: Ctx<P>) => unknown` | none, 405 with an Allow header | Answers OPTIONS requests to the URL. Return a Response, or data sent as JSON. |
 | `socket` | `defineSocket({...})` | none, no WebSocket | A WebSocket at the URL, typed for `socket(path)` in the browser. |
 | `loader` | `(args: LoaderArgs<P>) => data or Response` | none, the page gets no data | Loads the page's data on the server, for a full load and each client navigation. Needs a default export in the same file. |
-| `path` | string literal, `"/u/:id"` | the file path | Serves the file at another URL. |
+| `path` | string literal, `"/u/[id]"` | the file path | Serves the file at another URL. |
 | `navigation` | `"server"` string literal | client rendering | `server`: a client navigation fetches a server-rendered partial instead. |
 | `renderMode` | `"ssr"`, `"static"`, `"isr"` or `"ppr"` | `"ssr"` | How and when the page is rendered and cached. |
 | `revalidate` | number, seconds | `60` | ISR: how long a cached page is served before it is rendered again in the background. 0 never caches. |
@@ -70,6 +89,9 @@ Every export Fast reads from a route file. `P` is the route's key in the map.
 | `params` | `() => Params[]` or a Promise of one | none, one render of the bare path | Static pages: the param sets `fast build` pre-renders. |
 | `title` | string, or `(params, { data }) => string` | the nearest layout `title`, then the config `title`, then `"Fast App"` | The document title, in the served HTML on every load and set on every client navigation. A function gets the loader result as `data`. |
 | `titleTemplate` | string with exactly one `%s` | none, titles are not wrapped | Read from a `_layout`: wraps the title of every page beneath it, inner layouts first, then the config `titleTemplate`. |
+| `description` | string, or `(params, { data }) => string` | the nearest layout `description`, then `seo.description` | With a `seo` block: the meta and Open Graph description, in the served HTML and on client navigation. Read from a `_layout` too. |
+| `image` | string, or `(params, { data }) => string` | the nearest layout `image`, then `seo.image` | With a `seo` block: the `og:image` social preview, a path in `public/` or an http or https URL. Read from a `_layout` too. |
+| `sitemap` | `false` | listed, for a static path or each `params()` set | `false`: the page is left out of the generated `sitemap.xml`. |
 | `csrf` | `false` | checked, a form or untyped request needs the visitor's token | `false`: this route's handlers take unsafe requests without a CSRF token, for a webhook whose sender has none. |
 | `guard` | `GuardFn` | none | Deprecated: Studio shows it, but file routes never run it. Use a `_middleware.ts`. |
 
@@ -87,7 +109,7 @@ export const HEAD: Route<"/users/[id]">["HEAD"] = () => new Response(null, { sta
 
 `Route<P>` types `params` for the handlers, the loader, `title` and `params` from the route map, as `Ctx<P>` and `LoaderArgs<P>` do. Under the default `validation: "required"`, a handler that reads `params`, `query`, `headers` or `body` is written with [`route()`](../server/validation.mdx) instead, and its input is typed from the schema; `Route<P>` and `Ctx<P>` type the handlers that read none, and every handler under `validation: "optional"`.
 
-Do not annotate a loader with `Route<P>["loader"]`. The annotation replaces the loader's own return type with `unknown`, so `PageProps<typeof loader>` types `data` as unknown. Type its argument instead: `loader({ params }: LoaderArgs<"/users/[id]">)`.
+Do not annotate a loader with `Route<P>["loader"]`. The annotation replaces the loader's own return type with `unknown`, so `PageProps<typeof loader>` types `data` as unknown. Type its argument instead: `loader({ params }: LoaderArgs)`, with `LoaderArgs` from `./$types`.
 
 Without any annotation, `.fast/routes.d.ts` still checks each route file against `Route<its path>`, so `tsc` and the editor flag `export const revalidate = "60"` or `export const renderMode = "fast"`. The error is reported in `.fast/routes.check.ts`, on the line for that route, and names the file and the export. The check lives there, in a `.ts` file the declaration file references, because `skipLibCheck` skips a `.d.ts`. A handler may also take the looser `RouteHandlerContext`.
 
@@ -186,8 +208,8 @@ export async function GET({ request }: RouteHandlerContext) {
 Give an old URL to a file without moving it:
 
 ```tsx
-// routes/legacy-profile.tsx serves /u/:id
-export const path = "/u/:id";
+// routes/legacy-profile.tsx serves /u/123
+export const path = "/u/[id]";
 
 export const GET = route({ params: z.object({ id: z.string() }) }, ({ params }) =>
   findUser(params.id),

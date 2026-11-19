@@ -883,7 +883,9 @@ describe("fast dev: editing a urls flow refreshes its pages' step paths (task 4 
         TASK4["flows/stepper.flow.ts"].replace("second: {}", "second: {}, third: {}"),
       );
       let status = 404;
-      for (let i = 0; i < 60 && status === 404; i++) {
+      // Up to 30 s: under a parallel suite the file watcher and the rebuild can lag well past 6 s.
+      const deadline = Date.now() + 30_000;
+      while (status === 404 && Date.now() < deadline) {
         await Bun.sleep(100);
         status = (await fetch(`${server.origin}/stepper/third`, { redirect: "manual" })).status;
       }

@@ -13,12 +13,12 @@ with a hand-written `server.ts`; none of that is how the app works. What is
 there today:
 
 - `package.json` runs `bun fast dev|build|start`; Tailwind v4 comes in through
-  `@tailwindcss/postcss`, and `pages/global.css` (`@import "tailwindcss"` plus
-  `@source "./**/*.tsx"`) is imported by `pages/_layout.tsx`. There is no
+  `@tailwindcss/postcss`, and `routes/global.css` (`@import "tailwindcss"` plus
+  `@source "./**/*.tsx"`) is imported by `routes/_layout.tsx`. There is no
   `server.ts` and no `/global.css` route.
-- `pages/_layout.tsx` has the logo, nav links (Home, Docs, Examples, Blog,
+- `routes/_layout.tsx` has the logo, nav links (Home, Docs, Examples, Blog,
   Compare) with `data-active`, a mobile hamburger menu on `state()`, a
-  dark/light toggle backed by `pages/theme.ts` (`themeStore`), a search button,
+  dark/light toggle backed by `routes/theme.ts` (`themeStore`), a search button,
   a search overlay, and a four-column footer.
 - The search overlay never opens. A probe on 2026-10-10 pressed Ctrl+K on `/`
   and the overlay stayed `display: none`. The overlay and its panel use
@@ -36,11 +36,11 @@ there today:
 - No e2e config: `apps/website` has no `playwright.config.ts` and no `e2e/`,
   and the root `test:e2e` script does not run it.
 
-After PRD-74 task 5 the routes are `pages/index.tsx`, `pages/docs/index.tsx`,
-`pages/examples/index.tsx`, `pages/examples/<name>/index.tsx`,
-`pages/compare/index.tsx`, `pages/blog/index.tsx` and
-`pages/blog/[slug]/index.tsx`. Shared non-route modules live under
-`_`-prefixed files or folders (`pages/examples/_shell.tsx` already does).
+After PRD-74 task 5 the routes are `routes/index.tsx`, `routes/docs/index.tsx`,
+`routes/examples/index.tsx`, `routes/examples/<name>/index.tsx`,
+`routes/compare/index.tsx`, `routes/blog/index.tsx` and
+`routes/blog/[slug]/index.tsx`. Shared non-route modules live under
+`_`-prefixed files or folders (`routes/examples/_shell.tsx` already does).
 
 ## Decisions
 
@@ -50,8 +50,8 @@ After PRD-74 task 5 the routes are `pages/index.tsx`, `pages/docs/index.tsx`,
 | Nav links | Home, Docs, Examples, Blog, Compare (Blog was added after the old spec; kept) |
 | Theme | Dark by default; the shipped toggle stays in the layout. Whether every page honours it is an open question (see below) |
 | Search modal behaviour | Owned by the in-flight modal bug fix, not this PRD |
-| Search state | A module-level store in `pages/_ui/search.ts`, imported by the layout, so PRD-42 can register docs entries |
-| e2e | Playwright config in `apps/website/playwright.config.ts`, specs in `apps/website/e2e/`, same shape as `apps/blog` (dev server on its own port) |
+| Search state | A module-level store in `routes/_ui/search.ts`, imported by the layout, so PRD-42 can register docs entries |
+| e2e | Playwright config in `apps/website/playwright.config.ts`, specs in `apps/website/e2e/`, same shape as `apps/starters/blog` (dev server on its own port) |
 
 ## Functional requirements
 
@@ -70,7 +70,7 @@ below `md`, with no horizontal scroll at 375px caused by the layout itself.
 Community and More entries that have no destination are either real links or
 removed (open question).
 
-**FR4 Exported search state.** `pages/_ui/search.ts` exports the search store
+**FR4 Exported search state.** `routes/_ui/search.ts` exports the search store
 (`open`, `query`, `selected`) and a `registerSearchItems(items)` function. The
 layout reads the store and its items instead of local `state()` and the
 hardcoded list; the existing page, primitive and example entries are
@@ -81,7 +81,7 @@ registered from there. PRD-42 adds the docs index through the same function.
 - e2e (new `apps/website/e2e/`): every route returns 200 with its `<h1>`;
   active nav link per route; hamburger opens and closes at 375px; theme toggle
   flips the layout background; footer causes no horizontal scroll at 375px.
-- Unit test `apps/website/tests/search.test.ts` for `pages/_ui/search.ts`:
+- Unit test `apps/website/tests/search.test.ts` for `routes/_ui/search.ts`:
   registering items, filtering by title, section and keywords, dedupe on
   repeated registration.
 - Ctrl+K open, Escape close and arrow navigation are asserted by the modal
@@ -99,7 +99,7 @@ Follow-ups for task 4 (search state for PRD-42), from the review:
 - Add a focus trap and return focus to the Search button on close (`aria-modal` is set).
 - `aria-selected` on links is invalid: use `role="listbox"` and `role="option"` (or a combobox).
 - Enter does a full page load; switch to client navigation.
-- The header Search button has dark-only colors and is nearly invisible in light mode (being fixed with PRD-42 task 1).
+- The header Search button has dark-only colors and is nearly invisible in light mode (fixed with PRD-42 task 2 and the search modal fix).
 - The website e2e config uses `retries: 1` and `reuseExistingServer`; CI should run with 0 retries.
 
 ## Open questions
@@ -112,8 +112,8 @@ Follow-ups for task 4 (search state for PRD-42), from the review:
 ## Out of scope
 
 - Fixing the search modal's events (separate bug fix in flight).
-- The blog (`pages/blog/`), SSE (`pages/sse/`, `pages/api.ts`) and WebSocket
-  (`pages/ws/`) demo pages, which no website PRD owns. `fast dev` already warns
-  that `pages/api.ts` is deprecated (removed in PRD-56).
+- The blog (`routes/blog/`), SSE (`routes/sse/`, `routes/api.ts`) and WebSocket
+  (`routes/ws/`) demo pages, which no website PRD owns. `fast dev` already warns
+  that `routes/api.ts` is deprecated (removed in PRD-56).
 - Page content: landing (PRD-41), docs (PRD-42), examples (PRD-43), compare
   (PRD-44).

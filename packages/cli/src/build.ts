@@ -14,10 +14,23 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { _renderOutletSSR } from "../../core/src/dom/layout-outlet";
+import { isEnvBuildError } from "../../core/src/env";
 import { LOADER_STATE_KEY } from "../../core/src/router/loader";
 import type { RouteComponent, RouteConfig } from "../../core/src/router/routes";
 import type { ScannedRoute } from "../../core/src/router/scanner";
-import { resolveTitle, type TitleConfig, type TitleModule } from "../../core/src/router/title";
+import {
+  canonicalUrl,
+  resolveSeo,
+  type SeoConfig,
+  seoHeadHtml,
+  type SeoModule,
+} from "../../core/src/router/seo";
+import {
+  DEFAULT_TITLE,
+  resolveTitle,
+  type TitleConfig,
+  type TitleModule,
+} from "../../core/src/router/title";
 import { _setSSRUrl } from "../../core/src/router/url";
 import {
   _INLINE_MARK,
@@ -28,6 +41,7 @@ import {
 import { _runPrebuild } from "../../core/src/ssr/prebuild";
 import { renderToString } from "../../core/src/ssr/render";
 import { runWithServerUrl } from "../../core/src/ssr/server-url";
+import { serverDefine } from "./build-define";
 import {
   DEFAULT_DOCUMENT_CONFIG,
   type DocumentConfig,
@@ -35,6 +49,7 @@ import {
   viewportTag,
 } from "./document-config";
 import { runLoader } from "./route-loader";
+import { badParam, fillPath } from "./seo-files";
 import { titleTag } from "./title-config";
 
 // Long-lived cache directive for content-hashed client assets. Safe to cache
@@ -54,7 +69,7 @@ export interface AssetManifestEntry {
 // server can resolve a matched route → its hashed assets without re-scanning.
 export type AssetManifest = Record<string, AssetManifestEntry>;
 
-/** The script a built page boots from: the client entry `fast build` writes. */
+/** The script a page built before the client manifest boots from (PRD-69 hashes the entry). */
 export const PROD_BOOT_SCRIPT = `<script type="module" src="/.fast/dist/client-entry.js"${_INLINE_MARK}></script>`;
 
 /**
@@ -85,6 +100,115 @@ function routeIdentity(filePath: string, projectRoot: string): string {
   const rel = path.relative(projectRoot, filePath).split(path.sep).join("/");
   const ext = path.extname(rel);
   return ext ? rel.slice(0, -ext.length) : rel;
+}
+
+/**
+ * What a client build serves, read by `fast start` (PRD-69): the client entry's URL, each
+ * page and layout module's chunk URL keyed by its project-relative source path, and the
+ * URLs whose names carry a content hash, which alone may be cached forever.
+ */
+export interface ClientManifest {
+  entry: string;
+  modules: Record<string, string>;
+  hashed: string[];
+}
+
+export const CLIENT_MANIFEST_FILE = "client.json";
+
+/** Stands in for a module's chunk URL in the generated client entry until the build names it. */
+export function preloadPlaceholder(projectRoot: string, filePath: string): string {
+  return `__FAST_PRELOAD__${projectRelative(projectRoot, filePath)}__`;
+}
+
+function projectRelative(projectRoot: string, filePath: string): string {
+  return path.relative(projectRoot, filePath).split(path.sep).join("/");
+}
+
+type HashedOutput = BuildOutput & { hash?: string | null };
+
+/**
+ * Names each module's chunk from the build's outputs, writes those URLs over the client
+ * entry's placeholders, and saves the client manifest. Bun's hash of the entry already
+ * covers the chunk names it imports, so the URLs written in do not make its name stale.
+ */
+export function finishClientBuild(input: {
+  outputs: HashedOutput[];
+  clientDir: string;
+  outDir: string;
+  projectRoot: string;
+  entryFile: string;
+  modules: readonly string[];
+}): ClientManifest {
+  const { outputs, clientDir, projectRoot } = input;
+  const urlOf = (output: BuildOutput): string =>
+    `/${path.relative(clientDir, output.path).split(path.sep).join("/")}`;
+  function chunkFor(file: string): BuildOutput | undefined {
+    const identity = routeIdentity(file, projectRoot);
+    return outputs.find(
+      (o) =>
+        o.kind === "entry-point" &&
+        o.path.endsWith(".js") &&
+        sameSource(normaliseOutput(o.path, clientDir), identity),
+    );
+  }
+  const entryOutput = chunkFor(input.entryFile);
+  if (entryOutput === undefined) throw new Error("The client build wrote no client entry.");
+  const modules: Record<string, string> = {};
+  for (const file of input.modules) {
+    const output = chunkFor(file);
+    if (output === undefined) throw new Error(`The client build wrote no chunk for ${file}.`);
+    modules[projectRelative(projectRoot, file)] = urlOf(output);
+  }
+  const code = readFileSync(entryOutput.path, "utf8").replace(
+    /__FAST_PRELOAD__(.+?)__/g,
+    (placeholder, source: string) => modules[source] ?? placeholder,
+  );
+  if (code.includes("__FAST_PRELOAD__")) {
+    throw new Error("The client entry names a module the client build wrote no chunk for.");
+  }
+  writeFileSync(entryOutput.path, code);
+  const hashed = outputs
+    .filter((o) => typeof o.hash === "string" && path.basename(o.path).includes(`-${o.hash}.`))
+    .map(urlOf);
+  const manifest: ClientManifest = { entry: urlOf(entryOutput), modules, hashed };
+  writeFileSync(path.join(input.outDir, CLIENT_MANIFEST_FILE), JSON.stringify(manifest, null, 2));
+  return manifest;
+}
+
+/** The client manifest `fast build` wrote; null for a build from before it. */
+export function readClientManifest(outDir: string): ClientManifest | null {
+  const file = path.join(outDir, CLIENT_MANIFEST_FILE);
+  if (!existsSync(file)) return null;
+  return JSON.parse(readFileSync(file, "utf8")) as ClientManifest;
+}
+
+/** The script a built page boots from, the client entry at `entryUrl`. */
+export function bootScriptFor(entryUrl: string): string {
+  return `<script type="module" src="${entryUrl}"${_INLINE_MARK}></script>`;
+}
+
+/** A built page's or layout's chunk URL, from the client manifest. */
+export function builtModuleUrl(
+  manifest: ClientManifest,
+  projectRoot: string,
+  filePath: string,
+): string | undefined {
+  return manifest.modules[projectRelative(projectRoot, filePath)];
+}
+
+/**
+ * `<link rel="modulepreload">` for a built page's route and layout chunks (PRD-69): the
+ * client entry imports them after it loads, and these fetch them alongside it instead.
+ */
+export function modulePreloadLinks(urls: readonly string[]): string {
+  // Marked like Fast's scripts: sealing gives each the nonce, or on a hashed page a
+  // hashed script that adds them.
+  return urls
+    .map(
+      (url) =>
+        `<link rel="modulepreload" href="${url.replace(/&/g, "&amp;").replace(/"/g, "&quot;")}"${_INLINE_MARK}>`,
+    )
+    .join("");
 }
 
 // Bun roots output at the common ancestor of every entrypoint and resolved
@@ -196,10 +320,16 @@ export interface PrerenderOptions {
   bootScript?: string;
   /** fast.config.ts `title` and `titleTemplate`, already validated. */
   titleConfig?: TitleConfig;
+  /** The seo block's values and `server.origin` (PRD-127); absent, no SEO tags are written. */
+  seo?: SeoConfig;
+  /** The manifest, theme color and icon tags (PRD-128); empty or absent without an app block. */
+  appTags?: string;
   /** fast.config.ts `lang` and `viewport`; their defaults when absent. */
   document?: DocumentConfig;
   /** `security.csp.scriptSrc`: a `<script src>` in app JSX from one of these origins is trusted. */
   scriptSrc?: readonly string[];
+  /** The URLs of a page's built route and layout modules, preloaded with the boot script. */
+  preloads?: (filePath: string) => readonly string[];
 }
 
 /**
@@ -223,12 +353,13 @@ export interface StaticBuildResult {
 
 // Wrap pre-rendered component HTML in a minimal full document. The fast-state
 // script is already embedded inside `content` by renderToString. `title` is the
-// raw resolved title; undefined keeps "Fast App".
+// raw resolved title; undefined keeps "Fast App". `headTags` is empty without a seo or app block.
 function wrapDocument(
   content: string,
   bootScript: string,
   title: string | undefined,
   document: DocumentConfig,
+  headTags: string,
 ): string {
   const root = bootScript === "" ? `<div id="root">` : `<div id="root" ${HYDRATE_ROOT_ATTRIBUTE}>`;
   return `<!DOCTYPE html>
@@ -236,13 +367,37 @@ ${htmlOpenTag(document)}
 <head>
     <meta charset="UTF-8">${document.preferenceHead}
     ${viewportTag(document)}
-    ${titleTag(title)}
+    ${titleTag(title)}${headTags}
 </head>
 <body style="margin:0">
     ${root}${content}</div>
     ${bootScript}
 </body>
 </html>`;
+}
+
+// A pre-rendered page's SEO tags (PRD-127), resolved as the server resolves them.
+function staticSeoTags(
+  route: { description?: unknown; image?: unknown; layoutTitles?: readonly SeoModule[] },
+  urlPath: string,
+  params: Record<string, string>,
+  data: unknown,
+  title: string | undefined,
+  seo: SeoConfig | undefined,
+): string {
+  if (seo === undefined) return "";
+  const resolved = resolveSeo({
+    page: { description: route.description, image: route.image },
+    layouts: route.layoutTitles ?? [],
+    params,
+    data,
+    config: seo,
+  });
+  return seoHeadHtml({
+    title: title ?? DEFAULT_TITLE,
+    ...resolved,
+    url: canonicalUrl(urlPath, seo.origin),
+  });
 }
 
 // "/" → "index.html"; "/about" → "about/index.html".
@@ -252,21 +407,38 @@ function pathToFile(urlPath: string, outputDir: string): string {
   return path.join(dir, "index.html");
 }
 
-// "/blog/:slug" + { slug: "hello" } → "/blog/hello".
-function fillParams(template: string, params: Record<string, string>): string {
-  return template.replace(/:([a-zA-Z0-9_]+)/g, (_, name) => params[name] ?? name);
-}
-
 function isPrebuiltRefusal(failure: unknown): failure is Error {
-  return (
-    failure instanceof Error && Object.is((failure as { code?: unknown }).code, "FLOW_PREBUILT")
-  );
+  if (!(failure instanceof Error)) return false;
+  const code = (failure as { code?: unknown }).code;
+  return Object.is(code, "FLOW_PREBUILT") || Object.is(code, "CSRF_PREBUILT");
 }
 
 // prerenderStaticRoutes — render every `render: 'static'` route to a standalone
 // HTML file with its stylesheets and the boot script, written to dist/static/{path}.
 // The output requires no SSR middleware to serve. A route's loader runs once per
 // path, with that path's params, and its data rides in the hydration state.
+/** PRD-129: an env build error, prefixed with the page it stopped. */
+export function onPage(urlPath: string, failure: Error): Error {
+  failure.message = `${urlPath}: ${failure.message}`;
+  return failure;
+}
+
+const PARAM_VALUE_ERROR = "FAST_PARAM_VALUE";
+
+function paramValueError(page: string, bad: { name: string; value: string }): Error {
+  const error = new Error(
+    `${page}: params() gave ${bad.name} = ${JSON.stringify(bad.value)}, which cannot be one URL ` +
+      `segment. A value must not be empty, "." or "..", or contain "/".`,
+  );
+  (error as Error & { code: string }).code = PARAM_VALUE_ERROR;
+  return error;
+}
+
+/** True for the build error a params() value that is not a URL segment raises. */
+export function isParamValueError(error: unknown): error is Error {
+  return error instanceof Error && Object.is((error as { code?: unknown }).code, PARAM_VALUE_ERROR);
+}
+
 export async function prerenderStaticRoutes(
   routes: PrerenderRoute[],
   options: PrerenderOptions,
@@ -286,8 +458,11 @@ type PrerenderRoute = Omit<RouteConfig, "loader"> & {
   hydrate?: boolean;
   /** The page module's `title` export. */
   title?: unknown;
-  /** The layouts' title exports, outermost first, as `layouts` lists their components. */
-  layoutTitles?: readonly TitleModule[];
+  /** The page module's `description` and `image` exports (PRD-127). */
+  description?: unknown;
+  image?: unknown;
+  /** The layouts' title and seo exports, outermost first, as `layouts` lists their components. */
+  layoutTitles?: readonly (TitleModule & SeoModule)[];
 };
 
 async function prerenderTrusted(
@@ -298,8 +473,11 @@ async function prerenderTrusted(
       hydrate?: boolean;
       /** The page module's `title` export. */
       title?: unknown;
-      /** The layouts' title exports, outermost first, as `layouts` lists their components. */
-      layoutTitles?: readonly TitleModule[];
+      /** The page module's `description` and `image` exports (PRD-127). */
+      description?: unknown;
+      image?: unknown;
+      /** The layouts' title and seo exports, outermost first, as `layouts` lists their components. */
+      layoutTitles?: readonly (TitleModule & SeoModule)[];
     }
   >,
   options: PrerenderOptions,
@@ -324,20 +502,33 @@ async function prerenderTrusted(
     const entry = route.filePath ? options.manifest[route.filePath] : undefined;
 
     for (const params of paramSets) {
-      const urlPath = Object.keys(params).length > 0 ? fillParams(route.path, params) : route.path;
+      // `..` or a `/` would land on another page's file, the home page's for `/p/..`.
+      const bad = badParam(route.path, params);
+      if (bad !== null) throw paramValueError(route.path, bad);
+      // Encoded, so the file, the canonical URL and sitemap.xml name the page alike.
+      const urlPath = Object.keys(params).length > 0 ? fillPath(route.path, params) : route.path;
+      if (urlPath === null) {
+        skip(route.path, `params() gave ${JSON.stringify(params)}, which is missing a param`);
+        continue;
+      }
 
       const url = new URL(urlPath, "http://localhost");
       let loaded: Awaited<ReturnType<typeof runLoader>>;
       try {
         const request = new Request(url);
-        loaded = await runWithServerUrl(request, route.path, () =>
-          runLoader(
-            { loader: route.loader },
-            { url, params, query: {}, request, locals: {} },
-            route.path,
+        // A prebuild, as the render below is: a loader reading the visitor refuses.
+        loaded = await _runPrebuild(() =>
+          runWithServerUrl(request, route.path, () =>
+            runLoader(
+              { loader: route.loader },
+              { url, params, query: {}, request, locals: {} },
+              route.path,
+            ),
           ),
         );
       } catch (failure) {
+        // An unset server key is not a page to answer live: the build says which page and key.
+        if (isEnvBuildError(failure)) throw onPage(urlPath, failure);
         skip(urlPath, failure instanceof Error ? failure.message : String(failure));
         continue;
       }
@@ -375,11 +566,17 @@ async function prerenderTrusted(
       } catch (failure) {
         // A page that renders a flow depends on the visitor: `fast start` renders it per
         // request instead (PRD-150). Any other render error still fails the build.
+        if (isEnvBuildError(failure)) throw onPage(urlPath, failure);
         if (!isPrebuiltRefusal(failure)) throw failure;
         skip(urlPath, failure.message);
         continue;
       }
-      const bootScript = route.hydrate === false ? "" : (options.bootScript ?? "");
+      const preloads =
+        route.filePath === undefined ? [] : (options.preloads?.(route.filePath) ?? []);
+      const bootScript =
+        route.hydrate === false || options.bootScript === undefined
+          ? ""
+          : modulePreloadLinks(preloads) + options.bootScript;
       const title = resolveTitle({
         page: { title: route.title },
         layouts: route.layoutTitles ?? [],
@@ -387,10 +584,17 @@ async function prerenderTrusted(
         data: loaded.data,
         config: options.titleConfig,
       });
+      const seoTags = staticSeoTags(route, urlPath, params, loaded.data, title, options.seo);
       // Served to everyone as written, so hashed: a nonce here would be a constant.
       const { html, sources } = _sealInline(
         injectStylesheets(
-          wrapDocument(content, bootScript, title, options.document ?? DEFAULT_DOCUMENT_CONFIG),
+          wrapDocument(
+            content,
+            bootScript,
+            title,
+            options.document ?? DEFAULT_DOCUMENT_CONFIG,
+            seoTags + (options.appTags ?? ""),
+          ),
           entry,
         ),
         "hash",
@@ -431,16 +635,32 @@ export interface ServerBundleResult {
   logs: import("bun").BuildOutput["logs"];
 }
 
+// PRD-159: Fast itself is never baked into the server bundle. Every `@fast/*` import stays an
+// import, resolved from the app's node_modules when the server starts, so a patch release of
+// Fast reaches a built app with a restart and no rebuild. First, so no later plugin resolves
+// one to a source file. `fast build --compile` does not use this: a binary holds everything.
+export const fastExternalPlugin: import("bun").BunPlugin = {
+  name: "fast-external",
+  setup(build) {
+    build.onResolve({ filter: /^@fast\/[^/]+(\/.*)?$/ }, (args) => ({
+      path: args.path,
+      external: true,
+    }));
+  },
+};
+
 // buildServerBundle — bundle the server entry for production with `target: "bun"`
-// into a single runnable file. Returns the build result instead of throwing so
-// the CLI can report logs and exit cleanly on failure.
+// into a single runnable file, `@fast/*` left external. Returns the build result instead of
+// throwing so the CLI can report logs and exit cleanly on failure.
 export async function buildServerBundle(options: ServerBundleOptions): Promise<ServerBundleResult> {
   try {
     const result = await Bun.build({
       entrypoints: [options.entry],
       target: "bun",
       minify: true,
-      plugins: options.plugins ?? [],
+      // NODE_ENV read when the server runs, not frozen at the build machine's value.
+      define: serverDefine(),
+      plugins: [fastExternalPlugin, ...(options.plugins ?? [])],
     });
 
     if (result.success && result.outputs[0]) {
@@ -465,7 +685,16 @@ export async function buildServerBundle(options: ServerBundleOptions): Promise<S
 // under `staticDir`. Returns null if the resolved path escapes staticDir
 // (directory-traversal guard).
 export function staticFilePath(pathname: string, staticDir: string): string | null {
-  const clean = pathname === "/" ? "index.html" : `${pathname.replace(/^\/+/, "")}/index.html`;
+  // The build writes each param encoded; a browser sends some characters (`&`) raw.
+  const segments: string[] = [];
+  for (const segment of pathname.replace(/^\/+/, "").split("/")) {
+    try {
+      segments.push(encodeURIComponent(decodeURIComponent(segment)));
+    } catch {
+      return null;
+    }
+  }
+  const clean = pathname === "/" ? "index.html" : `${segments.join("/")}/index.html`;
   const resolved = path.resolve(staticDir, clean);
   if (
     resolved !== path.resolve(staticDir) &&

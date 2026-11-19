@@ -19,7 +19,7 @@ starter uses it: the "protected /admin area" option is a plain-cookie middleware
 |---|---|---|
 | What the auth option gives | Email and password sign-up and sign-in through `@fast/auth`, its sign-in components, and a guard on `/admin` | Keep the cookie demo |
 | Database | Choosing auth also turns on the SQLite option, since `@fast/auth` stores users | Ask separately |
-| Secrets | `.env.example` names the auth secret, and the README says how to make one | |
+| Secrets | `.env.example` names the auth secret, and the README says how to make one. PRD-129 FR5 owns `.env.example` and `env.ts` for the auth option; this PRD uses what it writes | |
 | Off switch | The option stays opt-in (default off) | |
 
 ## Functional requirements

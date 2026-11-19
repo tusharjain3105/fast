@@ -6,8 +6,8 @@ import {
   createFlowRunner,
   createSqliteFlowStore,
   devMail,
-  flow,
   type DevMailRecord,
+  flow,
   type FlowStore,
 } from "../../src/flow";
 import { _setDevMailSink } from "../../src/flow/dev-mail";

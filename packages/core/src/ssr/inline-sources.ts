@@ -14,10 +14,10 @@
 // policy blocks it.
 // ---------------------------------------------------------------------------
 
-import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes } from "node:crypto";
 
 import { _setScriptTrust } from "../dom/h";
+import { _responseScope, _runInResponseScope } from "../server/response-scope";
 
 /** The source expressions a response's inline content needs, per directive. */
 export interface InlineSources {
@@ -48,6 +48,9 @@ const MARKED_BLOCK = new RegExp(
   "g",
 );
 
+// A run of marked <link> tags: a built page's modulepreload links (PRD-69).
+const MARKED_LINKS = new RegExp(`(?:<link\\b[^>]*? nonce="${_INLINE_SLOT}"[^>]*>)+`, "g");
+
 /** Static, ISR and PPR HTML is generated once and served to everyone, so it is hashed. */
 export function _inlinePolicyFor(renderMode: string): InlinePolicy {
   return renderMode === "static" || renderMode === "isr" || renderMode === "ppr" ? "hash" : "nonce";
@@ -55,6 +58,29 @@ export function _inlinePolicyFor(renderMode: string): InlinePolicy {
 
 function newNonce(): string {
   return randomBytes(16).toString("base64");
+}
+
+/** A fresh nonce, as `_sealInline` makes one per response. */
+export function _newNonce(): string {
+  return newNonce();
+}
+
+const ANY_MARK = new RegExp(` nonce="${_INLINE_SLOT}(?:-r)?"`);
+
+/**
+ * A fixed piece of a document (a shell made once per route) split at its marks, so each
+ * response seals it with `parts.join(attribute)` instead of searching it again. Joined with
+ * ` nonce="..."` it is what `_sealInline` makes of it with the "nonce" policy; joined with ""
+ * it is `_unmarkInline`'s.
+ */
+export function _splitAtMarks(html: string): string[] {
+  return html.split(ANY_MARK);
+}
+
+/** Every mark in `html` turned into `attribute`, as `_sealInline` seals with a nonce. */
+export function _fillMarks(html: string, attribute: string): string {
+  if (!html.includes(_INLINE_SLOT)) return html;
+  return html.replaceAll(_PER_REQUEST_MARK, attribute).replaceAll(_INLINE_MARK, attribute);
 }
 
 function sha256Source(content: string): string {
@@ -103,6 +129,24 @@ function loaderFor(attributes: string): string {
 }
 
 /**
+ * Modulepreload links on a hashed page. A link has no bytes to hash, so a hashed script
+ * adds them; links a script adds are allowed by 'strict-dynamic'.
+ */
+function preloadLoaderFor(links: string): string {
+  const hrefs = [...links.matchAll(/<link\b([^>]*)>/g)].flatMap((match) =>
+    attributesOf(match[1] ?? "").flatMap(([name, value]) =>
+      Object.is(name, "href") ? [value] : [],
+    ),
+  );
+  const list = JSON.stringify(hrefs).replace(/</g, "\\u003c");
+  return (
+    `(function(){var c=document.currentScript;${list}.forEach(function(h){` +
+    `var l=document.createElement("link");l.rel="modulepreload";l.href=h;` +
+    `c.parentNode.insertBefore(l,c)})})()`
+  );
+}
+
+/**
  * An inline module on a hashed page (the dev boot script). Its hash lets it run,
  * but its static imports inherit "parser-inserted" and 'strict-dynamic' refuses
  * them. Inserted by a hashed loader it is not parser-inserted, so its imports are
@@ -144,11 +188,7 @@ export function _sealInline(
     sources.scriptSrc.push(`'nonce-${nonce}'`);
     sources.styleSrc.push(`'nonce-${nonce}'`);
     // The slot is in nothing but Fast's marks, so a plain replace finds every one.
-    const attribute = ` nonce="${nonce}"`;
-    return {
-      html: html.replaceAll(_PER_REQUEST_MARK, attribute).replaceAll(_INLINE_MARK, attribute),
-      sources,
-    };
+    return { html: _fillMarks(html, ` nonce="${nonce}"`), sources };
   }
   let nonce: string | undefined;
   if (options.lendNonce === true) {
@@ -157,31 +197,44 @@ export function _sealInline(
     sources.styleSrc.push(`'nonce-${nonce}'`);
   }
   if (!html.includes(_INLINE_SLOT)) return { html, sources };
-  const sealed = html.replace(
-    MARKED_BLOCK,
-    (_match, tag: string, before: string, perRequest: string | undefined, after: string, body) => {
-      const list = Object.is(tag, "script") ? sources.scriptSrc : sources.styleSrc;
-      if (perRequest !== undefined) {
-        nonce ??= newNonce();
-        addOnce(list, `'nonce-${nonce}'`);
-        return `<${tag}${before} nonce="${nonce}"${after}>${body}</${tag}>`;
-      }
-      const attributes = `${before}${after}`;
-      if (Object.is(tag, "script") && /\ssrc=/.test(attributes)) {
-        const loader = loaderFor(attributes);
-        addOnce(list, sha256Source(loader));
-        return `<script>${loader}</script>`;
-      }
-      if (Object.is(tag, "script") && /\stype="module"/.test(attributes)) {
-        const loader = moduleLoaderFor(attributes, body as string);
+  const sealed = html
+    .replace(MARKED_LINKS, (links) => {
+      const loader = preloadLoaderFor(links);
+      addOnce(sources.scriptSrc, sha256Source(loader));
+      return `<script>${loader}</script>`;
+    })
+    .replace(
+      MARKED_BLOCK,
+      (
+        _match,
+        tag: string,
+        before: string,
+        perRequest: string | undefined,
+        after: string,
+        body,
+      ) => {
+        const list = Object.is(tag, "script") ? sources.scriptSrc : sources.styleSrc;
+        if (perRequest !== undefined) {
+          nonce ??= newNonce();
+          addOnce(list, `'nonce-${nonce}'`);
+          return `<${tag}${before} nonce="${nonce}"${after}>${body}</${tag}>`;
+        }
+        const attributes = `${before}${after}`;
+        if (Object.is(tag, "script") && /\ssrc=/.test(attributes)) {
+          const loader = loaderFor(attributes);
+          addOnce(list, sha256Source(loader));
+          return `<script>${loader}</script>`;
+        }
+        if (Object.is(tag, "script") && /\stype="module"/.test(attributes)) {
+          const loader = moduleLoaderFor(attributes, body as string);
+          addOnce(list, sha256Source(body as string));
+          addOnce(list, sha256Source(loader));
+          return `<script>${loader}</script>`;
+        }
         addOnce(list, sha256Source(body as string));
-        addOnce(list, sha256Source(loader));
-        return `<script>${loader}</script>`;
-      }
-      addOnce(list, sha256Source(body as string));
-      return `<${tag}${attributes}>${body}</${tag}>`;
-    },
-  );
+        return `<${tag}${attributes}>${body}</${tag}>`;
+      },
+    );
   return { html: sealed, sources };
 }
 
@@ -279,21 +332,20 @@ export function _trustAppScripts(scriptSrc: readonly string[] | null): void {
 
 const attached = new WeakMap<Response, InlineSources>();
 
-// What the responses made while answering one request needed. A middleware that
-// copies the response (new Response(res.body, res)) loses the WeakMap entry; the
-// server reads these instead.
-const collecting = new AsyncLocalStorage<InlineSources[]>();
+// What the responses made while answering one request needed, kept in its response
+// scope. A middleware that copies the response (new Response(res.body, res)) loses the
+// WeakMap entry; the server reads these instead.
 
 /** Records the sources a response's inline content needs, for the policy that covers it. */
 export function _attachInlineSources(response: Response, sources: InlineSources): Response {
   attached.set(response, sources);
-  collecting.getStore()?.push(sources);
+  _responseScope()?.inline?.push(sources);
   return response;
 }
 
 /** Runs `fn` with every source list attached while it runs, async work included, put in `into`. */
 export function _collectInlineSources<T>(into: InlineSources[], fn: () => T): T {
-  return collecting.run(into, fn);
+  return _runInResponseScope({ cookies: _responseScope()?.cookies, inline: into }, fn);
 }
 
 /** One list from several, each source once; undefined for none. */

@@ -1,0 +1,12 @@
+{
+  "name": "bench-server-elysia-secure",
+  "private": true,
+  "type": "module",
+  "description": "PRD-153 server suite: the Elysia apps (bare in server.tsx, batteries in batteries.tsx) with the security Fast has by default, written as an Elysia developer would: elysia-helmet for the fixed headers, hand-written per-response CSP nonce, CSRF check, body limit and JSON prototype-key guard.",
+  "dependencies": {
+    "@elysiajs/html": "1.4.2",
+    "@kitajs/html": "4.2.13",
+    "elysia": "1.4.30",
+    "elysia-helmet": "3.1.0"
+  }
+}

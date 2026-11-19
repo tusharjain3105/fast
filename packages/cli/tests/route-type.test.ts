@@ -152,7 +152,7 @@ export function DELETE(ctx: RouteHandlerContext): unknown {
   return ctx.params;
 }
 `,
-      "routes/legacy.ts": `export const path = "/u/:id";
+      "routes/legacy.ts": `export const path = "/u/[id]";
 export async function GET({ params }: { params: { id: string } }): Promise<Response> {
   return Response.json(params.id);
 }

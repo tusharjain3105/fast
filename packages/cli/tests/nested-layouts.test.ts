@@ -183,7 +183,7 @@ function describeNesting(command: "dev" | "start"): void {
         expect(html).toContain('"/routes/a/_layout.tsx"');
         expect(html).toContain('"/routes/a/b/_layout.tsx"');
         expect(html).toMatch(
-          /path: "\/a\/b", page: Route\d+\.default, title: Route\d+\.title, layouts: \[Layout0, Layout\d+, Layout\d+\]/,
+          /path: "\/a\/b", page: Route\d+\.default, layouts: \[Layout0\.default, Layout1\.default, Layout2\.default\]/,
         );
       });
     }
@@ -198,7 +198,7 @@ function describeNesting(command: "dev" | "start"): void {
         const entry = readFileSync(join(app, ".fast", "dist", "client-entry.ts"), "utf8");
         expect(entry).toContain(join(app, "routes", "a", "b", "_layout.tsx"));
         expect(entry).toMatch(
-          /path: "\/a\/b", page: Route\d+, layouts: \[Layout0, Layout\d+, Layout\d+\]/,
+          /path: "\/a\/b", lazy: \(\) => Promise\.all\(\[import\("[^"]+\/a\/b\/index\.tsx"\), import\("[^"]+\/routes\/_layout\.tsx"\), import\("[^"]+\/a\/_layout\.tsx"\), import\("[^"]+\/a\/b\/_layout\.tsx"\)\]\)\.then\(\(\[m0, m1, m2, m3\]\) => \(\{ page: m0\.default, layouts: \[m1\.default, m2\.default, m3\.default\] \}\)\)/,
         );
       });
     }

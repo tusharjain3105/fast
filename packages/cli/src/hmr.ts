@@ -101,13 +101,76 @@ export function planChange(
   if (/\.css$/i.test(filename)) return { kind: "css", href: filename };
   if (!MODULE_EXTENSION.test(filename)) return { kind: "reload" };
 
-  const moduleId = `${routesName}/${filename}`;
+  return planModule(`${routesName}/${filename}`, graph, version, generatedStyles);
+}
+
+function planModule(
+  moduleId: string,
+  graph: ModuleGraph,
+  version: string,
+  generatedStyles: readonly string[],
+): HmrMessage {
   const modules = graph.affectedBy(moduleId);
   // A .server module never reaches the browser, so there is nothing mounted to
   // replace, and its importers need the server's new behaviour rather than a
   // new copy of their own code. Same for route and websocket handlers.
   if (modules.some((module) => graph.reloadOnly(module))) return { kind: "reload" };
   return { kind: "update", modules, version, styles: [...generatedStyles] };
+}
+
+// Never source the app runs: dependencies, generated output, test reports.
+const SKIPPED_DIRS = new Set([
+  "node_modules",
+  "dist",
+  "build",
+  "coverage",
+  "test-results",
+  "playwright-report",
+]);
+
+/**
+ * True when a change to `path` (project-relative) outside the routes directory
+ * is worth planning. The routes directory has its own watcher.
+ *
+ * Only modules and stylesheets pass. Anything else beside the app, a SQLite file
+ * or its WAL above all, changes on every query, and planning it would reload the
+ * page each time.
+ */
+export function watchesOutsideRoutes(
+  path: string,
+  routesName: string,
+  publicName: string,
+): boolean {
+  if (shouldIgnore(path)) return false;
+  if (path === routesName || path.startsWith(`${routesName}/`)) return false;
+  if (path === publicName || path.startsWith(`${publicName}/`)) return false;
+  const dirs = path.split("/").slice(0, -1);
+  if (dirs.some((dir) => dir.startsWith(".") || SKIPPED_DIRS.has(dir))) return false;
+  if (path.endsWith(".d.ts")) return false;
+  return MODULE_EXTENSION.test(path) || /\.css$/i.test(path);
+}
+
+/**
+ * What a change to `path`, a project-relative file outside the routes
+ * directory, requires. Null when the running app never loaded it: a test, a
+ * script or a seed file is not on the page, and reloading for it is noise.
+ *
+ * `loaded` says who has the module: the browser through the import graph, the
+ * server through its module cache.
+ */
+export function planProjectChange(
+  path: string,
+  graph: ModuleGraph,
+  version: string,
+  generatedStyles: readonly string[],
+  loaded: { browser: boolean; server: boolean },
+): HmrMessage | null {
+  // A stylesheet the page never imported has nothing to swap.
+  if (/\.css$/i.test(path)) return loaded.browser ? { kind: "css", href: path } : null;
+  if (loaded.browser) return planModule(path, graph, version, generatedStyles);
+  // The server renders through it, so the page changes, but no browser copy exists to swap.
+  if (loaded.server) return { kind: "reload" };
+  return null;
 }
 
 // Static imports, re-exports, and dynamic imports, in that order.

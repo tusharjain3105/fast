@@ -17,6 +17,7 @@ import {
   pagesIgnoredHint,
   resolveRoutesDir,
 } from "../src/routes-dir";
+import { builtModuleFile } from "./helpers/client-build";
 
 const REPO = resolve(import.meta.dir, "..", "..", "..");
 const CLI = join(REPO, "packages", "cli", "src", "index.ts");
@@ -130,7 +131,7 @@ describe("fast dev, build and start - the route directory", () => {
     const result = runCli(["build"], app);
     expect(result.code, result.output).toBe(0);
     expect(readFileSync(join(app, ".fast", "routes.d.ts"), "utf8")).toContain('"/"');
-    expect(existsSync(join(app, ".fast", "dist", "client", "routes", "index.js"))).toBe(true);
+    expect(builtModuleFile(app, "routes/index.tsx")).not.toBeNull();
   }, 90_000);
 
   it("build reads the directory fast.config.ts routesDir names", () => {
@@ -141,7 +142,7 @@ describe("fast dev, build and start - the route directory", () => {
     const result = runCli(["build"], app);
     expect(result.code, result.output).toBe(0);
     expect(readFileSync(join(app, ".fast", "routes.d.ts"), "utf8")).toContain('"/about"');
-    expect(existsSync(join(app, ".fast", "dist", "client", "app", "about.js"))).toBe(true);
+    expect(builtModuleFile(app, "app/about.tsx")).not.toBeNull();
   }, 90_000);
 
   it("routesDir keeps an app on pages/", () => {
@@ -151,7 +152,7 @@ describe("fast dev, build and start - the route directory", () => {
     });
     const result = runCli(["build"], app);
     expect(result.code, result.output).toBe(0);
-    expect(existsSync(join(app, ".fast", "dist", "client", "pages", "index.js"))).toBe(true);
+    expect(builtModuleFile(app, "pages/index.tsx")).not.toBeNull();
   }, 90_000);
 
   it("build with a fast.config.ts that throws - warns and builds from routes/", () => {
@@ -163,7 +164,7 @@ describe("fast dev, build and start - the route directory", () => {
     expect(result.code, result.output).toBe(0);
     expect(result.output).toContain("Failed to load fast.config.ts");
     expect(result.output).toContain("config exploded");
-    expect(existsSync(join(app, ".fast", "dist", "client", "routes", "index.js"))).toBe(true);
+    expect(builtModuleFile(app, "routes/index.tsx")).not.toBeNull();
   }, 90_000);
 
   it("build with an invalid routesDir - stops before building", () => {

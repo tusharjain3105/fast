@@ -210,15 +210,30 @@ function openSpan(
 }
 
 /** Times `fn` as a span of the current trace. Outside a trace it is just `fn()`. */
-export async function span<T>(
+export function span<T>(
   name: string,
   kind: SpanKind,
   fn: () => Promise<T> | T,
   attrs: TraceAttrs = {},
 ): Promise<T> {
   const scope = storage.getStore();
-  if (scope === undefined) return fn();
+  if (scope !== undefined) return tracedSpan(scope, name, kind, fn, attrs);
+  // No async frame of its own (PRD-153): fn's promise is handed back as it is, and a
+  // synchronous throw is a rejection, as from an async function.
+  try {
+    return Promise.resolve(fn());
+  } catch (error: unknown) {
+    return Promise.reject(error);
+  }
+}
 
+async function tracedSpan<T>(
+  scope: TraceScope,
+  name: string,
+  kind: SpanKind,
+  fn: () => Promise<T> | T,
+  attrs: TraceAttrs,
+): Promise<T> {
   const start = performance.now();
   const entry = openSpan(scope, name, kind, start - scope.active.t0, attrs);
   try {

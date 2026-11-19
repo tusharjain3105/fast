@@ -727,15 +727,19 @@ async function expectOwnBody(server: Server): Promise<void> {
     });
     expect(await typed.json()).toEqual({ text: '{"n":2}', body: { n: 2 } });
   }
-  const untypedHeaders: Record<string, string>[] = [{ "content-type": "text/plain" }, {}];
-  for (const headers of untypedHeaders) {
-    const untyped = await fetch(`${server.origin}/api/text`, {
-      method: "POST",
-      headers,
-      body: new Blob(['{"n":3}']),
-    });
-    expect(await untyped.json()).toEqual({ text: '{"n":3}', body: null });
-  }
+  // PRD-88 FR4: text/* arrives in ctx.body as the string it is, never parsed as JSON; with
+  // no type at all it is not read.
+  const asText = await fetch(`${server.origin}/api/text`, {
+    method: "POST",
+    headers: { "content-type": "text/plain" },
+    body: new Blob(['{"n":3}']),
+  });
+  expect(await asText.json()).toEqual({ text: '{"n":3}', body: '{"n":3}' });
+  const untyped = await fetch(`${server.origin}/api/text`, {
+    method: "POST",
+    body: new Blob(['{"n":3}']),
+  });
+  expect(await untyped.json()).toEqual({ text: '{"n":3}', body: null });
 }
 
 async function expectNotShared(server: Server): Promise<void> {

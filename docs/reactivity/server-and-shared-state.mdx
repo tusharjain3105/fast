@@ -16,6 +16,7 @@ Per-request output comes from the request: `url`, loader data, `query()`, `Fast.
 | Loader data (`data` prop) | The request's own | Yes: serialised into the page's hydration state |
 | `Fast.server` (cookies, headers, session, user, locale, fields a middleware adds) | The request's own | No. `Fast.server` is `null` in the browser |
 | `state()`, `store()`, at module level or in a component | Its initial value. Writes are ignored; `fast dev` warns at each line that writes | As the HTML it rendered. The browser makes its own, starting from the same initial value, and its writes apply |
+| `state()`, `store()` with `persist: { storage: "cookie" }` | The request's own cookie, per request, also under concurrent requests; the initial value outside a request and in a cache fill. Writes are ignored | The browser hydrates from the same cookie, then keeps it |
 | `compute()`, at module level or in a component | Evaluated at most once per request, on its first read. Nothing is kept across requests, so a module-level `compute()` over `url` is right for every request | The browser evaluates its own |
 | `query()` exported at module level from a page file | Runs once per request (`fast dev` and `fast start`), with that request's `url`; the server awaits it | Yes, with a `key`: that request's result goes into the page's hydration state |
 | `query()` made inside a component | Started, not awaited: the server HTML shows its loading state | The browser fetches |
@@ -95,7 +96,7 @@ export const authMode = compute(() => (url.pathname.endsWith("/login") ? "login"
 **2. Read loader data.** Anything per user or per request comes from the loader, which runs per request and hands its result to the page as `data`:
 
 ```tsx
-export async function loader({ request }: LoaderArgs<"/cart">) {
+export async function loader({ request }: LoaderArgs) {
   return { items: await cartFor(request) };
 }
 
@@ -116,7 +117,19 @@ import { theme } from "../stores/theme.store";
 <button onClick={() => (theme.value = theme.value === "light" ? "dark" : "light")}>
   {theme.value}
 </button>
-<div onMount={() => (theme.value = localStorage.getItem("theme") ?? "light")} />
+```
+
+**5. Persist it in a cookie.** A value the visitor chooses and the first paint shows, such as a theme,
+is per request when it is [persisted](state.mdx#persisting) with `storage: "cookie"`: the server reads
+that request's cookie and renders its value, and the browser hydrates with it. `"local"` and
+`"session"` storage the server cannot read: it renders the initial value and the browser applies the
+stored one after hydration.
+
+```ts
+// stores/theme.store.ts
+export const theme = state<"light" | "dark">("light", {
+  persist: { key: "theme", storage: "cookie" },
+});
 ```
 
 ### Server-only shared data

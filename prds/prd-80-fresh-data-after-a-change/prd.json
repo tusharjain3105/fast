@@ -21,9 +21,9 @@
   },
   {
     "category": "functional",
-    "description": "revalidate = false keeps a route's first data across navigation",
+    "description": "reload = false keeps a route's first data across navigation",
     "steps": [
-      "Step 1: Write an e2e test for a route exporting revalidate = false, with and without an invalidate of its key",
+      "Step 1: Write an e2e test for a route exporting reload = false, with and without an invalidate of its key",
       "Step 2: Honour the export in the router",
       "Step 3: Document it next to loader"
     ],

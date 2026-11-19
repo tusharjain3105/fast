@@ -19,6 +19,13 @@ export interface RouteMap {}
  */
 export interface FastRegister {}
 
+/**
+ * Every topic a socket joins or broadcasts to by a literal name, to the messages its
+ * sockets send (PRD-88). `fast dev` and `fast build` augment it from `.fast/routes.d.ts`;
+ * while it is empty, `publish()` accepts any topic.
+ */
+export interface TopicMap {}
+
 export type { Ctx, LoaderArgs, ParamsOf, RoutePath } from "./router/route-types";
 export type { _RouteModule, LayoutTitleExports, Route, TitleContext } from "./router/route-type";
 export type { TitleTemplateFor } from "./router/title";
@@ -86,7 +93,15 @@ export { getActiveEffect, snapshot, withTracking } from "./reactivity/context";
 export type { DevtoolsHooks, NodeType } from "./reactivity/devtools-hooks";
 export { __fastDevName, _installDevtools } from "./reactivity/devtools-hooks";
 export { _getEventHandlerMap, _nextEventId, _resetEventRegistry, _setSSR } from "./reactivity/env";
-export type { BindProps, FormField, FormInstance, ValidateOn } from "./reactivity/form";
+export { Form, type FormProps } from "./dom/form";
+export type {
+  BindProps,
+  FormConfig,
+  FormField,
+  FormInstance,
+  FormValues,
+  ValidateOn,
+} from "./reactivity/form";
 export { bind, form } from "./reactivity/form";
 export type { QueryResult } from "./reactivity/query";
 export { query } from "./reactivity/query";
@@ -162,7 +177,9 @@ export {
 export {
   defineSocket,
   type ServerSocket,
+  type _SocketSend,
   type SocketDefinition,
+  typed,
   type UpgradeContext,
 } from "./socket/define";
 export { publish } from "./socket/publish";

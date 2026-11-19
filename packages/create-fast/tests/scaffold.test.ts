@@ -23,8 +23,8 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+import { checkAppIconFiles } from "../../cli/src/app-manifest";
 import { validateFastConfig } from "../../cli/src/config";
-import { writeIconTypes } from "../../cli/src/icon-types";
 import { readSecurityConfig } from "../../cli/src/security-config";
 import { writeStarter } from "./starter-fixture";
 
@@ -60,13 +60,24 @@ writeRelease(FIXTURE_HOME, VERSION);
 // Non-interactive base flags — no styling/db/git/install prompts, nothing installed.
 const BASE = ["--no-tailwind", "--no-db", "--no-auth", "--no-git", "--no-install"];
 
+// PRD-127 and PRD-130: a blank app is asked "Set up SEO?" and "Add deployment files?". Tests
+// about other options answer no unless they say otherwise, so their file lists stay as they were.
+function withSeoAnswer(args: string[]): string[] {
+  const has = (...flags: string[]): boolean => args.some((arg) => flags.includes(arg));
+  const seo = has("--seo", "--no-seo", "--yes", "-y", "--template", "--tutorial")
+    ? []
+    : ["--no-seo"];
+  const deploy = has("--deploy", "--no-deploy", "--yes", "-y") ? [] : ["--no-deploy"];
+  return [...args, ...seo, ...deploy];
+}
+
 async function runScaffold(
   cwd: string,
   name: string,
   args: string[] = BASE,
   home: string = FIXTURE_HOME,
 ): Promise<{ code: number; output: string }> {
-  const proc = Bun.spawn(["bun", CREATE_FAST, name, ...args], {
+  const proc = Bun.spawn(["bun", CREATE_FAST, name, ...withSeoAnswer(args)], {
     cwd,
     stdout: "pipe",
     stderr: "pipe",
@@ -81,7 +92,7 @@ async function runScaffold(
 
 // No name argument — flag every boolean so ONLY the name text-prompt fires; feed stdin.
 async function runScaffoldInteractive(cwd: string, name: string): Promise<void> {
-  const proc = Bun.spawn(["bun", CREATE_FAST, ...BASE], {
+  const proc = Bun.spawn(["bun", CREATE_FAST, ...withSeoAnswer(BASE)], {
     cwd,
     env: { ...process.env, FAST_HOME: FIXTURE_HOME },
     stdin: "pipe",
@@ -143,8 +154,13 @@ describe("create-fast: base project", () => {
       "routes/about/index.tsx",
       "README.md",
       ".env.example",
+      "env.ts",
       "public/favicon.ico",
       "public/robots.txt",
+      "public/icon.svg",
+      "public/icon-192.png",
+      "public/icon-512.png",
+      "public/apple-touch-icon.png",
     ]) {
       expect(existsSync(join(appDir, f))).toBe(true);
     }
@@ -168,6 +184,7 @@ describe("create-fast: base project", () => {
     expect(pkg.dependencies.fast).toBeUndefined();
     expect(pkg.scripts.dev).toBe("fast dev");
     expect(pkg.scripts.build).toBe("fast build");
+    expect(pkg.scripts.format).toBe("bun fmt");
   });
 
   it("writes a typed fast.config.ts titled by the app's name (PRD-125, PRD-126)", () => {
@@ -184,6 +201,21 @@ describe("create-fast: base project", () => {
         '  lang: "en",',
         "  // Static files served at the site root.",
         '  publicDir: "public",',
+        "  // An installable app: /manifest.webmanifest, and the theme color and icon tags on",
+        "  // every page. Each icon is a file in public/; swap in your own. Remove to turn it off.",
+        "  app: {",
+        '    name: "my-app",',
+        "    // Shown under the home screen icon; keep it to about 12 characters.",
+        '    shortName: "my-app",',
+        '    themeColor: "#0f172a",',
+        '    backgroundColor: "#ffffff",',
+        "    icons: {",
+        '      svg: "/icon.svg",',
+        '      png192: "/icon-192.png",',
+        '      png512: "/icon-512.png",',
+        '      apple: "/apple-touch-icon.png",',
+        "    },",
+        "  },",
         "  // Security headers and a strict Content-Security-Policy are on by default.",
         "  // To load a script from another origin, list it here (additive, typed):",
         "  // security: {",
@@ -345,8 +377,8 @@ describe("create-fast: home page binds an input two way", () => {
     it(`${styling} - the todos draft binds with bind:value`, async () => {
       await runScaffold(tmpDir, "app", [styling, "--db", "--no-git", "--no-install", "--no-auth"]);
       const page = readFileSync(join(tmpDir, "app", "routes/todos/index.tsx"), "utf8");
-      expect(page).toContain("bind:value={draft}");
-      expect(page).not.toMatch(/[^:]value=\{draft\}/);
+      expect(page).toContain("bind:value={draft.title}");
+      expect(page).not.toMatch(/[^:]value=\{draft/);
     });
   }
 });
@@ -373,6 +405,10 @@ describe("create-fast: --db wires a todos page to the database", () => {
       const page = readFileSync(join(appDir, "routes/todos/index.tsx"), "utf8");
       expect(page).toContain('from "../../server/todos.server"');
       expect(page).toContain("query(");
+      // PRD-49: the add form works with JavaScript off, through the same action.
+      expect(page).toContain("<Form of={draft}");
+      expect(page).toContain("action: addTodo");
+      expect(server).toContain("async ({ title })");
       const layout = readFileSync(join(appDir, "routes/_layout.tsx"), "utf8");
       expect(layout).toContain('href="/todos"');
       expect(layout).not.toContain("fast:nav");
@@ -533,10 +569,9 @@ describe("create-fast: the generated manifest is installable", () => {
   });
 
   it("does not leave a @fast package in devDependencies", async () => {
-    // index.ts moves @fast/cli into dependencies as workspace:*, but the base
-    // template also lists it in devDependencies as "latest". Left there, the
-    // install hits the registry, 404s on an unpublished package, and fails
-    // before a single file is fetched.
+    // A @fast package in devDependencies as "latest" would send the install to the
+    // registry, 404 on an unpublished package, and fail before a file is fetched; and a
+    // production install would drop it, which the server bundle needs (PRD-159).
     await runScaffold(dir, "app");
     const pkg = JSON.parse(readFileSync(join(dir, "app", "package.json"), "utf8"));
     const strays = Object.keys(pkg.devDependencies ?? {}).filter((n) => n.startsWith("@fast/"));
@@ -587,13 +622,17 @@ describe("create-fast: the scaffold type-checks", () => {
       await runScaffold(dir, "app", ["--no-git", "--no-install", "--auth", styling, "--db"]);
       const appDir = join(dir, "app");
       linkWorkspacePackages(appDir);
-      // What the first `fast dev` does: .fast/icons.d.ts types the installed sets (PRD-131).
       mkdirSync(join(appDir, "node_modules", "@iconify-json"), { recursive: true });
       symlinkSync(
         join(REPO_ROOT, "node_modules", "@iconify-json", "lucide"),
         join(appDir, "node_modules", "@iconify-json", "lucide"),
       );
-      writeIconTypes(appDir, {});
+      // `bun run types`, as the README says after install: icons and each route's ./$types.
+      const types = Bun.spawnSync(["bun", CLI, "types"], { cwd: appDir });
+      expect(types.stderr.toString()).toBe("");
+      expect(types.exitCode).toBe(0);
+      const tsconfig = JSON.parse(readFileSync(join(appDir, "tsconfig.json"), "utf8"));
+      expect(tsconfig.compilerOptions.rootDirs).toEqual([".", ".fast/types"]);
 
       const proc = Bun.spawn(
         ["bun", "x", "tsc", "--noEmit", "--project", join(appDir, "tsconfig.json")],
@@ -678,11 +717,13 @@ describe("create-fast: fast dev serves the db and auth overlays", () => {
       const admin = await fetch(`${base}/admin`, { headers: { cookie }, redirect: "manual" });
       expect(admin.status).toBe(200);
 
-      // The list itself arrives after hydration: the SSR pipeline only awaits
-      // module-level queries, so a component's query renders its loading state.
+      // The list is a module-level query, which the server awaits: it is in the HTML,
+      // with the add form posting the page for a browser without JavaScript.
       const todos = await fetch(`${base}/todos`);
       expect(todos.status).toBe(200);
-      expect(await todos.text()).toContain("Loading…");
+      const html = await todos.text();
+      expect(html).toContain("Try Fast Studio");
+      expect(html).toMatch(/<form method="post" action="\/todos"/);
     } finally {
       server.kill();
       await server.exited;
@@ -889,7 +930,15 @@ describe("create-fast: --git ignores a git hook's environment", () => {
     const headBefore = git(outer, "rev-parse", "HEAD");
     const configBefore = readFileSync(join(outerGit, "config"), "utf8");
 
-    const args = ["--no-tailwind", "--no-db", "--no-auth", "--git", "--no-install"];
+    const args = [
+      "--no-tailwind",
+      "--no-db",
+      "--no-auth",
+      "--no-seo",
+      "--no-deploy",
+      "--git",
+      "--no-install",
+    ];
     const proc = Bun.spawn(["bun", CREATE_FAST, "app", ...args], {
       cwd: dir,
       stdout: "pipe",
@@ -993,6 +1042,16 @@ describe("create-fast: the commands it prints are runnable", () => {
     });
   });
 
+  // PRD-88 review: tsc needs the generated route types, which `fast types` writes.
+  it("ships a types script, run once after install and named in the README", async () => {
+    const result = await runScaffold(dir, "app", FULL);
+    const { scripts } = JSON.parse(readFileSync(join(dir, "app", "package.json"), "utf8"));
+    expect(scripts.types).toBe("fast types");
+    const readme = readFileSync(join(dir, "app", "README.md"), "utf8");
+    expect(readme).toContain("bun run types");
+    expect(result.output).toContain("bun run types");
+  });
+
   it("leaves db scripts out without --db", async () => {
     await runScaffold(dir, "app");
     const { scripts } = JSON.parse(readFileSync(join(dir, "app", "package.json"), "utf8"));
@@ -1032,7 +1091,7 @@ describe("create-fast: the commands it prints are runnable", () => {
 // ---------------------------------------------------------------------------
 // Starters: tutorial and templates
 // ---------------------------------------------------------------------------
-const GIT_INSTALL = ["--no-git", "--no-install"];
+const GIT_INSTALL = ["--no-git", "--no-install", "--no-deploy"];
 
 async function runWithStarters(
   cwd: string,
@@ -1097,6 +1156,8 @@ describe("create-fast - starters", () => {
     expect(readme.split("\n")[0]).toBe("# app");
     expect(readme).toContain("What this starter shows.");
     expect(readme).toContain("bun run upgrade");
+    expect(readme).toContain("bun run types");
+    expect(pkg.scripts.types).toBe("fast types");
   }, 60_000);
 
   it("--template prints the starter's next steps", async () => {
@@ -1123,6 +1184,7 @@ describe("create-fast - starters", () => {
     [["--tutorial", "--template", "blog"], "--tutorial and --template cannot be used together"],
     [["--template", "blog", "--tailwind"], "--tailwind only applies to a blank app"],
     [["--tutorial", "--no-db"], "--db only applies to a blank app"],
+    [["--template", "blog", "--seo"], "--seo only applies to a blank app"],
   ] as const) {
     it(`${args.join(" ")} - exits 1 and creates nothing`, async () => {
       const { code, output } = await runWithStarters(tmpDir, starters, [
@@ -1181,6 +1243,7 @@ describe("create-fast - starters", () => {
       "--db",
       "--no-tailwind",
       "--no-auth",
+      "--no-seo",
       ...GIT_INSTALL,
     ]);
     expect(code).toBe(0);
@@ -1230,15 +1293,23 @@ describe("create-fast - blank file lists are unchanged", () => {
 
   const PLAIN = [
     ".env.example",
+    // PRD-129: the app's typed environment variables.
+    "env.ts",
     // PRD-151: ignores .fast (build output, flows.db, caught dev mail).
     ".gitignore",
-    ".oxfmtrc.json",
     ".oxlintrc.json",
     "README.md",
+    // Carries the [fmt] settings for the app's `format` script (bun fmt).
+    "bunfig.toml",
     // PRD-125: the app's name as its fallback title.
     "fast.config.ts",
     "package.json",
+    // PRD-128: the icons the app block lists.
+    "public/apple-touch-icon.png",
     "public/favicon.ico",
+    "public/icon-192.png",
+    "public/icon-512.png",
+    "public/icon.svg",
     "public/robots.txt",
     "routes/_layout.tsx",
     "routes/about/index.tsx",
@@ -1272,4 +1343,361 @@ describe("create-fast - blank file lists are unchanged", () => {
       expect(files(join(tmpDir, "app")).sort()).toEqual([...expected].sort());
     });
   }
+});
+
+// ---------------------------------------------------------------------------
+// PRD-129: env.ts and .env.example for every combination
+// ---------------------------------------------------------------------------
+describe("create-fast: env.ts and .env.example (PRD-129)", () => {
+  let dir: string;
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), "create-fast-env-"));
+  });
+  afterEach(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const COMBINATIONS: { flags: string[]; keys: string[] }[] = [
+    { flags: ["--no-db", "--no-auth"], keys: [] },
+    { flags: ["--db", "--no-auth"], keys: ["DATABASE_URL"] },
+    { flags: ["--no-db", "--auth"], keys: ["SESSION_SECRET"] },
+    { flags: ["--db", "--auth"], keys: ["DATABASE_URL", "SESSION_SECRET"] },
+  ];
+
+  for (const { flags, keys } of COMBINATIONS) {
+    it(`${flags.join(" ")}: declares ${keys.join(", ") || "no keys"}, and .env.example matches`, async () => {
+      await runScaffold(dir, "app", ["--no-tailwind", "--no-git", "--no-install", ...flags]);
+      const appDir = join(dir, "app");
+      const envTs = readFileSync(join(appDir, "env.ts"), "utf8");
+      expect(envTs).toContain('from "@fast/core/env"');
+      expect(envTs).toContain("export const env = defineEnv(");
+      const example = readFileSync(join(appDir, ".env.example"), "utf8");
+      for (const key of ["DATABASE_URL", "SESSION_SECRET"]) {
+        expect(new RegExp(`^\\s+${key}:`, "m").test(envTs)).toBe(keys.includes(key));
+        expect(example.includes(`\n${key}=\n`)).toBe(keys.includes(key));
+      }
+      expect(readFileSync(join(appDir, ".gitignore"), "utf8").split("\n")).toContain(".env");
+
+      linkWorkspacePackages(appDir);
+      const check = Bun.spawnSync(["bun", CLI, "env", "example", "--check"], { cwd: appDir });
+      expect(check.exitCode, check.stdout.toString() + check.stderr.toString()).toBe(0);
+    }, 60_000);
+  }
+
+  it("--db: the database reads DATABASE_URL through env", async () => {
+    await runScaffold(dir, "app", [
+      "--no-tailwind",
+      "--no-git",
+      "--no-install",
+      "--db",
+      "--no-auth",
+    ]);
+    const db = readFileSync(join(dir, "app", "db", "index.ts"), "utf8");
+    expect(db).toContain('import { env } from "../env";');
+    expect(db).toContain("env.DATABASE_URL");
+    expect(db).not.toContain("process.env");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-128: the app block and its icons in every combination
+// ---------------------------------------------------------------------------
+describe("create-fast: the app block and icon set", () => {
+  let tmpDir: string;
+  beforeEach(() => {
+    tmpDir = mkdtempSync(join(tmpdir(), "fast-create-app-"));
+  });
+  afterEach(() => rmSync(tmpDir, { recursive: true, force: true }));
+
+  const PNG_SIZES: Record<string, number> = {
+    "icon-192.png": 192,
+    "icon-512.png": 512,
+    "apple-touch-icon.png": 180,
+  };
+
+  for (const flags of [
+    ["--no-tailwind", "--no-db", "--no-auth", "--no-seo"],
+    ["--tailwind", "--db", "--auth", "--seo"],
+  ]) {
+    it(`${flags.join(" ")}: a valid app block named for the app, and every icon it lists`, async () => {
+      const { code } = await runScaffold(tmpDir, "my-pwa", [...flags, "--no-git", "--no-install"]);
+      expect(code).toBe(0);
+      const appDir = join(tmpDir, "my-pwa");
+      linkWorkspacePackages(appDir);
+      const mod = (await import(join(appDir, "fast.config.ts"))) as { default: unknown };
+      const config = validateFastConfig(mod.default, appDir) as {
+        app: { name: string; shortName: string; icons: Record<string, string> };
+      };
+      expect(config.app.name).toBe("my-pwa");
+      expect(config.app.shortName).toBe("my-pwa");
+      expect(() => checkAppIconFiles(config, appDir)).not.toThrow();
+      expect(Object.keys(config.app.icons).sort()).toEqual(["apple", "png192", "png512", "svg"]);
+      for (const [file, size] of Object.entries(PNG_SIZES)) {
+        const png = readFileSync(join(appDir, "public", file));
+        expect([...png.subarray(0, 4)]).toEqual([0x89, 0x50, 0x4e, 0x47]);
+        expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([size, size]);
+      }
+      expect(readFileSync(join(appDir, "public", "icon.svg"), "utf8")).toStartWith("<svg");
+      expect(readFileSync(join(appDir, "README.md"), "utf8")).toContain("## Installable app");
+    });
+  }
+
+  it("the blog starter ships the block and the icons", async () => {
+    const blog = join(REPO_ROOT, "apps", "starters", "blog");
+    const mod = (await import(join(blog, "fast.config.ts"))) as { default: unknown };
+    const config = validateFastConfig(mod.default, blog) as { app: { name: string } };
+    expect(config.app.name).toBe("Blog");
+    expect(() => checkAppIconFiles(config, blog)).not.toThrow();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-127: "Set up SEO?"
+// ---------------------------------------------------------------------------
+describe("create-fast: --seo and --no-seo", () => {
+  let tmpDir: string;
+  beforeEach(() => {
+    tmpDir = mkdtempSync(join(tmpdir(), "fast-create-seo-"));
+  });
+  afterEach(() => rmSync(tmpDir, { recursive: true, force: true }));
+
+  it("--seo writes the seo block and origin placeholders, og.png, and drops robots.txt", async () => {
+    const { code } = await runScaffold(tmpDir, "my-site", [...BASE, "--seo"]);
+    expect(code).toBe(0);
+    const appDir = join(tmpDir, "my-site");
+    const config = readFileSync(join(appDir, "fast.config.ts"), "utf8");
+    expect(config).toContain('server: { origin: "https://example.com" }');
+    expect(config).toContain("// TODO: your site's public URL");
+    expect(config).toContain('description: "TODO: one sentence about my-site"');
+    expect(config).toContain('image: "/og.png"');
+    const png = readFileSync(join(appDir, "public", "og.png"));
+    expect([...png.subarray(0, 4)]).toEqual([0x89, 0x50, 0x4e, 0x47]);
+    expect(existsSync(join(appDir, "public", "robots.txt"))).toBe(false);
+  });
+
+  it("--no-seo writes neither, and keeps the template's robots.txt", async () => {
+    await runScaffold(tmpDir, "app", [...BASE, "--no-seo"]);
+    const appDir = join(tmpDir, "app");
+    const config = readFileSync(join(appDir, "fast.config.ts"), "utf8");
+    expect(config).not.toContain("seo:");
+    expect(config).not.toContain("server: {");
+    expect(existsSync(join(appDir, "public", "og.png"))).toBe(false);
+    expect(existsSync(join(appDir, "public", "robots.txt"))).toBe(true);
+  });
+
+  it("is on by default under --yes", async () => {
+    await runScaffold(tmpDir, "app", ["--yes", "--no-git", "--no-install"]);
+    expect(readFileSync(join(tmpDir, "app", "fast.config.ts"), "utf8")).toContain("seo: {");
+  });
+});
+
+describe("create-fast: --auth keeps the admin page out of the sitemap", () => {
+  for (const styling of ["--tailwind", "--no-tailwind"]) {
+    it(`${styling}: the admin page exports sitemap = false`, () => {
+      const dir = styling === "--tailwind" ? "auth-tailwind" : "auth";
+      const page = readFileSync(
+        join(import.meta.dir, "..", "templates", dir, "routes", "admin", "index.tsx"),
+        "utf8",
+      );
+      expect(page).toContain("export const sitemap = false;");
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// PRD-130: "Add deployment files (Dockerfile, CI)?"
+// ---------------------------------------------------------------------------
+describe("create-fast: --deploy and --no-deploy", () => {
+  let tmpDir: string;
+  beforeEach(() => {
+    tmpDir = mkdtempSync(join(tmpdir(), "fast-create-deploy-"));
+  });
+  afterEach(() => rmSync(tmpDir, { recursive: true, force: true }));
+
+  async function configOf(appDir: string): Promise<{ server?: Record<string, unknown> }> {
+    linkWorkspacePackages(appDir);
+    const mod = (await import(join(appDir, "fast.config.ts"))) as { default: unknown };
+    return validateFastConfig(mod.default, appDir) as { server?: Record<string, unknown> };
+  }
+
+  it("--deploy writes the Dockerfile and .dockerignore, and sets server.health", async () => {
+    const { code } = await runScaffold(tmpDir, "shipit", [...BASE, "--deploy"]);
+    expect(code).toBe(0);
+    const appDir = join(tmpDir, "shipit");
+    const dockerfile = readFileSync(join(appDir, "Dockerfile"), "utf8");
+    expect(dockerfile).toContain(`ARG BUN_VERSION=${Bun.version}`);
+    expect(dockerfile).toContain("FROM oven/bun:$BUN_VERSION AS build");
+    expect(dockerfile).toContain("FROM oven/bun:$BUN_VERSION-slim AS runtime");
+    expect(dockerfile).not.toContain(":latest");
+    expect(dockerfile).toContain("RUN bun install --frozen-lockfile\n");
+    expect(dockerfile).toContain("COPY --from=build /app ./");
+    expect(dockerfile).toContain("RUN bun node_modules/.bin/fast build");
+    expect(dockerfile).toContain("USER bun");
+    expect(dockerfile).toMatch(/HEALTHCHECK .*\n {2}CMD \["bun", "-e", ".*\/healthz/);
+    expect(dockerfile).toContain('CMD ["bun", "node_modules/.bin/fast", "start"]');
+    // PRD-159: autopatch's patch releases survive a restart on a volume the app's user owns.
+    expect(dockerfile).toContain("RUN mkdir -p .fast/patches && chown -R bun:bun .fast");
+    expect(dockerfile).toContain("-v shipit-patches:/app/.fast/patches");
+    // The runtime runs Fast from node_modules (PRD-159), so the CLI is a dependency: a
+    // production install keeps it.
+    const pkg = JSON.parse(readFileSync(join(appDir, "package.json"), "utf8"));
+    expect(Object.keys(pkg.dependencies)).toEqual(
+      expect.arrayContaining(["@fast/cli", "@fast/core", "@fast/compiler"]),
+    );
+    expect(Object.keys(pkg.devDependencies ?? {}).filter((n) => n.startsWith("@fast/"))).toEqual(
+      [],
+    );
+    // Env is a run-time input: no .env is copied and no secret is set.
+    expect(dockerfile).not.toMatch(/COPY .*\.env/);
+    expect(dockerfile).not.toContain("DATABASE_URL");
+    const ignore = readFileSync(join(appDir, ".dockerignore"), "utf8").split("\n");
+    for (const line of ["**/.env", "**/.env.*", "**/.git", "**/node_modules", ".fast", "**/*.db"]) {
+      expect(ignore).toContain(line);
+    }
+    const config = await configOf(appDir);
+    expect(config.server).toEqual({ health: "/healthz" });
+    const readme = readFileSync(join(appDir, "README.md"), "utf8");
+    expect(readme).toContain("## Deploy");
+    expect(readme).toContain("docker run -p 3000:3000 --env-file .env shipit");
+  });
+
+  it("from a local release: the build is handed the releases folder the deps point into", async () => {
+    await runScaffold(tmpDir, "shipit", [...BASE, "--deploy"]);
+    const dockerfile = readFileSync(join(tmpDir, "shipit", "Dockerfile"), "utf8");
+    const releases = join(FIXTURE_HOME, "releases");
+    expect(dockerfile).toContain(
+      `docker build --build-context fast-releases=${releases} -t shipit .`,
+    );
+    expect(dockerfile).toContain(`COPY --from=fast-releases . ${releases}/`);
+    const pkg = JSON.parse(readFileSync(join(tmpDir, "shipit", "package.json"), "utf8"));
+    expect(pkg.dependencies["@fast/core"]).toStartWith(`file:${releases}/`);
+  });
+
+  it("inside the repo: no releases context", async () => {
+    const app = repoApp("create-fast-deploy");
+    await runScaffold(app.cwd, app.name, [...BASE, "--deploy"]);
+    const dockerfile = readFileSync(join(app.dir, "Dockerfile"), "utf8");
+    rmSync(app.dir, { recursive: true, force: true });
+    expect(dockerfile).not.toContain("fast-releases");
+  });
+
+  it("--db --deploy: the database on a volume at /app/data, owned by the app's user", async () => {
+    await runScaffold(tmpDir, "shipit", [
+      "--no-tailwind",
+      "--db",
+      "--no-auth",
+      "--no-git",
+      "--no-install",
+      "--deploy",
+    ]);
+    const dockerfile = readFileSync(join(tmpDir, "shipit", "Dockerfile"), "utf8");
+    expect(dockerfile).toContain("ENV DATABASE_URL=/app/data/app.db");
+    expect(dockerfile).toContain("RUN mkdir -p /app/data && chown bun:bun /app/data");
+    expect(dockerfile).toContain("-v shipit-data:/app/data");
+    expect(readFileSync(join(tmpDir, "shipit", "README.md"), "utf8")).toContain("fast db:migrate");
+  });
+
+  it("--seo --deploy: origin and health in one server block", async () => {
+    await runScaffold(tmpDir, "shipit", [...BASE, "--seo", "--deploy"]);
+    const appDir = join(tmpDir, "shipit");
+    const source = readFileSync(join(appDir, "fast.config.ts"), "utf8");
+    expect(source).toContain("// TODO: your site's public URL");
+    expect(source.match(/server:/g)?.length).toBe(1);
+    expect((await configOf(appDir)).server).toEqual({
+      origin: "https://example.com",
+      health: "/healthz",
+    });
+  });
+
+  it("--no-deploy writes none of the files and no health route", async () => {
+    await runScaffold(tmpDir, "app", [...BASE, "--no-deploy"]);
+    const appDir = join(tmpDir, "app");
+    for (const file of ["Dockerfile", ".dockerignore", ".github"]) {
+      expect(existsSync(join(appDir, file))).toBe(false);
+    }
+    expect(readFileSync(join(appDir, "fast.config.ts"), "utf8")).not.toContain("health");
+    expect(readFileSync(join(appDir, "README.md"), "utf8")).not.toContain("## Deploy");
+  });
+
+  it("is on by default under --yes", async () => {
+    await runScaffold(tmpDir, "app", ["--yes", "--no-git", "--no-install"]);
+    expect(existsSync(join(tmpDir, "app", "Dockerfile"))).toBe(true);
+  });
+
+  it("--template --deploy: the starter gets the files and the health route", async () => {
+    const starters = join(tmpDir, "starters");
+    writeStarter(starters, "blog");
+    const { code, output } = await runWithStarters(tmpDir, starters, [
+      "app",
+      "--template",
+      "blog",
+      "--no-git",
+      "--no-install",
+      "--deploy",
+    ]);
+    expect(code, output).toBe(0);
+    const appDir = join(tmpDir, "app");
+    // The fixture starter has db:migrate, so its database goes on the volume.
+    expect(readFileSync(join(appDir, "Dockerfile"), "utf8")).toContain("/app/data");
+    expect(existsSync(join(appDir, ".dockerignore"))).toBe(true);
+    expect((await configOf(appDir)).server).toEqual({ health: "/healthz" });
+    expect(readFileSync(join(appDir, "README.md"), "utf8")).toContain("## Deploy");
+  }, 60_000);
+});
+
+describe("create-fast: --deploy writes a GitHub Actions workflow", () => {
+  let tmpDir: string;
+  let workflow: string;
+  beforeEach(async () => {
+    tmpDir = mkdtempSync(join(tmpdir(), "fast-create-ci-"));
+    await runScaffold(tmpDir, "shipit", [...BASE, "--deploy"]);
+    workflow = readFileSync(join(tmpDir, "shipit", ".github", "workflows", "ci.yml"), "utf8");
+  });
+  afterEach(() => rmSync(tmpDir, { recursive: true, force: true }));
+
+  it("runs on push and pull request with read-only permissions", () => {
+    expect(workflow).toMatch(/^on:\n {2}push:\n {2}pull_request:\n/m);
+    expect(workflow).toMatch(/^permissions:\n {2}contents: read\n/m);
+    expect(workflow).toContain("persist-credentials: false");
+  });
+
+  it("pins every action to a commit and Bun to the version the app was created with", () => {
+    const uses = [...workflow.matchAll(/uses: (\S+)/g)].map((match) => match[1] ?? "");
+    expect(uses.length).toBe(2);
+    for (const action of uses) expect(action).toMatch(/@[0-9a-f]{40}$/);
+    expect(workflow).toContain(`bun-version: ${Bun.version}`);
+  });
+
+  it("installs frozen, lints, builds, type-checks, and tests when there are tests", () => {
+    const steps = [
+      "bun install --frozen-lockfile",
+      "bun run lint",
+      "bun run build",
+      "bunx tsc --noEmit",
+      "bun test",
+    ];
+    const at = steps.map((step) => workflow.indexOf(step));
+    expect(at.every((index) => index > 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    expect(workflow).toContain("git ls-files");
+  });
+
+  it("from a local release: says the runner cannot install the file: deps", () => {
+    expect(workflow).toContain("local release tarballs");
+  });
+
+  it("the scripts it runs exist in package.json", () => {
+    const pkg = JSON.parse(readFileSync(join(tmpDir, "shipit", "package.json"), "utf8"));
+    for (const script of workflow.matchAll(/bun run (\S+)/g)) {
+      expect(pkg.scripts[script[1] ?? ""]).toBeDefined();
+    }
+  });
+});
+
+describe("create-fast: the blog starter opens DATABASE_URL", () => {
+  it("db/index.ts reads env.DATABASE_URL, which env.ts declares", () => {
+    const blog = join(REPO_ROOT, "apps", "starters", "blog");
+    expect(readFileSync(join(blog, "db", "index.ts"), "utf8")).toContain("env.DATABASE_URL ??");
+    expect(readFileSync(join(blog, "env.ts"), "utf8")).toContain("DATABASE_URL: string()");
+  });
 });

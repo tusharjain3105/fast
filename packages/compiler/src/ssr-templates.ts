@@ -20,10 +20,10 @@
 // ---------------------------------------------------------------------------
 
 import MagicString from "magic-string";
-import { parseSync } from "oxc-parser";
 
 // The runtime's escapers, copied, so static markup is escaped as rendered markup is.
 import { escapeAttr, escapeHtml } from "./escape";
+import { parseSync } from "./oxc";
 
 /**
  * Adds `text` at the top with no newline, so every original line keeps its number
@@ -75,8 +75,7 @@ type AstNode = any;
 // A dynamic value of the element: an expression whose source stays in place, or
 // generated code (a fragment that keeps an awkward text child as JSX).
 type Hole =
-  | { kind: "source"; node: AstNode; element: ElementPlan | null }
-  | { kind: "code"; code: string };
+  { kind: "source"; node: AstNode; element: ElementPlan | null } | { kind: "code"; code: string };
 
 interface ElementPlan {
   node: AstNode;

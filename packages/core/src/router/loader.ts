@@ -80,9 +80,11 @@ export function _resetBootLoaderData(): void {
 export async function fetchLoaderData(
   href: string,
   hardNavigate: (href: string) => void,
+  // A request already on its way, started while the route's modules loaded (PRD-69).
+  started?: Promise<Response>,
 ): Promise<{ ok: true; data: unknown } | { ok: false }> {
   try {
-    const res = await fetch(navigationUrl(href, "data"));
+    const res = await (started ?? fetch(navigationUrl(href, "data")));
     if (!res.ok) {
       hardNavigate(href);
       return { ok: false };
@@ -123,8 +125,7 @@ type JsonifyObject<T> = Simplify<
 >;
 
 type JsonifyOrNull<T> =
-  | Jsonify<Exclude<T, Unserialized>>
-  | ([Extract<T, Unserialized>] extends [never] ? never : null);
+  Jsonify<Exclude<T, Unserialized>> | ([Extract<T, Unserialized>] extends [never] ? never : null);
 
 /**
  * The type a value has after a JSON round trip, which is how loader data reaches

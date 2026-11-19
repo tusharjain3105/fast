@@ -1,7 +1,5 @@
 import { Database } from "bun:sqlite";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
-
-import { GlobalRegistrator } from "@happy-dom/global-registrator";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
 import {
   _setFlowEngine,
@@ -19,7 +17,7 @@ import { createRequestContext } from "../../src/rpc/context";
 import { serverStorage } from "../../src/server/context";
 import { _responseSetCookies, _runWithResponseCookies } from "../../src/server/cookie";
 import type { StandardSchemaV1 } from "../../src/socket/standard-schema";
-import { objectSchema, shape, isString } from "./helpers";
+import { isString, objectSchema, shape } from "./helpers";
 
 // Issues name their field, as Zod's and Valibot's do.
 function emailSchema(): StandardSchemaV1<unknown, { email: string }> {
@@ -41,17 +39,6 @@ function emailSchema(): StandardSchemaV1<unknown, { email: string }> {
 // the new state, view and errors, a 409 for a stale tab, or problem+json.
 
 const CSRF = "a".repeat(43);
-
-// Another file's happy-dom globals replace Request with one that drops the Cookie header,
-// as a browser's does. This file is the server: it runs on Bun's own while it lasts.
-let restoreDom = false;
-beforeAll(() => {
-  restoreDom = GlobalRegistrator.isRegistered;
-  if (restoreDom) void GlobalRegistrator.unregister();
-});
-afterAll(() => {
-  if (restoreDom) GlobalRegistrator.register();
-});
 
 let store: FlowStore;
 let clock: number;

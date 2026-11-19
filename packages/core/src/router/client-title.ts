@@ -1,8 +1,9 @@
 // PRD-125: the browser's half of the title model. A client navigation resolves the title
 // with the same resolveTitle() the server uses, from the modules the client entry registered.
 
+import { applyRouteSeo } from "./client-seo";
 import type { RouteParams } from "./match-path";
-import { matchRoute, type RouteConfig } from "./routes";
+import { type MatchedRoute, matchRoute } from "./routes";
 import { DEFAULT_TITLE, resolveTitle, type TitleConfig } from "./title";
 
 let titleConfig: TitleConfig = {};
@@ -16,7 +17,7 @@ export function setTitleConfig(config: TitleConfig): void {
  * Sets `document.title` for a page the client just rendered. With nothing set anywhere it
  * is the config title or "Fast App", as a full load shows, never the previous page's.
  */
-export function applyRouteTitle(route: RouteConfig, params: RouteParams, data: unknown): void {
+export function applyRouteTitle(route: MatchedRoute, params: RouteParams, data: unknown): void {
   if (typeof document === "undefined") return;
   let title: string | undefined;
   try {
@@ -33,6 +34,8 @@ export function applyRouteTitle(route: RouteConfig, params: RouteParams, data: u
     return;
   }
   document.title = title ?? DEFAULT_TITLE;
+  // PRD-127: og:title reads the title just set, so the tags follow it.
+  applyRouteSeo(route, params, data);
 }
 
 /**

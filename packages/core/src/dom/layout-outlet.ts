@@ -27,12 +27,13 @@ import {
 } from "../reactivity/cleanup";
 import { compute } from "../reactivity/compute";
 import { _readBootState, isHydrating, isSSR } from "../reactivity/env";
+import { applyPartialSeo } from "../router/client-seo";
 import { applyRouteTitle } from "../router/client-title";
 import { _pageSettled, _registerOutletAnchor, _setPageLoading } from "../router/hash-scroll";
 import { fetchLoaderData, LOADER_STATE_KEY, pageProps, takeBootLoaderData } from "../router/loader";
 import type { RouteParams } from "../router/match-path";
 import { navigationUrl } from "../router/nav-url";
-import { matchRoute, type RouteConfig } from "../router/routes";
+import { loadRoute, type MatchedRoute, matchRoute, routeLoaded } from "../router/routes";
 import { _routeKey, navigate, setActivePattern, url } from "../router/url";
 import { _hydrateInto } from "../ssr/hydrate";
 import { _renderMarkingLinks } from "./active-link";
@@ -70,6 +71,29 @@ function isCoveredByMiddleware(pathname: string): boolean {
   const prefixes = shipped.filter((prefix): prefix is string => typeof prefix === "string");
   return isCoveredPath(prefixes, pathname);
 }
+
+// A page's data or server partial requested while its route's modules load (PRD-69), so
+// the two arrive together. One at a time: a navigation elsewhere drops it unread.
+let earlyPageFetch: { href: string; kind: "data" | "nav"; response: Promise<Response> } | null =
+  null;
+
+function startPageFetch(href: string, kind: "data" | "nav"): void {
+  if (earlyPageFetch?.href === href && earlyPageFetch.kind === kind) return;
+  const response = fetch(navigationUrl(href, kind));
+  // Read by whichever Outlet renders the page; a failure is answered there.
+  response.catch(() => {});
+  earlyPageFetch = { href, kind, response };
+}
+
+function takePageFetch(href: string, kind: "data" | "nav"): Promise<Response> | undefined {
+  const early = earlyPageFetch;
+  if (early === null || early.href !== href || early.kind !== kind) return undefined;
+  earlyPageFetch = null;
+  return early.response;
+}
+
+// Failed route loads already answered with a full load.
+const failedLoadsAnswered = new WeakSet<Promise<void>>();
 
 let hardNavigateOverride: ((href: string) => void) | null = null;
 
@@ -261,7 +285,7 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
   // ---------------------------------------------------------------------------
   async function applyServerNav(
     href: string,
-    route: RouteConfig,
+    route: MatchedRoute,
     params: RouteParams,
     token: number,
     viaStep = false,
@@ -272,7 +296,7 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
     // A flow step path (PRD-150 urls) the server may refuse: only its answer will do.
     const covered = isCoveredByMiddleware(url.pathname) || viaStep;
     try {
-      const res = await fetch(navigationUrl(href, "nav"));
+      const res = await (takePageFetch(href, "nav") ?? fetch(navigationUrl(href, "nav")));
       // A middleware refusal carries no partial. For a covered path the
       // browser has to see the server's own answer, not a client render of
       // the page the middleware just refused.
@@ -281,7 +305,7 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
         throw new Error(`Navigation refused with ${res.status}`);
       const partial = (await res.json()) as {
         html?: string;
-        head?: { title?: string };
+        head?: { title?: string; description?: unknown; image?: unknown };
         state?: Record<string, unknown>;
         redirect?: string;
       };
@@ -297,6 +321,7 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
       if (partial.head?.title && typeof document !== "undefined") {
         document.title = partial.head.title;
       }
+      if (partial.head !== undefined) applyPartialSeo(partial.head);
 
       const loaded = partial.state?.[LOADER_STATE_KEY] as { data?: unknown } | undefined;
       // Parse the partial HTML, then hydrate it scoped to the detached fragment
@@ -398,13 +423,45 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
     if (isPage || !childOutlets.some((child) => child.busy())) reportSettled();
   }
 
+  // A lazy route (PRD-69) renders once its modules load. The page on screen stays until
+  // then, as it does while a loader's data is on its way.
+  function awaitRoute(route: MatchedRoute, href: string, serverNav: boolean): void {
+    const token = ++renderToken;
+    setPageInFlight(true);
+    if (serverNav) startPageFetch(href, "nav");
+    else if (route.loader === true) startPageFetch(href, "data");
+    const load = loadRoute(route);
+    load.then(
+      () => {
+        if (disposed || token !== renderToken) return;
+        setPageInFlight(false);
+        update();
+      },
+      () => {
+        if (disposed || token !== renderToken) return;
+        setPageInFlight(false);
+        // Every Outlet on the route waited on this load; one full load answers them all.
+        if (failedLoadsAnswered.has(load)) return;
+        failedLoadsAnswered.add(load);
+        // Most often a deploy replaced the chunk: a full load gets the new build.
+        _hardNavigate(href);
+      },
+    );
+  }
+
   function update(): void {
     const match = matchRoute(url.pathname);
     // A searchParam() write moves the URL but not this key (PRD-132).
     const href = _routeKey();
+    // A fetch started for a page the visitor has since left is never read.
+    if (earlyPageFetch !== null && earlyPageFetch.href !== href) earlyPageFetch = null;
     // Server-driven navigation, forced for middleware-covered paths (PRD-48).
     const serverNav =
       match?.route.serverNav === true || (match !== null && isCoveredByMiddleware(url.pathname));
+    if (match !== null && !routeLoaded(match.route)) {
+      awaitRoute(match.route, href, serverNav && !isSSR && !isHydrating);
+      return;
+    }
     // A loader or a server render may read the query on the page's behalf; any
     // other page keeps its instance across a query-only change.
     const key = match?.route.loader === true || serverNav ? href : url.pathname;
@@ -510,13 +567,15 @@ export function Outlet({ depth = 0 }: OutletProps = {}): Node {
         if (token === renderToken) _hardNavigate(target);
       };
       setPageInFlight(true);
-      void fetchLoaderData(href, guardedHardNavigate).then((outcome) => {
-        if (!outcome.ok || token !== renderToken) return;
-        setPageInFlight(false);
-        clearContent();
-        setTitle(outcome.data);
-        mount(page, pageProps(params, outcome.data), true);
-      });
+      void fetchLoaderData(href, guardedHardNavigate, takePageFetch(href, "data")).then(
+        (outcome) => {
+          if (!outcome.ok || token !== renderToken) return;
+          setPageInFlight(false);
+          clearContent();
+          setTitle(outcome.data);
+          mount(page, pageProps(params, outcome.data), true);
+        },
+      );
       return;
     }
 

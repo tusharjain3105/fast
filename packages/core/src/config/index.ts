@@ -30,6 +30,107 @@ export interface FastCacheConfig {
   maxEntries?: number;
 }
 
+/**
+ * Search and link previews (PRD-127). Without this block Fast writes no SEO tags or files.
+ * The site's public URL is `server.origin`.
+ */
+export interface FastSeoConfig {
+  /**
+   * The meta description of a page with no `description` export of its own or from a layout.
+   *
+   * Default: none
+   */
+  description?: string;
+  /**
+   * The default social preview image: a path in `public/`, such as `"/og.png"`, or an
+   * absolute http or https URL. A path is made absolute against `server.origin`.
+   *
+   * Default: none
+   */
+  image?: string;
+  /**
+   * Generate `sitemap.xml` from the route table and each dynamic page's `params()`.
+   *
+   * Default: true
+   */
+  sitemap?: boolean;
+  /**
+   * Generate `robots.txt`, allowing every crawler and naming the sitemap.
+   *
+   * Default: true
+   */
+  robots?: boolean;
+}
+
+/**
+ * Icon files in `public/`, as root paths. Fast generates no image: each listed file must
+ * exist, and `fast dev` and `fast build` stop naming the key when one does not.
+ */
+export interface FastAppIconsConfig {
+  /**
+   * The browser tab icon, an SVG, written as `<link rel="icon">` and listed in the manifest.
+   *
+   * Default: none
+   */
+  svg?: string;
+  /**
+   * A 192x192 PNG, listed in the manifest.
+   *
+   * Default: none
+   */
+  png192?: string;
+  /**
+   * A 512x512 PNG, listed in the manifest; install prompts and splash screens use it.
+   *
+   * Default: none
+   */
+  png512?: string;
+  /**
+   * The 180x180 PNG iOS puts on the home screen, written as `<link rel="apple-touch-icon">`.
+   *
+   * Default: none
+   */
+  apple?: string;
+}
+
+/**
+ * The installable app (PRD-128): a generated `/manifest.webmanifest` and its tags in every
+ * page. Without this block Fast writes neither. A `public/manifest.webmanifest` wins.
+ */
+export interface FastAppConfig {
+  /**
+   * The installed app's name.
+   *
+   * Default: `title`
+   */
+  name?: string;
+  /**
+   * The name under a home screen icon, where the full name does not fit.
+   *
+   * Default: `app.name`
+   */
+  shortName?: string;
+  /**
+   * A CSS color for the browser toolbar and the installed app's title bar, written as
+   * `<meta name="theme-color">` and into the manifest.
+   *
+   * Default: none
+   */
+  themeColor?: string;
+  /**
+   * A CSS color behind the installed app while it starts.
+   *
+   * Default: none
+   */
+  backgroundColor?: string;
+  /**
+   * Icon files in `public/`.
+   *
+   * Default: none
+   */
+  icons?: FastAppIconsConfig;
+}
+
 /** How the server renders and answers. */
 export interface FastServerConfig {
   /**
@@ -53,6 +154,23 @@ export interface FastServerConfig {
    * Default: true
    */
   constantRoutes?: boolean;
+  /**
+   * `fast start` compresses HTML, JS, CSS, JSON and SVG responses over 1 KB with Brotli,
+   * or gzip, as the request accepts. `false` for an app behind a proxy that compresses.
+   *
+   * Default: true
+   */
+  compression?: boolean;
+  /**
+   * A path such as `"/healthz"` that answers `200 {"status":"ok"}`, and
+   * `503 {"status":"stopping"}` once `fast start` gets SIGTERM or SIGINT, for a load balancer
+   * or a container health check. It answers ahead of middleware and routes, with
+   * `Cache-Control: no-store`. A route or public file at the same path stops the server at
+   * startup, and a path under `/__` is refused.
+   *
+   * Default: none, no health route
+   */
+  health?: string;
 }
 
 /** Server rendering. */
@@ -168,9 +286,7 @@ export type CspScriptSource = "'self'" | "https:" | CspHostSource | CspHashSourc
 export type CspSchemeSource = "https:" | "http:" | "wss:" | "ws:" | "data:" | "blob:";
 
 export type CspHostSource =
-  | `${"http" | "https" | "ws" | "wss"}://${string}`
-  | `${string}.${string}`
-  | `${string}:${number}`;
+  `${"http" | "https" | "ws" | "wss"}://${string}` | `${string}.${string}` | `${string}:${number}`;
 
 export type CspHashSource = `'sha256-${string}'` | `'sha384-${string}'` | `'sha512-${string}'`;
 
@@ -219,10 +335,7 @@ export type ReferrerPolicyValue =
   | "unsafe-url";
 
 export type CrossOriginOpenerPolicyValue =
-  | "same-origin"
-  | "same-origin-allow-popups"
-  | "noopener-allow-popups"
-  | "unsafe-none";
+  "same-origin" | "same-origin-allow-popups" | "noopener-allow-popups" | "unsafe-none";
 
 export type CrossOriginResourcePolicyValue = "same-origin" | "same-site" | "cross-origin";
 
@@ -421,6 +534,45 @@ export interface FastSecurityJsonConfig {
 }
 
 /**
+ * `security.autoPatch` as an object (PRD-159): which advisories from Fast's signed feed act on
+ * this server. A chosen severity's shields run; `code` also lets those advisories swap in
+ * Fast's patch release with no downtime.
+ */
+export interface FastAutoPatchConfig {
+  /**
+   * Act on critical advisories. An object keeps this on unless it says `critical: false`:
+   * `{ high: true }` acts on critical and high.
+   *
+   * Default: true
+   */
+  critical?: boolean;
+  /**
+   * Act on high advisories.
+   *
+   * Default: false
+   */
+  high?: boolean;
+  /**
+   * Act on medium advisories.
+   *
+   * Default: false
+   */
+  medium?: boolean;
+  /**
+   * Act on low advisories.
+   *
+   * Default: false
+   */
+  low?: boolean;
+  /**
+   * Let the chosen advisories swap in Fast's fixed patch release, not only run shields.
+   *
+   * Default: false
+   */
+  code?: boolean;
+}
+
+/**
  * Security headers and the Content-Security-Policy on every response the server sends, and
  * what the server refuses at the request boundary.
  */
@@ -475,6 +627,14 @@ export interface FastSecurityConfig {
    * Default: true
    */
   csrf?: boolean;
+  /**
+   * Security fixes from Fast's signed advisory feed, applied by the running server.
+   * `false` turns off every fetch, shield and swap; `true` acts on every severity and swaps
+   * code. `FAST_ADVISORY_FEED=off` also turns it off.
+   *
+   * Default: { critical: true }
+   */
+  autoPatch?: boolean | FastAutoPatchConfig;
 }
 
 /** `validation` as an object: input stays `"required"`, and these fields are set. */
@@ -699,6 +859,24 @@ export interface FastConfig<P extends FastPreferencesConfig = FastPreferencesCon
    * Default: none
    */
   preferences?: P;
+  /**
+   * Meta description, canonical, Open Graph and Twitter tags on every page, and a generated
+   * `sitemap.xml` and `robots.txt`. Absolute URLs are built on `server.origin`.
+   *
+   * @example seo: { description: "One sentence about the app", image: "/og.png" }
+   *
+   * Default: none, no SEO tags or files
+   */
+  seo?: FastSeoConfig;
+  /**
+   * An installable app: a generated `manifest.webmanifest`, and the manifest, `theme-color`,
+   * SVG icon and Apple touch icon tags in every page. Each listed icon must be in `public/`.
+   *
+   * @example app: { name: "My App", themeColor: "#0f172a", icons: { svg: "/icon.svg" } }
+   *
+   * Default: none, no manifest or icon tags
+   */
+  app?: FastAppConfig;
 }
 
 /**

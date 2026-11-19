@@ -8,8 +8,9 @@
 // host, over https, at Path=/). No secret to configure. With @fast/session's database
 // adapter, the token also names the session it was issued for.
 
+import { _isPrebuild } from "../ssr/prebuild";
 import { serverStorage } from "./context";
-import { parseCookieHeader } from "./cookie";
+import { _markCsrfIssued, parseCookieHeader } from "./cookie";
 
 /** The form field a post carries its token in. */
 export const CSRF_FIELD = "_csrf";
@@ -103,6 +104,18 @@ export function csrfToken(): string {
         "call it in a loader (or a route handler) and render the value it returns.",
     );
   }
+  // A pre-built page is one file served to everyone: a token baked into it would be one
+  // visitor's, or nobody's. fast build leaves such a page to the server (PRD-143).
+  if (_isPrebuild()) {
+    throw Object.assign(
+      new Error(
+        "csrfToken() belongs to one visitor, so a pre-built page cannot render it. Render the " +
+          'page per request (renderMode "ssr"), or put the form in a <Dynamic> hole of a "ppr" page.',
+      ),
+      { code: "CSRF_PREBUILT" },
+    );
+  }
+  _markCsrfIssued();
   const name = _csrfCookieName(context.request);
   const binding = sessionBinding(context.cookies.get(SESSION_COOKIE));
   const current = context.cookies.get(name);

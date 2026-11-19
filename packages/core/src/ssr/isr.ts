@@ -9,6 +9,7 @@
 // ---------------------------------------------------------------------------
 
 import { normalizeLoaderHref } from "../router/loader";
+import type { PageSeo } from "../router/seo";
 import { createLruCache } from "./lru";
 
 export type ISRCacheStatus = "miss" | "hit" | "stale";
@@ -21,7 +22,14 @@ export interface ISRResult {
 
 /** What one fill of an ISR page produced. `answer`: the loader answered (a redirect, a 404). */
 export type ISRFill =
-  | { kind: "page"; html: string; data: unknown; cacheable: boolean; title?: string }
+  | {
+      kind: "page";
+      html: string;
+      data: unknown;
+      cacheable: boolean;
+      title?: string;
+      seo?: PageSeo;
+    }
   | { kind: "answer" };
 
 export type ISRPageResult =
@@ -32,6 +40,8 @@ export type ISRPageResult =
       headers: Record<string, string>;
       /** The document title resolved with the HTML, cached with it (PRD-125). */
       title?: string;
+      /** The description and image resolved with the HTML, cached with it (PRD-127). */
+      seo?: PageSeo;
     }
   | { kind: "answer" };
 
@@ -39,6 +49,7 @@ interface ISRCacheEntry {
   html: string;
   data: unknown;
   title?: string;
+  seo?: PageSeo;
   generatedAt: number;
   regenerating: boolean;
 }
@@ -123,6 +134,7 @@ export async function _handleISRPage(
       status: "MISS",
       headers: { "X-Fast-Cache": "MISS" },
       title: result.title,
+      seo: result.seo,
     };
   }
 
@@ -139,12 +151,14 @@ export async function _handleISRPage(
         status: "BYPASS",
         headers: { ...BYPASS_HEADERS },
         title: result.title,
+        seo: result.seo,
       };
     }
     isrCache.set(cacheKey, {
       html: result.html,
       data: result.data,
       title: result.title,
+      seo: result.seo,
       generatedAt: now,
       regenerating: false,
     });
@@ -154,6 +168,7 @@ export async function _handleISRPage(
       status: "MISS",
       headers: cacheHeaders(revalidate, "MISS"),
       title: result.title,
+      seo: result.seo,
     };
   }
 
@@ -166,6 +181,7 @@ export async function _handleISRPage(
       status: "HIT",
       headers: cacheHeaders(revalidate, "HIT"),
       title: cached.title,
+      seo: cached.seo,
     };
   }
 
@@ -183,6 +199,7 @@ export async function _handleISRPage(
           html: result.html,
           data: result.data,
           title: result.title,
+          seo: result.seo,
           generatedAt: Date.now(),
           regenerating: false,
         });
@@ -200,6 +217,7 @@ export async function _handleISRPage(
     status: "STALE",
     headers: cacheHeaders(revalidate, "STALE"),
     title: cached.title,
+    seo: cached.seo,
   };
 }
 
