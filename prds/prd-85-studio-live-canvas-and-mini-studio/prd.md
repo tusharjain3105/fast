@@ -56,6 +56,7 @@ This PRD builds that bridge, the dev-only compiler tags it needs, the mini studi
 | Alt-click source | An Alt-click pick in the App area carries `file:line` and the component id from the dev tags (closes the gap noted in `app-area.tsx`) (PM, not asked, 2026-11-19) | Leave it to PRD-155 |
 | Mini studio under `fast studio` | Hidden when `fast studio` frames the app, like the launcher today. "Open full Studio" goes to `/__studio`, which `fast dev` always serves (PM, not asked, 2026-11-19) | Show it inside the frame too |
 | Claude buttons | Still out. PRD-156 owns context buttons and can read the error card and action data from `/__studio/api/live` (PM, not asked, 2026-11-19) | "Explain and fix" now that Claude exists |
+| Reading `X-Fast-Trace` | The dev bridge wraps `fetch` and reads the header off `/__fast/rpc`, `/__fast/nav` and `/__fast/data` responses, so the rpc client and router are unchanged and a build gains no bytes (PM, not asked, 2026-11-19, implementer proposal) | Dev-only reads inside the rpc client and router |
 
 ## The shape
 
@@ -92,9 +93,9 @@ bridge, one connection per app tab, each with a tab id. The browser sends:
   time, hydration mismatches, client JS bytes for the page;
 - `action`: one per user event that changes state. It holds the event (type and
   target tag, with its `data-fast-src`), the rpc and nav calls it made with each
-  response's `X-Fast-Trace`, the signals written with old and new values, and the
+  response's `X-Fast-Trace` (read by the dev bridge's `fetch` wrapper), the signals written with old and new values, and the
   DOM patches applied (count, and the tagged nodes touched), each with a time
-  offset. The core rpc client and router read `X-Fast-Trace` in dev only;
+  offset;
 - `hmr`: which modules swapped and how many signals kept their value;
 - `error`: a failed rpc or route call with status and the trace id.
 Studio sends `highlight` (a component id or source tag) and `select`. Studio
@@ -196,3 +197,4 @@ in the developer's editor (see Decisions). Only paths inside the app are accepte
 | Date | Comment | Change | Where |
 |---|---|---|---|
 | 2026-11-19 | Resume after PRD-154 moved Studio into its own `fast studio` process with a cross-origin app frame and Alt-click picks | Live view moves to the App area; highlight and select over postMessage; picks carry `file:line`; mini studio hidden in the frame; Claude buttons stay with PRD-156 (PM, not asked) | Decisions, FR3, FR4, prd.json tasks 2 to 4 |
+| 2026-11-19 | Task 2 review: trace ids come from a dev `fetch` wrapper, not from the rpc client and router | Decision row added; FR2 wording updated (PM, not asked) | Decisions, FR2 |
