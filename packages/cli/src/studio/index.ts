@@ -14,6 +14,7 @@ import {
 import type { RenderModeEdit } from "./apply";
 import type { RequestDetails } from "./details";
 import type { StudioFlowsProvider } from "./flows";
+import type { LiveHub } from "./live";
 import {
   type CookieProfile,
   type EndpointCatalog,
@@ -109,6 +110,8 @@ export interface StudioContext {
   getReactivitySnapshot?: () => any;
   // oxlint-disable-next-line typescript/no-explicit-any -- diff shape lives in core
   subscribeReactivity?: (listener: (diffs: any) => void) => () => void;
+  // Each app tab's page, actions, hot updates and errors, and Studio's highlight (PRD-85).
+  live?: LiveHub;
   // Database panel data + actions (PRD-30). Each call lazily loads the project's
   // db/index.ts; returns an { available: false } shape when no DB is configured.
   dbProvider?: StudioDbProvider;
@@ -279,6 +282,24 @@ export function createStudioHandler(
       return eventStream(ctx.subscribeReactivity);
     }
 
+    // Live data from the app's tabs (PRD-85 FR2): what Studio and the agent bridge read.
+    const live = ctx.live;
+    if (live !== undefined) {
+      if (req.method === "GET" && pathname === `${mountPath}/api/live`) {
+        return jsonResponse(live.live());
+      }
+      if (req.method === "GET" && pathname === `${mountPath}/live-events`) {
+        return eventStream(live.subscribe);
+      }
+      if (
+        req.method === "POST" &&
+        (pathname === `${mountPath}/api/live/highlight` ||
+          pathname === `${mountPath}/api/live/select`)
+      ) {
+        return liveCommand(req, live, pathname.endsWith("/select") ? "select" : "highlight");
+      }
+    }
+
     // Database panel (PRD-30).
     if (ctx.dbProvider) {
       const db = ctx.dbProvider;
@@ -435,6 +456,24 @@ async function jsonAction(
       headers: { "Content-Type": "application/json" },
     });
   }
+}
+
+async function liveCommand(
+  req: Request,
+  live: LiveHub,
+  type: "highlight" | "select",
+): Promise<Response> {
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return jsonError(400, "Expected a JSON body");
+  }
+  const fields = typeof body === "object" && body !== null ? body : {};
+  const delivered = live.command({ ...fields, type });
+  if (delivered === null)
+    return jsonError(400, "Expected { tab?, target: { component | src } | null }");
+  return Response.json({ ok: true, delivered });
 }
 
 function jsonError(status: number, message: string): Response {

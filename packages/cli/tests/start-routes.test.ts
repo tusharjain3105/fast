@@ -121,9 +121,14 @@ async function expectPinnedFill(base: string, expected: string, dev = false): Pr
   expect(firstBody).not.toContain("evil.example");
   const second = await fetch(`${base}/origin?q=1`);
   expect(second.headers.get("x-fast-cache")).toBe("HIT");
-  // fast dev lends each response of a hashed page its own nonce (PRD-77 task 4);
-  // fast start serves the fill byte for byte.
-  const unnonced = (text: string): string => (dev ? text.replace(/ nonce="[^"]*"/g, "") : text);
+  // fast dev lends each response of a hashed page its own nonce (PRD-77 task 4) and names its
+  // own trace (PRD-85); fast start serves the fill byte for byte.
+  const unnonced = (text: string): string =>
+    dev
+      ? text
+          .replace(/ nonce="[^"]*"/g, "")
+          .replace(/(<meta name="fast-trace" content=")[^"]*"/g, '$1TRACE"')
+      : text;
   expect(unnonced(await second.text())).toBe(unnonced(firstBody));
 
   // A static page's fill sees its path without the query.

@@ -143,9 +143,14 @@ function devView(
   };
 }
 
-/** Dev server Studio paths the workbench may read through Studio: traces and their details. */
+/**
+ * Dev server Studio paths the workbench may read through Studio: traces and their details, and
+ * the app tabs' live data (PRD-85). Reads only: highlight and select go over postMessage.
+ */
 const DEV_PROXY_PREFIX = "/dev/__studio";
-const DEV_PROXY_PATH = /^\/(api\/traces(\/[A-Za-z0-9_-]{1,100}(\/details)?)?|trace-events)$/;
+const DEV_PROXY_PATH =
+  /^\/(api\/traces(\/[A-Za-z0-9_-]{1,100}(\/details)?)?|trace-events|api\/live|live-events)$/;
+const EVENT_STREAMS = new Set(["/trace-events", "/live-events"]);
 
 async function proxyDevStudio(
   devUrl: string | null,
@@ -156,7 +161,8 @@ async function proxyDevStudio(
     // Before the dev server is up (its sandbox takes a moment), the workbench's first reads
     // find nothing yet rather than an error: no traces, and a stream that asks to come back.
     if (Object.is(rest, "/api/traces")) return Response.json([]);
-    if (Object.is(rest, "/trace-events")) {
+    if (Object.is(rest, "/api/live")) return Response.json({ connected: 0, tabs: [] });
+    if (EVENT_STREAMS.has(rest)) {
       return new Response("retry: 1000\n\n", {
         headers: { "content-type": "text/event-stream", "cache-control": "no-store" },
       });

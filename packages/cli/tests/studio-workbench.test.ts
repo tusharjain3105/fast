@@ -145,6 +145,43 @@ describe("fast studio: trace proxy", () => {
     const list = await running.get("/dev/__studio/api/traces");
     expect([list.status, await list.json()]).toEqual([200, []]);
     expect((await running.get("/dev/__studio/api/traces/abc/details")).status).toBe(503);
+    const live = await running.get("/dev/__studio/api/live");
+    expect([live.status, await live.json()]).toEqual([200, { connected: 0, tabs: [] }]);
+    const stream = await running.get("/dev/__studio/live-events");
+    expect(stream.headers.get("content-type")).toBe("text/event-stream");
+    expect(await stream.text()).toContain("retry:");
+  });
+
+  it("reads the app's live data through the token proxy (PRD-85)", async () => {
+    running = await startStudio(app());
+    const studio = running;
+    const ready = await studio.waitFor((s) => s.devServer.state === "running");
+    expect((await fetch(`${studio.origin}/dev/__studio/api/live`)).status).toBe(401);
+    const socket = new WebSocket(
+      `${(ready.devServer.url as string).replace("http", "ws")}/__studio/reactivity?tab=tab-proxy1`,
+    );
+    await new Promise<void>((resolve, reject) => {
+      socket.onopen = () => resolve();
+      socket.onerror = () => reject(new Error("socket failed"));
+    });
+    let tabs: { id: string; connected: boolean }[] = [];
+    const deadline = Date.now() + 10_000;
+    while (!tabs.some((t) => t.id === "tab-proxy1") && Date.now() < deadline) {
+      const res = await studio.get("/dev/__studio/api/live");
+      expect(res.status).toBe(200);
+      tabs = ((await res.json()) as { tabs: typeof tabs }).tabs;
+      if (!tabs.some((t) => t.id === "tab-proxy1")) await Bun.sleep(100);
+    }
+    socket.close();
+    expect(tabs.find((t) => t.id === "tab-proxy1")?.connected).toBe(true);
+    const controller = new AbortController();
+    const stream = await studio.get("/dev/__studio/live-events", { signal: controller.signal });
+    expect(stream.headers.get("content-type")).toBe("text/event-stream");
+    controller.abort();
+    // Writes stay out of the proxy: Studio highlights over postMessage, not through here.
+    expect(
+      (await studio.get("/dev/__studio/api/live/highlight", { method: "POST", body: "{}" })).status,
+    ).toBe(404);
   });
 });
 

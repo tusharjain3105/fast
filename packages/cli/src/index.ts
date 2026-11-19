@@ -9,6 +9,7 @@ import { FLOW_LINK_PATH } from "../../core/src/flow/link";
 // PRD-140: the server renders cookie-persisted state per request, so it has persist's code
 // from the start; a browser page gets it only when the app uses it.
 import "../../core/src/reactivity/persist";
+import { escapeAttr } from "../../core/src/dom/escape";
 import { FLOW_EVENT_PATH } from "../../core/src/flow/payload-key";
 import { _flowPageTitle, _flowStepClaimed, _markFlowStep } from "../../core/src/flow/steps";
 import { createMiddlewareDispatch } from "../../core/src/middleware/dispatch";
@@ -59,7 +60,13 @@ import {
   isRedirectError,
 } from "../../core/src/server/http-error";
 import { _runInResponseScope } from "../../core/src/server/response-scope";
-import { annotateTrace, createTraceBuffer, enableTracing, span } from "../../core/src/server/trace";
+import {
+  annotateTrace,
+  createTraceBuffer,
+  currentTraceId,
+  enableTracing,
+  span,
+} from "../../core/src/server/trace";
 import { _setPublisher } from "../../core/src/socket/publish";
 import { _openPageScope, runWithServerUrl } from "../../core/src/ssr/server-url";
 import { hiddenResponseFailure, isOwnResponseFailure } from "../../core/src/validation/response";
@@ -1406,7 +1413,10 @@ export default function Page() {
     // Discriminated union for all WebSocket connection flavours.
     // Used as the generic data type for Bun.serve<WsData>() so that
     // ws.data is always well-typed instead of `never`.
-    type WsData = { isHMR: true } | { isReactivity: true } | UserSocketData;
+    // PRD-85: one reactivity socket per app tab; `tab` is the id the tab asked for, `liveTab`
+    // the one the live hub gave it.
+    type ReactivitySocketData = { isReactivity: true; tab: string | null; liveTab?: string };
+    type WsData = { isHMR: true } | ReactivitySocketData | UserSocketData;
 
     async function socketDefinitionFor(
       file: string,
@@ -1578,6 +1588,49 @@ export default function Page() {
     const { createReactivityHub } = await import("./studio/reactivity");
     const reactivityHub = studioCfg.enabled ? createReactivityHub() : null;
     const reactivityWsPath = `${studioCfg.mountPath}/reactivity`;
+    // PRD-85 FR2: the same socket carries each tab's page, actions, hot updates and errors.
+    const { createLiveHub } = await import("./studio/live");
+    const liveHub = studioCfg.enabled ? createLiveHub() : null;
+    // The tab whose graph the reactivity hub holds: one graph, from the tab that sent it last.
+    let graphTab: string | null = null;
+
+    function sameHost(origin: string, host: string): boolean {
+      try {
+        return Object.is(new URL(origin).host, host);
+      } catch {
+        return false;
+      }
+    }
+
+    function ingestBridgeMessage(tab: string | null, raw: string): void {
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        return; // malformed bridge message, ignore
+      }
+      const message = parsed as { type?: unknown; messages?: unknown } | null;
+      const batch =
+        message?.type === "batch" && Array.isArray(message.messages) ? message.messages : [parsed];
+      for (const item of batch) {
+        const type = (item as { type?: unknown } | null)?.type;
+        try {
+          if (type === "snapshot") {
+            graphTab = tab;
+            reactivityHub?.ingest(item as import("./studio/reactivity").BridgeMessage);
+          } else if (type === "diffs") {
+            // Another tab's diffs would land on a graph they do not belong to.
+            if (Object.is(graphTab, tab)) {
+              reactivityHub?.ingest(item as import("./studio/reactivity").BridgeMessage);
+            }
+          } else if (tab !== null) {
+            liveHub?.ingest(tab, item);
+          }
+        } catch {
+          // A malformed graph message: the next snapshot puts the graph right.
+        }
+      }
+    }
 
     // Compile + serve a Studio UI client module from the CLI package. Studio UI files
     // import only bare @fast/core specifiers (resolved by the shell's import map), so
@@ -1699,6 +1752,7 @@ export default function Page() {
       serveClientAsset: studioCfg.enabled ? serveStudioClientAsset : undefined,
       getReactivitySnapshot: reactivityHub ? () => reactivityHub.snapshot() : undefined,
       subscribeReactivity: reactivityHub ? (fn) => reactivityHub.subscribe(fn) : undefined,
+      live: liveHub ?? undefined,
       getRoutes: studioCfg.enabled
         ? async () => {
             const { collectRoutes } = await import("./studio/routes");
@@ -3220,13 +3274,34 @@ export default function Page() {
       return script === "" ? "" : `\n    ${script}`;
     }
 
+    /**
+     * PRD-85 FR2: the dev page names the trace that served it, with its route and render mode,
+     * for the Studio bridge's `page` message. Studio is dev-only, so a build never has it.
+     */
+    function traceMeta(page: { route: string; mode: string } | undefined): string {
+      if (!studioCfg.enabled) return "";
+      const id = currentTraceId();
+      if (id === null) return "";
+      const about =
+        page === undefined
+          ? ""
+          : ` data-route="${escapeAttr(page.route)}" data-mode="${escapeAttr(page.mode)}"`;
+      return `\n    <meta name="fast-trace" content="${escapeAttr(id)}"${about}>`;
+    }
+
     function documentShell(
       ssrStyles: string,
       importMap: { imports: Record<string, string> } | null,
       spaBootScript: string,
-      options: { hydrate?: boolean; title?: string; seoTags?: string; html?: string } = {},
+      options: {
+        hydrate?: boolean;
+        title?: string;
+        seoTags?: string;
+        html?: string;
+        page?: { route: string; mode: string };
+      } = {},
     ): DocumentShell {
-      const { hydrate = false, title, seoTags = "", html = htmlOpen } = options;
+      const { hydrate = false, title, seoTags = "", html = htmlOpen, page } = options;
       return {
         head: `
 <!DOCTYPE html>
@@ -3240,7 +3315,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
       a.active { color: #fbbf24 !important; }
     </style>
     ${importMap ? `<script type="importmap"${_INLINE_MARK}>${JSON.stringify(importMap, null, 2)}</script>` : ""}
-    ${studioCfg.enabled ? `<script${_INLINE_MARK}>window.__FAST_DEVTOOLS__=true</script>` : ""}
+    ${studioCfg.enabled ? `<script${_INLINE_MARK}>window.__FAST_DEVTOOLS__=true</script>${traceMeta(page)}` : ""}
 </head>
 <body style="margin:0">
     <div id="root"${hydrate ? ` ${HYDRATE_ROOT_ATTRIBUTE}` : ""}>`,
@@ -3671,6 +3746,9 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
           const studioBridgeImport = studioCfg.enabled
             ? `import "@fast/core/studio-bridge";\n        `
             : "";
+          // PRD-85: how long hydration (or the client mount) took, for the bridge's page message.
+          const hydratedEvent =
+            'window.dispatchEvent(new CustomEvent("fast:hydrated", { detail: performance.now() - hydrateStart }));';
 
           if (hydratePage) {
             if (isDev) {
@@ -3697,7 +3775,9 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
           initRouter();
 
           // Hydrate the existing SSR DOM instead of wiping it
+          ${studioCfg.enabled ? "const hydrateStart = performance.now();" : ""}
           hydrateApp(Outlet);
+          ${studioCfg.enabled ? hydratedEvent : ""}
 
           console.log("⚡ Fast: Hydrated!");
         }
@@ -3724,7 +3804,9 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
           // Mount SPA (Wipe DOM - CSR mode)
           const root = document.getElementById("root");
           root.innerHTML = "";
+          ${studioCfg.enabled ? "const hydrateStart = performance.now();" : ""}
           root.appendChild(Outlet());
+          ${studioCfg.enabled ? hydratedEvent : ""}
 
           console.log("⚡ Fast: SPA mounted!");
         }
@@ -3760,6 +3842,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
             title: rendered.title,
             seoTags: seoTagsFor(rendered.title, rendered.seo, url.pathname),
             html: pageRenderMode === "ssr" ? ssrHtmlOpen(req) : htmlOpen,
+            page: { route: route.path, mode: pageRenderMode },
           });
           const html = shell.head + ssrContent + shell.tail;
 
@@ -3938,7 +4021,19 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
         // Fast Studio reactivity bridge — the app page streams its signal graph here.
         // Upgraded before the studio handler (which would 404 unknown studio paths).
         if (reactivityHub && url.pathname === reactivityWsPath) {
-          const ok = server.upgrade(req, { data: { isReactivity: true } });
+          // Only the app's own pages: another site the developer has open could otherwise feed
+          // Studio made-up actions, or hear its highlights.
+          // Compared by host, so a TLS-terminating proxy in front of `fast dev` still works.
+          const socketOrigin = req.headers.get("origin");
+          if (
+            socketOrigin !== null &&
+            !sameHost(socketOrigin, req.headers.get("host") ?? url.host)
+          ) {
+            return new Response("Cross-origin Studio socket refused", { status: 403 });
+          }
+          const ok = server.upgrade(req, {
+            data: { isReactivity: true, tab: url.searchParams.get("tab") },
+          });
           return ok ? undefined : new Response("WebSocket upgrade failed", { status: 400 });
         }
 
@@ -4490,6 +4585,10 @@ export default undefined;
             wsClients.add(ws);
             return;
           }
+          if ("isReactivity" in ws.data) {
+            ws.data.liveTab = liveHub?.connect(ws.data.tab, (data) => ws.send(data));
+            return;
+          }
           if (!("isUserWS" in ws.data)) return;
           wsClients.add(ws);
           const userWs = ws as import("bun").ServerWebSocket<UserSocketData>;
@@ -4525,13 +4624,7 @@ export default undefined;
         },
         async message(ws, raw) {
           if ("isReactivity" in ws.data) {
-            if (reactivityHub && typeof raw === "string") {
-              try {
-                reactivityHub.ingest(JSON.parse(raw));
-              } catch {
-                /* malformed bridge message, ignore */
-              }
-            }
+            if (typeof raw === "string") ingestBridgeMessage(ws.data.liveTab ?? null, raw);
             return;
           }
           if (!("isUserWS" in ws.data)) return;
@@ -4560,7 +4653,12 @@ export default undefined;
             return;
           }
           if ("isReactivity" in ws.data) {
-            reactivityHub?.clear();
+            const tab = ws.data.liveTab ?? null;
+            if (tab !== null) liveHub?.disconnect(tab);
+            if (Object.is(graphTab, tab)) {
+              graphTab = null;
+              reactivityHub?.clear();
+            }
             return;
           }
           wsClients.delete(ws);

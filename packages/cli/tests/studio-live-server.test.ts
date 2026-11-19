@@ -1,0 +1,242 @@
+// PRD-85 Task 2 against a real `fast dev`: the trace meta tag, the two-way socket, the live
+// API and its stream, highlight delivery, and none of it under `fast start`.
+
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { rmSync } from "node:fs";
+
+import { type AppServer, buildApp, serveApp, writeApp } from "./helpers/app-server";
+
+const PAGE = {
+  "routes/index.tsx": "export default function Home() { return <h1>home</h1>; }\n",
+};
+
+let dir = "";
+let dev: AppServer | null = null;
+
+beforeAll(async () => {
+  dir = writeApp("studio-live", PAGE);
+  dev = await serveApp(dir, "dev");
+});
+
+afterAll(async () => {
+  await dev?.stop();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+function origin(): string {
+  if (dev === null) throw new Error("dev server not started");
+  return dev.origin;
+}
+
+function socketUrl(tab: string): string {
+  return `${origin().replace("http", "ws")}/__studio/reactivity?tab=${tab}`;
+}
+
+/** Opens the reactivity socket as an app tab would, collecting what the hub sends it. */
+async function openTab(tab: string): Promise<{ socket: WebSocket; received: unknown[] }> {
+  const socket = new WebSocket(socketUrl(tab));
+  const received: unknown[] = [];
+  socket.onmessage = (event) => received.push(JSON.parse(String(event.data)));
+  await new Promise<void>((resolve, reject) => {
+    socket.onopen = () => resolve();
+    socket.onerror = () => reject(new Error("socket failed"));
+  });
+  return { socket, received };
+}
+
+async function until<T>(read: () => Promise<T> | T, ok: (value: T) => boolean): Promise<T> {
+  const deadline = Date.now() + 5_000;
+  let value = await read();
+  while (!ok(value) && Date.now() < deadline) {
+    await Bun.sleep(25);
+    value = await read();
+  }
+  return value;
+}
+
+interface LiveJson {
+  connected: number;
+  tabs: { id: string; connected: boolean; page: unknown; actions: { id: number }[] }[];
+}
+
+async function live(): Promise<LiveJson> {
+  return (await (await fetch(`${origin()}/__studio/api/live`)).json()) as LiveJson;
+}
+
+const ACTION = {
+  type: "action",
+  id: 1,
+  at: 1,
+  ms: 3,
+  event: { type: "click", tag: "button", src: "routes/index.tsx:1", component: null },
+  calls: [],
+  writes: [{ id: "state#1", name: "count", component: null, old: 0, new: 1, at: 1 }],
+  patches: { count: 1, nodes: [] },
+};
+
+// ---------------------------------------------------------------------------
+// Task 2: the document's trace id
+// ---------------------------------------------------------------------------
+
+describe("fast dev: the fast-trace meta tag", () => {
+  it("names the page's own trace, with its route and render mode", async () => {
+    const res = await fetch(`${origin()}/`);
+    const html = await res.text();
+    const id = res.headers.get("X-Fast-Trace");
+    expect(id).not.toBeNull();
+    expect(html).toContain(
+      `<meta name="fast-trace" content="${id}" data-route="/" data-mode="ssr">`,
+    );
+  });
+
+  it("measures hydration for the bridge in the boot script", async () => {
+    const html = await (await fetch(`${origin()}/`)).text();
+    expect(html).toContain("fast:hydrated");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 2: the hub over the socket, /api/live and its stream
+// ---------------------------------------------------------------------------
+
+describe("fast dev: the live hub", () => {
+  it("greets a tab with its id and files its messages under it", async () => {
+    const { socket, received } = await openTab("tab-live01");
+    await until(
+      () => received,
+      (r) => r.length > 0,
+    );
+    expect(received[0]).toEqual({ type: "hello", tab: "tab-live01" });
+    socket.send(
+      JSON.stringify({
+        type: "batch",
+        messages: [
+          {
+            type: "page",
+            at: 1,
+            path: "/",
+            route: "/",
+            mode: "ssr",
+            trace: "x",
+            timings: { firstPaint: null, hydrate: 1, jsBytes: null },
+            mismatches: [],
+          },
+          ACTION,
+        ],
+      }),
+    );
+    const body = await until(
+      live,
+      (l) => (l.tabs.find((t) => t.id === "tab-live01")?.actions.length ?? 0) > 0,
+    );
+    const tab = body.tabs.find((t) => t.id === "tab-live01");
+    expect(tab?.connected).toBe(true);
+    expect(tab?.page).toMatchObject({ path: "/", mode: "ssr" });
+    expect(tab?.actions.map((a) => a.id)).toEqual([1]);
+    socket.close();
+    const after = await until(
+      live,
+      (l) => l.tabs.find((t) => t.id === "tab-live01")?.connected === false,
+    );
+    expect(after.tabs.find((t) => t.id === "tab-live01")?.connected).toBe(false);
+  });
+
+  it("streams live messages over SSE", async () => {
+    const controller = new AbortController();
+    const res = await fetch(`${origin()}/__studio/live-events`, { signal: controller.signal });
+    expect(res.headers.get("content-type")).toBe("text/event-stream");
+    const reader = (res.body as ReadableStream<Uint8Array>).getReader();
+    const { socket } = await openTab("tab-sse001");
+    socket.send(JSON.stringify({ type: "batch", messages: [{ ...ACTION, id: 42 }] }));
+    let text = "";
+    const decoder = new TextDecoder();
+    const deadline = Date.now() + 5_000;
+    while (!text.includes('"id":42') && Date.now() < deadline) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      text += decoder.decode(value);
+    }
+    controller.abort();
+    socket.close();
+    expect(text).toContain('"tab":"tab-sse001"');
+    expect(text).toContain('"id":42');
+  });
+
+  it("delivers Studio's highlight and select to the tab", async () => {
+    const { socket, received } = await openTab("tab-hl0001");
+    const target = { src: "routes/index.tsx:1" };
+    const res = await fetch(`${origin()}/__studio/api/live/highlight`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ tab: "tab-hl0001", target }),
+    });
+    expect(await res.json()).toEqual({ ok: true, delivered: 1 });
+    await fetch(`${origin()}/__studio/api/live/select`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ tab: "tab-hl0001", target: null }),
+    });
+    const got = await until(
+      () => received,
+      (r) => r.length >= 3,
+    );
+    expect(got.slice(1)).toEqual([
+      { type: "highlight", target },
+      { type: "select", target: null },
+    ]);
+    const bad = await fetch(`${origin()}/__studio/api/live/highlight`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ target: { src: 5 } }),
+    });
+    expect(bad.status).toBe(400);
+    socket.close();
+  });
+
+  it("refuses a highlight posted from another origin", async () => {
+    const res = await fetch(`${origin()}/__studio/api/live/highlight`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin: "http://evil.test" },
+      body: JSON.stringify({ target: null }),
+    });
+    expect(res.status).toBe(403);
+  });
+
+  it("refuses the socket to a page on another origin", async () => {
+    const res = await fetch(`${origin()}/__studio/reactivity?tab=tab-evil01`, {
+      headers: {
+        upgrade: "websocket",
+        connection: "Upgrade",
+        "sec-websocket-key": "dGhlIHNhbXBsZSBub25jZQ==",
+        "sec-websocket-version": "13",
+        origin: "http://evil.test",
+      },
+    });
+    expect(res.status).toBe(403);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 2: dev only
+// ---------------------------------------------------------------------------
+
+describe("fast start: no live bridge", () => {
+  it("serves pages without the fast-trace meta or the hydrate measure", async () => {
+    const prodDir = writeApp("studio-live-prod", PAGE);
+    let server: AppServer | null = null;
+    try {
+      const built = buildApp(prodDir);
+      expect(built.exitCode, built.output).toBe(0);
+      server = await serveApp(prodDir, "start");
+      const res = await fetch(`${server.origin}/`);
+      const html = await res.text();
+      expect(html).toContain("home");
+      expect(html).not.toContain("fast-trace");
+      expect(html).not.toContain("fast:hydrated");
+      expect((await fetch(`${server.origin}/__studio/api/live`)).status).toBe(404);
+    } finally {
+      await server?.stop();
+      rmSync(prodDir, { recursive: true, force: true });
+    }
+  }, 120_000);
+});

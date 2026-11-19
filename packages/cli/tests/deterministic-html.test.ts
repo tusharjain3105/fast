@@ -195,8 +195,11 @@ const APP: Record<string, string> = {
 
 // ssr pages and the PPR holes patch carry a nonce of their own per response
 // (PRD-77 task 2); everything else must be the same bytes.
+// Per response in dev: the CSP nonce, and the trace id the page names for Studio (PRD-85).
 function withoutNonces(html: string): string {
-  return html.replace(/ nonce="[^"]*"/g, "");
+  return html
+    .replace(/ nonce="[^"]*"/g, "")
+    .replace(/(<meta name="fast-trace" content=")[^"]*"/g, '$1TRACE"');
 }
 
 function filesUnder(dir: string): Record<string, string> {

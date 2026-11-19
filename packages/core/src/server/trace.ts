@@ -188,6 +188,11 @@ export async function runTraced(
   }
 }
 
+/** The id of the trace the current request runs in, or null outside one (and with tracing off). */
+export function currentTraceId(): string | null {
+  return storage.getStore()?.active.trace.id ?? null;
+}
+
 function openSpan(
   scope: TraceScope,
   name: string,

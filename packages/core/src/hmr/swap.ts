@@ -22,6 +22,8 @@ export type RefusalReason = "no-instances" | "unswappable" | "signature-changed"
 export interface SwapOutcome {
   /** How many mounted instances were replaced. Zero when refused. */
   swapped: number;
+  /** How many signals carried their value into the new instances. */
+  kept?: number;
   /** Absent on success. Present, and named, on every refusal. */
   reason?: RefusalReason;
 }
@@ -72,6 +74,7 @@ export function swapComponent(
     }
   }
 
+  let kept = 0;
   for (const { old, fresh, node } of built) {
     // Carry the live values across. Done before insertion so the new nodes are
     // already correct when they enter the document, with no visible flash of
@@ -80,6 +83,7 @@ export function swapComponent(
     for (let i = 0; i < count; i++) {
       fresh.signals[i]!.value = old.signals[i]!.peek();
     }
+    kept += count;
 
     const anchor = old.nodes[0];
     const parent = anchor?.parentNode ?? null;
@@ -92,5 +96,5 @@ export function swapComponent(
     adoptInstance(fresh);
   }
 
-  return { swapped: built.length };
+  return { swapped: built.length, kept };
 }

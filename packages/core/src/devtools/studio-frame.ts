@@ -1,6 +1,9 @@
 // Dev only, and only when `fast studio` frames the app (PRD-154 step 2): tells Studio which page
 // is showing, hands it the element the developer Alt-clicks, and forwards Cmd J, which a page
 // in a frame would otherwise keep. Messages go to Studio's own origins and nowhere else.
+// Studio's `highlight` and `select` (PRD-85) come back the same way, from those origins only.
+
+import { markLiveTarget, parseLiveCommand } from "./highlight";
 
 interface PickedElement {
   tag: string;
@@ -90,6 +93,11 @@ export function startStudioFrame(origins: readonly string[]): void {
   );
   window.addEventListener("message", (event) => {
     if (!origins.includes(event.origin)) return;
-    if ((event.data as { type?: unknown } | null)?.type === "clear-pick") unmark();
+    if ((event.data as { type?: unknown } | null)?.type === "clear-pick") {
+      unmark();
+      return;
+    }
+    const command = parseLiveCommand(event.data);
+    if (command !== null) markLiveTarget(command.kind, command.target);
   });
 }

@@ -16,6 +16,8 @@ import { type RefusalReason, swapComponent } from "./swap";
 export interface UpdateOutcome {
   /** How many mounted instances were replaced. */
   swapped: number;
+  /** How many signals kept their value across the swap (PRD-85, shown by Studio). */
+  kept: number;
   /** True when the caller must fall back to a full page reload. */
   reload: boolean;
   /** Why the reload is needed, when a swap refused. */
@@ -65,6 +67,7 @@ function componentsOf(module: Record<string, unknown>): TaggedComponent[] {
  */
 export function applyHotUpdate(modules: readonly Record<string, unknown>[]): UpdateOutcome {
   let swapped = 0;
+  let kept = 0;
   let sawComponent = false;
 
   const seen = new Set<TaggedComponent>();
@@ -81,12 +84,13 @@ export function applyHotUpdate(modules: readonly Record<string, unknown>[]): Upd
       const outcome = swapComponent(exported.__fastId, exported, exported.__fastSig);
       if (outcome.swapped > 0) {
         swapped += outcome.swapped;
+        kept += outcome.kept ?? 0;
         continue;
       }
       // Not mounted anywhere. Nothing on the page is showing the old version,
       // so there is nothing to correct.
       if (outcome.reason === "no-instances") continue;
-      return { swapped, reload: true, reason: outcome.reason };
+      return { swapped, kept, reload: true, reason: outcome.reason };
     }
   }
 
@@ -95,7 +99,7 @@ export function applyHotUpdate(modules: readonly Record<string, unknown>[]): Upd
   // were mounted. Either way the page is still running the code that was edited
   // away, and reporting success leaves the developer looking at a stale screen
   // that claims to be current.
-  if (!sawComponent || swapped === 0) return { swapped, reload: true };
+  if (!sawComponent || swapped === 0) return { swapped, kept, reload: true };
 
-  return { swapped, reload: false };
+  return { swapped, kept, reload: false };
 }

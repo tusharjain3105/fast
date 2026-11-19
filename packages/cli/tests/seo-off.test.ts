@@ -50,10 +50,12 @@ export default function Served() { return <p>served</p>; }
 `,
 };
 
-// Per response or per build: the CSP nonce and the content hashes in asset names.
+// Per response or per build: the CSP nonce, the content hashes in asset names, and the dev
+// page's trace id (PRD-85).
 function normalized(html: string): string {
   return withoutDevTags(html)
     .replace(/nonce="[^"]*"/g, 'nonce="NONCE"')
+    .replace(/(<meta name="fast-trace" content=")[^"]*"/g, '$1TRACE"')
     .replace(/-[a-z0-9]{8}\.(js|css)\b/g, "-HASH.$1");
 }
 

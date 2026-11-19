@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import {
   annotateTrace,
   createTraceBuffer,
+  currentTraceId,
   disableTracing,
   enableTracing,
   recordSpan,
@@ -62,6 +63,16 @@ describe("trace: enabled", () => {
     enableTracing(buffer);
   });
   afterEach(() => disableTracing());
+
+  it("currentTraceId() names the request's trace inside it, for the dev page's meta tag (PRD-85)", async () => {
+    let inside = null as string | null;
+    const { id } = await traced(buffer, async () => {
+      inside = currentTraceId();
+      return ok();
+    });
+    expect(inside).toBe(id);
+    expect(currentTraceId()).toBeNull();
+  });
 
   it("records the request with method, path, status and duration, and names it in a header", async () => {
     const { id } = await traced(buffer, async () => new Response("nope", { status: 404 }), "/a");

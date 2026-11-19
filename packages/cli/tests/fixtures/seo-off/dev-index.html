@@ -105,6 +105,7 @@
   }
 }</script>
     <script nonce="NONCE">window.__FAST_DEVTOOLS__=true</script>
+    <meta name="fast-trace" content="TRACE" data-route="/" data-mode="ssr">
 </head>
 <body style="margin:0">
     <div id="root" data-fast-hydrate><!--outlet-0-start--><main><!--outlet-1-start--><p>home</p><!--outlet-1-end--></main><!--outlet-0-end--><script id="fast-state" type="application/json">{}</script></div>
@@ -133,7 +134,9 @@
           initRouter();
 
           // Hydrate the existing SSR DOM instead of wiping it
+          const hydrateStart = performance.now();
           hydrateApp(Outlet);
+          window.dispatchEvent(new CustomEvent("fast:hydrated", { detail: performance.now() - hydrateStart }));
 
           console.log("⚡ Fast: Hydrated!");
         }
@@ -207,6 +210,10 @@
         return;
       }
       console.info('[fast] updated ' + outcome.swapped + ' component(s)');
+      // Studio's bridge (PRD-85) reports it; without the bridge nobody listens.
+      window.dispatchEvent(new CustomEvent('fast:hmr', {
+        detail: { modules: modules, swapped: outcome.swapped, kept: outcome.kept }
+      }));
     }).catch(function(err){
       // A syntax error in the edit, a module that 404s, a component that threw
       // while rebuilding. A reload shows the real error rather than leaving the

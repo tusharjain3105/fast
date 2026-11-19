@@ -177,6 +177,29 @@ describe("no dev source tags in build output", () => {
 });
 
 // ---------------------------------------------------------------------------
+// PRD-85 task 2: the live bridge (actions, traces, highlight) is dev-only. Its strings in
+// client output would mean the bridge, or a dev hook into the rpc client or router, shipped.
+// ---------------------------------------------------------------------------
+describe("no live bridge in client output", () => {
+  const devOnly: { what: string; pattern: RegExp }[] = [
+    { what: "the reactivity socket path", pattern: /__studio\/reactivity/ },
+    { what: "the trace header read", pattern: /X-Fast-Trace/i },
+    { what: "the fast-trace meta tag", pattern: /fast-trace/ },
+    { what: "the hydrate measure", pattern: /fast:hydrated/ },
+    { what: "the live recorder's tab key", pattern: /__fast_tab/ },
+  ];
+
+  for (const { what, pattern } of devOnly) {
+    it(`contains no ${what}`, () => {
+      const hits = clientSource
+        .filter(({ code }) => pattern.test(code))
+        .map(({ file }) => file.slice(DIST.length + 1));
+      expect(hits).toEqual([]);
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------
 // fast build <path> lays out its output the same wherever it is run from.
 // In this file because every build here writes the same .fast/ directory, and
 // test files run in parallel.

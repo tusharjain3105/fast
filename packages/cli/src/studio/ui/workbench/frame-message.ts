@@ -83,3 +83,35 @@ export function contextFor(element: FrameElement, path: string, file: string | n
     .filter((line) => line !== "")
     .join(" ");
 }
+
+const LIVE_TARGET_MAX = 300;
+
+export interface LiveTarget {
+  component?: string;
+  src?: string;
+}
+
+function liveField(value: string | undefined): string | null | undefined {
+  if (value === undefined) return undefined;
+  const bad = value === "" || value.length > LIVE_TARGET_MAX || /[\u0000-\u001f\u007f]/.test(value);
+  return bad ? null : value;
+}
+
+/**
+ * PRD-85: Studio's highlight or select for the app frame, in the exact shape the frame helper
+ * accepts (`core/src/devtools/highlight.ts`), or null when the frame would drop it.
+ */
+export function liveCommand(
+  type: "highlight" | "select",
+  target: LiveTarget | null,
+): { type: "highlight" | "select"; target: LiveTarget | null } | null {
+  if (target === null) return { type, target: null };
+  const component = liveField(target.component);
+  const src = liveField(target.src);
+  if (component === null || src === null) return null;
+  if (component === undefined && src === undefined) return null;
+  const clean: LiveTarget = {};
+  if (component !== undefined) clean.component = component;
+  if (src !== undefined) clean.src = src;
+  return { type, target: clean };
+}

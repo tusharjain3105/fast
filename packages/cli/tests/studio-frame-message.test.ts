@@ -4,6 +4,7 @@ import {
   contextFor,
   FRAME_TEXT_MAX,
   frameOrigin,
+  liveCommand,
   parseFrameMessage,
 } from "../src/studio/ui/workbench/frame-message";
 
@@ -102,5 +103,29 @@ describe("frame-message: frameOrigin and contextFor", () => {
     expect(text).toBe(
       'The user selected an element on /listings in the running app: <h1> main > h1#title, text "Vaultline". The page\'s route file is routes/listings/index.tsx.',
     );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-85 Task 2: what Studio may tell the app frame
+// ---------------------------------------------------------------------------
+
+describe("frame-message: liveCommand", () => {
+  it("builds highlight and select in the shape the frame accepts", () => {
+    expect(liveCommand("highlight", { src: "routes/index.tsx:4" })).toEqual({
+      type: "highlight",
+      target: { src: "routes/index.tsx:4" },
+    });
+    expect(liveCommand("select", { component: "routes/index.tsx#Home" })).toEqual({
+      type: "select",
+      target: { component: "routes/index.tsx#Home" },
+    });
+    expect(liveCommand("highlight", null)).toEqual({ type: "highlight", target: null });
+  });
+
+  it("refuses a target the frame would drop", () => {
+    expect(liveCommand("highlight", {})).toBeNull();
+    expect(liveCommand("select", { src: "x".repeat(400) })).toBeNull();
+    expect(liveCommand("select", { src: "a\u0000b" })).toBeNull();
   });
 });

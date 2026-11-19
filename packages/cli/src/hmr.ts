@@ -314,6 +314,10 @@ export function clientScript(hmrPath: string): string {
         return;
       }
       console.info('[fast] updated ' + outcome.swapped + ' component(s)');
+      // Studio's bridge (PRD-85) reports it; without the bridge nobody listens.
+      window.dispatchEvent(new CustomEvent('fast:hmr', {
+        detail: { modules: modules, swapped: outcome.swapped, kept: outcome.kept }
+      }));
     }).catch(function(err){
       // A syntax error in the edit, a module that 404s, a component that threw
       // while rebuilding. A reload shows the real error rather than leaving the

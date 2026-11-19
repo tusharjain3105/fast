@@ -102,6 +102,13 @@ describe("applyHotUpdate", () => {
     expect(host.textContent).toBe("b7");
   });
 
+  it("counts the signals it carried across, for Studio's HMR message (PRD-85)", () => {
+    mount(counter("a"));
+    mount(counter("a"));
+    const outcome = applyHotUpdate([{ Counter: counter("b") }]);
+    expect(outcome).toMatchObject({ swapped: 2, kept: 2, reload: false });
+  });
+
   it("ignores exports that are not components", () => {
     mount(counter("a"));
     const outcome = applyHotUpdate([
