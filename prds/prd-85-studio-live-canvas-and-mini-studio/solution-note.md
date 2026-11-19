@@ -1,7 +1,9 @@
 # PRD-85 solution note
 
 Task 1 (dev source tags) is done: commits `16fd746`, `967201f`, `1a6629e` on
-`feat/prd-85-live-canvas`. Tasks 2 to 5 are open.
+`feat/prd-85-live-canvas`. Main merged in on 2026-11-19 (`78f50e87`) and the PRD
+re-baselined onto `fast studio` (`b416eaff`). Task 2 (the bridge) is done:
+`496b0ad4`, `82666323`, `147d63a0`, after three reviews. Tasks 3 to 5 are open.
 
 ## What shipped (task 1)
 
@@ -25,3 +27,53 @@ Task 1 (dev source tags) is done: commits `16fd746`, `967201f`, `1a6629e` on
   task 4's live tree must collapse; the bundle-safety test needs a positive control.
 - The production server bundle contains the compiler source (and so these
   strings as code): PRD-92.
+
+## What shipped (task 2)
+
+- One bridge socket per app tab (`/__studio/reactivity`), tab id kept in
+  sessionStorage. The browser sends `page` (on document load and on every client
+  navigation), `action`, `hmr` and `error`, batched with graph diffs once per frame.
+- An action holds the event (type, tag, `data-fast-src`, component), the rpc, nav
+  and data calls with each response's `X-Fast-Trace`, signal writes with old and
+  new values, and DOM patches (count, tagged nodes, offsets).
+- The hub (`packages/cli/src/studio/live.ts`) keeps 200 actions, 50 hmr and 50
+  errors per tab, the last document-load timings as `tab.document` beside the
+  current `page`, at most 16 connected tabs (the oldest is closed, its data kept)
+  and 32 remembered. Served at `GET /__studio/api/live` and SSE
+  `/__studio/live-events`; `fast studio` reads both through its token proxy.
+- `highlight` and `select`: POST from Studio 2, postMessage from `fast studio`'s
+  frame (origin and shape checked), outline drawn in the page and never counted as
+  a patch.
+- Dev pages carry `<meta name="fast-trace">`, and page, nav and data responses
+  `X-Fast-Route` and `X-Fast-Render-Mode`, only in dev with Studio on.
+- One shared `history-watch.ts` wrapper for `pushState`/`replaceState`, restored
+  when its last user stops, whatever the order.
+
+## Decided (task 2)
+
+PM, not asked (2026-11-19):
+- Trace ids come from a dev `fetch` wrapper, not from the rpc client and router
+  (zero bytes in builds; recorded in Decisions).
+- A navigation page does not wipe the document's paint, hydrate, bytes and
+  mismatches: they live on `tab.document`.
+- Over 16 connected tabs, the oldest is closed (code 4001), not the newest
+  refused: the newest is the one being looked at.
+- A reactivity socket with no `Origin` is accepted only from loopback (by the
+  socket's real address); with an `Origin`, it must match the host.
+
+## What running it found (task 2)
+
+- Rpc names in actions are hashed ids; task 4 must read readable names
+  (`file#name`) from the trace span.
+- Hydration mismatches are counted from the `[fast] hydration mismatch` console
+  warning; rewording it would hide them from Studio.
+- The graph collector held value readers by weak references to throwaway
+  objects, so graph nodes can vanish early (pre-existing, left as is).
+- A test-file `afterAll` runs after the DOM globals are gone, so the frame helper
+  leaked into the next file's window; tests now start and stop it per test.
+- Known, non-blocking: a stale socket's late close can still clear the
+  reactivity graph of a tab that reconnected under the same id (self-heals on its
+  next snapshot); a scripted client behind a local reverse proxy passes the
+  loopback check; DNS rebinding passes the host comparison (as before).
+- The e2e test "Speed > Measure requests pages" times out on a cold server about
+  1 run in 3 on a tree without PRD-85 too (checked in `fast-perf` at `13c675b5`).

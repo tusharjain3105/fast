@@ -17,7 +17,7 @@
       "Step 2: Write CLI tests for the hub: tab ids, the 200 action cap, /api/live and its SSE stream, the fast-trace meta tag on dev pages",
       "Step 3: Implement the bridge client, the dev-only X-Fast-Trace reads, and the hub"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
