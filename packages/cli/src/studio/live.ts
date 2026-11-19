@@ -21,10 +21,21 @@ export interface LiveTab {
   connected: boolean;
   /** Epoch milliseconds of the last connect. */
   connectedAt: number;
+  /** What the tab shows now: the document, or the page a client navigation went to. */
   page: PageMessage | null;
+  /** The last document load's timings and mismatches, which a navigation's page lacks. */
+  document: LiveDocument | null;
   actions: ActionMessage[];
   hmr: HmrMessage[];
   errors: ErrorMessage[];
+}
+
+export interface LiveDocument {
+  at: number;
+  path: string;
+  trace: string | null;
+  timings: PageMessage["timings"];
+  mismatches: string[];
 }
 
 export interface LiveSnapshot {
@@ -43,7 +54,8 @@ export interface LiveHub {
    * CONNECTED_TABS_MAX the oldest connected tab is closed, through its `close`.
    */
   connect(requested: string | null, send: (data: string) => void, close?: () => void): string;
-  disconnect(tab: string): void;
+  /** Only when `send` is still the tab's connection: a late close never drops a reconnect. */
+  disconnect(tab: string, send: (data: string) => void): void;
   /** Files one message under its tab; false when the tab or the message is not one. */
   ingest(tab: string, message: unknown): boolean;
   live(): LiveSnapshot;
@@ -76,6 +88,7 @@ function tabMessage(value: unknown): TabMessage | null {
   switch (value.type) {
     case "page":
       return typeof value.path === "string" &&
+        typeof value.navigation === "boolean" &&
         isRecord(value.timings) &&
         Array.isArray(value.mismatches)
         ? (value as unknown as PageMessage)
@@ -143,7 +156,7 @@ export function createLiveHub(): LiveHub {
     // Map order is connect order, so the first entries are the oldest connections.
     for (const [id, socket] of sockets) {
       if (sockets.size < CONNECTED_TABS_MAX) return;
-      disconnect(id);
+      disconnect(id, socket.send);
       socket.close();
     }
   }
@@ -164,6 +177,7 @@ export function createLiveHub(): LiveHub {
         connected: true,
         connectedAt: Date.now(),
         page: null,
+        document: null,
         actions: [],
         hmr: [],
         errors: [],
@@ -179,9 +193,11 @@ export function createLiveHub(): LiveHub {
     return id;
   }
 
-  function disconnect(id: string): void {
-    // An evicted tab's socket still closes afterwards: that second call is a no-op.
-    if (!sockets.delete(id)) return;
+  function disconnect(id: string, send: (data: string) => void): void {
+    // An evicted tab's socket still closes afterwards, maybe after the tab reconnected under
+    // the same id: only the connection that is current may end it.
+    if (!Object.is(sockets.get(id)?.send, send)) return;
+    sockets.delete(id);
     const tab = tabs.get(id);
     if (tab === undefined) return;
     tab.connected = false;
@@ -196,6 +212,15 @@ export function createLiveHub(): LiveHub {
     switch (message.type) {
       case "page":
         tab.page = message;
+        if (!message.navigation) {
+          tab.document = {
+            at: message.at,
+            path: message.path,
+            trace: message.trace,
+            timings: message.timings,
+            mismatches: message.mismatches,
+          };
+        }
         break;
       case "action":
         pushCapped(tab.actions, message, ACTIONS_PER_TAB);
@@ -246,4 +271,23 @@ function outgoing(
   target: LiveTarget | null,
 ): { type: MarkKind; target: LiveTarget | null } {
   return { type: kind, target };
+}
+
+const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
+
+/**
+ * Whether a reactivity socket may connect: from the app's own pages (Origin's host is the
+ * request's), or with no Origin (not a browser page) only from this machine.
+ */
+export function allowStudioSocket(
+  origin: string | null,
+  host: string,
+  address: string | null,
+): boolean {
+  if (origin === null) return address !== null && LOOPBACK.has(address);
+  try {
+    return Object.is(new URL(origin).host, host);
+  } catch {
+    return false;
+  }
 }

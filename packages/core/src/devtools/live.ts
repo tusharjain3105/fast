@@ -11,9 +11,12 @@ import type { DevtoolsHooks, NodeType } from "../reactivity/devtools-hooks";
 import { matchRoute } from "../router/routes";
 import type { GraphDiff } from "./graph";
 import { _setMarkMutationGuard, markLiveTarget, parseLiveCommand } from "./highlight";
+import { watchHistory } from "./history-watch";
 
 export interface PageMessage {
   type: "page";
+  /** False for the document load, true for a client navigation (which has no timings). */
+  navigation: boolean;
   /** Epoch milliseconds. */
   at: number;
   path: string;
@@ -588,6 +591,7 @@ export function createLiveRecorder(options: LiveRecorderOptions): LiveRecorder {
     const meta = document.querySelector('meta[name="fast-trace"]');
     enqueue({
       type: "page",
+      navigation: false,
       at: Date.now(),
       path: currentPath(),
       route: meta?.getAttribute("data-route") ?? null,
@@ -639,6 +643,7 @@ export function createLiveRecorder(options: LiveRecorderOptions): LiveRecorder {
     pendingNav = null;
     enqueue({
       type: "page",
+      navigation: true,
       at: Date.now(),
       path: nav.path,
       route: request?.route ?? matchRoute(nav.path.split(/[?#]/)[0] ?? "/")?.route.path ?? null,
@@ -650,22 +655,7 @@ export function createLiveRecorder(options: LiveRecorderOptions): LiveRecorder {
     });
   }
 
-  for (const method of ["pushState", "replaceState"] as const) {
-    const native = history[method];
-    const observed = function observedHistory(
-      this: History,
-      ...args: Parameters<History["pushState"]>
-    ): void {
-      native.apply(this, args);
-      queueMicrotask(onPathChange);
-    };
-    history[method] = observed;
-    cleanups.push(() => {
-      if (Object.is(history[method], observed)) history[method] = native;
-    });
-  }
-  window.addEventListener("popstate", onPathChange);
-  cleanups.push(() => window.removeEventListener("popstate", onPathChange));
+  cleanups.push(watchHistory(onPathChange));
 
   // The dev boot script measures hydration (or the client mount) and announces it.
   const onHydrated = (event: Event): void => {

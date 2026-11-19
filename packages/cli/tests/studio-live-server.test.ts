@@ -8,7 +8,23 @@ import { type AppServer, buildApp, serveApp, writeApp } from "./helpers/app-serv
 
 const PAGE = {
   "routes/index.tsx": "export default function Home() { return <h1>home</h1>; }\n",
+  "routes/loaded.tsx":
+    "export function loader() { return { n: 1 }; }\n" +
+    "export default function Loaded(props: { data: { n: number } }) { return <p>{props.data.n}</p>; }\n",
+  "routes/moved.tsx":
+    'export function loader() { return Response.redirect("http://localhost/", 302); }\n' +
+    "export default function Moved() { return <p>moved</p>; }\n",
 };
+
+/** The route and render mode headers on a page, its navigation partial and its loader data. */
+async function pageHeaders(base: string): Promise<(string | null)[]> {
+  const found: (string | null)[] = [];
+  for (const path of ["/", "/__fast/nav/", "/__fast/data/loaded"]) {
+    const res = await fetch(`${base}${path}`);
+    found.push(res.headers.get("X-Fast-Route"), res.headers.get("X-Fast-Render-Mode"));
+  }
+  return found;
+}
 
 let dir = "";
 let dev: AppServer | null = null;
@@ -113,6 +129,7 @@ describe("fast dev: the live hub", () => {
         messages: [
           {
             type: "page",
+            navigation: false,
             at: 1,
             path: "/",
             route: "/",
@@ -227,6 +244,20 @@ describe("fast dev: navigation responses", () => {
     expect(res.headers.get("X-Fast-Route")).toBe("/");
     expect(res.headers.get("X-Fast-Render-Mode")).toBe("ssr");
   });
+
+  it("loader data names them too", async () => {
+    const res = await fetch(`${origin()}/__fast/data/loaded`);
+    expect(await res.json()).toEqual({ data: { n: 1 } });
+    expect(res.headers.get("X-Fast-Route")).toBe("/loaded");
+    expect(res.headers.get("X-Fast-Render-Mode")).toBe("ssr");
+  });
+
+  it("names them on a response with immutable headers, such as Response.redirect", async () => {
+    const res = await fetch(`${origin()}/moved`, { redirect: "manual" });
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe("http://localhost/");
+    expect(res.headers.get("X-Fast-Route")).toBe("/moved");
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -248,7 +279,7 @@ describe("fast dev with studio: false", () => {
       expect(html).not.toContain("fast-trace");
       expect(html).not.toContain("fast:hydrated");
       expect(html).not.toContain(`import "@fast/core/studio-bridge"`);
-      expect(res.headers.get("X-Fast-Route")).toBeNull();
+      expect(await pageHeaders(server.origin)).toEqual([null, null, null, null, null, null]);
       expect((await fetch(`${server.origin}/__studio/api/live`)).status).toBe(404);
       const upgrade = await fetch(`${server.origin}/__studio/reactivity?tab=tab-off001`, {
         headers: {
@@ -290,7 +321,7 @@ describe("fast start: no live bridge", () => {
       expect(html).toContain("home");
       expect(html).not.toContain("fast-trace");
       expect(html).not.toContain("fast:hydrated");
-      expect(res.headers.get("X-Fast-Route")).toBeNull();
+      expect(await pageHeaders(server.origin)).toEqual([null, null, null, null, null, null]);
       expect((await fetch(`${server.origin}/__studio/api/live`)).status).toBe(404);
     } finally {
       await server?.stop();

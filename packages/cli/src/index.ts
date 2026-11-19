@@ -1415,7 +1415,12 @@ export default function Page() {
     // ws.data is always well-typed instead of `never`.
     // PRD-85: one reactivity socket per app tab; `tab` is the id the tab asked for, `liveTab`
     // the one the live hub gave it.
-    type ReactivitySocketData = { isReactivity: true; tab: string | null; liveTab?: string };
+    type ReactivitySocketData = {
+      isReactivity: true;
+      tab: string | null;
+      liveTab?: string;
+      liveSend?: (data: string) => void;
+    };
     type WsData = { isHMR: true } | ReactivitySocketData | UserSocketData;
 
     async function socketDefinitionFor(
@@ -1589,18 +1594,10 @@ export default function Page() {
     const reactivityHub = studioCfg.enabled ? createReactivityHub() : null;
     const reactivityWsPath = `${studioCfg.mountPath}/reactivity`;
     // PRD-85 FR2: the same socket carries each tab's page, actions, hot updates and errors.
-    const { createLiveHub } = await import("./studio/live");
+    const { allowStudioSocket, createLiveHub } = await import("./studio/live");
     const liveHub = studioCfg.enabled ? createLiveHub() : null;
     // The tab whose graph the reactivity hub holds: one graph, from the tab that sent it last.
     let graphTab: string | null = null;
-
-    function sameHost(origin: string, host: string): boolean {
-      try {
-        return Object.is(new URL(origin).host, host);
-      } catch {
-        return false;
-      }
-    }
 
     function ingestBridgeMessage(tab: string | null, raw: string): void {
       let parsed: unknown;
@@ -4057,13 +4054,15 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
         // Upgraded before the studio handler (which would 404 unknown studio paths).
         if (reactivityHub && url.pathname === reactivityWsPath) {
           // Only the app's own pages: another site the developer has open could otherwise feed
-          // Studio made-up actions, or hear its highlights.
-          // Compared by host, so a TLS-terminating proxy in front of `fast dev` still works.
-          const socketOrigin = req.headers.get("origin");
-          if (
-            socketOrigin !== null &&
-            !sameHost(socketOrigin, req.headers.get("host") ?? url.host)
-          ) {
+          // Studio made-up actions, or hear its highlights. Compared by host, so a TLS-terminating
+          // proxy in front of `fast dev` still works; a client with no Origin is not a browser
+          // page and must be on this machine.
+          const allowed = allowStudioSocket(
+            req.headers.get("origin"),
+            req.headers.get("host") ?? url.host,
+            server.requestIP(req)?.address ?? null,
+          );
+          if (!allowed) {
             return new Response("Cross-origin Studio socket refused", { status: 403 });
           }
           const ok = server.upgrade(req, {
@@ -4621,10 +4620,12 @@ export default undefined;
             return;
           }
           if ("isReactivity" in ws.data) {
-            ws.data.liveTab = liveHub?.connect(
-              ws.data.tab,
-              (data) => ws.send(data),
-              () => ws.close(4001, "Too many app tabs connected to Studio"),
+            const send = (data: string): void => {
+              ws.send(data);
+            };
+            ws.data.liveSend = send;
+            ws.data.liveTab = liveHub?.connect(ws.data.tab, send, () =>
+              ws.close(4001, "Too many app tabs connected to Studio"),
             );
             return;
           }
@@ -4693,7 +4694,8 @@ export default undefined;
           }
           if ("isReactivity" in ws.data) {
             const tab = ws.data.liveTab ?? null;
-            if (tab !== null) liveHub?.disconnect(tab);
+            const send = ws.data.liveSend;
+            if (tab !== null && send !== undefined) liveHub?.disconnect(tab, send);
             if (Object.is(graphTab, tab)) {
               graphTab = null;
               reactivityHub?.clear();

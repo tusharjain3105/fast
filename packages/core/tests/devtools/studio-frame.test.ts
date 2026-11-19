@@ -5,15 +5,15 @@ import { useDom } from "../setup/dom";
 
 useDom();
 
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
 
 import { _resetLiveMarks } from "../../src/devtools/highlight";
 import { startStudioFrame } from "../../src/devtools/studio-frame";
 
 const STUDIO = "http://127.0.0.1:4700";
 const posted: unknown[] = [];
-// Held directly: the DOM globals are already detached when this file's afterAll runs, and the
-// window itself is shared by every DOM file in the process.
+let stopFrame: () => void = () => {};
+// Held directly: the DOM globals are already detached when this file's afterAll runs.
 const win = window;
 const parentDescriptor = Object.getOwnPropertyDescriptor(win, "parent");
 
@@ -30,7 +30,6 @@ beforeAll(() => {
     configurable: true,
     value: { postMessage: (message: unknown) => posted.push(message) },
   });
-  startStudioFrame([STUDIO]);
 });
 
 afterAll(() => {
@@ -38,11 +37,16 @@ afterAll(() => {
   else Reflect.deleteProperty(win, "parent");
 });
 
+// Started and stopped per test: the DOM globals are gone by the time afterAll runs, and a
+// helper left running would post to the next test file's window.
 beforeEach(() => {
+  stopFrame = startStudioFrame([STUDIO]);
   _resetLiveMarks();
   document.body.innerHTML =
     '<section data-fast-c="routes/index.tsx#Home"><p data-fast-src="routes/index.tsx:7">hi</p></section>';
 });
+
+afterEach(() => stopFrame());
 
 // ---------------------------------------------------------------------------
 // Task 2: highlight and select over the studio-frame channel

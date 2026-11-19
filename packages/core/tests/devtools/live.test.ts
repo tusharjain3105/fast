@@ -120,6 +120,7 @@ describe("createLiveRecorder(): page", () => {
     const [page] = ofType("page");
     expect(page).toMatchObject({
       type: "page",
+      navigation: false,
       path: location.pathname,
       route: "/todos/:id",
       mode: "ssr",
@@ -174,6 +175,7 @@ describe("createLiveRecorder(): page on client navigation", () => {
     const pages = ofType("page");
     expect(pages).toHaveLength(1);
     expect(pages[0]).toMatchObject({
+      navigation: true,
       path: "/todos/7",
       route: "/todos/:id",
       mode: "isr",

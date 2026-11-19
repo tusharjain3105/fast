@@ -4,6 +4,7 @@
 // Studio's `highlight` and `select` (PRD-85) come back the same way, from those origins only.
 
 import { markLiveTarget, parseLiveCommand } from "./highlight";
+import { watchHistory } from "./history-watch";
 
 interface PickedElement {
   tag: string;
@@ -34,18 +35,14 @@ function describe(element: Element): PickedElement {
   };
 }
 
-export function startStudioFrame(origins: readonly string[]): void {
-  if (typeof window === "undefined" || window.parent === window) return;
+/** Starts the frame helper; the returned function takes it down again (tests). */
+export function startStudioFrame(origins: readonly string[]): () => void {
+  if (typeof window === "undefined" || window.parent === window) return () => {};
+  const cleanups: (() => void)[] = [];
   const post = (message: Record<string, unknown>): void => {
     // A target origin that is not the parent's drops the message, so trying each is safe.
-    // Some DOMs (happy-dom, which the tests share across files) throw instead of dropping.
-    for (const origin of origins) {
-      try {
-        window.parent.postMessage({ source: "fast-app", ...message }, origin);
-      } catch {
-        // Not the parent's origin: nothing to deliver there.
-      }
-    }
+    for (const origin of origins)
+      window.parent.postMessage({ source: "fast-app", ...message }, origin);
   };
 
   let last = "";
@@ -55,14 +52,7 @@ export function startStudioFrame(origins: readonly string[]): void {
     last = where;
     post({ type: "location", path: where });
   };
-  for (const method of ["pushState", "replaceState"] as const) {
-    const original = history[method].bind(history);
-    history[method] = (...args: Parameters<History["pushState"]>): void => {
-      original(...args);
-      queueMicrotask(report);
-    };
-  }
-  window.addEventListener("popstate", report);
+  cleanups.push(watchHistory(report));
   report();
 
   let marked: HTMLElement | null = null;
@@ -71,33 +61,25 @@ export function startStudioFrame(origins: readonly string[]): void {
     if (marked !== null) marked.style.outline = previousOutline;
     marked = null;
   };
-  document.addEventListener(
-    "click",
-    (event) => {
-      if (!event.altKey || !(event.target instanceof Element)) return;
+  const onClick = (event: MouseEvent): void => {
+    if (!event.altKey || !(event.target instanceof Element)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    unmark();
+    if (event.target instanceof HTMLElement) {
+      marked = event.target;
+      previousOutline = marked.style.outline;
+      marked.style.outline = PICK_OUTLINE;
+    }
+    post({ type: "pick", element: describe(event.target) });
+  };
+  const onKey = (event: KeyboardEvent): void => {
+    if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "j") {
       event.preventDefault();
-      event.stopPropagation();
-      unmark();
-      if (event.target instanceof HTMLElement) {
-        marked = event.target;
-        previousOutline = marked.style.outline;
-        marked.style.outline = PICK_OUTLINE;
-      }
-      post({ type: "pick", element: describe(event.target) });
-    },
-    true,
-  );
-  document.addEventListener(
-    "keydown",
-    (event) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "j") {
-        event.preventDefault();
-        post({ type: "key", key: "mod+j" });
-      }
-    },
-    true,
-  );
-  window.addEventListener("message", (event) => {
+      post({ type: "key", key: "mod+j" });
+    }
+  };
+  const onMessage = (event: MessageEvent): void => {
     if (!origins.includes(event.origin)) return;
     if ((event.data as { type?: unknown } | null)?.type === "clear-pick") {
       unmark();
@@ -105,5 +87,17 @@ export function startStudioFrame(origins: readonly string[]): void {
     }
     const command = parseLiveCommand(event.data);
     if (command !== null) markLiveTarget(command.kind, command.target);
+  };
+  document.addEventListener("click", onClick, true);
+  document.addEventListener("keydown", onKey, true);
+  window.addEventListener("message", onMessage);
+  cleanups.push(() => {
+    document.removeEventListener("click", onClick, true);
+    document.removeEventListener("keydown", onKey, true);
+    window.removeEventListener("message", onMessage);
   });
+
+  return () => {
+    for (const cleanup of cleanups.splice(0)) cleanup();
+  };
 }

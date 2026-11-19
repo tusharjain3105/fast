@@ -1,7 +1,12 @@
 import { describe, expect, it } from "bun:test";
 
 import type { ActionMessage, LiveMessage } from "../../core/src/devtools/live";
-import { CONNECTED_TABS_MAX, createLiveHub, type LiveEvent } from "../src/studio/live";
+import {
+  allowStudioSocket,
+  CONNECTED_TABS_MAX,
+  createLiveHub,
+  type LiveEvent,
+} from "../src/studio/live";
 
 function action(id: number): ActionMessage {
   return {
@@ -54,9 +59,10 @@ describe("createLiveHub(): tabs", () => {
 
   it("keeps a closed tab's data, marked disconnected, and takes it back on reconnect", () => {
     const hub = createLiveHub();
-    const id = hub.connect("tab-keep01", sink().send);
+    const socket = sink();
+    const id = hub.connect("tab-keep01", socket.send);
     hub.ingest(id, action(1));
-    hub.disconnect(id);
+    hub.disconnect(id, socket.send);
     expect(hub.live()).toMatchObject({ connected: 0, tabs: [{ id, connected: false }] });
     expect(hub.connect(id, sink().send)).toBe(id);
     expect(hub.live().tabs[0]?.actions).toHaveLength(1);
@@ -85,8 +91,83 @@ describe("createLiveHub(): tab cap", () => {
 
   it("forgets the oldest closed tabs once too many are known", () => {
     const hub = createLiveHub();
-    for (let i = 0; i < 100; i++) hub.disconnect(hub.connect(null, sink().send));
+    for (let i = 0; i < 100; i++) {
+      const socket = sink();
+      hub.disconnect(hub.connect(null, socket.send), socket.send);
+    }
     expect(hub.live().tabs.length).toBeLessThanOrEqual(CONNECTED_TABS_MAX * 2);
+  });
+});
+
+describe("createLiveHub(): document timings", () => {
+  it("keeps the document load's timings and mismatches after a client navigation", () => {
+    const hub = createLiveHub();
+    const id = hub.connect(null, sink().send);
+    hub.ingest(id, {
+      type: "page",
+      navigation: false,
+      at: 1,
+      path: "/",
+      route: "/",
+      mode: "ssr",
+      trace: "doc-1",
+      timings: { firstPaint: 40, hydrate: 3, jsBytes: 2048 },
+      mismatches: ["[fast] hydration mismatch: x"],
+    });
+    hub.ingest(id, {
+      type: "page",
+      navigation: true,
+      at: 2,
+      path: "/about",
+      route: "/about",
+      mode: null,
+      trace: null,
+      timings: { firstPaint: null, hydrate: null, jsBytes: null },
+      mismatches: [],
+    });
+    const [tab] = hub.live().tabs;
+    expect(tab?.page).toMatchObject({ path: "/about", navigation: true });
+    expect(tab?.document).toEqual({
+      at: 1,
+      path: "/",
+      trace: "doc-1",
+      timings: { firstPaint: 40, hydrate: 3, jsBytes: 2048 },
+      mismatches: ["[fast] hydration mismatch: x"],
+    });
+  });
+
+  it("has no document before the first load reports", () => {
+    const hub = createLiveHub();
+    hub.connect(null, sink().send);
+    expect(hub.live().tabs[0]?.document).toBeNull();
+  });
+});
+
+describe("createLiveHub(): a late close", () => {
+  it("an evicted socket closing late does not drop the tab that reconnected under its id", () => {
+    const hub = createLiveHub();
+    const first = sink();
+    const id = hub.connect("tab-late01", first.send);
+    hub.disconnect(id, first.send);
+    const second = sink();
+    expect(hub.connect(id, second.send)).toBe(id);
+    // The first socket's close event arrives after the reconnect.
+    hub.disconnect(id, first.send);
+    expect(hub.live().tabs.find((t) => t.id === id)?.connected).toBe(true);
+    expect(hub.command({ type: "select", target: null, tab: id })).toBe(1);
+  });
+});
+
+describe("allowStudioSocket()", () => {
+  it("takes the app's own pages, and a client with no Origin only from loopback", () => {
+    expect(allowStudioSocket("http://localhost:3000", "localhost:3000", "203.0.113.9")).toBe(true);
+    expect(allowStudioSocket("http://evil.test", "localhost:3000", "127.0.0.1")).toBe(false);
+    expect(allowStudioSocket("not a url", "localhost:3000", "127.0.0.1")).toBe(false);
+    for (const ip of ["127.0.0.1", "::1", "::ffff:127.0.0.1"]) {
+      expect(allowStudioSocket(null, "localhost:3000", ip)).toBe(true);
+    }
+    expect(allowStudioSocket(null, "localhost:3000", "192.168.1.20")).toBe(false);
+    expect(allowStudioSocket(null, "localhost:3000", null)).toBe(false);
   });
 });
 
@@ -96,6 +177,7 @@ describe("createLiveHub(): messages", () => {
     const id = hub.connect(null, sink().send);
     const page: LiveMessage = {
       type: "page",
+      navigation: false,
       at: 1,
       path: "/todos/1",
       route: "/todos/:id",
@@ -153,9 +235,10 @@ describe("createLiveHub(): messages", () => {
     const hub = createLiveHub();
     const events: LiveEvent[] = [];
     const unsubscribe = hub.subscribe((event) => events.push(event));
-    const id = hub.connect(null, sink().send);
+    const socket = sink();
+    const id = hub.connect(null, socket.send);
     hub.ingest(id, action(7));
-    hub.disconnect(id);
+    hub.disconnect(id, socket.send);
     unsubscribe();
     hub.ingest(id, action(8));
     expect(events.map((e) => e.type)).toEqual(["connect", "message", "disconnect"]);
