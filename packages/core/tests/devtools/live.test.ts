@@ -18,6 +18,7 @@ import {
 } from "../../src/reactivity/devtools-hooks";
 import { _setSSR } from "../../src/reactivity/env";
 import { state } from "../../src/reactivity/state";
+import { _routes, registerRoutes } from "../../src/router/routes";
 import { rpcClient } from "../../src/rpc/client";
 
 type Fetch = typeof fetch;
@@ -43,6 +44,11 @@ async function runFrames(count = 1): Promise<void> {
     const due = frames.splice(0);
     for (const frame of due) frame();
   }
+}
+
+/** happy-dom's own URL setter: history can only change a URL within the document's origin. */
+function setUrl(url: string): void {
+  (window as unknown as { happyDOM: { setURL(next: string): void } }).happyDOM.setURL(url);
 }
 
 function messages(): LiveMessage[] {
@@ -131,6 +137,93 @@ describe("createLiveRecorder(): page", () => {
     window.dispatchEvent(new CustomEvent("fast:hydrated", { detail: 1 }));
     await runFrames();
     expect(ofType("page")[0]).toMatchObject({ trace: null, route: null, mode: null });
+  });
+});
+
+describe("createLiveRecorder(): page on client navigation", () => {
+  beforeEach(() => {
+    _routes.length = 0;
+    registerRoutes([
+      { path: "/", page: () => "home" },
+      { path: "/todos/:id", page: () => "todo" },
+    ]);
+    setUrl("http://localhost/");
+  });
+
+  afterEach(() => {
+    _routes.length = 0;
+  });
+
+  it("re-sends page with the route, mode and trace of the navigation's own request", async () => {
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ data: {} }), {
+        headers: {
+          "content-type": "application/json",
+          "X-Fast-Trace": "nav-trace-9",
+          "X-Fast-Route": "/todos/:id",
+          "X-Fast-Render-Mode": "isr",
+        },
+      })) as unknown as Fetch;
+    start();
+    const { button } = counterButton();
+    button.addEventListener("click", () => {
+      void fetch("/__fast/data/todos/7").then(() => history.pushState(null, "", "/todos/7"));
+    });
+    button.click();
+    await runFrames(6);
+    const pages = ofType("page");
+    expect(pages).toHaveLength(1);
+    expect(pages[0]).toMatchObject({
+      path: "/todos/7",
+      route: "/todos/:id",
+      mode: "isr",
+      trace: "nav-trace-9",
+      timings: { firstPaint: null, hydrate: null, jsBytes: null },
+      mismatches: [],
+    });
+  });
+
+  it("waits for a navigation request that is still on its way", async () => {
+    let answer: (response: Response) => void = () => {};
+    globalThis.fetch = (() =>
+      new Promise<Response>((resolve) => {
+        answer = resolve;
+      })) as unknown as Fetch;
+    start();
+    history.pushState(null, "", "/todos/8");
+    void fetch("/__fast/nav/todos/8");
+    await runFrames(4);
+    expect(ofType("page")).toEqual([]);
+    answer(
+      new Response("{}", { headers: { "X-Fast-Trace": "late-1", "X-Fast-Render-Mode": "ssr" } }),
+    );
+    await runFrames(3);
+    expect(ofType("page")[0]).toMatchObject({ path: "/todos/8", trace: "late-1", mode: "ssr" });
+  });
+
+  it("a navigation with no server request names the route from the client router", async () => {
+    start();
+    history.pushState(null, "", "/todos/3?tab=2");
+    await runFrames(4);
+    expect(ofType("page")[0]).toMatchObject({
+      path: "/todos/3?tab=2",
+      route: "/todos/:id",
+      mode: null,
+      trace: null,
+    });
+  });
+
+  it("replaceState to the same path, and the back button, behave", async () => {
+    start();
+    history.replaceState({ scroll: 1 }, "", "/");
+    await runFrames(3);
+    expect(ofType("page")).toEqual([]);
+    history.pushState(null, "", "/todos/1");
+    await runFrames(3);
+    history.replaceState(null, "", "/");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await runFrames(3);
+    expect(ofType("page").map((p) => p.path)).toEqual(["/todos/1", "/"]);
   });
 });
 

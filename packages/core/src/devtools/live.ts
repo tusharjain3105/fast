@@ -8,6 +8,7 @@
 // the devtools hooks) rather than adding hooks to the rpc client, router or DOM engine.
 
 import type { DevtoolsHooks, NodeType } from "../reactivity/devtools-hooks";
+import { matchRoute } from "../router/routes";
 import type { GraphDiff } from "./graph";
 import { _setMarkMutationGuard, markLiveTarget, parseLiveCommand } from "./highlight";
 
@@ -110,6 +111,9 @@ export interface LiveRecorder {
 const RPC_PATH = "/__fast/rpc";
 const NAV_PREFIXES = ["/__fast/nav", "/__fast/data"];
 const TRACE_HEADER = "X-Fast-Trace";
+// Set by the dev server beside the trace id when Studio is on.
+const ROUTE_HEADER = "X-Fast-Route";
+const MODE_HEADER = "X-Fast-Render-Mode";
 const MISMATCH_PREFIX = "[fast] hydration mismatch";
 
 const ACTION_EVENTS = ["click", "input", "change", "submit", "keydown"] as const;
@@ -122,6 +126,10 @@ const CALLS_MAX = 50;
 const WRITES_MAX = 100;
 const PATCH_NODES_MAX = 50;
 const MISMATCHES_MAX = 20;
+const NAV_REQUESTS_KEPT = 10;
+// A navigation's request may start before the URL changes (a hover prefetch, or the router
+// fetching first): one started this long before still counts as the navigation's.
+const NAV_LOOKBEHIND_MS = 10_000;
 const REMEMBERED_MAX = 5_000;
 const TEXT_MAX = 300;
 const PREVIEW_DEPTH = 3;
@@ -135,6 +143,16 @@ interface OpenAction {
   pending: number;
   quiet: number;
   sources: Set<string>;
+}
+
+/** A navigation or loader-data request, kept to name the page a client navigation shows. */
+interface NavRequest {
+  path: string;
+  started: number;
+  settled: boolean;
+  trace: string | null;
+  route: string | null;
+  mode: string | null;
 }
 
 interface Remembered {
@@ -250,6 +268,10 @@ function scriptBytes(): number | null {
   return seen ? total : null;
 }
 
+function currentPath(): string {
+  return `${location.pathname}${location.search}`;
+}
+
 function defaultFrame(cb: () => void): void {
   if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => cb());
   else setTimeout(cb, 16);
@@ -267,6 +289,9 @@ export function createLiveRecorder(options: LiveRecorderOptions): LiveRecorder {
   let current: OpenAction | null = null;
   let actionCount = 0;
   let pageSent = false;
+  const navRequests: NavRequest[] = [];
+  let shownPath = currentPath();
+  let pendingNav: { path: string; since: number; frames: number } | null = null;
 
   function requestFrame(): void {
     if (frameQueued || stopped) return;
@@ -302,6 +327,7 @@ export function createLiveRecorder(options: LiveRecorderOptions): LiveRecorder {
     frameQueued = false;
     if (stopped) return;
     takePatches(observer?.takeRecords() ?? []);
+    resolveNavigation();
     const action = current;
     if (action !== null) {
       if (action.pending === 0) action.quiet++;
@@ -476,10 +502,25 @@ export function createLiveRecorder(options: LiveRecorderOptions): LiveRecorder {
       action.pending++;
       touch(action);
     }
+    const nav: NavRequest | null =
+      call.kind === "nav"
+        ? { path: call.name, started, settled: false, trace: null, route: null, mode: null }
+        : null;
+    if (nav !== null) {
+      navRequests.push(nav);
+      if (navRequests.length > NAV_REQUESTS_KEPT) navRequests.shift();
+    }
     const settle = (response: Response | null, failure: unknown): void => {
       entry.ms = round(now() - started);
       entry.status = response?.status ?? 0;
       entry.trace = response?.headers.get(TRACE_HEADER) ?? null;
+      if (nav !== null) {
+        nav.settled = true;
+        nav.trace = entry.trace;
+        nav.route = response?.headers.get(ROUTE_HEADER) ?? null;
+        nav.mode = response?.headers.get(MODE_HEADER) ?? null;
+        if (pendingNav !== null) requestFrame();
+      }
       if (action !== null) {
         action.pending = Math.max(0, action.pending - 1);
         touch(action);
@@ -548,7 +589,7 @@ export function createLiveRecorder(options: LiveRecorderOptions): LiveRecorder {
     enqueue({
       type: "page",
       at: Date.now(),
-      path: `${location.pathname}${location.search}`,
+      path: currentPath(),
       route: meta?.getAttribute("data-route") ?? null,
       mode: meta?.getAttribute("data-mode") ?? null,
       trace: meta?.getAttribute("content") ?? null,
@@ -556,6 +597,75 @@ export function createLiveRecorder(options: LiveRecorderOptions): LiveRecorder {
       mismatches: mismatches.slice(),
     });
   }
+
+  // --- page on client navigation --------------------------------------------------
+
+  function onPathChange(): void {
+    const path = currentPath();
+    if (Object.is(path, shownPath)) return;
+    shownPath = path;
+    pendingNav = { path, since: now(), frames: 0 };
+    requestFrame();
+  }
+
+  function navRequestFor(path: string, since: number): NavRequest | null {
+    const pathname = path.split(/[?#]/)[0];
+    let byPathname: NavRequest | null = null;
+    for (let i = navRequests.length - 1; i >= 0; i--) {
+      const request = navRequests[i] as NavRequest;
+      if (request.started < since - NAV_LOOKBEHIND_MS) break;
+      if (Object.is(request.path, path)) return request;
+      if (byPathname === null && Object.is(request.path.split(/[?#]/)[0], pathname)) {
+        byPathname = request;
+      }
+    }
+    return byPathname;
+  }
+
+  /** Sends the page a navigation shows once its request settles, or when it made none. */
+  function resolveNavigation(): void {
+    const nav = pendingNav;
+    if (nav === null) return;
+    nav.frames++;
+    const request = navRequestFor(nav.path, nav.since);
+    const waiting =
+      request === null
+        ? nav.frames < QUIET_FRAMES
+        : !request.settled && now() - nav.since < ACTION_MAX_MS;
+    if (waiting) {
+      requestFrame();
+      return;
+    }
+    pendingNav = null;
+    enqueue({
+      type: "page",
+      at: Date.now(),
+      path: nav.path,
+      route: request?.route ?? matchRoute(nav.path.split(/[?#]/)[0] ?? "/")?.route.path ?? null,
+      mode: request?.mode ?? null,
+      trace: request?.trace ?? null,
+      // Paint, hydration and script size belong to a document load, not a navigation.
+      timings: { firstPaint: null, hydrate: null, jsBytes: null },
+      mismatches: [],
+    });
+  }
+
+  for (const method of ["pushState", "replaceState"] as const) {
+    const native = history[method];
+    const observed = function observedHistory(
+      this: History,
+      ...args: Parameters<History["pushState"]>
+    ): void {
+      native.apply(this, args);
+      queueMicrotask(onPathChange);
+    };
+    history[method] = observed;
+    cleanups.push(() => {
+      if (Object.is(history[method], observed)) history[method] = native;
+    });
+  }
+  window.addEventListener("popstate", onPathChange);
+  cleanups.push(() => window.removeEventListener("popstate", onPathChange));
 
   // The dev boot script measures hydration (or the client mount) and announces it.
   const onHydrated = (event: Event): void => {

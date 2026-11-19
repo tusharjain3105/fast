@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 
 import type { ActionMessage, LiveMessage } from "../../core/src/devtools/live";
-import { createLiveHub, type LiveEvent } from "../src/studio/live";
+import { CONNECTED_TABS_MAX, createLiveHub, type LiveEvent } from "../src/studio/live";
 
 function action(id: number): ActionMessage {
   return {
@@ -63,6 +63,33 @@ describe("createLiveHub(): tabs", () => {
   });
 });
 
+describe("createLiveHub(): tab cap", () => {
+  it("past the cap, closes the oldest connected tab, and keeps what it sent", () => {
+    const hub = createLiveHub();
+    const closed: string[] = [];
+    const ids: string[] = [];
+    for (let i = 0; i < CONNECTED_TABS_MAX + 2; i++) {
+      const id = hub.connect(`tab-cap${String(i).padStart(3, "0")}`, sink().send, () =>
+        closed.push(id),
+      );
+      ids.push(id);
+      if (i === 0) hub.ingest(id, action(1));
+    }
+    expect(closed).toEqual([ids[0], ids[1]]);
+    const live = hub.live();
+    expect(live.connected).toBe(CONNECTED_TABS_MAX);
+    expect(live.tabs.find((t) => t.id === ids[0])).toMatchObject({ connected: false });
+    expect(live.tabs.find((t) => t.id === ids[0])?.actions).toHaveLength(1);
+    expect(hub.command({ type: "highlight", target: null })).toBe(CONNECTED_TABS_MAX);
+  });
+
+  it("forgets the oldest closed tabs once too many are known", () => {
+    const hub = createLiveHub();
+    for (let i = 0; i < 100; i++) hub.disconnect(hub.connect(null, sink().send));
+    expect(hub.live().tabs.length).toBeLessThanOrEqual(CONNECTED_TABS_MAX * 2);
+  });
+});
+
 describe("createLiveHub(): messages", () => {
   it("files page, action, hmr and error under their tab", () => {
     const hub = createLiveHub();
@@ -91,6 +118,9 @@ describe("createLiveHub(): messages", () => {
     });
     const [tab] = hub.live().tabs;
     expect(tab?.page).toEqual(page);
+    // A client navigation's page replaces the document's.
+    hub.ingest(id, { ...page, path: "/about", route: "/about", trace: "t-nav" });
+    expect(hub.live().tabs[0]?.page).toMatchObject({ path: "/about", trace: "t-nav" });
     expect(tab?.actions.map((a) => a.id)).toEqual([1]);
     expect(tab?.hmr[0]).toMatchObject({ kept: 2 });
     expect(tab?.errors[0]).toMatchObject({ status: 500, trace: "t9" });

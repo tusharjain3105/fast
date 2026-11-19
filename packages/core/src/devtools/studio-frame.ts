@@ -38,8 +38,14 @@ export function startStudioFrame(origins: readonly string[]): void {
   if (typeof window === "undefined" || window.parent === window) return;
   const post = (message: Record<string, unknown>): void => {
     // A target origin that is not the parent's drops the message, so trying each is safe.
-    for (const origin of origins)
-      window.parent.postMessage({ source: "fast-app", ...message }, origin);
+    // Some DOMs (happy-dom, which the tests share across files) throw instead of dropping.
+    for (const origin of origins) {
+      try {
+        window.parent.postMessage({ source: "fast-app", ...message }, origin);
+      } catch {
+        // Not the parent's origin: nothing to deliver there.
+      }
+    }
   };
 
   let last = "";

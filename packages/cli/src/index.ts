@@ -3329,12 +3329,46 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
       };
     }
 
+    /**
+     * PRD-85: with Studio on, a page's response (a document, a navigation partial or loader
+     * data) names its route and render mode, so the bridge's `page` after a client navigation
+     * says what the server served, beside the response's trace id.
+     */
+    function withPageHeaders(res: Response, route: string, mode: string | null): Response {
+      const named = (target: Response): Response => {
+        target.headers.set("X-Fast-Route", route);
+        if (mode !== null) target.headers.set("X-Fast-Render-Mode", mode);
+        return target;
+      };
+      try {
+        return named(res);
+      } catch {
+        // Response.redirect() and fetched responses have immutable headers.
+        return named(new Response(res.body, res));
+      }
+    }
+
     /** Server-renders a page into the document shell. */
     function renderPage(
       req: Request,
       url: URL,
       route: LoadableRoute,
       routeParams: RouteParams,
+    ): Promise<Response> {
+      if (!studioCfg.enabled) return renderPageResponse(req, url, route, routeParams, null);
+      const served: { mode: string | null } = { mode: null };
+      return renderPageResponse(req, url, route, routeParams, served).then((res) =>
+        withPageHeaders(res, route.path, served.mode),
+      );
+    }
+
+    function renderPageResponse(
+      req: Request,
+      url: URL,
+      route: LoadableRoute,
+      routeParams: RouteParams,
+      // Filled with the render mode once the page module says it, for withPageHeaders.
+      served: { mode: string | null } | null,
     ): Promise<Response> {
       return runWithServerUrl(req, route.path, async (): Promise<Response> => {
         const tTotalStart = performance.now();
@@ -3393,6 +3427,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
           const formPostStatus = formPostRenders.get(req);
           const pageRenderMode =
             formPostStatus === undefined ? metaModule.renderMode || "ssr" : "ssr";
+          if (served !== null) served.mode = pageRenderMode;
           if (tracing) {
             annotateTrace({
               kind: "page",
@@ -4586,7 +4621,11 @@ export default undefined;
             return;
           }
           if ("isReactivity" in ws.data) {
-            ws.data.liveTab = liveHub?.connect(ws.data.tab, (data) => ws.send(data));
+            ws.data.liveTab = liveHub?.connect(
+              ws.data.tab,
+              (data) => ws.send(data),
+              () => ws.close(4001, "Too many app tabs connected to Studio"),
+            );
             return;
           }
           if (!("isUserWS" in ws.data)) return;

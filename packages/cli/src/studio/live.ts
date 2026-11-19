@@ -38,8 +38,11 @@ export type LiveEvent =
   | { type: "message"; tab: string; message: TabMessage };
 
 export interface LiveHub {
-  /** Registers a tab's connection; returns its id, which the tab is told in a `hello`. */
-  connect(requested: string | null, send: (data: string) => void): string;
+  /**
+   * Registers a tab's connection; returns its id, which the tab is told in a `hello`. Past
+   * CONNECTED_TABS_MAX the oldest connected tab is closed, through its `close`.
+   */
+  connect(requested: string | null, send: (data: string) => void, close?: () => void): string;
   disconnect(tab: string): void;
   /** Files one message under its tab; false when the tab or the message is not one. */
   ingest(tab: string, message: unknown): boolean;
@@ -52,8 +55,11 @@ export interface LiveHub {
 export const ACTIONS_PER_TAB = 200;
 const HMR_PER_TAB = 50;
 const ERRORS_PER_TAB = 50;
+// A forgotten Playwright run or a tab-restoring browser can open many tabs; the newest are the
+// ones the developer is looking at, so the oldest connection makes room.
+export const CONNECTED_TABS_MAX = 16;
 // Closed tabs are kept for Studio to read until this many tabs are known.
-const TABS_MAX = 20;
+const TABS_MAX = CONNECTED_TABS_MAX * 2;
 const TAB_ID = /^[A-Za-z0-9_-]{6,40}$/;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -102,7 +108,7 @@ function pushCapped<T>(list: T[], item: T, max: number): void {
 
 export function createLiveHub(): LiveHub {
   const tabs = new Map<string, LiveTab>();
-  const sockets = new Map<string, (data: string) => void>();
+  const sockets = new Map<string, { send: (data: string) => void; close: () => void }>();
   const listeners = new Set<(event: LiveEvent) => void>();
   let counter = 0;
 
@@ -133,7 +139,21 @@ export function createLiveHub(): LiveHub {
     }
   }
 
-  function connect(requested: string | null, send: (data: string) => void): string {
+  function evictConnected(): void {
+    // Map order is connect order, so the first entries are the oldest connections.
+    for (const [id, socket] of sockets) {
+      if (sockets.size < CONNECTED_TABS_MAX) return;
+      disconnect(id);
+      socket.close();
+    }
+  }
+
+  function connect(
+    requested: string | null,
+    send: (data: string) => void,
+    close: () => void = () => {},
+  ): string {
+    evictConnected();
     // A taken id is a duplicated browser tab, which copies sessionStorage: it gets its own.
     const usable = requested !== null && TAB_ID.test(requested) && !sockets.has(requested);
     const id = usable ? requested : freshId();
@@ -152,7 +172,7 @@ export function createLiveHub(): LiveHub {
       known.connected = true;
       known.connectedAt = Date.now();
     }
-    sockets.set(id, send);
+    sockets.set(id, { send, close });
     evictClosed();
     send(JSON.stringify({ type: "hello", tab: id }));
     emit({ type: "connect", tab: id });
@@ -160,7 +180,8 @@ export function createLiveHub(): LiveHub {
   }
 
   function disconnect(id: string): void {
-    sockets.delete(id);
+    // An evicted tab's socket still closes afterwards: that second call is a no-op.
+    if (!sockets.delete(id)) return;
     const tab = tabs.get(id);
     if (tab === undefined) return;
     tab.connected = false;
@@ -213,7 +234,7 @@ export function createLiveHub(): LiveHub {
     const data = JSON.stringify(outgoing(parsed.kind, parsed.target));
     const targets =
       tab === undefined ? [...sockets.values()] : [sockets.get(tab)].filter((s) => s !== undefined);
-    for (const send of targets) send(data);
+    for (const socket of targets) socket.send(data);
     return targets.length;
   }
 
