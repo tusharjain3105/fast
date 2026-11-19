@@ -9,7 +9,7 @@
 
 import type { DevtoolsHooks, NodeType } from "../reactivity/devtools-hooks";
 import { matchRoute } from "../router/routes";
-import type { GraphDiff } from "./graph";
+import type { GraphDiff, GraphNode } from "./graph";
 import { _setMarkMutationGuard, markLiveTarget, parseLiveCommand } from "./highlight";
 import { watchHistory } from "./history-watch";
 
@@ -98,6 +98,8 @@ export interface LiveRecorderOptions {
   /** Called at most once per frame, with everything queued since the last call. */
   send(batch: LiveMessage[]): void;
   scheduleFrame?(cb: () => void): void;
+  /** Called the moment a server call fails (5xx or no answer), before its caller reads it. */
+  onServerFailure?(): void;
 }
 
 export interface LiveRecorder {
@@ -106,6 +108,11 @@ export interface LiveRecorder {
   enqueue(message: LiveMessage): void;
   /** A `highlight` or `select` from Studio; anything else is ignored. */
   command(data: unknown): void;
+  /**
+   * The state and store nodes it remembers, with their current values. Held strongly, unlike
+   * the graph collector's, so the mini studio can still list a component's signals later.
+   */
+  signals(): GraphNode[];
   stop(): void;
 }
 
@@ -159,6 +166,7 @@ interface NavRequest {
 }
 
 interface Remembered {
+  type: NodeType;
   name: string | null;
   component: string | null;
   peek: () => unknown;
@@ -346,6 +354,9 @@ export function createLiveRecorder(options: LiveRecorderOptions): LiveRecorder {
   function onEvent(event: Event): void {
     // An Alt-click is `fast studio`'s element pick, not the app's.
     if (event.type === "click" && (event as MouseEvent).altKey) return;
+    // Fast's own dev UI (the mini studio, the overlays) is not the app: its clicks and keys
+    // must not close the action the app is in the middle of.
+    if (elementOf(event.target)?.closest('[id^="__fast"]')) return;
     // DOM changed before this event belongs to whatever was open then, not to this event.
     takePatches(observer?.takeRecords() ?? []);
     if (current !== null) close(current);
@@ -389,6 +400,7 @@ export function createLiveRecorder(options: LiveRecorderOptions): LiveRecorder {
       if (oldest !== undefined) remembered.delete(oldest);
     }
     remembered.set(node.id, {
+      type: node.type,
       name: node.name ?? null,
       component: node.component ?? null,
       peek: node.peek,
@@ -528,6 +540,7 @@ export function createLiveRecorder(options: LiveRecorderOptions): LiveRecorder {
         action.pending = Math.max(0, action.pending - 1);
         touch(action);
       }
+      if (response === null || response.status >= 500) options.onServerFailure?.();
       if (response !== null && response.status < 400) return;
       // Cloned now, before the caller reads the body.
       const body = response?.clone() ?? null;
@@ -694,6 +707,14 @@ export function createLiveRecorder(options: LiveRecorderOptions): LiveRecorder {
     command(data: unknown): void {
       const command = parseLiveCommand(data);
       if (command !== null) markLiveTarget(command.kind, command.target);
+    },
+    signals(): GraphNode[] {
+      return [...remembered].map(([id, entry]) => {
+        const node: GraphNode = { id, type: entry.type, value: preview(entry.peek()) };
+        if (entry.name !== null) node.name = entry.name;
+        if (entry.component !== null) node.component = entry.component;
+        return node;
+      });
     },
     stop(): void {
       stopped = true;

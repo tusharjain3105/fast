@@ -15,6 +15,7 @@ import type { RenderModeEdit } from "./apply";
 import type { RequestDetails } from "./details";
 import type { StudioFlowsProvider } from "./flows";
 import type { LiveHub } from "./live";
+import type { OpenResult } from "./open-editor";
 import {
   type CookieProfile,
   type EndpointCatalog,
@@ -32,11 +33,13 @@ const DEFAULT_MOUNT_PATH = "/__studio";
 
 // The raw `studio` field from fast.config.ts. `false` disables Studio; an object
 // customises it. `undefined`/`true` means "default on in dev".
-type StudioConfigInput = boolean | { path?: string } | undefined;
+type StudioConfigInput = boolean | { path?: string; mini?: boolean } | undefined;
 
 interface ResolvedStudioConfig {
   enabled: boolean;
   mountPath: string;
+  /** The mini studio overlay in app pages (PRD-85): on with Studio unless `mini: false`. */
+  mini: boolean;
 }
 
 /**
@@ -47,10 +50,13 @@ export function resolveStudioConfig(
   studio: StudioConfigInput,
   isDev: boolean,
 ): ResolvedStudioConfig {
-  if (!isDev || studio === false) return { enabled: false, mountPath: DEFAULT_MOUNT_PATH };
+  if (!isDev || studio === false) {
+    return { enabled: false, mountPath: DEFAULT_MOUNT_PATH, mini: false };
+  }
   const path = typeof studio === "object" ? (studio as { path?: string }).path : undefined;
+  const mini = typeof studio === "object" ? (studio as { mini?: boolean }).mini : undefined;
   const mountPath = path ? path : DEFAULT_MOUNT_PATH;
-  return { enabled: true, mountPath };
+  return { enabled: true, mountPath, mini: mini !== false };
 }
 
 /**
@@ -112,6 +118,8 @@ export interface StudioContext {
   subscribeReactivity?: (listener: (diffs: any) => void) => () => void;
   // Each app tab's page, actions, hot updates and errors, and Studio's highlight (PRD-85).
   live?: LiveHub;
+  // Open in editor (PRD-85 FR5): whether an editor is set, and opening a file of the app.
+  editor?: StudioEditor;
   // Database panel data + actions (PRD-30). Each call lazily loads the project's
   // db/index.ts; returns an { available: false } shape when no DB is configured.
   dbProvider?: StudioDbProvider;
@@ -120,6 +128,11 @@ export interface StudioContext {
   flows?: StudioFlowsProvider;
   // Mail panel (PRD-151 FR5): what devMail.send() caught under `fast dev`.
   mail?: StudioMailProvider;
+}
+
+export interface StudioEditor {
+  available(): boolean;
+  open(body: unknown): Promise<OpenResult>;
 }
 
 export interface StudioMailProvider {
@@ -300,6 +313,13 @@ export function createStudioHandler(
       }
     }
 
+    // Open in editor (PRD-85 FR5). GET says only whether an editor is set, never which.
+    const editor = ctx.editor;
+    if (editor !== undefined && pathname === `${mountPath}/api/open`) {
+      if (req.method === "GET") return Response.json({ editor: editor.available() });
+      if (req.method === "POST") return openInEditorAction(req, editor);
+    }
+
     // Database panel (PRD-30).
     if (ctx.dbProvider) {
       const db = ctx.dbProvider;
@@ -474,6 +494,17 @@ async function liveCommand(
   if (delivered === null)
     return jsonError(400, "Expected { tab?, target: { component | src } | null }");
   return Response.json({ ok: true, delivered });
+}
+
+async function openInEditorAction(req: Request, editor: StudioEditor): Promise<Response> {
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return jsonError(400, "Expected a JSON body { file, line }");
+  }
+  const result = await editor.open(body);
+  return "error" in result ? jsonError(400, result.error) : Response.json(result);
 }
 
 function jsonError(status: number, message: string): Response {

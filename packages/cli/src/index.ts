@@ -1482,7 +1482,7 @@ export default function Page() {
     const { createStudioHandler, isStudioPath, resolveStudioConfig } = await import("./studio");
     const studioConfigInput = fastConfig?.studio;
     const studioCfg = resolveStudioConfig(
-      studioConfigInput as boolean | { path?: string } | undefined,
+      studioConfigInput as boolean | { path?: string; mini?: boolean } | undefined,
       isDev,
     );
     // PRD-154: under `fast studio`, its origins may frame the app's pages and hear its Alt-clicks.
@@ -1503,82 +1503,14 @@ export default function Page() {
         ? ""
         : `import { startStudioFrame } from "/@fast/core/devtools/studio-frame.ts";\n        startStudioFrame(${JSON.stringify(studioFrameOrigins)});\n        `;
 
-    // Next-style floating dev launcher — injected into every page in dev when Studio is
-    // enabled. Self-contained vanilla JS (no framework deps): a draggable "⚡ Studio"
-    // pill that opens Studio in a new tab; ✕ minimizes it to a dot; position + state
-    // persist in localStorage. Absent from production builds (Studio is dev-only).
-    const studioLauncherScript =
-      studioCfg.enabled && studioFrameOrigins.length === 0
-        ? `<script${_INLINE_MARK}>
-(function(){
-  if (window.__FAST_STUDIO_LAUNCHER__) return;
-  window.__FAST_STUDIO_LAUNCHER__ = true;
-  var MOUNT = ${JSON.stringify(studioCfg.mountPath)};
-  var KEY = "__fast_studio_launcher";
-  var saved = {};
-  try { saved = JSON.parse(localStorage.getItem(KEY) || "{}"); } catch (e) {}
-  var collapsed = !!saved.collapsed;
-
-  var el = document.createElement("div");
-  el.id = "__fast-studio-launcher";
-  var ico = document.createElement("span"); ico.textContent = "⚡"; ico.style.fontSize = "14px";
-  var lbl = document.createElement("span"); lbl.textContent = "Studio";
-  var hide = document.createElement("span"); hide.textContent = "✕";
-  hide.style.cssText = "margin-left:4px;opacity:.5;font-size:11px";
-  el.appendChild(ico); el.appendChild(lbl); el.appendChild(hide);
-
-  function style(){
-    el.style.cssText = [
-      "position:fixed","z-index:2147483646","display:flex","align-items:center","gap:6px",
-      "background:#0b0d12","color:#e6e8ec","border:1px solid #2a3040","border-radius:9999px",
-      "font:600 12px/1 ui-sans-serif,system-ui,sans-serif","box-shadow:0 4px 14px rgba(0,0,0,.45)",
-      "cursor:grab","user-select:none","-webkit-user-select:none",
-      collapsed ? "padding:8px" : "padding:8px 12px"
-    ].join(";");
-    lbl.style.display = collapsed ? "none" : "inline";
-    hide.style.display = collapsed ? "none" : "inline";
-    el.title = collapsed ? "Click to expand Fast Studio launcher" : "Open Fast Studio — drag to move, ✕ to minimize";
-    if (saved.left != null && saved.top != null) {
-      el.style.left = saved.left + "px"; el.style.top = saved.top + "px"; el.style.right = "auto"; el.style.bottom = "auto";
-    } else {
-      el.style.right = "16px"; el.style.bottom = "16px"; el.style.left = "auto"; el.style.top = "auto";
-    }
-  }
-  function persist(){ try { localStorage.setItem(KEY, JSON.stringify(saved)); } catch (e) {} }
-
-  var dragging = false, moved = false, sx = 0, sy = 0, ox = 0, oy = 0;
-  el.addEventListener("pointerdown", function(e){
-    if (e.button !== 0) return;
-    dragging = true; moved = false;
-    var r = el.getBoundingClientRect(); ox = r.left; oy = r.top; sx = e.clientX; sy = e.clientY;
-    try { el.setPointerCapture(e.pointerId); } catch (err) {}
-    el.style.cursor = "grabbing";
-  });
-  el.addEventListener("pointermove", function(e){
-    if (!dragging) return;
-    var dx = e.clientX - sx, dy = e.clientY - sy;
-    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) moved = true;
-    var nx = Math.max(0, Math.min(window.innerWidth - el.offsetWidth, ox + dx));
-    var ny = Math.max(0, Math.min(window.innerHeight - el.offsetHeight, oy + dy));
-    el.style.left = nx + "px"; el.style.top = ny + "px"; el.style.right = "auto"; el.style.bottom = "auto";
-  });
-  el.addEventListener("pointerup", function(){
-    if (!dragging) return;
-    dragging = false; el.style.cursor = "grab";
-    if (moved) { var r = el.getBoundingClientRect(); saved.left = Math.round(r.left); saved.top = Math.round(r.top); persist(); }
-  });
-  el.addEventListener("click", function(e){
-    if (moved) { moved = false; return; }
-    if (e.target === hide) { collapsed = true; saved.collapsed = true; persist(); style(); return; }
-    if (collapsed) { collapsed = false; saved.collapsed = false; persist(); style(); return; }
-    window.open(MOUNT, "_blank");
-  });
-
-  style();
-  function mount(){ if (document.body) document.body.appendChild(el); }
-  if (document.body) mount(); else document.addEventListener("DOMContentLoaded", mount);
-})();
-</script>`
+    // PRD-85 FR3: the mini studio, injected into every dev page when Studio is on, in place
+    // of the old launcher. Never under `fast studio`, whose frame shows the app with its own
+    // tools, and never in a build (Studio is dev-only). A module, so the page's CSP admits it
+    // through the nonce on this tag and 'strict-dynamic' for what it imports.
+    const miniStudioScript =
+      studioCfg.enabled && studioCfg.mini && studioFrameOrigins.length === 0
+        ? `<script type="module"${_INLINE_MARK}>import { startMiniStudio } from "/@fast/core/devtools/mini/index.ts";
+startMiniStudio(${JSON.stringify({ mount: studioCfg.mountPath })});</script>`
         : "";
     // Request traces for Studio (PRD-81). Only a dev server with Studio on records
     // them: a built server never calls enableTracing, so span() stays a no-op.
@@ -1588,6 +1520,12 @@ export default function Page() {
     // their labels and arguments are not built at all.
     const tracing = traceBuffer !== null;
 
+    /** The request's trace names the app file and line a server error was thrown at. */
+    function noteErrorAt(error: unknown): void {
+      const at = errorLocation(error, projectPath);
+      if (at !== null) annotateTrace({ attrs: { errorAt: at } });
+    }
+
     // Reactivity hub — receives the app page's live signal graph over a WebSocket and
     // relays it to the Studio Reactivity Graph panel (PRD-29 task 4).
     const { createReactivityHub } = await import("./studio/reactivity");
@@ -1595,6 +1533,8 @@ export default function Page() {
     const reactivityWsPath = `${studioCfg.mountPath}/reactivity`;
     // PRD-85 FR2: the same socket carries each tab's page, actions, hot updates and errors.
     const { allowStudioSocket, createLiveHub } = await import("./studio/live");
+    const { editorArgv, openInEditor } = await import("./studio/open-editor");
+    const { errorLocation } = await import("./studio/error-location");
     const liveHub = studioCfg.enabled ? createLiveHub() : null;
     // The tab whose graph the reactivity hub holds: one graph, from the tab that sent it last.
     let graphTab: string | null = null;
@@ -1750,6 +1690,13 @@ export default function Page() {
       getReactivitySnapshot: reactivityHub ? () => reactivityHub.snapshot() : undefined,
       subscribeReactivity: reactivityHub ? (fn) => reactivityHub.subscribe(fn) : undefined,
       live: liveHub ?? undefined,
+      // Read per request, so an editor set in the shell after the server started still counts.
+      editor: studioCfg.enabled
+        ? {
+            available: () => editorArgv(process.env) !== null,
+            open: (body) => openInEditor(projectPath, body),
+          }
+        : undefined,
       getRoutes: studioCfg.enabled
         ? async () => {
             const { collectRoutes } = await import("./studio/routes");
@@ -2613,7 +2560,10 @@ export default function Page() {
     // is answered with declared fields.
     function routeFailed(at: URL | Request, e: unknown, handler?: unknown): Response {
       const { pathname } = at instanceof URL ? at : new URL(at.url);
-      if (tracing) annotateTrace({ attrs: { error: e instanceof Error ? e.message : String(e) } });
+      if (tracing) {
+        annotateTrace({ attrs: { error: e instanceof Error ? e.message : String(e) } });
+        noteErrorAt(e);
+      }
       if (hideErrors) {
         const requestId = newRequestId();
         // PRD-145: a response that failed its schema is sent with only its declared fields.
@@ -3320,7 +3270,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
     ${spaBootScript}
     ${LIVE_RELOAD_SCRIPT}
     ${fastUpdateNoticeScript(fastUpdateNoticeText)}
-    ${studioLauncherScript}
+    ${miniStudioScript}
 </body>
 </html>`,
       };
@@ -3913,6 +3863,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
           annotateTrace({
             attrs: { error: err instanceof Error ? err.message : String(err) },
           });
+          if (tracing) noteErrorAt(err);
           // Dev: return a styled error page with message + source-mapped stack.
           // Production: a terse 500 (no internals leaked).
           return errorResponse(err, req);
@@ -4146,8 +4097,11 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
               },
               // The client is told the message, or with errors hidden a request id, so the
               // server log is the only place the rest of it exists.
-              onError: (describe, error, requestId) =>
-                logFailure(`[rpc] ${describe} threw`, error, requestId),
+              onError: (describe, error, requestId) => {
+                // The mini studio's error card names where it was thrown (PRD-85).
+                if (tracing) noteErrorAt(error);
+                logFailure(`[rpc] ${describe} threw`, error, requestId);
+              },
               hideErrors,
             }),
           );

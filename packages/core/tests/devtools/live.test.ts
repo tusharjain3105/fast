@@ -447,6 +447,27 @@ describe("createLiveRecorder(): highlight and select", () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// Task 3: the signals the mini studio lists
+// ---------------------------------------------------------------------------
+
+describe("createLiveRecorder(): signals", () => {
+  it("lists each state with its kind, name, component and current value", () => {
+    start();
+    __fastDevName("count", "routes/index.tsx#Counter");
+    const count = state(1);
+    count.value = 4;
+    const listed = recorder?.signals().find((node) => node.name === "count");
+    expect(listed).toEqual({
+      id: listed?.id ?? "",
+      type: "state",
+      name: "count",
+      component: "routes/index.tsx#Counter",
+      value: 4,
+    });
+  });
+});
+
 describe("createLiveRecorder(): stop", () => {
   it("puts fetch and console.warn back", () => {
     const fetchBefore = globalThis.fetch;

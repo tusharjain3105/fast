@@ -200,6 +200,45 @@ describe("no live bridge in client output", () => {
 });
 
 // ---------------------------------------------------------------------------
+// PRD-85 task 3: the mini studio is dev-only. Neither the client code nor a pre-rendered
+// page of a build carries it, its error overlay hand-off or the editor endpoint.
+// ---------------------------------------------------------------------------
+describe("no mini studio in build output", () => {
+  const pages = walk(join(DIST, "static"), (f) => f.endsWith(".html")).map((f) => ({
+    file: f,
+    code: readFileSync(f, "utf8"),
+  }));
+  const devOnly: { what: string; pattern: RegExp; source: string }[] = [
+    { what: "its host", pattern: /__fast-mini-studio/, source: "devtools/mini/index.ts" },
+    { what: "its entry", pattern: /startMiniStudio/, source: "devtools/mini/index.ts" },
+    { what: "its module path", pattern: /devtools\/mini\//, source: "../../cli/src/index.ts" },
+    { what: "the editor endpoint", pattern: /api\/open/, source: "devtools/mini/index.ts" },
+    {
+      what: "the overlay hand-off",
+      pattern: /__fastServerFailure/,
+      source: "devtools/mini/index.ts",
+    },
+  ];
+
+  it("has pre-rendered pages to look in", () => {
+    expect(pages.length).toBeGreaterThan(0);
+  });
+
+  for (const { what, pattern, source } of devOnly) {
+    it(`contains no ${what}`, () => {
+      // The pattern does find it where it lives, so an empty result means something.
+      expect(
+        pattern.test(readFileSync(join(REPO, "packages", "core", "src", source), "utf8")),
+      ).toBe(true);
+      const hits = [...clientSource, ...pages]
+        .filter(({ code }) => pattern.test(code))
+        .map(({ file }) => file.slice(DIST.length + 1));
+      expect(hits).toEqual([]);
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------
 // fast build <path> lays out its output the same wherever it is run from.
 // In this file because every build here writes the same .fast/ directory, and
 // test files run in parallel.

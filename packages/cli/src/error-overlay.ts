@@ -103,6 +103,8 @@ export const ERROR_OVERLAY_SCRIPT = `<script${_INLINE_MARK}>
   });
   window.addEventListener("unhandledrejection", function(e){
     var r = e.reason;
+    // A failed server call is the mini studio's error card when it is on the page (PRD-85).
+    if (window.__fastServerFailure && window.__fastServerFailure(r)) return;
     show("Unhandled rejection", r && r.message ? r.message : String(r), r && r.stack);
   });
 

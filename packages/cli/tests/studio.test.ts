@@ -7,7 +7,11 @@ import { createStudioHandler, isStudioPath, resolveStudioConfig } from "../src/s
 // ---------------------------------------------------------------------------
 describe("resolveStudioConfig(): config resolution", () => {
   it("enables Studio by default in dev with the default mount path", () => {
-    expect(resolveStudioConfig(undefined, true)).toEqual({ enabled: true, mountPath: "/__studio" });
+    expect(resolveStudioConfig(undefined, true)).toEqual({
+      enabled: true,
+      mountPath: "/__studio",
+      mini: true,
+    });
   });
 
   it("is disabled outside dev regardless of config", () => {
@@ -23,7 +27,19 @@ describe("resolveStudioConfig(): config resolution", () => {
     expect(resolveStudioConfig({ path: "/__panel" }, true)).toEqual({
       enabled: true,
       mountPath: "/__panel",
+      mini: true,
     });
+  });
+
+  // PRD-85 task 3: the mini studio has its own off switch; Studio's turns it off too.
+  it("keeps Studio and drops the mini studio with `studio: { mini: false }`", () => {
+    expect(resolveStudioConfig({ mini: false }, true)).toEqual({
+      enabled: true,
+      mountPath: "/__studio",
+      mini: false,
+    });
+    expect(resolveStudioConfig(false, true).mini).toBe(false);
+    expect(resolveStudioConfig(undefined, false).mini).toBe(false);
   });
 });
 

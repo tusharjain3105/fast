@@ -132,6 +132,8 @@ async function startServer(command: "dev" | "start"): Promise<StartedServer> {
 }
 
 const MODULE_SCRIPT = /<script type="module"/;
+// fast dev's mini studio (PRD-85) is a module of Fast's own dev overlay, on every dev page.
+const MINI_STUDIO = /<script type="module"[^>]*>import \{ startMiniStudio \}[\s\S]*?<\/script>/;
 
 function describeHydration(command: "dev" | "start"): void {
   describe(`fast ${command}: cached pages hydrate`, () => {
@@ -181,7 +183,7 @@ function describeHydration(command: "dev" | "start"): void {
 
     for (const path of ["/quiet", "/quiet-ssr", "/quiet-ppr"]) {
       it(`${path}: hydrate = false sends no module script`, async () => {
-        const html = await server.html(path);
+        const html = (await server.html(path)).replace(MINI_STUDIO, "");
         expect(html).not.toMatch(MODULE_SCRIPT);
         expect(html).not.toContain("importmap");
         expect(html).not.toContain("data-fast-hydrate");

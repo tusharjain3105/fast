@@ -106,6 +106,9 @@ describe("validateFastConfig(): wrong types", () => {
     expect(messageOf({ studio: { path: 1 } })).toBe(
       "fast.config.ts: studio.path must be a string, not 1.",
     );
+    expect(messageOf({ studio: { mini: "no" } })).toBe(
+      'fast.config.ts: studio.mini must be true or false, not "no".',
+    );
     expect(messageOf({ routes: [] })).toBe("fast.config.ts: routes must be an object, not [].");
   });
 
@@ -127,7 +130,7 @@ describe("validateFastConfig(): wrong types", () => {
       ssr: { templates: false },
       dev: { warnSharedState: false, fastUpdateNotice: false },
       routes: { warnUnknownExports: false },
-      studio: { path: "/__panel" },
+      studio: { path: "/__panel", mini: false },
     };
     expect(validateFastConfig(config, root)).toBe(config);
     expect(validateFastConfig(undefined, root)).toBeUndefined();

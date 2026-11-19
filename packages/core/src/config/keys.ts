@@ -325,6 +325,14 @@ export const CONFIG_KEYS = [
     summary: "Where `fast dev` mounts Studio.",
   },
   {
+    path: "studio.mini",
+    type: "boolean",
+    accepts: ["boolean"],
+    defaultValue: true,
+    defaultText: "true",
+    summary: "The mini studio overlay on dev pages. `false` keeps Studio and drops the overlay.",
+  },
+  {
     path: "flows",
     type: "boolean or object",
     accepts: ["boolean", "object"],

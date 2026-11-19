@@ -53,9 +53,22 @@ function viewFromHash(): View {
   return VIEWS.some((v) => v.id === id) ? (id as View) : "requests";
 }
 
+// "#/requests/<trace id>" opens Requests on that trace: the mini studio's links (PRD-85).
+function traceFromHash(): string | null {
+  const [view, id] = location.hash.replace(/^#\/?/, "").split("/");
+  if (view !== "requests" || id === undefined || id === "") return null;
+  try {
+    return decodeURIComponent(id);
+  } catch {
+    return null;
+  }
+}
+
 export const activeView = state<View>(viewFromHash());
 window.addEventListener("hashchange", () => {
   activeView.value = viewFromHash();
+  const id = traceFromHash();
+  if (id !== null) selectedTraceId.value = id;
 });
 
 export function viewHref(view: View): string {
@@ -63,7 +76,7 @@ export function viewHref(view: View): string {
 }
 
 // A trace to open in Requests, set by Speed and Playground before navigating.
-export const selectedTraceId = state<string | null>(null);
+export const selectedTraceId = state<string | null>(traceFromHash());
 
 export function openTrace(id: string): void {
   selectedTraceId.value = id;

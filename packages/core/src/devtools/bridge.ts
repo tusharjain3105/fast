@@ -7,6 +7,7 @@
 import { _installDevtools } from "../reactivity/devtools-hooks";
 import { createReactivityGraph, type GraphDiff } from "./graph";
 import { createLiveRecorder, type LiveMessage } from "./live";
+import { _noteServerFailure, _publishLocal, _setLocalGraph } from "./local-tap";
 
 export interface BridgeOptions {
   /** Defaults to requestAnimationFrame. */
@@ -62,6 +63,8 @@ export function startReactivityBridge(wsUrl: string, options: BridgeOptions = {}
   }
 
   function deliver(batch: LiveMessage[]): void {
+    // The mini studio in this page hears it whether or not Studio's socket is up.
+    _publishLocal(batch);
     held.push(...batch);
     if (held.length > HELD_MAX) held = held.slice(held.length - HELD_MAX);
     if (!isOpen()) return;
@@ -70,15 +73,28 @@ export function startReactivityBridge(wsUrl: string, options: BridgeOptions = {}
     socket?.send(JSON.stringify({ type: "batch", messages }));
   }
 
-  const recorder = createLiveRecorder({ send: deliver, scheduleFrame });
+  const recorder = createLiveRecorder({
+    send: deliver,
+    scheduleFrame,
+    onServerFailure: _noteServerFailure,
+  });
   // Coalesce graph changes to one flush per frame so an update storm can't starve the main
   // thread; the flushed diffs then ride in the recorder's batch for that frame.
   const graph = createReactivityGraph({ scheduleFlush: scheduleFrame });
   // Install BEFORE the app's components run so their signals register on creation.
   _installDevtools(recorder.wrapHooks(graph));
   graph.subscribe((diffs: GraphDiff[]) => recorder.enqueue({ type: "diffs", diffs }));
+  // The collector forgets a node once its WeakRef target is collected; the recorder's state
+  // and store nodes fill that in, so the mini studio still finds a component's signals.
+  _setLocalGraph(() => {
+    const snapshot = graph.snapshot();
+    const known = new Set(snapshot.nodes.map((node) => node.id));
+    const kept = recorder.signals().filter((node) => !known.has(node.id));
+    return { nodes: [...snapshot.nodes, ...kept], edges: snapshot.edges };
+  });
 
   const stop = (): void => {
+    _setLocalGraph(null);
     recorder.stop();
     _installDevtools(null);
     socket?.close();

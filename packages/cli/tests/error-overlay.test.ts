@@ -40,3 +40,18 @@ describe("ERROR_OVERLAY_SCRIPT", () => {
     expect(ERROR_OVERLAY_SCRIPT).toContain("Dismiss");
   });
 });
+
+// PRD-85 task 3: a failed server call is the mini studio's error card, not the overlay.
+describe("ERROR_OVERLAY_SCRIPT: the mini studio's server errors", () => {
+  it("asks the mini studio before showing a rejection, and never for a script error", () => {
+    const rejection = ERROR_OVERLAY_SCRIPT.slice(
+      ERROR_OVERLAY_SCRIPT.indexOf('addEventListener("unhandledrejection"'),
+    );
+    expect(rejection.slice(0, 300)).toContain("window.__fastServerFailure");
+    const scriptError = ERROR_OVERLAY_SCRIPT.slice(
+      ERROR_OVERLAY_SCRIPT.indexOf('addEventListener("error"'),
+      ERROR_OVERLAY_SCRIPT.indexOf('addEventListener("unhandledrejection"'),
+    );
+    expect(scriptError).not.toContain("__fastServerFailure");
+  });
+});

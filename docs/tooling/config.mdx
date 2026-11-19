@@ -43,6 +43,7 @@ Every key Fast reads:
 | `routes.ariaCurrent` | boolean | true | Give the link to the current page `aria-current="page"`. `false` turns it off. |
 | `studio` | boolean or object | true, in fast dev only | Fast Studio in `fast dev`. `false` turns it off. |
 | `studio.path` | string | "/__studio" | Where `fast dev` mounts Studio. |
+| `studio.mini` | boolean | true | The mini studio overlay on dev pages. `false` keeps Studio and drops the overlay. |
 | `flows` | boolean or object | true | Load `flows/**/*.flow.ts` and run the flow runner in `fast dev` and `fast start`. `false` turns both off. |
 | `flows.pin` | boolean | true | Run each flow run on the bundled code it started with. `false` runs every run on the latest code. |
 | `flows.pubsub` | object | none | Share flow pages' live updates between processes, such as an `@fast/cache` instance on Redis. Without it they reach the pages one process serves. |
@@ -221,6 +222,7 @@ dev.fastUpdateNotice                        true                                
 routes.warnUnknownExports                   true                                                         default
 routes.ariaCurrent                          true                                                         default
 studio.path                                 "/__studio"                                                  default
+studio.mini                                 true                                                         default
 flows.pin                                   true                                                         default
 flows.pubsub                                none                                                         default
 icons.sets                                  every installed @iconify-json set                            default

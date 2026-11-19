@@ -45,9 +45,14 @@ export interface AppServer {
   exited: Promise<number>;
 }
 
-export async function serveApp(dir: string, command: "dev" | "start"): Promise<AppServer> {
+export async function serveApp(
+  dir: string,
+  command: "dev" | "start",
+  env: Record<string, string> = {},
+): Promise<AppServer> {
   const proc = Bun.spawn(["bun", CLI, command, "--port", "0"], {
     cwd: dir,
+    env: { ...process.env, ...env },
     stdout: "pipe",
     stderr: "pipe",
   });

@@ -377,7 +377,7 @@ describe("fast dev and fast start: every inline block is covered", () => {
     if (dir !== "") rmSync(dir, { recursive: true, force: true });
   });
 
-  it("fast dev: each render mode, with the HMR client, overlay, Studio launcher, devtools, importmap and styles", async () => {
+  it("fast dev: each render mode, with the HMR client, overlay, mini studio, devtools, importmap and styles", async () => {
     const dev = await serve(dir, "dev");
     try {
       await checkModes(dev.origin, true);
@@ -386,7 +386,7 @@ describe("fast dev and fast start: every inline block is covered", () => {
         for (const marker of [
           "__fast_hmr",
           "fast-error-overlay",
-          "__FAST_STUDIO_LAUNCHER__",
+          "startMiniStudio",
           "__FAST_DEVTOOLS__",
           `type="importmap"`,
           "rebeccapurple",

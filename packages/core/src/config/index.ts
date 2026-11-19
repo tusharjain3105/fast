@@ -225,6 +225,13 @@ export interface FastStudioConfig {
    * Default: "/__studio"
    */
   path?: string;
+  /**
+   * The mini studio overlay on every dev page. `false` keeps Studio and drops the overlay;
+   * ⌥F hides it in one browser.
+   *
+   * Default: true
+   */
+  mini?: boolean;
 }
 
 /** Flows (PRD-149): which code a run executes. */

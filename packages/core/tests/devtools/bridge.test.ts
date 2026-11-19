@@ -8,7 +8,17 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
 import { startReactivityBridge } from "../../src/devtools/bridge";
 import { _resetLiveMarks } from "../../src/devtools/highlight";
-import { _resetDevtools, getDevtoolsHooks } from "../../src/reactivity/devtools-hooks";
+import {
+  _resetLocalTap,
+  localGraph,
+  subscribeLocal,
+  takeServerFailure,
+} from "../../src/devtools/local-tap";
+import {
+  __fastDevName,
+  _resetDevtools,
+  getDevtoolsHooks,
+} from "../../src/reactivity/devtools-hooks";
 import { _setSSR } from "../../src/reactivity/env";
 import { state } from "../../src/reactivity/state";
 
@@ -76,6 +86,7 @@ afterEach(() => {
   (globalThis as { WebSocket: unknown }).WebSocket = NativeWebSocket;
   _resetDevtools();
   _resetLiveMarks();
+  _resetLocalTap();
   _setSSR(true);
 });
 
@@ -163,5 +174,65 @@ describe("startReactivityBridge(): two-way socket", () => {
     });
     expect((document.querySelector("p") as HTMLElement).style.outline).not.toBe("");
     socket.onmessage?.({ data: "not json" });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 3: the in-page tap the mini studio reads
+// ---------------------------------------------------------------------------
+
+describe("startReactivityBridge(): the in-page tap", () => {
+  it("hands each frame's live messages to the page, without the graph diffs", async () => {
+    stop = startReactivityBridge("ws://localhost/__studio/reactivity", {
+      scheduleFrame: (cb) => frames.push(cb),
+    });
+    const seen: string[] = [];
+    const unsubscribe = subscribeLocal((message) => seen.push(message.type));
+    const count = state(0);
+    count.value = 1;
+    window.dispatchEvent(
+      new CustomEvent("fast:hmr", { detail: { modules: ["a.tsx"], swapped: 1, kept: 0 } }),
+    );
+    await runFrames(2);
+    // The socket never opened: the page still hears it.
+    expect(seen).toEqual(["hmr"]);
+    unsubscribe();
+  });
+
+  it("replays what came before a late subscriber, and serves the graph", async () => {
+    stop = startReactivityBridge("ws://localhost/__studio/reactivity", {
+      scheduleFrame: (cb) => frames.push(cb),
+    });
+    __fastDevName("count", "routes/index.tsx#Home");
+    const count = state(3);
+    window.dispatchEvent(
+      new CustomEvent("fast:hmr", { detail: { modules: ["a.tsx"], swapped: 1, kept: 1 } }),
+    );
+    await runFrames(2);
+    const seen: string[] = [];
+    subscribeLocal((message) => seen.push(message.type));
+    expect(seen).toEqual(["hmr"]);
+    const node = localGraph()?.nodes.find((n) => n.name === "count");
+    expect(node?.component).toBe("routes/index.tsx#Home");
+    expect(node?.value).toBe(count.value);
+  });
+
+  it("notes a failed server call at once, before the caller sees it", async () => {
+    const native = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      Response.json({ ok: false, error: "boom" }, { status: 500 })) as unknown as typeof fetch;
+    try {
+      stop = startReactivityBridge("ws://localhost/__studio/reactivity", {
+        scheduleFrame: (cb) => frames.push(cb),
+      });
+      await fetch("/__fast/rpc", { method: "POST", body: JSON.stringify({ id: "x", args: [] }) });
+      expect(takeServerFailure()).toBe(true);
+      // Taken once: the next rejection is not this call's.
+      expect(takeServerFailure()).toBe(false);
+    } finally {
+      stop?.();
+      stop = null;
+      globalThis.fetch = native;
+    }
   });
 });

@@ -107,6 +107,8 @@
     "routes/links/y.tsx [anon] in layouts",
     "routes/loader/[id].tsx [anon]",
     "routes/loader/[id].tsx [anon] in layouts",
+    "routes/mini/index.tsx [anon]",
+    "routes/mini/index.tsx [anon] in layouts",
     "routes/nested/_layout.tsx [anon]",
     "routes/nested/deep/_layout.tsx [anon]",
     "routes/nested/deep/index.tsx [anon]",

@@ -233,13 +233,15 @@ test.describe("fast dev: stylesheet edits and CSS imports under the enforced pol
 // Task 5: Studio, a component edit and report-only, under the policy
 // ---------------------------------------------------------------------------
 test.describe("fast dev: Studio and a component edit under the enforced policy", () => {
-  test("the launcher shows on an app page and Studio opens live, with no violation", async ({
+  test("the mini studio shows on an app page and Studio opens live, with no violation", async ({
     page,
   }) => {
     const violations = await watch(page);
     await page.goto("/csp/sweep/ssr");
-    const launcher = page.locator("#__fast-studio-launcher");
-    await expect(launcher).toBeVisible();
+    // PRD-85: a module script and a constructed stylesheet in a shadow root, under the policy.
+    const pill = page.locator('#__fast-mini-studio [data-part="pill"]');
+    await expect(pill).toBeVisible();
+    expect(await pill.evaluate((el) => getComputedStyle(el).borderRadius)).toBe("999px");
     await page.getByTestId("sweep-click").click();
     await expect(page.getByTestId("sweep-click")).toHaveText("1");
 
