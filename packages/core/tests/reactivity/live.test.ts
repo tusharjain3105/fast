@@ -331,6 +331,32 @@ describe("live(): exponential backoff reconnection", () => {
     stream.close();
   });
 
+  it("onerror: closes the failed EventSource, so only one connection is ever live", async () => {
+    const stream = live("/api/events", {
+      reconnect: { maxAttempts: 5, initialDelay: 5, maxDelay: 10000, jitter: false },
+    });
+    for (let i = 0; i < 3; i++) {
+      latestInstance().simulateError();
+      // Past the backoff of 5, 10 and 20 ms.
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    }
+    // The browser reconnects an errored EventSource on its own; one left open per error piles
+    // up past the browser's six connections per origin and stalls every other request.
+    const unclosed = MockEventSource.instances.filter((es) => es.readyState !== 2);
+    expect(MockEventSource.instances.length).toBe(4);
+    expect(unclosed).toEqual([latestInstance()]);
+    stream.close();
+  });
+
+  it("maxAttempts reached: the failed EventSource is closed", () => {
+    const stream = live("/api/events", {
+      reconnect: { maxAttempts: 0, initialDelay: 100, maxDelay: 10000, jitter: false },
+    });
+    latestInstance().simulateError();
+    expect(stream.state.value).toBe("closed");
+    expect(latestInstance().closeCalled).toBe(true);
+  });
+
   it("attempt counter resets to 0 after successful connection", async () => {
     const stream = live("/api/events", {
       reconnect: { maxAttempts: 5, initialDelay: 10, maxDelay: 10000, jitter: false },

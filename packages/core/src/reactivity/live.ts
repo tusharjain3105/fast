@@ -100,6 +100,10 @@ export function live(url: string, options?: LiveOptions): LiveConnection {
     es.onerror = () => {
       // Ignore errors fired after an intentional close().
       if (intentionallyClosed) return;
+      // The browser would reconnect this one too, beside ours: each error would leave one more
+      // open, past the six connections a browser allows per origin, stalling every request.
+      es.close();
+      if (Object.is(eventSource, es)) eventSource = null;
 
       connectionState.value = "connecting";
 
