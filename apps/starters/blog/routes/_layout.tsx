@@ -14,18 +14,23 @@ export default function RootLayout({ children }: LayoutProps) {
   const email = state<string | null>(null);
 
   async function loadUser(): Promise<void> {
-    const res = await fetch("/api/auth/me");
-    const body = (await res.json()) as { user: { email: string } | null };
-    email.value = body.user?.email ?? null;
+    try {
+      const res = await fetch("/api/auth/me");
+      const body = (await res.json()) as { user: { email: string } | null };
+      email.value = body.user?.email ?? null;
+    } catch {
+      // Offline or a server error: the nav stays a guest's.
+    }
   }
 
   async function logout(): Promise<void> {
     // A JSON body: a bodyless post would need the CSRF token (PRD-78), JSON never does.
+    // Reload either way: if the request failed, the reloaded nav shows who is still signed in.
     await fetch("/api/auth/logout", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: "{}",
-    });
+    }).catch(() => undefined);
     window.location.href = "/";
   }
 
