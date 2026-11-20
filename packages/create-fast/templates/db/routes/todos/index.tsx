@@ -59,7 +59,7 @@ export default function TodosPage() {
       <ul style={{ listStyle: "none", padding: 0 }}>
         <For each={compute(() => todos.data.value ?? [])}>
           {(todo: Todo) => (
-            <li style={{ padding: "0.25rem 0" }}>
+            <li key={todo.id} style={{ padding: "0.25rem 0" }}>
               <label>
                 <input type="checkbox" checked={todo.done} onChange={() => toggle(todo)} />{" "}
                 {todo.title}

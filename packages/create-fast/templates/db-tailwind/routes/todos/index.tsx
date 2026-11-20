@@ -57,7 +57,7 @@ export default function TodosPage() {
           <ul className="mt-4 space-y-2">
             <For each={compute(() => todos.data.value ?? [])}>
               {(todo: Todo) => (
-                <li>
+                <li key={todo.id}>
                   <label className="flex items-center gap-2 text-sm">
                     <input type="checkbox" checked={todo.done} onChange={() => toggle(todo)} />
                     {todo.title}

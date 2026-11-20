@@ -67,9 +67,10 @@ export async function signIn(page: Page, email: string, password: string): Promi
   await page.getByTestId("login-signin").click();
   const code = page.getByRole("heading", { name: "Check your email" });
   const user = page.getByTestId("nav-user");
-  await expect
-    .poll(async () => (await code.isVisible()) || (await user.textContent()) === email)
-    .toBe(true);
+  // The nav renders nav-user only once signed in, so check it is there before reading it.
+  const signedIn = async (): Promise<boolean> =>
+    (await user.isVisible()) && (await user.textContent()) === email;
+  await expect.poll(async () => (await code.isVisible()) || (await signedIn())).toBe(true);
   if (await code.isVisible()) {
     const mail = await waitForMail(email, /sign-in code/, since);
     await page.getByTestId("login-code").fill(codeIn(mail));
