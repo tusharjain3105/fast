@@ -369,6 +369,52 @@ describe("fast studio: the dev server's sandbox", () => {
   }, 60_000);
 });
 
+// ---------------------------------------------------------------------------
+// PRD-85 task 4: Open in editor from the Live view, through Studio to the dev server
+// ---------------------------------------------------------------------------
+
+describe("fast studio: open in editor through the proxy", () => {
+  it("needs the token, keeps to files inside the app, and opens through the dev server", async () => {
+    const dir = app(PAGE);
+    // A harmless editor: the dev server runs it with one file:line argument.
+    running = await startStudio(dir, [], { FAST_EDITOR: "/usr/bin/true", EDITOR: "" });
+    await running.waitFor((s) => s.devServer.state === "running", 30_000);
+    const post = (body: unknown, headers: Record<string, string> = {}): Promise<Response> =>
+      running?.get("/dev/__studio/api/open", {
+        method: "POST",
+        headers: { "content-type": "application/json", ...headers },
+        body: JSON.stringify(body),
+      }) as Promise<Response>;
+
+    const anonymous = await fetch(`${running.origin}/dev/__studio/api/open`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ file: "routes/index.tsx", line: 1 }),
+    });
+    expect(anonymous.status).toBe(401);
+
+    for (const file of ["../outside.tsx", "/etc/passwd", "routes/missing.tsx", 5]) {
+      const refused = await post({ file, line: 1 });
+      expect(refused.status).toBe(400);
+      expect(((await refused.json()) as { error: string }).error).toContain("inside the app");
+    }
+    expect((await post({ file: "routes/index.tsx", line: 0 })).status).toBe(400);
+
+    const opened = await post({ file: "routes/index.tsx", line: 1 });
+    expect(opened.status).toBe(200);
+    expect(await opened.json()).toEqual({ opened: true, file: "routes/index.tsx", line: 1 });
+
+    const elsewhere = await post(
+      { file: "routes/index.tsx", line: 1 },
+      { origin: "http://evil.example" },
+    );
+    expect(elsewhere.status).toBe(403);
+    // Only this one write is proxied.
+    const other = await running.get("/dev/__studio/api/live/select", { method: "POST" });
+    expect(other.status).toBe(404);
+  }, 60_000);
+});
+
 describe("fast studio: which fast dev runs the app", () => {
   it("runs the app's installed @fast/cli, not Studio's, and says which", async () => {
     const dir = app({

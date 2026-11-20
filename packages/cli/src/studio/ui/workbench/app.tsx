@@ -14,6 +14,7 @@ import { build, loadBuild } from "./build-state";
 import { ClaudeBar, ClaudeFull, ClaudeSide } from "./claude";
 import { HistoryArea } from "./history";
 import { LogoIcon } from "./icons";
+import { TabCount } from "./live";
 import { SettingsArea } from "./settings";
 import { loadSettings, settings } from "./settings-state";
 import {
@@ -97,6 +98,7 @@ function TopBar(): Node {
         )}
       </nav>
       <div className="wb-top-right">
+        <TabCount />
         <Proof />
         <div className="wb-size" role="group" aria-label="Claude size, Cmd J">
           {SIZES.map(

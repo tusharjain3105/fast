@@ -141,6 +141,9 @@ export interface PickedElement {
   classes: readonly string[];
   text: string;
   selector: string;
+  /** PRD-85: file:line and component id from the dev tags, when the element has them. */
+  src: string | null;
+  component: string | null;
   path: string;
 }
 
@@ -149,6 +152,8 @@ export interface ListedRoute {
   pattern: string;
   kind: string;
   file: string;
+  /** Pages and layouts: the default export's component id (PRD-85 Live tree). */
+  component?: string | null;
 }
 
 export const appPath = state("/");

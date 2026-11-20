@@ -239,15 +239,18 @@ test.describe("Studio workbench without Claude", () => {
     await appLoaded(page);
     const frame = page.frameLocator('iframe[title="Your running app"]');
     await frame.getByRole("heading", { name: "Vaultline" }).click({ modifiers: ["Alt"] });
-    const card = page.getByRole("complementary", { name: "Selected element" });
+    const card = page.getByRole("region", { name: "Picked element" });
     await expect(card.getByRole("heading", { name: "<h1>" })).toBeVisible();
-    await expect(card).toContainText("routes/index.tsx");
-    await expect(card).toContainText("PRD-85");
+    // PRD-85: the dev tags name the line and the component.
+    await expect(card).toContainText("routes/index.tsx:4");
     await expect(card.locator(".wb-context-preview")).toContainText(
-      '<h1> div#root > main > h1#title, text "Vaultline"',
+      '<h1> div#root > main > h1#title, text "Vaultline". It is rendered at routes/index.tsx:4, by the component routes/index.tsx#Home.',
     );
     await shot(page, "inspector-1440");
-    await card.getByRole("button", { name: "Close" }).click();
+    await page
+      .getByRole("complementary", { name: "Inspecting" })
+      .getByRole("button", { name: "Close" })
+      .click();
     await expect(card).toHaveCount(0);
 
     await frame.getByRole("link", { name: "About" }).click();
@@ -285,7 +288,7 @@ test.describe("Studio workbench without Claude", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(studio.url);
     await appLoaded(page);
-    const card = page.getByRole("complementary", { name: "Selected element" });
+    const card = page.getByRole("region", { name: "Picked element" });
     // From Studio's own window, not the frame: ignored.
     await page.evaluate(() =>
       window.postMessage(

@@ -4,7 +4,7 @@
 // given what came before it.
 
 import type { GraphSnapshot } from "./graph";
-import type { LiveMessage, TabMessage } from "./live";
+import { clampText, type LiveMessage, type TabMessage } from "./live";
 
 type Listener = (message: TabMessage) => void;
 
@@ -84,7 +84,9 @@ function prune(): void {
 }
 
 function matches(reason: Error, message: string | null): boolean {
-  return message === null ? CLIENT_FALLBACK.test(reason.message) : reason.message === message;
+  if (message === null) return CLIENT_FALLBACK.test(reason.message);
+  // The bridge clamps the body's message; the rpc client throws it whole.
+  return Object.is(reason.message, message) || Object.is(clampText(reason.message), message);
 }
 
 /**

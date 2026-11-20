@@ -131,6 +131,7 @@ describe("list_routes(): the route table", () => {
       params: ["id"],
       methods: [],
       file: "routes/users/[id]/index.tsx",
+      component: "routes/users/[id]/index.tsx#User",
     });
     expect(routes).toContainEqual(
       expect.objectContaining({

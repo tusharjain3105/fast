@@ -5,6 +5,7 @@ import {
   FRAME_TEXT_MAX,
   frameOrigin,
   liveCommand,
+  modeCommand,
   parseFrameMessage,
 } from "../src/studio/ui/workbench/frame-message";
 
@@ -38,6 +39,8 @@ describe("frame-message: parseFrameMessage", () => {
         classes: ["big"],
         text: "Hi",
         selector: "main > h1#title",
+        src: null,
+        component: null,
       },
     });
     expect(parseFrameMessage({ source: "fast-app", type: "key", key: "mod+j" })).toEqual({
@@ -96,13 +99,187 @@ describe("frame-message: frameOrigin and contextFor", () => {
 
   it("the context sent to Claude is exactly what the card shows, from clamped fields", () => {
     const text = contextFor(
-      { tag: "h1", id: "title", classes: [], text: "Vaultline", selector: "main > h1#title" },
+      {
+        tag: "h1",
+        id: "title",
+        classes: [],
+        text: "Vaultline",
+        selector: "main > h1#title",
+        src: null,
+        component: null,
+      },
       "/listings",
       "routes/listings/index.tsx",
     );
     expect(text).toBe(
       'The user selected an element on /listings in the running app: <h1> main > h1#title, text "Vaultline". The page\'s route file is routes/listings/index.tsx.',
     );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-85 Task 4: picks carry file:line and component; the frame's live tree
+// ---------------------------------------------------------------------------
+
+function pick(extra: Record<string, unknown>): unknown {
+  return {
+    source: "fast-app",
+    type: "pick",
+    element: { tag: "li", id: null, classes: [], text: "Buy milk", selector: "ul > li", ...extra },
+  };
+}
+
+function tree(extra: Record<string, unknown>): Record<string, unknown> {
+  return {
+    source: "fast-app",
+    type: "tree",
+    tab: "tab-abc123",
+    path: "/todos",
+    navigation: false,
+    instances: [
+      {
+        component: "routes/todos.tsx#TodoList",
+        parent: -1,
+        src: "routes/todos.tsx:12",
+        bound: 2,
+        boundary: "hydrated",
+        runs: 1,
+      },
+      {
+        component: "routes/todos.tsx#TodoItem",
+        parent: 0,
+        src: "routes/todos.tsx:30",
+        bound: 1,
+        boundary: "server",
+        runs: 3,
+      },
+    ],
+    signals: [
+      {
+        id: "s1",
+        name: "todos",
+        kind: "state",
+        component: "routes/todos.tsx#TodoList",
+        value: "[]",
+      },
+    ],
+    edges: [{ from: "s1", to: "c2" }],
+    ...extra,
+  };
+}
+
+describe("frame-message: picks with dev tags", () => {
+  it("keeps file:line and the component id from the dev tags", () => {
+    const parsed = parseFrameMessage(
+      pick({ src: "routes/todos.tsx:30", component: "routes/todos.tsx#TodoItem" }),
+    );
+    if (parsed?.type !== "pick") throw new Error("expected a pick");
+    expect(parsed.element.src).toBe("routes/todos.tsx:30");
+    expect(parsed.element.component).toBe("routes/todos.tsx#TodoItem");
+  });
+
+  it("drops a malformed src or component, and keeps the pick", () => {
+    for (const bad of [42, "", "x".repeat(400), "a\u0000b", "routes/a.tsx"]) {
+      const parsed = parseFrameMessage(pick({ src: bad, component: bad }));
+      if (parsed?.type !== "pick") throw new Error("expected a pick");
+      expect([parsed.element.src, parsed.element.component]).toEqual([null, null]);
+    }
+  });
+
+  it("the context names file:line and component when the pick has them", () => {
+    const text = contextFor(
+      {
+        tag: "li",
+        id: null,
+        classes: [],
+        text: "Buy milk",
+        selector: "ul > li",
+        src: "routes/todos.tsx:30",
+        component: "routes/todos.tsx#TodoItem",
+      },
+      "/todos",
+      "routes/todos.tsx",
+    );
+    expect(text).toBe(
+      'The user selected an element on /todos in the running app: <li> ul > li, text "Buy milk". It is rendered at routes/todos.tsx:30, by the component routes/todos.tsx#TodoItem.',
+    );
+  });
+});
+
+describe("frame-message: the live tree", () => {
+  it("reads instances, signals and edges in the shape the frame helper sends", () => {
+    const parsed = parseFrameMessage(tree({}));
+    if (parsed?.type !== "tree") throw new Error("expected a tree");
+    expect(parsed.tab).toBe("tab-abc123");
+    expect(parsed.path).toBe("/todos");
+    expect(parsed.instances).toHaveLength(2);
+    expect(parsed.instances[1]).toEqual({
+      component: "routes/todos.tsx#TodoItem",
+      parent: 0,
+      src: "routes/todos.tsx:30",
+      bound: 1,
+      boundary: "server",
+      runs: 3,
+    });
+    expect(parsed.signals[0]).toEqual({
+      id: "s1",
+      name: "todos",
+      kind: "state",
+      component: "routes/todos.tsx#TodoList",
+      value: "[]",
+    });
+    expect(parsed.edges).toEqual([{ from: "s1", to: "c2" }]);
+  });
+
+  it("refuses a tree whose instances point forward, or are not instances", () => {
+    const forward = tree({
+      instances: [
+        { component: "a#A", parent: 0, src: null, bound: 0, boundary: "server", runs: 1 },
+      ],
+    });
+    expect(parseFrameMessage(forward)).toBeNull();
+    expect(parseFrameMessage(tree({ instances: "all" }))).toBeNull();
+    expect(parseFrameMessage(tree({ path: "//evil" }))).toBeNull();
+    expect(
+      parseFrameMessage(
+        tree({
+          instances: [{ component: 5, parent: -1, src: null, bound: 0, boundary: "x", runs: 1 }],
+        }),
+      ),
+    ).toBeNull();
+  });
+
+  it("caps and clamps what a page can make Studio show", () => {
+    const many = Array.from({ length: 5_000 }, (_, index) => ({
+      component: `a.tsx#C${index}`,
+      parent: index - 1,
+      src: null,
+      bound: 0,
+      boundary: "hydrated",
+      runs: 1,
+    }));
+    const signals = Array.from({ length: 5_000 }, (_, index) => ({
+      id: `s${index}`,
+      name: "n".repeat(1_000),
+      kind: "state",
+      component: null,
+      value: "v".repeat(10_000),
+    }));
+    const parsed = parseFrameMessage(tree({ instances: many, signals, tab: "bad tab!" }));
+    if (parsed?.type !== "tree") throw new Error("expected a tree");
+    expect(parsed.instances.length).toBeLessThanOrEqual(400);
+    expect(parsed.signals.length).toBeLessThanOrEqual(500);
+    expect((parsed.signals[0]?.name ?? "").length).toBeLessThanOrEqual(FRAME_TEXT_MAX + 1);
+    expect((parsed.signals[0]?.value ?? "").length).toBeLessThanOrEqual(FRAME_TEXT_MAX + 1);
+    expect(parsed.tab).toBeNull();
+  });
+});
+
+describe("frame-message: modeCommand", () => {
+  it("builds the three modes, and nothing else", () => {
+    expect(modeCommand("xray")).toEqual({ type: "mode", mode: "xray" });
+    expect(modeCommand("boundaries")).toEqual({ type: "mode", mode: "boundaries" });
+    expect(modeCommand("off")).toEqual({ type: "mode", mode: "off" });
   });
 });
 

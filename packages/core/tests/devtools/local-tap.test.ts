@@ -3,6 +3,7 @@
 
 import { afterEach, describe, expect, it } from "bun:test";
 
+import { clampText } from "../../src/devtools/live";
 import {
   _noteServerFailure,
   _resetLocalTap,
@@ -78,6 +79,28 @@ describe("claimServerRejection(): tied to the failed call", () => {
     _noteServerFailure(new Promise((done) => (answer = done)));
     expect(claimServerRejection(new Error("boom"), neverGiveBack())).toBe(true);
     answer("boom");
+    await settle();
+  });
+
+  it("a long server message: the bridge clamps it, and the full rejection still matches", async () => {
+    const full = `the riff table is on fire: ${"x".repeat(600)}`;
+    _noteServerFailure(Promise.resolve(clampText(full)));
+    await settle();
+    expect(
+      claimServerRejection(
+        new Error(`the riff table is cold: ${"x".repeat(600)}`),
+        neverGiveBack(),
+      ),
+    ).toBe(false);
+    expect(claimServerRejection(new Error(full), neverGiveBack())).toBe(true);
+  });
+
+  it("a long server message before the body is read: keeps the call's own rejection", async () => {
+    const full = "y".repeat(400);
+    let answer: (message: string | null) => void = () => {};
+    _noteServerFailure(new Promise((done) => (answer = done)));
+    expect(claimServerRejection(new Error(full), neverGiveBack())).toBe(true);
+    answer(clampText(full));
     await settle();
   });
 

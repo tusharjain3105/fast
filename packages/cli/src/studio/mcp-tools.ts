@@ -3,7 +3,7 @@
 // create-fast's generators. Every input is validated against the schema listed here before a
 // tool runs.
 
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 
 import { findMiddlewareFiles } from "../../../core/src/middleware/scan";
@@ -74,6 +74,20 @@ interface ListedRoute {
   params: string[];
   methods: string[];
   file: string;
+  /** Pages and layouts: the default export's component id, as the dev tags write it. */
+  component?: string | null;
+}
+
+/** "routes/a.tsx#Home" for `export default function Home`; null for an anonymous default. */
+function defaultComponent(abs: string, relFile: string): string | null {
+  try {
+    const name = /export\s+default\s+(?:async\s+)?function\s+([A-Za-z_$][\w$]*)/.exec(
+      readFileSync(abs, "utf8"),
+    )?.[1];
+    return name === undefined ? null : `${relFile}#${name}`;
+  } catch {
+    return null;
+  }
 }
 
 function listRoutes(root: string): Record<string, unknown> {
@@ -100,6 +114,7 @@ function listRoutes(root: string): Record<string, unknown> {
           renderModeDeclared: declared !== undefined,
           methods: [],
           file: rel(entry.filePath),
+          component: defaultComponent(entry.filePath, rel(entry.filePath)),
         });
       }
       const methods = Object.keys(entry.methods);
@@ -126,6 +141,7 @@ function listRoutes(root: string): Record<string, unknown> {
     }
     const folderRoute = (file: string, kind: "layout" | "middleware"): ListedRoute => {
       const id = routeIdOfDir(dir, dirname(file));
+      const extra = kind === "layout" ? { component: defaultComponent(file, rel(file)) } : {};
       return {
         path: id,
         pattern: patternOf(id),
@@ -135,6 +151,7 @@ function listRoutes(root: string): Record<string, unknown> {
         params: paramNamesFromPath(patternOf(id)),
         methods: [],
         file: rel(file),
+        ...extra,
       };
     };
     for (const file of index.layoutFiles()) routes.push(folderRoute(file, "layout"));

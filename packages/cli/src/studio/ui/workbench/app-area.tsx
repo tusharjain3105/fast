@@ -1,35 +1,26 @@
 // The App area (PRD-154 step 2): the supervised dev server's app in a frame, with a route bar
-// and Alt-click to pick an element for Claude. The frame reports its page and picks through
-// postMessage (core/src/devtools/studio-frame.ts); there are no dev tags yet (PRD-85), so a
-// pick names the element's tag and the route file of the page, not a component and line.
+// and Alt-click to pick an element for Claude. The frame reports its page, picks and live tree
+// through postMessage (core/src/devtools/studio-frame.ts). PRD-85 task 4 puts the Live view
+// around the frame (live.tsx): picks carry file:line and the component id from the dev tags.
 
-import { compute, matchPath, state } from "@fast/core";
+import { compute, state } from "@fast/core";
 
 import { view } from "../shared";
-import { contextFor, frameOrigin, parseFrameMessage } from "./frame-message";
-import { CloseIcon, ExternalIcon, ReloadIcon } from "./icons";
+import { frameOrigin, parseFrameMessage } from "./frame-message";
+import { ExternalIcon, ReloadIcon } from "./icons";
+import { BoundaryLegend, LiveInspector, LiveStrip, LiveTree, ModeSwitch } from "./live";
 import {
-  appPath,
-  devUrl,
-  type ListedRoute,
-  pendingContext,
-  picked,
-  type PickedElement,
-  routes,
-  status,
-} from "./state";
+  frameTree,
+  onFrameLocation,
+  registerFrameSender,
+  requestTree,
+  selectFromFrame,
+} from "./live-state";
+import { appPath, devUrl, picked, status } from "./state";
 
 let frame: HTMLIFrameElement | null = null;
 let shownUrl: string | null = null;
 export const typedPath = state("/");
-
-export function routeFileFor(path: string, list: readonly ListedRoute[]): string | null {
-  const bare = path.split("?")[0] ?? "/";
-  const pages = list.filter((route) => Object.is(route.kind, "page"));
-  const exact = pages.find((route) => Object.is(route.pattern, bare));
-  if (exact !== undefined) return exact.file;
-  return pages.find((route) => matchPath(route.pattern, bare) !== null)?.file ?? null;
-}
 
 /** The frame's name, which a form targets to sign the app in as a dev user (PRD-154 step 4). */
 export const FRAME_NAME = "studio-app";
@@ -57,66 +48,22 @@ function fromFrame(event: MessageEvent): void {
   if (message.type === "location") {
     appPath.value = message.path;
     typedPath.value = message.path;
+    onFrameLocation();
   } else if (message.type === "pick") {
     picked.value = { ...message.element, path: appPath.value };
+    selectFromFrame(message.element.component, message.element.src);
+  } else if (message.type === "tree") {
+    frameTree.value = message;
   } else {
     window.dispatchEvent(new CustomEvent("fast-studio:cycle"));
   }
 }
 window.addEventListener("message", fromFrame);
 
-function clearPick(): void {
-  picked.value = null;
+registerFrameSender((message) => {
   const origin = appOrigin();
-  if (origin !== null) frame?.contentWindow?.postMessage({ type: "clear-pick" }, origin);
-}
-
-function askAbout(element: PickedElement, text: string): void {
-  const label = element.id !== null ? `${element.tag}#${element.id}` : element.tag;
-  pendingContext.value = { label: `<${label.slice(0, 40)}>`, text };
-  document.getElementById("ask-bar")?.focus();
-}
-
-function Inspector(): Node {
-  return view(
-    () => [picked.value, routes.value] as const,
-    ([element, list]) => {
-      if (element === null) return null;
-      const file = routeFileFor(element.path, list);
-      const context = contextFor({ ...element, classes: [...element.classes] }, element.path, file);
-      return (
-        <aside className="wb-inspector" aria-label="Selected element">
-          <div className="wb-inspector-head">
-            <h2>{`<${element.tag}>`}</h2>
-            <button type="button" className="wb-icon-btn" aria-label="Close" onClick={clearPick}>
-              <CloseIcon />
-            </button>
-          </div>
-          <span className="wb-where">
-            {file === null
-              ? `${element.path} · no route file found`
-              : `${file} · route of ${element.path}`}
-          </span>
-          <p className="mono" style="font-size: 12px; overflow-wrap: anywhere">
-            {element.selector}
-          </p>
-          {element.text === "" ? "" : ((<p>{`"${element.text}"`}</p>) as Node)}
-          <p className="wb-gap">
-            The component name and its file and line need dev tags, which are not built yet
-            (PRD-85).
-          </p>
-          <p className="wb-gap">Ask Claude about this adds exactly this to your next message:</p>
-          <pre className="wb-context-preview">{context}</pre>
-          <div className="wb-row">
-            <button type="button" className="wb-btn" onClick={() => askAbout(element, context)}>
-              Ask Claude about this
-            </button>
-          </div>
-        </aside>
-      ) as Node;
-    },
-  ) as unknown as Node;
-}
+  if (origin !== null) frame?.contentWindow?.postMessage(message, origin);
+});
 
 function FrameEmpty({
   title,
@@ -253,6 +200,8 @@ export function SecurityNote(): Node {
 }
 
 export function AppArea(): Node {
+  // The frame may have loaded before this area was shown, so its tree is asked for again.
+  requestTree();
   return (
     <main className="wb-app" aria-label="App">
       <div className="wb-routebar">
@@ -277,6 +226,7 @@ export function AppArea(): Node {
             <ExternalIcon />
           </a>
         </form>
+        <ModeSwitch />
         <span className="wb-viewing">
           Viewing as <strong>Everyone</strong> · roles come with the build review · hold Alt and
           click to select
@@ -284,10 +234,15 @@ export function AppArea(): Node {
       </div>
       <CliNote />
       <SecurityNote />
-      <div className="wb-frame">
-        <Frame />
+      <BoundaryLegend />
+      <div className="wb-live">
+        <div className="wb-frame">
+          <Frame />
+        </div>
+        <LiveTree />
+        <LiveInspector />
+        <LiveStrip />
       </div>
-      <Inspector />
     </main>
   ) as Node;
 }

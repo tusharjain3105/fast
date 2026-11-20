@@ -176,7 +176,8 @@ interface Remembered {
   last: unknown;
 }
 
-function clampText(value: string): string {
+/** What the bridge sends of a long string: the first TEXT_MAX characters and an ellipsis. */
+export function clampText(value: string): string {
   return value.length > TEXT_MAX ? `${value.slice(0, TEXT_MAX)}…` : value;
 }
 

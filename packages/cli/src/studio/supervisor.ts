@@ -33,6 +33,7 @@ import { allowedHostnames, checkStudioRequest, newStudioToken } from "./guard";
 import { createMcpHandler, handleRaw, type McpHandler } from "./mcp";
 import { createStudioTools, type DevServerView, type ToolContext } from "./mcp-tools";
 import { attachmentLimit, createOnboarding, type EditInput, type Onboarding } from "./onboarding";
+import { resolveOpenTarget } from "./open-editor";
 import { createProjectSettings, type ProjectSettings } from "./settings";
 import { statePath, studioHome, writeStateFile } from "./state-dir";
 import { planIssues } from "./ui/onboarding/plan";
@@ -145,11 +146,52 @@ function devView(
 
 /**
  * Dev server Studio paths the workbench may read through Studio: traces and their details, and
- * the app tabs' live data (PRD-85). Reads only: highlight and select go over postMessage.
+ * the app tabs' live data (PRD-85). Reads only: highlight and select go over postMessage. The
+ * one write is Open in editor (`POST /api/open`, below).
  */
 const DEV_PROXY_PREFIX = "/dev/__studio";
 const DEV_PROXY_PATH =
-  /^\/(api\/traces(\/[A-Za-z0-9_-]{1,100}(\/details)?)?|trace-events|api\/live|live-events)$/;
+  /^\/(api\/traces(\/[A-Za-z0-9_-]{1,100}(\/details)?)?|trace-events|api\/live|live-events|api\/open)$/;
+const OPEN_BODY_BYTES = 4_096;
+
+/**
+ * PRD-85 FR5 from the Live view: checked here first (Studio's token, then the same path rule
+ * the dev server applies), and only `{ file, line }` is passed on, so the dev server opens it.
+ */
+async function proxyOpenInEditor(
+  root: string,
+  devUrl: string | null,
+  req: Request,
+): Promise<Response> {
+  const raw = await readCapped(req, OPEN_BODY_BYTES);
+  if (raw === null) return Response.json({ error: "Body too large" }, { status: 413 });
+  let body: Record<string, unknown>;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error();
+    body = parsed as Record<string, unknown>;
+  } catch {
+    return Response.json({ error: "Expected a JSON body { file, line }" }, { status: 400 });
+  }
+  const target = resolveOpenTarget(root, body.file, body.line);
+  if ("error" in target) return Response.json({ error: target.error }, { status: 400 });
+  if (devUrl === null) {
+    return Response.json({ error: "The app's dev server is not running." }, { status: 503 });
+  }
+  try {
+    const answer = await fetch(`${devUrl}/__studio/api/open`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ file: body.file, line: target.line }),
+    });
+    return new Response(answer.body, {
+      status: answer.status,
+      headers: { "content-type": "application/json", "cache-control": "no-store" },
+    });
+  } catch {
+    return Response.json({ error: "The app's dev server did not answer." }, { status: 502 });
+  }
+}
 const EVENT_STREAMS = new Set(["/trace-events", "/live-events"]);
 
 async function proxyDevStudio(
@@ -466,6 +508,9 @@ export async function startSupervisor(options: SupervisorOptions): Promise<Super
         ...init,
         headers: { "cache-control": "no-store", ...extra, ...(init.headers as object) },
       });
+    if (req.method === "POST" && Object.is(pathname, `${DEV_PROXY_PREFIX}/api/open`)) {
+      return proxyOpenInEditor(root, child?.status().url ?? null, req);
+    }
     if (req.method === "GET" && pathname.startsWith(DEV_PROXY_PREFIX)) {
       const rest = pathname.slice(DEV_PROXY_PREFIX.length);
       if (!DEV_PROXY_PATH.test(rest)) return new Response("Not Found", { status: 404 });
