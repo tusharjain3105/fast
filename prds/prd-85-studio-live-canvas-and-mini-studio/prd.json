@@ -37,7 +37,7 @@
       "Step 2: Implement the Live view to match artboard 1, light and dark",
       "Step 3: Write a Playwright spec against fast studio: tree lists the fixture page's components, selecting in the frame and in the tree agree, an Alt-click names file:line, a click appears on the strip and opens its trace, 1440 and 390 px"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "non-functional",

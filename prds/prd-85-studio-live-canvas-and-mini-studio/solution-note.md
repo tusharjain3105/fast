@@ -4,7 +4,8 @@ Task 1 (dev source tags) is done: commits `16fd746`, `967201f`, `1a6629e` on
 `feat/prd-85-live-canvas`. Main merged in on 2026-11-19 (`78f50e87`) and the PRD
 re-baselined onto `fast studio` (`b416eaff`). Task 2 (the bridge) is done:
 `496b0ad4`, `82666323`, `147d63a0`, after three reviews. Task 3 (the mini studio) is done: `3ab21208`,
-`cdcba0fe`, after two reviews. Tasks 4 and 5 are open.
+`cdcba0fe`, after two reviews. Task 4 (the Live view) is done: `c5f2d5ff` and `5dc44575`, after
+one review. Task 5 is open.
 
 ## What shipped (task 1)
 
@@ -126,3 +127,59 @@ Implementer proposals, PM, not asked (2026-11-19):
   their bodies are read both show twice.
 - Suites at `cdcba0fe`: unit 7249 pass; main Playwright 359 pass; production 93;
   start 95.
+
+## What shipped (task 4)
+
+- The Live view in `fast studio`'s App area: a live tree (layouts, page, then
+  component instances with signals read and run counts; For rows and plain
+  siblings of one component fold into one node), the framed app with X-ray,
+  Boundaries and Off, the Inspecting panel (name, `file:line`, summary, Depends
+  on, Data path, last patch, bound node count, Open in editor), the last 10
+  seconds strip on five lanes with causal links, and the connected tab count.
+- The frame helper sends a `tree` message (instances, parents, bound nodes,
+  server-only or hydrated, runs, signals and edges); picks carry `src` and
+  `component`, and Claude's context names `file:line` and the component.
+  Messages are strictly validated and capped (400 instances, 500 signals, 2,000
+  edges). The overlay lives outside `<body>`, so it is never counted as a patch.
+- Open in editor from Studio: `POST /dev/__studio/api/open` on the supervisor,
+  token and Origin checked, path checked before forwarding, only `{file, line}`
+  forwarded; no other dev-server POST is reachable.
+- `list_routes` (MCP) carries each page's and layout's default-export component id.
+- A server error over 300 characters is claimed by its clamped text, so it no
+  longer shows on both the mini studio card and the overlay.
+
+## Decided (task 4)
+
+Implementer proposals, PM, not asked (2026-11-20):
+- The tree and signals come from the framed tab over postMessage; actions come
+  from the hub through the proxy, matched by the frame's tab id.
+- Boundaries: "hydrated" is an instance with a handler or reactive marker, a
+  signal of its own, or rendered by a client navigation; anything else is
+  "server only".
+- "Ran N×" counts distinct roots mounted per component in this document; bound
+  nodes count `data-fast-ev` and `data-fast-hydratable`.
+- The mini studio's "Full timeline" stays on the trace: the mini studio is never
+  injected when `fast studio` supervises the dev server.
+- Dark styles exist but the workbench still pins light; following the OS is a
+  one-line change left for later.
+
+## What running it found (task 4)
+
+- Named default exports do get `data-fast-c`; only anonymous defaults lack it,
+  so task 1's recorded gap is narrower than first written.
+- Under the suite's 20 parallel workers at a load of 17 to 51 (a browser and
+  other sessions, on battery), spawned `bun` processes time out: the hook failed
+  53 tests on the untouched base as well. The commit went through once load fell
+  to about 9 (7285 pass).
+- The Mac slept overnight on battery mid-build; wall-clock time is no measure of
+  the work. Keep it on power or `caffeinate` during long runs.
+- Open in editor was checked with a stand-in command; a GUI editor could not be
+  launched from the sandboxed dev server.
+- `live()` in core leaked an EventSource on every error (the browser kept
+  reconnecting the failed one beside the new one). The Live view's second
+  always-on stream made Studio climb to 40 open streams on one origin, past the
+  browser's six, so Studio's own requests queued and `studio-build.spec.ts`
+  failed at varying steps. Fixed at the source (`5dc44575`); main has the same
+  leak, so the fix goes to main on its own as well.
+- Not tested yet: the overlay's absence from the patch count and its removal on
+  stop; `list_routes` returning null for anonymous defaults.
