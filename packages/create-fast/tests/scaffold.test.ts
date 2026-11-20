@@ -412,8 +412,26 @@ describe("create-fast: --db wires a todos page to the database", () => {
       const layout = readFileSync(join(appDir, "routes/_layout.tsx"), "utf8");
       expect(layout).toContain('href="/todos"');
       expect(layout).not.toContain("fast:nav");
+      // An unkeyed For matches rows by index; the docs say always key a row.
+      expect(page).toContain("key={todo.id}");
     });
   }
+
+  // PRD-133: the server marks the current page's link aria-current="page".
+  it("--tailwind: every nav link styles its aria-current page", async () => {
+    await runScaffold(tmpDir, "app", ["--tailwind", "--db", "--auth", "--no-git", "--no-install"]);
+    const layout = readFileSync(join(tmpDir, "app/routes/_layout.tsx"), "utf8");
+    const links = layout.match(/<a\s+href="[^"]+"[^>]*>/g) ?? [];
+    expect(links.map((l) => l.match(/href="([^"]+)"/)?.[1])).toEqual([
+      "/",
+      "/about",
+      "/todos",
+      "/admin",
+    ]);
+    expect(layout).toContain("aria-[current=page]:text-foreground");
+    // The brand link to / is already bold; every other link highlights on its own page.
+    for (const link of links.slice(1)) expect(link).toContain("className={navLinkClass}");
+  });
 
   it("leaves the todos page and link out without --db", async () => {
     await runScaffold(tmpDir, "app");

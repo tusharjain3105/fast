@@ -1,6 +1,11 @@
-// Root layout — mounts once and wraps every page. Imports the Tailwind stylesheet.
+// Root layout: mounts once and wraps every page. Imports the Tailwind stylesheet.
 import "./global.css";
 import type { LayoutProps } from "@fast/core";
+
+// The server marks the current page's link aria-current="page", and the browser moves the mark
+// as you navigate, so the aria-[current=page] classes highlight where you are.
+const navLinkClass =
+  "text-sm text-muted-foreground hover:text-foreground aria-[current=page]:font-medium aria-[current=page]:text-foreground";
 
 export default function RootLayout({ children }: LayoutProps) {
   return (
@@ -9,7 +14,7 @@ export default function RootLayout({ children }: LayoutProps) {
         <a href="/" className="font-semibold">
           ⚡ Fast
         </a>
-        <a href="/about" className="text-sm text-muted-foreground hover:text-foreground">
+        <a href="/about" className={navLinkClass}>
           About
         </a>
         {/* fast:nav */}

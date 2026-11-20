@@ -61,7 +61,7 @@ export function withNavLinks(
   if (match === null) return null;
   const indent = match[1] ?? "";
   const style = o.useTailwind
-    ? 'className="text-sm text-muted-foreground hover:text-foreground"'
+    ? "className={navLinkClass}"
     : 'style={{ color: "#38bdf8", textDecoration: "none" }}';
   const markup = links
     .map((l) => `${indent}<a href="${l.href}" ${style}>\n${indent}  ${l.label}\n${indent}</a>\n`)

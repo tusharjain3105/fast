@@ -191,3 +191,19 @@ describe("starters - bundle", () => {
     expect(list).not.toContain("app.db");
   });
 });
+
+// ---------------------------------------------------------------------------
+// The blog starter teaches the current idioms
+// ---------------------------------------------------------------------------
+describe("starters - blog layout", () => {
+  const layout = readFileSync(join(REPO_ROOT, "apps/starters/blog/routes/_layout.tsx"), "utf8");
+
+  it("renders the nav reactively: no hand-written DOM access in a root layout", () => {
+    expect(layout).not.toContain("document.querySelector");
+    expect(layout).not.toContain("addEventListener");
+  });
+
+  it("styles the current page's nav link through aria-current (PRD-133)", () => {
+    expect(layout).toContain("aria-[current=page]:");
+  });
+});

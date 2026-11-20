@@ -142,10 +142,11 @@ export async function record(
   } catch {
     files = {};
   }
-  // The templates' sync notice depends on the release, not on this change.
-  const text = normalize(`${stdout}${stderr}`, swaps)
-    .split("\n")
-    .filter((line) => !line.startsWith("create-fast templates were last synced"))
-    .join("\n");
+  // The templates' sync notice depends on the release, not on this change: drop it and the
+  // blank line printed after it.
+  const text = normalize(`${stdout}${stderr}`, swaps).replace(
+    /^create-fast templates were last synced[^\n]*\n\n/m,
+    "",
+  );
   return { code, stdout: text, files };
 }
