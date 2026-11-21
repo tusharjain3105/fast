@@ -79,6 +79,8 @@ export const ONBOARDING_CSS = `
 .ob-option[data-recommended="true"] { border-color: var(--wb-srv); background: var(--wb-srv-soft); }
 .ob-rec { color: var(--wb-srv); font-size: 12.5px; }
 .ob-later { color: var(--wb-muted); }
+.ob-option[disabled] { cursor: default; opacity: 0.55; }
+.ob-option[aria-pressed="true"] { opacity: 1; border-color: var(--wb-ink); background: var(--wb-soft); }
 .ob-composer { padding: 12px; border-top: 1px solid var(--wb-line); display: flex; gap: 8px; align-items: flex-end; }
 .ob-composer textarea { flex: 1; font-size: 14.5px; line-height: 1.5; padding: 10px 12px; border: 1px solid var(--wb-line-2); border-radius: 12px; resize: none; color: var(--wb-ink); min-width: 0; background: var(--wb-panel); }
 .ob-composer textarea[disabled] { background: var(--wb-bg); }

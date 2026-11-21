@@ -23,6 +23,8 @@ import type { PlanDoc, PlanDocQuestion } from "./plan";
 import {
   act,
   actionError,
+  answering,
+  answerQuestion,
   attachFile,
   buildIt,
   buildResult,
@@ -462,6 +464,12 @@ async function sendReply(): Promise<void> {
 
 function QuestionCard({ question }: { question: PlanDocQuestion }): Node {
   const long = question.options.some((o) => o.label.length > 28);
+  const busyAnswering = compute(() => answering.value !== null);
+  const chosen = (choice: string): ReturnType<typeof compute<boolean>> =>
+    compute(() => {
+      const now = answering.value;
+      return now !== null && Object.is(now.question, question.id) && Object.is(now.choice, choice);
+    });
   return (
     <div className="ob-question" role="group" aria-label={question.question}>
       <p className="ob-ask">
@@ -476,7 +484,10 @@ function QuestionCard({ question }: { question: PlanDocQuestion }): Node {
               type="button"
               className="ob-option"
               data-recommended={recommended ? "true" : "false"}
-              onClick={() => void act("answer", { question: question.id, option: option.id })}
+              disabled={busyAnswering}
+              aria-pressed={chosen(option.id)}
+              aria-busy={chosen(option.id)}
+              onClick={() => void answerQuestion(question.id, { option: option.id })}
             >
               {option.label}
               {recommended ? ((<span className="ob-rec">recommended</span>) as Node) : ""}
@@ -486,7 +497,10 @@ function QuestionCard({ question }: { question: PlanDocQuestion }): Node {
         <button
           type="button"
           className="ob-option ob-later"
-          onClick={() => void act("answer", { question: question.id, later: true })}
+          disabled={busyAnswering}
+          aria-pressed={chosen("later")}
+          aria-busy={chosen("later")}
+          onClick={() => void answerQuestion(question.id, { later: true })}
         >
           Decide later
         </button>

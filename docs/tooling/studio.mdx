@@ -170,10 +170,18 @@ The description goes on stdin to that process and nowhere else. The answer is va
 the schema (app name, a message, surfaces, category, capabilities, entities with typed fields and
 relations, routes by surface, flows, 2 to 7 domain questions with a recommended option, and
 assumptions). An invalid or missing answer opens the forms with a note saying what was wrong.
+The schema states every limit (at most 12 assumptions, 7 questions, 5 options a question, 30
+entities, 80 routes, 20 flows), and the planning prompt repeats them. A list Claude still returns
+longer than its limit keeps its first items, and overlong prose is cut, so a later turn is never
+refused for one assumption too many; a wrong type, an unknown entity or a name that cannot become
+code still fails the turn.
 
 Then one conversation beside a live blueprint (pages by surface, data, flows, what is built in,
 production readiness). Each answer is recorded at once and applied by a later planning turn,
-one at a time, while you keep answering; what a turn added is marked new. Every item in the
+one at a time, while you keep answering; what a turn added is marked new. Choosing the option a
+question has already is a no-op; choosing another replaces it, and only the latest choice waits
+for Claude. While an answer is being sent, the chosen option shows pressed and the others take no
+click. Every item in the
 blueprint can be changed or removed. "Prefer forms?" shows the same question graph as a form:
 surfaces, one of 14 categories, capabilities ticked by the category, and follow-ups only for what
 is ticked, each with a default, so skipping always works. The plan lives in

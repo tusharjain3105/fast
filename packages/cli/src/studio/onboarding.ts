@@ -22,6 +22,7 @@ import {
   type Blueprint,
   blueprintOf,
   type ClaudePlan,
+  DOC_LIMITS,
   emptyPlanDoc,
   type PlanAttachment,
   type PlanDoc,
@@ -57,6 +58,12 @@ export function attachmentLimit(type: string): { bytes: number; error: string } 
 }
 const DEFAULT_PLAN_TIMEOUT_MS = 10 * 60_000;
 const UPDATING = "Claude is updating the plan; change it once that is done.";
+const QUEUE_FULL = "Too many answers are waiting for Claude. Retry first.";
+
+/** How a pending entry names its question, so a new choice can replace a queued one. */
+function choicePrefix(question: PlanDocQuestion): string {
+  return `${question.question} (${question.id}): `;
+}
 
 // ---------------------------------------------------------------------------
 // The file
@@ -233,6 +240,8 @@ export function createOnboarding(options: OnboardingOptions): Onboarding {
   let stopRequested = false;
   // Bumped by a reset: a turn started for an older plan drops its outcome.
   let generation = 0;
+  // How many of the first pending entries the running turn was given: those cannot be taken back.
+  let inFlight = 0;
 
   function persist(): void {
     doc.updatedAt = new Date().toISOString();
@@ -303,6 +312,7 @@ export function createOnboarding(options: OnboardingOptions): Onboarding {
     const answered = doc.questions.filter((q) => q.answer !== null);
     const next: PlanDocQuestion[] = first ? [] : [...answered];
     for (const question of plan.questions) {
+      if (next.length >= DOC_LIMITS.questions) break;
       if (next.some((q) => Object.is(q.id, question.id))) continue;
       next.push({ ...question, answer: null });
     }
@@ -381,7 +391,10 @@ export function createOnboarding(options: OnboardingOptions): Onboarding {
         persist();
         return;
       }
+      // A Decide later during the await may have taken the only queued answer back.
+      if (doc.pending.length === 0 || doc.status !== "planned" || current !== null) return;
       const batch = doc.pending.length;
+      inFlight = batch;
       stopRequested = false;
       doc.working = true;
       persist();
@@ -395,6 +408,7 @@ export function createOnboarding(options: OnboardingOptions): Onboarding {
       const turn = current;
       const outcome = await turn.done;
       if (Object.is(current, turn)) current = null;
+      inFlight = 0;
       if (gen !== generation || doc.status !== "planned") return;
       doc.working = false;
       if (outcome.ok) {
@@ -425,6 +439,16 @@ export function createOnboarding(options: OnboardingOptions): Onboarding {
       });
       persist();
     });
+  }
+
+  function pendingFull(): boolean {
+    return doc.pending.length >= DOC_LIMITS.pending;
+  }
+
+  /** The not-yet-sent pending entry of this question's earlier choice, or -1. */
+  function queuedChoice(question: PlanDocQuestion): number {
+    const prefix = choicePrefix(question);
+    return doc.pending.findIndex((p, i) => i >= inFlight && p.startsWith(prefix));
   }
 
   function queue(entry: string): void {
@@ -515,16 +539,30 @@ export function createOnboarding(options: OnboardingOptions): Onboarding {
       if (question === undefined) return fail(404, "No such question.");
       if (doc.status !== "planned") return fail(409, "There is no plan to answer yet.");
       if (choice.later === true) {
+        if (question.answer !== null && "later" in question.answer) return OK;
         question.answer = { later: true };
+        // An earlier choice Claude has not been given yet no longer stands.
+        const earlier = queuedChoice(question);
+        if (earlier !== -1) doc.pending.splice(earlier, 1);
         doc.thread.push({ role: "user", text: "Decide later", at: now() });
         persist();
         return OK;
       }
       const option = question.options.find((o) => Object.is(o.id, choice.option));
       if (option === undefined) return fail(400, "That is not one of the question's options.");
+      const had = question.answer;
+      if (had !== null && "option" in had && Object.is(had.option, option.id)) return OK;
+      const earlier = queuedChoice(question);
+      if (earlier === -1 && pendingFull()) return fail(409, QUEUE_FULL);
       question.answer = { option: option.id };
       doc.thread.push({ role: "user", text: option.label, at: now() });
-      queue(`${question.question} (${question.id}): ${option.label}`);
+      const entry = `${choicePrefix(question)}${option.label}`;
+      if (earlier === -1) {
+        queue(entry);
+      } else {
+        doc.pending[earlier] = entry;
+        persist();
+      }
       return OK;
     },
 
@@ -533,6 +571,7 @@ export function createOnboarding(options: OnboardingOptions): Onboarding {
       if (said === "") return fail(400, "Say what to change.");
       if (said.length > REPLY_MAX) return fail(413, "The reply is too long.");
       if (doc.status !== "planned") return fail(409, "Replies go to Claude once it has a plan.");
+      if (pendingFull()) return fail(409, QUEUE_FULL);
       doc.thread.push({ role: "user", text: said, at: now() });
       queue(said);
       return OK;
@@ -690,6 +729,7 @@ export function createOnboarding(options: OnboardingOptions): Onboarding {
       generation += 1;
       current?.stop();
       current = null;
+      inFlight = 0;
       doc = emptyPlanDoc();
       lastTurnFailed = false;
       rmSync(planFile(root), { force: true });

@@ -81,6 +81,7 @@ export function parsePlanningOutput(
   const validated = validatePlan(candidate, {
     minQuestions: options.minQuestions,
     knownEntities: options.knownEntities,
+    lenient: true,
   });
   if (!validated.ok) {
     const shown = validated.errors.slice(0, ERRORS_SHOWN).join("; ");

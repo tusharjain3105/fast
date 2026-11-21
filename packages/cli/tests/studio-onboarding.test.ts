@@ -23,7 +23,12 @@ import {
   planFile,
   savePlan,
 } from "../src/studio/onboarding";
-import { blueprintOf, emptyPlanDoc, type PlanDoc } from "../src/studio/ui/onboarding/plan";
+import {
+  blueprintOf,
+  DOC_LIMITS,
+  emptyPlanDoc,
+  type PlanDoc,
+} from "../src/studio/ui/onboarding/plan";
 
 const FAKE = join(import.meta.dir, "fixtures", "claude-stream", "fake-claude.ts");
 const dirs: string[] = [];
@@ -310,6 +315,232 @@ describe("onboarding: answers and replies update the plan through later turns", 
     expect(doc.pending).toEqual(["Add a watchlist"]);
     expect(doc.thread.at(-1)?.role).toBe("note");
     expect(doc.thread.at(-1)?.text).toContain("could not update the plan");
+  });
+});
+
+describe("onboarding: answer() is idempotent, and a new choice replaces the old", () => {
+  it("the same option chosen three times: one thread entry, one pending answer", async () => {
+    const h = harness();
+    const before = (await planned(h)).thread.length;
+    for (let i = 0; i < 3; i++) {
+      expect(h.onboarding.answer("fees", { option: "commission" })).toEqual({ ok: true });
+    }
+    const doc = h.onboarding.plan();
+    expect(doc.thread.slice(before)).toMatchObject([
+      { role: "user", text: "Seller commission only" },
+    ]);
+    expect(doc.pending).toHaveLength(1);
+    await h.onboarding.settled();
+    expect(calls(h.log)).toHaveLength(2);
+    expect(h.onboarding.plan().pending).toEqual([]);
+  });
+
+  it("the option it has already, once applied: no thread entry, no turn", async () => {
+    const h = harness();
+    await planned(h);
+    h.onboarding.answer("fees", { option: "commission" });
+    await h.onboarding.settled();
+    const thread = h.onboarding.plan().thread.length;
+    expect(h.onboarding.answer("fees", { option: "commission" })).toEqual({ ok: true });
+    await h.onboarding.settled();
+    expect(h.onboarding.plan().thread).toHaveLength(thread);
+    expect(h.onboarding.plan().pending).toEqual([]);
+    expect(calls(h.log)).toHaveLength(2);
+  });
+
+  it("a different option while the first is still pending: the queue holds only the latest", async () => {
+    const h = harness();
+    const before = (await planned(h)).thread.length;
+    h.onboarding.answer("fees", { option: "commission" });
+    expect(h.onboarding.answer("fees", { option: "buyer-premium" })).toEqual({ ok: true });
+    const doc = h.onboarding.plan();
+    expect(doc.questions.find((q) => q.id === "fees")?.answer).toEqual({ option: "buyer-premium" });
+    expect(doc.thread.slice(before).map((e) => e.text)).toEqual([
+      "Seller commission only",
+      "Buyer's premium only",
+    ]);
+    expect(doc.pending).toHaveLength(1);
+    expect(doc.pending[0]).toContain("Buyer's premium");
+    await h.onboarding.settled();
+    const later = calls(h.log)[1]?.stdin ?? "";
+    expect(later).toContain("Buyer's premium");
+    expect(later).not.toContain("Seller commission only");
+  });
+
+  it("a different option while the first is with Claude: both reach Claude, in order", async () => {
+    const h = harness({ env: { FAKE_CLAUDE_DELAY_MS: "4000" } });
+    await planned(h);
+    h.onboarding.answer("fees", { option: "commission" });
+    // Wait until the later turn has read its prompt, so the first answer is in flight.
+    const deadline = Date.now() + 60_000;
+    while (calls(h.log).length < 2 && Date.now() < deadline) await Bun.sleep(20);
+    expect(h.onboarding.answer("fees", { option: "buyer-premium" })).toEqual({ ok: true });
+    expect(h.onboarding.plan().pending).toHaveLength(2);
+    await h.onboarding.settled();
+    expect(h.onboarding.plan().pending).toEqual([]);
+    expect(calls(h.log)).toHaveLength(3);
+    expect(calls(h.log)[2]?.stdin).toContain("Buyer's premium");
+  }, 120_000);
+
+  it("decide later twice is one entry; later after a pending option drops it from the queue", async () => {
+    const h = harness();
+    const before = (await planned(h)).thread.length;
+    h.onboarding.answer("fees", { later: true });
+    h.onboarding.answer("fees", { later: true });
+    expect(
+      h.onboarding
+        .plan()
+        .thread.slice(before)
+        .map((e) => e.text),
+    ).toEqual(["Decide later"]);
+    h.onboarding.answer("buy-now", { option: "fixed-price" });
+    h.onboarding.answer("buy-now", { later: true });
+    expect(h.onboarding.plan().pending).toEqual([]);
+    expect(h.onboarding.plan().questions.find((q) => q.id === "buy-now")?.answer).toEqual({
+      later: true,
+    });
+  });
+});
+
+describe("onboarding: the queue and the questions stay within what a saved plan holds", () => {
+  it("a Decide later that empties the queue while Claude's availability is checked runs no turn", async () => {
+    const root = temp("fast-onboard-");
+    const log = `${root}.log`;
+    dirs.push(log);
+    const bin = fakeBin({ FAKE_CLAUDE_LOG: log });
+    let gate: Promise<void> = Promise.resolve();
+    const onboarding = createOnboarding({
+      root,
+      broadcast: () => {},
+      findBin: () => bin,
+      availability: async () => {
+        await gate;
+        return READY;
+      },
+    });
+    expect(await onboarding.start({ description: COLLECTIBLES, likeSite: null })).toEqual({
+      ok: true,
+    });
+    await onboarding.settled();
+    let release = (): void => {};
+    gate = new Promise((resolve) => (release = resolve));
+    onboarding.answer("fees", { option: "commission" });
+    // The pump is now waiting on availability; Decide later takes the queued answer back.
+    await Bun.sleep(20);
+    onboarding.answer("fees", { later: true });
+    expect(onboarding.plan().pending).toEqual([]);
+    release();
+    await onboarding.settled();
+    expect(calls(log)).toHaveLength(1);
+    expect(onboarding.plan().working).toBe(false);
+    expect(onboarding.plan().revision).toBe(1);
+  });
+
+  it(`questions stop being added at ${DOC_LIMITS.questions}, so plan.json always loads back`, async () => {
+    const first = harness();
+    const doc = await planned(first);
+    const template = doc.questions[0];
+    if (template === undefined) throw new Error("fixture");
+    const answered = Array.from({ length: DOC_LIMITS.questions - 1 }, (_, i) => ({
+      ...template,
+      id: `asked-${i}`,
+      answer: { later: true } as const,
+    }));
+    savePlan(first.root, { ...doc, questions: answered, pending: ["Add a watchlist"] });
+    const again = harness({ root: first.root });
+    await again.onboarding.settled();
+    const after = again.onboarding.plan();
+    expect(after.revision).toBe(2);
+    expect(after.questions).toHaveLength(DOC_LIMITS.questions);
+    expect(loadPlan(first.root).questions).toHaveLength(DOC_LIMITS.questions);
+  });
+
+  it(`a queue of ${DOC_LIMITS.pending} answers refuses another with 409 until Claude catches up`, async () => {
+    const first = harness();
+    const doc = await planned(first);
+    const full = Array.from({ length: DOC_LIMITS.pending }, (_, i) => `Waiting ${i}`);
+    savePlan(first.root, { ...doc, pending: full });
+    const again = harness({ root: first.root, env: { FAKE_CLAUDE_HANG: "1" } });
+    try {
+      expect(again.onboarding.answer("fees", { option: "commission" })).toMatchObject({
+        ok: false,
+        status: 409,
+      });
+      expect(again.onboarding.reply("One more thing")).toMatchObject({ ok: false, status: 409 });
+      expect(again.onboarding.plan().pending).toHaveLength(DOC_LIMITS.pending);
+      expect(loadPlan(first.root).pending).toHaveLength(DOC_LIMITS.pending);
+    } finally {
+      // Stop the hanging turn once it has started, so nothing is left running.
+      const deadline = Date.now() + 60_000;
+      while (calls(again.log).length === 0 && Date.now() < deadline) await Bun.sleep(20);
+      await Bun.sleep(100);
+      again.onboarding.stopNow();
+      await again.onboarding.settled();
+    }
+  }, 120_000);
+});
+
+describe("onboarding: a plan at a list's limit never sticks", () => {
+  function overLimitUpdate(root: string): string {
+    const source = join(import.meta.dir, "fixtures", "claude-plan", "collectibles-update.json");
+    const result = JSON.parse(readFileSync(source, "utf8")) as {
+      structured_output: { assumptions: string[] };
+    };
+    result.structured_output.assumptions = Array.from({ length: 13 }, (_, i) => `Kept ${i + 1}`);
+    const file = `${root}-update-13.json`;
+    dirs.push(file);
+    writeFileSync(file, JSON.stringify(result));
+    return file;
+  }
+
+  it("a later turn with 13 assumptions updates the plan, trimmed to 12", async () => {
+    const root = temp("fast-onboard-");
+    const h = harness({ root, env: { FAKE_CLAUDE_PLAN_UPDATE: overLimitUpdate(root) } });
+    await planned(h);
+    h.onboarding.reply("Add a watchlist");
+    await h.onboarding.settled();
+    const doc = h.onboarding.plan();
+    expect(doc.revision).toBe(2);
+    expect(doc.pending).toEqual([]);
+    expect(doc.assumptions).toHaveLength(12);
+    expect(doc.assumptions[11]).toBe("Kept 12");
+  });
+
+  it("a session stuck before the fix recovers: its queued answers apply on the next turn", async () => {
+    const root = temp("fast-onboard-");
+    const first = harness({ root });
+    const doc = await planned(first);
+    const stuck: PlanDoc = {
+      ...doc,
+      assumptions: Array.from({ length: 12 }, (_, i) => `Assumed ${i + 1}`),
+      pending: ["Markdown with live preview", "Markdown with live preview"],
+      thread: [
+        ...doc.thread,
+        {
+          role: "note",
+          text: "Claude could not update the plan (the plan did not match the schema: assumptions: more than 12).",
+          at: new Date().toISOString(),
+        },
+      ],
+    };
+    savePlan(root, stuck);
+    const again = harness({ root, env: { FAKE_CLAUDE_PLAN_UPDATE: overLimitUpdate(root) } });
+    await again.onboarding.settled();
+    const resumed = again.onboarding.plan();
+    expect(resumed.pending).toEqual([]);
+    expect(resumed.revision).toBe(2);
+    expect(resumed.assumptions).toHaveLength(12);
+    expect(again.onboarding.retry()).toMatchObject({ ok: false, status: 409 });
+  });
+
+  it("the planner prompt tells Claude the limits on later turns", async () => {
+    const h = harness();
+    await planned(h);
+    h.onboarding.reply("Add a watchlist");
+    await h.onboarding.settled();
+    const later = calls(h.log)[1]?.stdin ?? "";
+    expect(later).toContain("At most 12 assumptions");
+    expect(later).toContain("drop or merge the least important");
   });
 });
 

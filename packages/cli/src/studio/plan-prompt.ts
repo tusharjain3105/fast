@@ -3,7 +3,7 @@
 // the current plan (the user's own edits included) and the answers not yet applied.
 
 import { resolveAnswers } from "./ui/onboarding/graph";
-import { blueprintOf, type PlanDoc } from "./ui/onboarding/plan";
+import { blueprintOf, type PlanDoc, planLimitsNote } from "./ui/onboarding/plan";
 
 export interface PromptAttachment {
   name: string;
@@ -51,6 +51,7 @@ export function firstTurnPrompt(input: FirstTurnInput): string {
     "Plan this app. This is the first planning turn.",
     ...context(input),
     "Return the whole plan. Ask 2 to 7 domain questions, each with a recommended option.",
+    planLimitsNote(),
   ].join("\n\n");
 }
 
@@ -91,6 +92,7 @@ export function laterTurnPrompt(doc: PlanDoc, input: FirstTurnInput): string {
     open.length === 0 ? "No question is open." : `Still open:\n${open.join("\n")}`,
     `New from the user, not yet in the plan:\n${doc.pending.map((p) => `- ${p}`).join("\n")}`,
     "Return the whole revised plan. In questions, return only the open ones (same ids) and any new one these answers raise, at most 7, possibly none. In message, say what changed in 1 or 2 sentences.",
+    planLimitsNote(),
   ].join("\n\n");
 }
 
