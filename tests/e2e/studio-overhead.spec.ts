@@ -154,8 +154,15 @@ test.describe("Studio click overhead", () => {
     const onDir = copyFixture(false);
     const offDir = copyFixture(true);
     dirs.push(onDir, offDir);
-    const [on, off] = await Promise.all([startDev(onDir), startDev(offDir)]);
-    servers.push(on, off);
+    // Each server is registered as it comes up, so afterAll stops it even when the other fails.
+    const started = (server: DevServer): DevServer => {
+      servers.push(server);
+      return server;
+    };
+    const [on, off] = await Promise.all([
+      startDev(onDir).then(started),
+      startDev(offDir).then(started),
+    ]);
 
     // One context each: a page in its own window is never a background tab, whose frames the
     // browser would throttle.
@@ -167,21 +174,39 @@ test.describe("Studio click overhead", () => {
     await interactive(onPage);
     await offPage.goto(off.origin);
     await interactive(offPage);
+    // Positive control: the two pages really differ in Studio, and nothing else.
+    const devtools = (page: Page): Promise<boolean> =>
+      page.evaluate(() => (window as { __FAST_DEVTOOLS__?: boolean }).__FAST_DEVTOOLS__ === true);
+    expect(await onPage.locator("[data-fast-src]").count()).toBeGreaterThan(0);
+    expect(await devtools(onPage)).toBe(true);
     expect(await offPage.locator("#__fast-mini-studio").count()).toBe(0);
     expect(await offPage.locator("[data-fast-src]").count()).toBe(0);
+    expect(await devtools(offPage)).toBe(false);
     // "With Studio open": Studio's own page is listening to the dev server.
     await studioPage.goto(`${on.origin}/__studio`);
 
     const load = await quietMachine();
-    test.skip(load >= MAX_LOAD, `1-minute load ${load.toFixed(2)} stayed at or above ${MAX_LOAD}`);
+    if (load >= MAX_LOAD) {
+      const reason = `1-minute load ${load.toFixed(2)} stayed at or above ${MAX_LOAD}`;
+      // In CI an unmeasured NFR is a failure; on a busy laptop it is a visible skip.
+      if (process.env.CI !== undefined && process.env.CI !== "") {
+        throw new Error(`click overhead not measured: ${reason}`);
+      }
+      test.info().annotations.push({ type: "NFR not verified", description: reason });
+      console.log(`[studio-overhead] NFR "Cheap" NOT verified: ${reason}`);
+      test.skip(true, reason);
+    }
 
     for (const page of [onPage, offPage]) await clickTimes(page, WARM_UP);
     const onTimes: number[] = [];
     const offTimes: number[] = [];
-    // Interleaved, so a burst of load lands on both configs alike.
+    // Interleaved, and the order alternates, so a burst of load lands on both configs alike.
     for (let round = 0; round < ROUNDS; round++) {
-      onTimes.push(...(await clickTimes(onPage, CLICKS_PER_ROUND)));
-      offTimes.push(...(await clickTimes(offPage, CLICKS_PER_ROUND)));
+      const order = round % 2 === 0 ? ["on", "off"] : ["off", "on"];
+      for (const config of order) {
+        if (config === "on") onTimes.push(...(await clickTimes(onPage, CLICKS_PER_ROUND)));
+        else offTimes.push(...(await clickTimes(offPage, CLICKS_PER_ROUND)));
+      }
     }
     await Promise.all(contexts.map((c) => c.close()));
 

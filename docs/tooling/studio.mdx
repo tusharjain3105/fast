@@ -367,13 +367,16 @@ Open the printed URL. The App area shows the running app live, with a route bar:
 layouts, page and component instances on the left, the Inspecting panel on the right, and the last
 10 seconds of events below (see [Live view](../studio/overview.mdx#live-view)). X-ray, Boundaries
 and Off switch how the app is drawn; click or hold Alt and click an element to select it with its
-component and `file:line`. Open in editor asks the dev server to run `$FAST_EDITOR` or `$EDITOR`;
-the dev server runs in the sandbox, so an editor that cannot start inside it does not open. The app's pages carry no mini studio here: the App area replaces it. Ask Claude from the bar at the bottom; Cmd J (Ctrl J) or Bar / Side /
-Full switches between the bar, a sidebar and full screen with every thread, remembered per app.
+component and `file:line`. The app's pages carry no mini studio here: the App area replaces it.
+Ask Claude from the bar at the bottom; Cmd J (Ctrl J) or Bar / Side / Full switches between the bar, a sidebar and full screen with every thread, remembered per app.
 Inspect is Studio 2's request list and waterfall, with "Explain this trace". The Proof chip shows
 whether the shown page sent its security headers (CSP, `X-Content-Type-Options`,
 `Referrer-Policy`) and its server time, from its latest trace. Map, Data and Flows say what is
 coming; History lists every commit with undo, rewind and preview; Settings re-describes the app.
+
+Open in editor in the Inspecting panel asks the dev server to run `$FAST_EDITOR`, else `$EDITOR`.
+When the dev server runs sandboxed, a GUI editor that cannot start inside the sandbox does not
+open.
 
 A new app can start here: `bun create fast my-app` asks "Build in Studio or in the terminal?"
 (`--studio` skips the question), writes Studio's base app, installs it, commits it and prints

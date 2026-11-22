@@ -211,23 +211,26 @@ test.describe("dev tools are not shipped", () => {
 
   test("a session in the browser loads no bridge code and sees no dev header", async ({ page }) => {
     const devHeaders: string[] = [];
-    const scripts: string[] = [];
-    page.on("response", async (res) => {
+    const scripts: Promise<string>[] = [];
+    page.on("response", (res) => {
       const headers = res.headers();
       for (const name of ["x-fast-route", "x-fast-render-mode", "x-fast-trace"]) {
         if (headers[name] !== undefined) devHeaders.push(`${name} on ${res.url()}`);
       }
-      if (res.request().resourceType() === "script") scripts.push(await res.text());
+      if (res.request().resourceType() === "script") scripts.push(res.text());
     });
     await page.goto("/lazy", { waitUntil: "networkidle" });
+    const partial = page.waitForResponse((r) => r.url().includes("/__fast/nav/server-nav"));
     await page.getByTestId("lazy-to-served").click();
+    expect((await partial).status()).toBe(200);
     await expect(page.getByTestId("server-nav-heading")).toBeVisible();
     await page.waitForLoadState("networkidle");
+    const bodies = await Promise.all(scripts);
     expect(devHeaders).toEqual([]);
-    expect(scripts.length).toBeGreaterThan(0);
+    expect(bodies.length).toBeGreaterThan(0);
     for (const marker of [/__studio\/reactivity/, /fast:hydrated/, /__fast_tab/, /fast-trace/]) {
       expect(
-        scripts.filter((code) => marker.test(code)),
+        bodies.filter((code) => marker.test(code)),
         String(marker),
       ).toEqual([]);
     }

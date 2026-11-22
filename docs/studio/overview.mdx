@@ -23,7 +23,8 @@ of your app, and `fast studio` shows the app live in its App area (see [Live vie
 ## Mini studio
 
 With Studio on, `fast dev` adds the mini studio to every page it serves: a pill in a corner
-with the route, the render mode with its server time, and a dot when a hot update applied.
+with the route, the render mode with its server time, and a green dot that shows the hot
+update socket is connected.
 It lives in a shadow root, so your CSS cannot reach it and its CSS cannot reach your page,
 and it adds nothing to your app's DOM outside its own host element. Drag the pill to any
 corner; the corner is remembered.
@@ -32,9 +33,9 @@ It reacts to what you do:
 
 | When | It shows |
 |---|---|
-| After a click, input or submit | For 4 seconds, the action, a client, server and client bar, and "N patches · T ms". Click it for the chain. |
-| A hot update applied | Which file swapped and how many signals kept their value. |
-| A server function or route call fails with a 5xx, or gets no answer | A card that opens by itself with the status, message and `file:line`, with "See request" and "Open in editor". |
+| After a click, input, change, submit or key press | For 4 seconds, the action, a client, server and client bar, and "N patches · T ms". Click it for the chain. |
+| A hot update applied | The pill reads "<file> swapped · N signals kept" in place of the route. |
+| A server function or route call fails with a 5xx, or gets no answer | A card that opens by itself with the status, the message and "See request". When the failure has a source location, it also shows the `file:line` and "Open in editor". |
 | A hydration mismatch | The server and browser values side by side, with the node's `file:line`. |
 
 Open the pill for three tabs:
@@ -67,16 +68,16 @@ the same attributes, so hydration adopts them. `fast build` output never has the
 ### Open in editor
 
 "Open in editor" runs `$FAST_EDITOR`, or `$EDITOR` when that is unset, as the dev server
-sees it. The variable's words are the command and its first arguments, and `<path>:<line>`
-is added as one more argument, with no shell in between:
+sees it. The variable is split on whitespace, with no quoting, into the command and its first
+arguments, and `<path>:<line>` is added as one more argument, with no shell in between:
 
 ```bash
 FAST_EDITOR=zed bun run dev          # zed /app/routes/index.tsx:12
 FAST_EDITOR="code -g" bun run dev    # code -g /app/routes/index.tsx:12
 ```
 
-It opens only regular files inside the app, and only for a request from the app's own
-origin. With neither variable set, the button copies `file:line` instead.
+It opens only regular files inside the app, and a browser request from another origin is
+refused. With neither variable set, the button copies `file:line` instead.
 
 ## Live view
 
