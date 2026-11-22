@@ -11,6 +11,7 @@
 import { join } from "node:path";
 
 import type { IconCompileOptions } from "../../compiler/src/icons";
+import type { PrerenderSettings } from "./render-mode-child";
 import type { PageRequest, PageResult, Params } from "./render-mode-engine";
 import { _rememberRenderMode, type RenderModeResolution } from "./resolved-render-mode";
 
@@ -20,6 +21,7 @@ export {
   forgetRenderMode,
   type RenderModeResolution,
 } from "./resolved-render-mode";
+export type { PrerenderSettings } from "./render-mode-child";
 export type { PageRequest, PageResult } from "./render-mode-engine";
 
 /** Prefixes every protocol line the child writes, so an app's own logging is ignored. */
@@ -36,9 +38,11 @@ export interface ResolveBatchOptions {
   timeoutMs?: number;
   /** The compiler options the app's server uses for .tsx. */
   compile?: { ssr?: boolean; icons?: IconCompileOptions };
+  /** `fast build`'s pre-render settings: each static path comes back with its markup. */
+  prerender?: PrerenderSettings;
 }
 
-export interface ResolveRenderModeInput extends Omit<ResolveBatchOptions, "compile"> {
+export interface ResolveRenderModeInput extends Omit<ResolveBatchOptions, "compile" | "prerender"> {
   /** The route pattern, e.g. `/posts/:slug`. */
   pattern: string;
   pageFile: string;
@@ -88,6 +92,7 @@ async function runChild(
       timeoutMs,
       pages,
       compile: options.compile,
+      prerender: options.prerender,
     }),
   );
   await child.stdin.end();

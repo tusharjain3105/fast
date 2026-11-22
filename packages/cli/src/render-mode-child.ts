@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { plugin } from "bun";
 
 import type { IconCompileOptions } from "../../compiler/src/icons";
+import type { PreferenceSpec } from "../../core/src/preferences/spec";
 import { createEngine, type PageRequest, type PageResult } from "./render-mode-engine";
 import { LINE_PREFIX } from "./resolve-render-mode";
 
@@ -26,6 +27,23 @@ export interface ChildRequest {
   pages: PageRequest[];
   /** The compiler options the app's server uses for .tsx, so pages compile as they serve. */
   compile?: { ssr?: boolean; icons?: IconCompileOptions };
+  /**
+   * Set by `fast build`: render as its static pre-render does, and report the markup of
+   * each path resolved static, so the build does not render the page a second time.
+   */
+  prerender?: PrerenderSettings;
+}
+
+export interface PrerenderSettings {
+  /** The script sources a JSX `<script src>` is trusted for (security config). */
+  scriptSrc: string[];
+  /** The app's preferences: a static page renders each one's default. */
+  preferences: PreferenceSpec[];
+  /**
+   * The build's inline mark (_INLINE_SLOT). Each process draws its own, so the markup
+   * this process reports carries the build's, or the build would not seal its blocks.
+   */
+  inlineSlot: string;
 }
 
 function say(message: unknown): void {
@@ -63,11 +81,19 @@ async function main(): Promise<void> {
   const request = (await Bun.stdin.json()) as ChildRequest;
   await registerCompiler(request);
   const { stripServerExports } = await import("../../compiler/src/index");
+  if (request.prerender !== undefined) {
+    const { _trustAppScripts } = await import("../../core/src/ssr/inline-sources");
+    const { _setPreferenceSpecs } = await import("../../core/src/preferences/server");
+    _trustAppScripts(request.prerender.scriptSrc);
+    _setPreferenceSpecs(request.prerender.preferences);
+  }
   const engine = createEngine({
     root: request.root,
     routesDir: request.routesDir,
     timeoutMs: request.timeoutMs,
     strip: stripServerExports,
+    keepContent: request.prerender !== undefined,
+    inlineSlot: request.prerender?.inlineSlot,
   });
   const all: PageResult[] = [];
   for (const [index, page] of request.pages.entries()) {

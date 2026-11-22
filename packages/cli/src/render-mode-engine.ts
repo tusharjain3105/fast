@@ -19,7 +19,9 @@ import { resolveChain } from "../../core/src/middleware/resolve";
 import { findMiddlewareFiles } from "../../core/src/middleware/scan";
 import type { Middleware } from "../../core/src/middleware/types";
 import { layoutChain } from "../../core/src/router/layout-chain";
+import { _setSSRUrl } from "../../core/src/router/url";
 import { lazyRequestContext } from "../../core/src/rpc/context";
+import { _INLINE_SLOT } from "../../core/src/ssr/inline-sources";
 import { _runPrebuild } from "../../core/src/ssr/prebuild";
 import { renderToString } from "../../core/src/ssr/render";
 import {
@@ -63,6 +65,11 @@ export interface PageResult extends RenderModeResolution {
   file: string;
   path: string;
   params: Params;
+  /**
+   * The page's markup from the render that resolved it static, when the parent asked
+   * for it: `fast build` pre-renders the path from it instead of rendering again.
+   */
+  content?: string;
 }
 
 export interface EngineOptions {
@@ -71,6 +78,10 @@ export interface EngineOptions {
   /** A wait (an import, a render) longer than this is ssr; the parent's hard limit backs it. */
   timeoutMs: number;
   strip: StripServerExports;
+  /** Report the markup of each path resolved static (PageResult.content). */
+  keepContent?: boolean;
+  /** The caller's inline mark, put in place of this process's own in reported markup. */
+  inlineSlot?: string;
 }
 
 function readFromDisk(file: string): string | null {
@@ -270,16 +281,30 @@ export function createEngine(options: EngineOptions): {
     });
     const out: PageResult[] = [];
     for (const { path, params } of paths) {
-      const resolution =
-        shared ??
-        (await trackedRender(
-          trackerFor(path, pattern),
-          pageFile,
-          pageModule,
-          layoutModules,
-          params ?? {},
-        ));
-      out.push({ file: pageFile, path, params: params ?? {}, ...resolution });
+      if (shared !== null) {
+        out.push({ file: pageFile, path, params: params ?? {}, ...shared });
+        continue;
+      }
+      _setSSRUrl(path, pattern);
+      const rendered = await trackedRender(
+        trackerFor(path, pattern),
+        pageFile,
+        pageModule,
+        layoutModules,
+        params ?? {},
+      );
+      const result: PageResult = {
+        file: pageFile,
+        path,
+        params: params ?? {},
+        ...rendered.resolution,
+      };
+      if (options.keepContent === true && rendered.content !== undefined) {
+        const slot = options.inlineSlot;
+        result.content =
+          slot === undefined ? rendered.content : rendered.content.replaceAll(_INLINE_SLOT, slot);
+      }
+      out.push(result);
     }
     return out;
   }
@@ -365,31 +390,34 @@ export function createEngine(options: EngineOptions): {
     pageModule: Module,
     layoutModules: readonly Module[],
     params: Params,
-  ): Promise<RenderModeResolution> {
+  ): Promise<{ resolution: RenderModeResolution; content?: string }> {
     const page = pageModule.default;
     if (typeof page !== "function") {
-      return auto("has no default export", `${appPath(root, pageFile)}:1`);
+      return { resolution: auto("has no default export", `${appPath(root, pageFile)}:1`) };
     }
     const layouts = layoutModules.map((module) => module.default as Component);
+    let content: string;
     try {
-      await tracked.run(
+      // As fast build pre-renders a static page, state included: this markup is its pre-render.
+      content = await tracked.run(
         () =>
           _runPrebuild(() =>
-            renderToString(() =>
-              _renderOutletSSR({ layouts, page: page as Component, params, data: undefined }),
+            renderToString(
+              () => _renderOutletSSR({ layouts, page: page as Component, params, data: undefined }),
+              { state: {} },
             ),
           ),
         { timeoutMs: options.timeoutMs },
       );
     } catch (failure) {
-      if (isTrackedRunTimeout(failure)) return auto("render timed out", undefined);
+      if (isTrackedRunTimeout(failure)) return { resolution: auto("render timed out", undefined) };
       // A flow, a CSRF token or a render error: what the page needs cannot be built once.
       const at = failure instanceof Error ? _appLocation(failure.stack, root) : undefined;
-      return auto(`render failed: ${messageOf(failure, root)}`, at);
+      return { resolution: auto(`render failed: ${messageOf(failure, root)}`, at) };
     }
     const read = blocking(tracked.records());
-    if (read !== undefined) return auto(reasonFor(read), read.at);
-    return { mode: "static", source: "auto" };
+    if (read !== undefined) return { resolution: auto(reasonFor(read), read.at) };
+    return { resolution: { mode: "static", source: "auto" }, content };
   }
 
   return { resolvePage };

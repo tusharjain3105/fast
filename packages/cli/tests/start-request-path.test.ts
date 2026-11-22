@@ -43,11 +43,13 @@ const BARE: Record<string, string> = {
     `import { z } from "zod";\n` +
     `export const POST = route({ body: z.object({ title: z.string().min(1) }) }, ({ body }) => ({ title: body.title }));\n`,
   "routes/form.ts": `export async function POST({ request }) { return Object.fromEntries(await request.formData()); }\n`,
+  // Declared: these pages pin the ssr request path, and a pure page is static by default.
   "routes/ssr.tsx":
     `import { state } from "@fast/core";\n` +
+    `export const renderMode = "ssr";\n` +
     `export default function Ssr() { const n = state(1); return <main><h1>Items</h1><button onClick={() => n.value++}>{n.value}</button></main>; }\n`,
   // A JSX <script src> on this origin gets Fast's mark as it renders.
-  "routes/scripted.tsx": `export default function Scripted() { return <main><script src="/app.js"></script></main>; }\n`,
+  "routes/scripted.tsx": `export const renderMode = "ssr";\nexport default function Scripted() { return <main><script src="/app.js"></script></main>; }\n`,
   // A handler and a page that write a cookie or issue the CSRF token: the visitor's own.
   "routes/cookie.ts":
     `import { Fast } from "@fast/core/server";\n` +
@@ -65,7 +67,7 @@ const BARE: Record<string, string> = {
     `export default function Partial() { return <main><Dynamic fallback={<i>wait</i>}><b>hole</b></Dynamic></main>; }\n`,
   // Script marks in the page's own content, not only the shell's. An app's inline <style> is
   // never marked (ssr/inline-sources.ts), so the content carries none.
-  "routes/marked.tsx": `export default function Marked() { return <main><p>x</p><script src="/one.js"></script><section><script src="/two.js"></script></section></main>; }\n`,
+  "routes/marked.tsx": `export const renderMode = "ssr";\nexport default function Marked() { return <main><p>x</p><script src="/one.js"></script><section><script src="/two.js"></script></section></main>; }\n`,
   "routes/items/[id].tsx": `export default function Item({ params }) { return <main><p id="item">{params.id}</p></main>; }\n`,
 };
 

@@ -12,13 +12,16 @@ const FILES: Record<string, string> = {
   return <main>{props.children}</main>;
 }
 `,
-  "routes/index.tsx": `export const homeMarker = "home-module-marker";
+  // Declared: an ssr page names its chunks in the response; a pure page is static by default.
+  "routes/index.tsx": `export const renderMode = "ssr";
+export const homeMarker = "home-module-marker";
 export default function Home() { return <p>{homeMarker}</p>; }
 `,
   "routes/frozen.tsx": `export const renderMode = "static";
 export default function Frozen() { return <p>frozen</p>; }
 `,
-  "routes/about.tsx": `export const aboutMarker = "about-module-marker";
+  "routes/about.tsx": `export const renderMode = "ssr";
+export const aboutMarker = "about-module-marker";
 export default function About() { return <p>{aboutMarker}</p>; }
 `,
 };
@@ -182,7 +185,8 @@ describe("a redeploy: a changed route gets new chunk URLs", () => {
 
     writeFileSync(
       join(dir, "routes", "about.tsx"),
-      `export const aboutMarker = "about-module-marker-2";
+      `export const renderMode = "ssr";
+export const aboutMarker = "about-module-marker-2";
 export default function About() { return <p>{aboutMarker}</p>; }
 `,
     );
