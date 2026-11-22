@@ -692,3 +692,55 @@ describe("_hydrateInto(): a page list beside a live layout list", () => {
     expect(texts("row")).toEqual(["p1", "p9"]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// A row that returns a getter stays live after hydration
+// ---------------------------------------------------------------------------
+describe("For(): a getter row after hydration", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => {
+    _setSSR(true);
+    document.body.innerHTML = "";
+  });
+
+  function Counts(count: State<number>, log: string[]): Node {
+    return h(
+      "div",
+      null,
+      h(
+        "ul",
+        { "data-testid": "counts" },
+        For({ each: ["a", "b"], children: (label) => () => `${label}${count.value}` }) as Node,
+      ) as Node,
+      h(
+        "button",
+        {
+          "data-testid": "last",
+          onClick: () => {
+            log.push("last");
+          },
+        },
+        "last",
+      ) as Node,
+    ) as Node;
+  }
+
+  it("shows the server text, then follows the state; ids after the list still bind", async () => {
+    _setSSR(true);
+    const html = await renderToString(() => Counts(state(1), []));
+    _setSSR(false);
+    document.body.innerHTML = `<div id="root">${html}</div>`;
+    expect(texts("counts")).toEqual(["a1b1"]);
+
+    const count = state(1);
+    const log: string[] = [];
+    hydrateApp(() => Counts(count, log));
+    await flush();
+    expect(texts("counts")).toEqual(["a1b1"]);
+
+    count.value = 2;
+    expect(texts("counts")).toEqual(["a2b2"]);
+    click("last");
+    expect(log).toEqual(["last"]);
+  });
+});

@@ -8,6 +8,7 @@ import {
   getCleanupScope,
   onScopeDispose,
 } from "../reactivity/cleanup";
+import { compute } from "../reactivity/compute";
 import {
   _getHydrationRoot,
   _getIdCounters,
@@ -425,15 +426,33 @@ export interface ForProps<T> {
 
 // A row that is not a node (text, a number, an array, nothing) renders as a
 // fragment of it would, so it still has nodes to key, move and remove.
+// A function or signal in it stays live on the client; SSR writes its current value.
 function rowNode(rendered: JSX.Children): Node {
-  let value = rendered;
-  while (typeof value === "function") value = value();
-  if (value instanceof SafeHtml) return value as unknown as Node;
-  if (!_ssrStringMode && value instanceof Node) return value;
-  const children = ([value] as unknown[]).flat(Infinity) as Parameters<
-    typeof Fragment
-  >[0]["children"];
-  return Fragment({ children });
+  if (rendered instanceof SafeHtml) return rendered as unknown as Node;
+  if (!_ssrStringMode && rendered instanceof Node) return rendered;
+  let live = false;
+  const children = ([rendered] as unknown[]).flat(Infinity).flatMap((child) => {
+    if (typeof child !== "function" && !isReactive(child)) return [child];
+    live = true;
+    if (_ssrStringMode) return [currentChild(child)].flat(Infinity);
+    return [compute(() => currentChild(child))];
+  });
+  const node = Fragment({ children: children as Parameters<typeof Fragment>[0]["children"] });
+  if (live) liveRows.add(node);
+  return node;
+}
+
+// Rows holding a function or signal. The server wrote their text without the
+// markers hydration binds to, so hydration rebuilds them instead of adopting it.
+const liveRows = new WeakSet<Node>();
+
+function currentChild(child: unknown): unknown {
+  let value = child;
+  for (;;) {
+    if (typeof value === "function") value = (value as () => unknown)();
+    else if (isReactive(value)) value = value.value;
+    else return value;
+  }
 }
 
 // Normalise an item key to a string so server-adopted keys compare equal to
@@ -730,7 +749,7 @@ export function For<T>({ each: rawEach, children: renderFn }: ForProps<T>): Node
       _setIdCounters(counters);
       const { rendered, scope } = renderRow(items[i] as T, i);
       const key = nodeKeyString(_getNodeKey(rendered), i);
-      if (serverKey !== null && serverKey !== key) {
+      if ((serverKey !== null && serverKey !== key) || liveRows.has(rendered)) {
         stale.push(boundary);
         retireRowScopes(scope);
       } else {

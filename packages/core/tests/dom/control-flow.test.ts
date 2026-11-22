@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
 import { conditional, ErrorBoundary, For, Match, Show, Switch } from "../../src/dom/control-flow";
 import { h } from "../../src/dom/h";
+import { compute } from "../../src/reactivity/compute";
 import { _setSSR } from "../../src/reactivity/env";
 import { state } from "../../src/reactivity/state";
 
@@ -264,7 +265,43 @@ describe("For: rows that are not nodes", () => {
           n === 1 ? n * 10 : n === 2 ? [h("b", null, "x"), index] : n === 3 ? () => "t" : null,
       }),
     );
-    expect(container.innerHTML).toContain("10<b>x</b>1t");
+    expect(container.querySelector("b")?.textContent).toBe("x");
+    expect(container.textContent).toBe("10x1t");
+  });
+
+  it("a row returning a getter: its text follows the state it reads", () => {
+    const count = state(1);
+    const container = mount(
+      For({ each: ["a", "b"], children: (label) => () => `${label}${count.value}` }),
+    );
+    expect(container.textContent).toBe("a1b1");
+
+    count.value = 2;
+    expect(container.textContent).toBe("a2b2");
+  });
+
+  it("a row returning a signal: its text follows the signal", () => {
+    const count = state(1);
+    const container = mount(For({ each: [10], children: (n) => compute(() => n + count.value) }));
+    expect(container.textContent).toBe("11");
+
+    count.value = 5;
+    expect(container.textContent).toBe("15");
+  });
+
+  it("SSR: a getter or signal row renders its current value", async () => {
+    const { renderToString } = await import("../../src/ssr/render");
+    const count = state(3);
+    const html = await renderToString(() =>
+      h(
+        "ul",
+        null,
+        For({ each: ["a"], children: (label) => () => `${label}${count.value}` }),
+        For({ each: ["b"], children: (label) => compute(() => `${label}${count.value}`) }),
+      ),
+    );
+    expect(html).toMatch(/<!--r:[\d.]+-->a3<!--r:/);
+    expect(html).toMatch(/<!--r:[\d.]+-->b3<!--r:/);
   });
 
   it("SSR: text rows are escaped between the row boundaries", async () => {
