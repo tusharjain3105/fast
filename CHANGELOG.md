@@ -8,6 +8,43 @@ in a collapsed Commits list. `bun run release` turns the Unreleased section into
 
 ## Unreleased
 
+## v0.3.1 (2026-11-22)
+
+<details><summary>Commits</summary>
+
+- Merge branch 'main' into feat/prd-85-live-canvas
+- docs(prds): PRD-85 done, task 5 passes, solution note and roadmaps
+- test(e2e): PRD-85 task 5 review follow-ups
+- fix(core): every bind: source reads untracked at bind time
+- fix(core,cli): a bound input keeps focus inside a reactive branch; the plan thread keeps its scroll
+- fix(cli): Studio onboarding never sticks on an over-long plan or a repeated answer
+- fix(core): live() closes a failed EventSource before reconnecting (PRD-85)
+- test(e2e): PRD-85 task 5, dev only and cheap
+- docs(prds): PRD-85 task 4 passes, solution note
+- fix(core): live() closes a failed EventSource before reconnecting (PRD-85)
+- feat(studio): Live view in the App area (PRD-85)
+- docs(prds): PRD-85 task 3 passes, solution note
+- fix(studio): mini studio review follow-ups (PRD-85)
+- feat(studio): mini studio replaces the launcher (PRD-85)
+- docs(prds): PRD-85 task 2 passes, solution note
+- fix(studio): history teardown, socket identity and document timings (PRD-85)
+- fix(studio): page on client navigation, studio: false and tab cap (PRD-85)
+- docs(prds): PRD-85 records the dev fetch wrapper for trace ids
+- feat(studio): two-way browser bridge with actions, traces and live API (PRD-85)
+- docs(prds): PRD-85 re-baselined on main after PRD-154
+- Merge main into feat/prd-85-live-canvas
+- test(cli): strip PRD-85 dev tags in markup assertions
+- test(bench): ignore the per-response CSP nonce in the fast /ssr shell check
+- Merge main into feat/prd-85-live-canvas
+- docs(prds): PRD-85 task 1 done
+- fix(compiler): instance roots follow returns, strip never joins statements (PRD-85)
+- fix(compiler): stripped handlers keep their lines so dev tags agree (PRD-85)
+- feat(compiler): dev source tags for Studio Live (PRD-85 task 1)
+- docs(prds): approve PRD-85 decisions
+- docs(prds): draft PRD-85, Studio Live canvas and mini studio
+
+</details>
+
 ## v0.3.0 (2026-11-20)
 
 ### Security
