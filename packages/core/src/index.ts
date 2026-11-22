@@ -92,6 +92,7 @@ export {
   registerVisible,
   SYNTHETIC_EVENTS,
 } from "./dom/synthetic-events";
+export { sanitizeHtml, type SanitizeHtmlOptions } from "./dom/sanitize-html";
 export { trustedHtml, type TrustedHtml } from "./dom/trusted-html";
 export type { LazyDescriptor } from "./lazy";
 export { lazy } from "./lazy";
