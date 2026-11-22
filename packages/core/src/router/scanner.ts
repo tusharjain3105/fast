@@ -7,7 +7,7 @@ import { readRouteExports, type RouteExports } from "../../../compiler/src/route
 import { LAYOUT_FILE } from "./layout-chain";
 import { matchPath } from "./match-path";
 import type { HttpMethod, RouteConfig, RouteHandler } from "./routes";
-import { convertSegment, isGroupSegment } from "./segments";
+import { convertSegment, isGroupSegment, routeKeySegment } from "./segments";
 import { isTitleTemplate } from "./title";
 
 export { convertSegment } from "./segments";
@@ -84,6 +84,8 @@ export interface RouteFileInfo {
   routePath: string;
   /** Route map key: the file-style path (/users/[id]) or the path override. */
   id: string;
+  /** Where the route sits in the `routes` object: `["blogs", "slug"]` (PRD-161). */
+  key: string[];
   exports: RouteExports;
   /** Methods with a body that this file's handler is proven never to read (PRD-88 FR4). */
   ignoresBody?: HttpMethod[];
@@ -421,6 +423,67 @@ function routeIdFor(dir: string, filePath: string): string {
   return `/${parts.join("/")}`;
 }
 
+/** The file's key path in the `routes` object: from the file path, never from `export const path`. */
+function routeKeyFor(dir: string, filePath: string): string[] {
+  const parts = relative(dir, filePath)
+    .split(sep)
+    .filter((part, index, all) => index === all.length - 1 || !isGroupSegment(part));
+  const file = (parts.pop() ?? "").replace(/\.(tsx|ts|jsx|js)$/, "");
+  return [...parts, file].map(routeKeySegment);
+}
+
+const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+
+/** How a message names a key: `routes.blogs.slug`, `routes["404Help"]`. */
+function routeKeyLabel(key: readonly string[]): string {
+  return key.reduce(
+    (label, part) =>
+      IDENTIFIER.test(part) ? `${label}.${part}` : `${label}[${JSON.stringify(part)}]`,
+    "routes",
+  );
+}
+
+/**
+ * Refuses route files the `routes` object cannot hold apart (PRD-161): two keys alike for
+ * different URLs, or a route whose key is also a folder of routes, since a URL string cannot
+ * hold the folder's routes.
+ */
+function checkRouteKeys(files: readonly RouteFileInfo[]): void {
+  const ordered = [...files].sort((a, b) => a.filePath.localeCompare(b.filePath));
+  const leaves = new Map<string, RouteFileInfo>();
+  for (const file of ordered) {
+    if (file.key.includes("")) {
+      throw new RouteTableError(
+        `${file.filePath} has a file or folder name with no letter or digit, so the routes ` +
+          `object has no key for it. Rename it.`,
+      );
+    }
+    const joined = file.key.join("/");
+    const existing = leaves.get(joined);
+    if (existing === undefined) {
+      leaves.set(joined, file);
+      continue;
+    }
+    // A page and a handler file for one URL are one route.
+    if (existing.routePath === file.routePath) continue;
+    throw new RouteTableError(
+      `${existing.filePath} and ${file.filePath} both name ${routeKeyLabel(file.key)} in the ` +
+        `routes object. Rename one of them.`,
+    );
+  }
+  for (const file of ordered) {
+    for (let length = 1; length < file.key.length; length++) {
+      const leaf = leaves.get(file.key.slice(0, length).join("/"));
+      if (leaf === undefined) continue;
+      throw new RouteTableError(
+        `${leaf.filePath} is ${routeKeyLabel(leaf.key)} in the routes object, but ${file.filePath} ` +
+          `is ${routeKeyLabel(file.key)}, inside it. Move ${basename(leaf.filePath)} into its ` +
+          `folder as index (the URL stays), or rename one of them.`,
+      );
+    }
+  }
+}
+
 /** Two patterns that match the same URLs share a shape, whatever their params are called. */
 function shapeOf(routePath: string): string {
   return routePath.replace(/:[^/]+/g, ":").replace(/\*[^/]*$/, "*");
@@ -522,10 +585,17 @@ export function createRouteIndex(dir: string, label: string = basename(dir)): Ro
       // A pre-PRD-74 ws.ts is silently not a route, so keep it for the dev hint.
       if (isLegacySocketFile(name, exports)) {
         const routePath = `${routePrefixFor(dir, filePath.slice(0, filePath.length - name.length - 1))}/ws`;
-        legacy.set(filePath, { filePath, routePath, id: routeIdFor(dir, filePath), exports });
+        const id = routeIdFor(dir, filePath);
+        legacy.set(filePath, { filePath, routePath, id, key: routeKeyFor(dir, filePath), exports });
       } else {
         const id = routeIdFor(dir, filePath);
-        helpers.set(filePath, { filePath, routePath: id, id, exports });
+        helpers.set(filePath, {
+          filePath,
+          routePath: id,
+          id,
+          key: routeKeyFor(dir, filePath),
+          exports,
+        });
       }
       return;
     }
@@ -592,6 +662,7 @@ export function createRouteIndex(dir: string, label: string = basename(dir)): Ro
       filePath,
       routePath,
       id,
+      key: routeKeyFor(dir, filePath),
       exports,
       ...(ignoresBody.length === 0 ? {} : { ignoresBody }),
     });
@@ -650,7 +721,10 @@ export function createRouteIndex(dir: string, label: string = basename(dir)): Ro
 
   function entries(): ScannedRouteEntry[] {
     for (const error of broken.values()) throw error;
-    return mergeRouteFiles(dir, [...byFile.values()]);
+    const files = [...byFile.values()];
+    const merged = mergeRouteFiles(dir, files);
+    checkRouteKeys(files);
+    return merged;
   }
 
   walk(dir);

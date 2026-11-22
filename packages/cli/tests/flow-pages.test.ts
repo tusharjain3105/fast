@@ -843,7 +843,8 @@ describe("a route at a urls flow's step path (task 4 review)", () => {
   it("fails fast build, naming both files", () => {
     const dir = writeApp("fast-flow-collide-", {
       ...TASK4,
-      "routes/stepper/second.tsx": `export default function Second() { return <p>second</p>; }\n`,
+      // PRD-161: a page beside a folder of routes has no key, so this one reaches the step by path.
+      "routes/second.tsx": `export const path = "/stepper/second";\nexport default function Second() { return <p>second</p>; }\n`,
     });
     try {
       const built = Bun.spawnSync(["bun", CLI, "build"], { cwd: dir });
@@ -859,7 +860,8 @@ describe("a route at a urls flow's step path (task 4 review)", () => {
   it("fast dev warns once", async () => {
     const dir = writeApp("fast-flow-collide-dev-", {
       ...TASK4,
-      "routes/stepper/second.tsx": `export default function Second() { return <p>second</p>; }\n`,
+      // PRD-161: a page beside a folder of routes has no key, so this one reaches the step by path.
+      "routes/second.tsx": `export const path = "/stepper/second";\nexport default function Second() { return <p>second</p>; }\n`,
     });
     const server = await serve(dir, "dev");
     try {

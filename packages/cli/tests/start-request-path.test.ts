@@ -19,7 +19,7 @@ const BARE: Record<string, string> = {
   // Not provably constant, so it is answered per request as the bench's json route is.
   "routes/json.ts": `export function GET() { return { message: "Hello, World!", on: Date.now() > 0 }; }\n`,
   "routes/big.ts": `export function GET() { return { items: Array.from({ length: 200 }, (_, i) => ({ id: i, name: "item " + i })), on: Date.now() > 0 }; }\n`,
-  "routes/users/[id].ts": `export function GET({ params }) { params.id += "!"; return { id: params.id }; }\n`,
+  "routes/users/[id]/index.ts": `export function GET({ params }) { params.id += "!"; return { id: params.id }; }\n`,
   "routes/users/[id]/posts/[post].ts": `export function GET({ params }) { return params; }\n`,
   // A pattern handler reading its URL and query, and two patterns one path can match.
   "routes/q/[id].ts": `export function GET({ params, query, url }) { return { id: params.id, query, path: url.pathname }; }\n`,

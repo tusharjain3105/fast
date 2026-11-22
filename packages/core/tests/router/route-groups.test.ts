@@ -138,7 +138,7 @@ describe("scanRoutes(): URL clashes across groups", () => {
   });
 
   it("a page and a handler in the same group still share a URL", async () => {
-    fixture({ "(auth)/login.tsx": PAGE, "(auth)/login/index.ts": POST });
+    fixture({ "(auth)/login.tsx": PAGE, "(auth)/login.ts": POST });
     const [entry] = await scanRoutes(DIR);
     expect(entry.path).toBe("/login");
     expect(entry.hasPage).toBe(true);
