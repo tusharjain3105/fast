@@ -228,13 +228,32 @@ export function validateBinding(
 ): void {
   const kind = controlKind(tag, key, props);
   const peek = (box as { peek?: unknown }).peek;
+  // Untracked, as every read at bind time: a box with no peek (a store member, a form field)
+  // would otherwise make the branch building the element depend on the signal.
   assertArrayForMultiple(
     kind,
-    typeof peek === "function" ? (peek as () => unknown).call(box) : box.value,
+    withTracking(null, () =>
+      typeof peek === "function" ? (peek as () => unknown).call(box) : box.value,
+    ),
   );
 }
 
+/**
+ * Binds the element to the box. Its setup reads the box and the props, none of it tracked: a
+ * bound control built inside a reactive branch must not make the branch depend on the signal, or
+ * every write rebuilds the branch and the control loses focus. The binding follows the signal
+ * through its own subscription.
+ */
 export function bindControl(el: Element, key: string, box: WritableBox, props: BindingProps): void {
+  withTracking(null, () => bindControlUntracked(el, key, box, props));
+}
+
+function bindControlUntracked(
+  el: Element,
+  key: string,
+  box: WritableBox,
+  props: BindingProps,
+): void {
   const tag = el.tagName.toLowerCase();
   const kind = controlKind(tag, key, props);
   const input = el as HTMLInputElement;
@@ -243,12 +262,7 @@ export function bindControl(el: Element, key: string, box: WritableBox, props: B
   const touchable = isSettable(box, "touched");
 
   const reader = compute(() => box.value);
-  // Untracked: a bound control built inside a reactive branch must not make the branch depend on
-  // the signal, or every keystroke rebuilds the branch and the control loses focus.
-  assertArrayForMultiple(
-    kind,
-    withTracking(null, () => reader.value),
-  );
+  assertArrayForMultiple(kind, reader.value);
 
   function apply(v: unknown): void {
     switch (kind) {
@@ -315,7 +329,7 @@ export function bindControl(el: Element, key: string, box: WritableBox, props: B
     markTouched();
   }
 
-  apply(withTracking(null, () => reader.value));
+  apply(reader.value);
   // The box may outlive this element: unsubscribe when its part of the page goes (PRD-141).
   onScopeDispose(reader.subscribe(apply));
 
