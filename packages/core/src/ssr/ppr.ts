@@ -18,6 +18,7 @@ import {
   DYNAMIC_PATCHED_EVENT,
   DYNAMIC_READY_ATTRIBUTE,
 } from "../dom/dynamic";
+import { _queryAllOutsideTrustedHtml } from "../dom/trusted-html";
 import { renderToString } from "./render";
 
 // ---------------------------------------------------------------------------
@@ -92,8 +93,8 @@ export async function _renderPPRHolesAndState(
 // the holes are in, so it hydrates them.
 // ---------------------------------------------------------------------------
 export function patchDynamicHoles(root: Element, holes: Map<string, string>): void {
-  const marked = root.querySelectorAll("[data-dynamic-id]");
-  for (const el of Array.from(marked)) {
+  // A hole marker inside innerHTML content is the app's markup, not a hole.
+  for (const el of _queryAllOutsideTrustedHtml(root, "[data-dynamic-id]")) {
     const id = el.getAttribute("data-dynamic-id");
     if (!id) continue;
     const html = holes.get(id);

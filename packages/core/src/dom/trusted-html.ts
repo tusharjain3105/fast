@@ -50,25 +50,54 @@ function isDev(): boolean {
  * plain string is never parsed as HTML.
  */
 export function _trustedHtmlText(value: unknown, tag: string): string {
-  if (isTrustedHtml(value)) return value[TRUSTED_HTML];
+  if (isTrustedHtml(value)) return inertMarkers(value[TRUSTED_HTML]);
   if (value === null || value === undefined) return "";
   if (isDev()) {
+    const hint =
+      typeof value === "object"
+        ? " TrustedHtml does not survive JSON (rpc, loaders): return the string and wrap it" +
+          " with trustedHtml() where you render it."
+        : " Wrap HTML you trust in trustedHtml(); a plain string is never inserted as markup.";
     throw new TypeError(
-      `[fast] <${tag} innerHTML> takes a TrustedHtml, got ${typeof value}. ` +
-        "Wrap HTML you trust in trustedHtml(); a plain string is never inserted as markup.",
+      `[fast] <${tag} innerHTML> takes a TrustedHtml, got ${typeof value}.${hint}`,
     );
   }
   return "";
 }
 
+// Fast's marker comments all start with a letter or a slash (fast:, /fast,
+// dynamic-hole:, outlet-N-start, show:, r:, ...). A space after `<!--` keeps such
+// a comment a comment, invisible as before, but no server-side scan for Fast's
+// markers can match it. Every other comment, and all text, is left as given.
+const MARKER_COMMENT = /<!--(?=[a-zA-Z/])/g;
+
+function inertMarkers(html: string): string {
+  return html.includes("<!--") ? html.replace(MARKER_COMMENT, "<!-- ") : html;
+}
+
 /**
- * The checks on an element given innerHTML. In dev, children or a void element
- * throw; in production innerHTML wins and a void element ignores it, the same on
- * every render path. Returns whether the element takes the content.
+ * The checks on an element given innerHTML. In dev, children, a void element or
+ * a bind: prop throw. In production innerHTML wins over children, while a void
+ * element and a bound field ignore it (the binding owns a field's content), the
+ * same on every render path. Returns whether the element takes the content.
  */
-export function _checkInnerHtml(tag: string, hasChildren: boolean, isVoid: boolean): boolean {
+export function _checkInnerHtml(
+  tag: string,
+  hasChildren: boolean,
+  isVoid: boolean,
+  hasBinding = false,
+): boolean {
   if (isVoid) {
     if (isDev()) throw new Error(`[fast] <${tag}> is a void element and cannot take innerHTML.`);
+    return false;
+  }
+  if (hasBinding) {
+    if (isDev()) {
+      throw new Error(
+        `[fast] <${tag}> has both innerHTML and a bind: prop. The binding sets the field's ` +
+          "content, so give it one or the other.",
+      );
+    }
     return false;
   }
   if (hasChildren && isDev()) {
@@ -102,20 +131,63 @@ export function _insideTrustedHtml(node: Node): boolean {
   return (node.parentElement?.closest(`[${TRUSTED_HTML_ATTRIBUTE}]`) ?? null) !== null;
 }
 
+// During a hydration pass, whether each root holds innerHTML content is asked
+// once: a page without any pays one query per root, not one per lookup.
+let passDepth = 0;
+const passAnswers = new Map<Node, boolean>();
+
+/** Starts a hydration pass; nested passes share the outer one's answers. Internal. */
+export function _beginTrustedHtmlPass(): void {
+  passDepth++;
+}
+
+/** Ends a hydration pass. Internal. */
+export function _endTrustedHtmlPass(): void {
+  passDepth = Math.max(0, passDepth - 1);
+  if (passDepth === 0) passAnswers.clear();
+}
+
+/** The client just wrote innerHTML content, so cached answers may be stale. Internal. */
+export function _trustedHtmlWritten(): void {
+  passAnswers.clear();
+}
+
+/** Whether `root` holds an element whose content came from innerHTML. */
+export function _holdsTrustedHtml(root: Node): boolean {
+  const known = passAnswers.get(root);
+  if (known !== undefined) return known;
+  const parent = root as ParentNode;
+  const holds =
+    typeof parent.querySelector === "function" &&
+    parent.querySelector(`[${TRUSTED_HTML_ATTRIBUTE}]`) !== null;
+  if (passDepth > 0) passAnswers.set(root, holds);
+  return holds;
+}
+
+/** root.querySelector(selector), never matching inside innerHTML content. */
+export function _queryOutsideTrustedHtml(root: ParentNode, selector: string): Element | null {
+  const first = root.querySelector(selector);
+  if (first === null || !_holdsTrustedHtml(root as Node) || !_insideTrustedHtml(first)) {
+    return first;
+  }
+  for (const el of root.querySelectorAll(selector)) if (!_insideTrustedHtml(el)) return el;
+  return null;
+}
+
+/** root.querySelectorAll(selector), leaving out matches inside innerHTML content. */
+export function _queryAllOutsideTrustedHtml(root: ParentNode, selector: string): Element[] {
+  const all = Array.from(root.querySelectorAll(selector));
+  if (all.length === 0 || !_holdsTrustedHtml(root as Node)) return all;
+  return all.filter((el) => !_insideTrustedHtml(el));
+}
+
 /**
  * A walker over the comments under `root`, skipping innerHTML content. The plain
- * comment walker when `root` holds none, so pages without innerHTML pay one
- * querySelector.
+ * comment walker, with its early exit, when `root` holds none.
  */
 export function _hydrationCommentWalker(root: Node): TreeWalker {
   const doc = root.ownerDocument ?? document;
-  const parent = root as ParentNode;
-  if (
-    typeof parent.querySelector !== "function" ||
-    !parent.querySelector(`[${TRUSTED_HTML_ATTRIBUTE}]`)
-  ) {
-    return doc.createTreeWalker(root, NodeFilter.SHOW_COMMENT);
-  }
+  if (!_holdsTrustedHtml(root)) return doc.createTreeWalker(root, NodeFilter.SHOW_COMMENT);
   return doc.createTreeWalker(root, NodeFilter.SHOW_COMMENT | NodeFilter.SHOW_ELEMENT, {
     acceptNode(node: Node): number {
       if (node.nodeType === Node.COMMENT_NODE) return NodeFilter.FILTER_ACCEPT;

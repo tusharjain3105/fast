@@ -47,6 +47,7 @@ import {
   _checkInnerHtml,
   _hasRenderedChildren,
   _trustedHtmlText,
+  _trustedHtmlWritten,
   TRUSTED_HTML_ATTRIBUTE,
 } from "./trusted-html";
 
@@ -547,7 +548,7 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
       const value = props[key];
       if (key === "innerHTML") {
         if (value === null || value === undefined) continue;
-        if (!_checkInnerHtml(tag, _hasRenderedChildren(children), VOID_TAGS.has(tag))) continue;
+        if (!takesInnerHtml(tag, props, children)) continue;
         const reactive = isReactive(value);
         innerHtml = _trustedHtmlText(reactive ? deepResolveReactive(value).value : value, tag);
         attrStr += ` ${TRUSTED_HTML_ATTRIBUTE}`;
@@ -675,6 +676,13 @@ export function _hSSRTemplate(template: SSRTemplate, values: unknown[]): Node {
   }
   if (hasReactive) attrStr += ' data-fast-hydratable="true"';
   return new SafeHtml(attrStr + ">" + childHtml + template.close) as unknown as Node;
+}
+
+// An element takes innerHTML unless it has children, is void or is bound (dev
+// errors; see _checkInnerHtml for production).
+function takesInnerHtml(tag: string, props: Record<string, unknown>, children: Child[]): boolean {
+  const hasBinding = Object.keys(props).some((key) => key.startsWith("bind:"));
+  return _checkInnerHtml(tag, _hasRenderedChildren(children), VOID_TAGS.has(tag), hasBinding);
 }
 
 // The compiler compiles innerHTML only on an element with no children, but a
@@ -849,7 +857,7 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
         if (refusedName(key)) continue;
         if (key === "innerHTML") {
           if (value === null || value === undefined) continue;
-          if (!_checkInnerHtml(tag, _hasRenderedChildren(children), VOID_TAGS.has(tag))) continue;
+          if (!takesInnerHtml(tag, props, children)) continue;
           ownsContent = true;
           // The server's content is adopted as it is: a static value has nothing to bind.
           if (isReactive(value)) binders.push((el) => _bindInnerHtml(el, tag, value, true));
@@ -942,9 +950,10 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
       if (refusedName(key)) continue;
       if (key === "innerHTML") {
         if (value === null || value === undefined) continue;
-        if (!_checkInnerHtml(tag, _hasRenderedChildren(children), VOID_TAGS.has(tag))) continue;
+        if (!takesInnerHtml(tag, props, children)) continue;
         ownsContent = true;
         el.setAttribute(TRUSTED_HTML_ATTRIBUTE, "");
+        _trustedHtmlWritten();
         _bindInnerHtml(el, tag, value, false);
         continue;
       }

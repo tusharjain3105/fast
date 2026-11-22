@@ -15,6 +15,7 @@
 
 import { _ssrStringMode, isSSR } from "../reactivity/env";
 import { registerLifecycle } from "./events";
+import { _queryAllOutsideTrustedHtml, _queryOutsideTrustedHtml } from "./trusted-html";
 
 // ---------------------------------------------------------------------------
 // PortalTarget registry — maps name → Element.
@@ -198,24 +199,28 @@ export function PortalTarget({ name }: PortalTargetProps): Node {
 // removes the now-empty wrapper.
 // ---------------------------------------------------------------------------
 export function hydratePortals(root: Element | Document = document): void {
-  const portals = root.querySelectorAll("[data-portal]");
-  for (const el of Array.from(portals)) {
+  const doc = root instanceof Document ? root : (root.ownerDocument ?? document);
+  // A portal marker inside innerHTML content is the app's markup, not a portal.
+  for (const el of _queryAllOutsideTrustedHtml(root, "[data-portal]")) {
     const targetName = el.getAttribute("data-portal");
     if (!targetName) continue;
 
     let target: Element | null;
-    if (targetName === "body") {
-      target = document.body;
-    } else if (
-      targetName.startsWith("#") ||
-      targetName.startsWith(".") ||
-      targetName.startsWith("[")
-    ) {
-      target = document.querySelector(targetName);
-    } else {
-      target = (root instanceof Document ? root : (root.ownerDocument ?? document)).querySelector(
-        `[data-portal-target="${targetName}"]`,
-      );
+    try {
+      if (targetName === "body") {
+        target = document.body;
+      } else if (
+        targetName.startsWith("#") ||
+        targetName.startsWith(".") ||
+        targetName.startsWith("[")
+      ) {
+        target = _queryOutsideTrustedHtml(document, targetName);
+      } else {
+        target = _queryOutsideTrustedHtml(doc, `[data-portal-target="${targetName}"]`);
+      }
+    } catch {
+      // Not a valid selector: this portal has no target, and the rest still move.
+      continue;
     }
 
     if (!target) continue;
