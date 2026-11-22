@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**119 of 143 PRDs complete**, 481 of 545 tasks ticked.
+**119 of 143 PRDs complete**, 482 of 545 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -47,7 +47,7 @@ its own commits and solution note saying the old number.
 | 148 | [sanitize-html](./prd-148-sanitize-html/) | User-written HTML can be rendered safely with one allowlist-based call | Not started |
 | 153 | [server-speed-regression](./prd-153-server-speed-regression/) | Fast's server beats Elysia on every route again, and a check keeps it there | In progress (3/5) |
 | 159 | [security-patches](./prd-159-security-patches/) | Autopatch: security fixes reach running apps without a redeploy | In progress (4/5) |
-| 162 | [typed-database](./prd-162-typed-database/) | The schema says what a column is, and every row comes back typed | Not started |
+| 162 | [typed-database](./prd-162-typed-database/) | The schema says what a column is, and every row comes back typed | In progress (1/4) |
 
 ## Complete (119)
 

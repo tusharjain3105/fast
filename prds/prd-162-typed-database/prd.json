@@ -7,7 +7,7 @@
       "Step 2: Implement the builders and SQL generation, keeping literal .default() as today",
       "Step 3: Implement the db:push additions and refusal message"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
