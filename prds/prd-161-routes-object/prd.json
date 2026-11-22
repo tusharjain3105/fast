@@ -7,7 +7,7 @@
       "Step 2: Implement the derivation in the route scan and the collision check in fast dev and fast build",
       "Step 3: Generate the routes type in .fast/routes.d.ts and declare the loose fallback in @fast/core"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",

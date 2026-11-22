@@ -22,7 +22,7 @@ A user's `apps/my-app` builds its menu from names (`MenuItem.fromName("Contact U
 | Where it comes from | `import { routes } from "@fast/core"`, typed through the generated `.fast/routes.d.ts` like `RoutePath`; the runtime map is provided by Fast in dev, build and start (user, 2026-11-22: 1A) | A generated `.fast/routes.ts` imported by path |
 | Keys | From the file path, not the URL: each segment in camelCase (`contact-me` and `contact_me`-style separators and dots become camelCase; a leading digit is kept, accessed as `routes["404Help"]`). Route groups `(name)` add no key level. `_`-prefixed files and folders are not routes and not in `routes` (PM, not asked) | Keys from the URL (an `export const path` override would rename the key) |
 | How a key maps back | The generated map holds the real URL for every key, so `contactMe` is never guessed back into `contact-me` (PM, not asked) | Convert camelCase back to kebab at runtime (ambiguous) |
-| Collisions | Two routes in one folder that produce the same key (`contact-me.tsx` and `contactMe.tsx`), or a key equal to a sibling folder's key, refuse in `fast dev` and `fast build` with both files named (PM, not asked) | Suffix the second key |
+| Collisions | Two routes in one folder that produce the same key (`contact-me.tsx` and `contactMe.tsx`) refuse in `fast dev` and `fast build` with both files named. A file beside a folder of the same name is that folder's `index`: `blogs.tsx` beside `blogs/[slug].tsx` is `routes.blogs.index`, `users/[id].tsx` beside `users/[id]/posts/[post].tsx` is `routes.users.id.index({ id })`; two pages for one URL stay the existing duplicate-URL error (PM, not asked, 2026-11-22, task 1 review: refusing these common layouts broke 4 tests and would break apps) | Suffix the second key; refuse a key equal to a sibling folder (task 1's first version) |
 | Folder index | `routes/blogs/index.tsx` is `routes.blogs.index`, the same rule as `routes.index` for `/` (user, 2026-11-22: 3A) | `routes.blogs` as both the URL and the folder |
 | Params | A param segment's key is its name without brackets, and the route is a function taking its params: `routes/blogs/[slug].tsx` is `routes.blogs.slug({ slug })`, a catch-all `[...path]` takes an array, an optional segment an optional key. Values are encoded with `encodeURIComponent` per segment (user, 2026-11-22: 2A; encoding PM) | `routes.blogs.$slug(...)` |
 | `export const path` | The key comes from the file, the value from `path`: `routes/legacy.tsx` with `path = "/u/[id]"` is `routes.legacy({ id })` (PM, not asked) | Key from the override |
@@ -98,3 +98,9 @@ the size.
 - Checking every `<a href>` string literal in JSX against routes (a lint, possibly later).
 - Typed `navigate()` overloads beyond accepting the `routes` values (they are already strings).
 - Typed search params for other routes (`searchParam.href` covers the current page).
+
+## Review log
+
+| Date | Comment | Decision | Where |
+|---|---|---|---|
+| 2026-11-22 | Task 1: refusing a file beside a same-named folder breaks common layouts (`blogs.tsx` + `blogs/[slug].tsx`) | The file becomes the folder's `index` (PM, not asked) | Decisions |
