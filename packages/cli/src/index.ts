@@ -104,7 +104,7 @@ import {
 import { HMR_REGISTRY_STUB, isHmrRegistryModule } from "./hmr-stub";
 import { ImportGraph, projectImports } from "./import-graph";
 import { readLatestRelease, shouldCheckForUpdate, updateNotice } from "./releases";
-import { resolveSourceFile } from "./resolve-source";
+import { resolveRelativeImport, resolveSourceFile } from "./resolve-source";
 import { loaderReply, navPartialReply, runLoader } from "./route-loader";
 import { routeRegistrations } from "./route-registrations";
 import {
@@ -3067,11 +3067,14 @@ startMiniStudio(${JSON.stringify({ mount: studioCfg.mountPath })});</script>`
       // keep extensionless paths while `import` paths get `.ts`, the SAME module loads
       // at two URLs (/foo and /foo.ts) → two module instances → split module-level
       // state (e.g. the hydration registry), which silently breaks hydration.
+      //
+      // A directory import (`"."`, `".."`, `"./ui"`) is legal for TypeScript and Bun
+      // but not for the browser, which rejects `"."` outright and fetches `/ui` as a
+      // file. So every relative specifier is resolved to its file as Bun resolves it.
       result = result.replace(
-        /((?:import|export)\b[^'"]*?\bfrom\s*['"]|import\s*['"])(\.\/|\.\.\/)([^'"]+)(['"])/g,
-        (_match, p1, p2, p3, p4) => {
-          const relativePath = p2 + p3;
-          const resolved = resolve(dirname(currentFilePath), relativePath);
+        /((?:import|export)\b[^'"]*?\bfrom\s*['"]|import\s*['"])(\.\.?(?:\/[^'"]*)?)(['"])/g,
+        (_match, p1: string, specifier: string, p3: string) => {
+          const resolved = resolveRelativeImport(specifier, currentFilePath);
 
           // Correctly map monorepo source directories to their server-side aliases
           const monorepoMappings = [
@@ -3095,15 +3098,7 @@ startMiniStudio(${JSON.stringify({ mount: studioCfg.mountPath })});</script>`
             if (!projectRelative.startsWith("/")) projectRelative = `/${projectRelative}`;
           }
 
-          // Append extension if missing (to ensure browser resolves correct file)
-          if (!projectRelative.includes(".")) {
-            if (existsSync(`${resolved}.ts`)) projectRelative += ".ts";
-            else if (existsSync(`${resolved}.tsx`)) projectRelative += ".tsx";
-            else if (existsSync(join(resolved, "index.ts"))) projectRelative += "/index.ts";
-            else if (existsSync(join(resolved, "index.tsx"))) projectRelative += "/index.tsx";
-          }
-
-          return `${p1}${projectRelative}${p4}`;
+          return `${p1}${projectRelative}${p3}`;
         },
       );
 

@@ -52,6 +52,8 @@
     "routes/csrf/bare.tsx [anon] in layouts",
     "routes/csrf/to-hook.tsx [anon]",
     "routes/csrf/to-hook.tsx [anon] in layouts",
+    "routes/directory-imports/index.tsx [anon]",
+    "routes/directory-imports/index.tsx [anon] in layouts",
     "routes/error-boundary/index.tsx [anon]",
     "routes/error-boundary/index.tsx [anon] in layouts",
     "routes/error-boundary/widget.tsx [anon]",
