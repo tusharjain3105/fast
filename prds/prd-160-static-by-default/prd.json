@@ -27,7 +27,7 @@
       "Step 2: Implement dev resolution with a per-page cache invalidated by the watcher",
       "Step 3: Implement the frozen-value warning and the Studio, mini studio and MCP displays"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "non-functional",

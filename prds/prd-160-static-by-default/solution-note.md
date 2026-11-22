@@ -83,3 +83,38 @@ Commits `74dd7f43`, `046e5a45`, after one review.
   imports).
 - The pre-commit hook's timing tests (`studio-build-checks`, some `create-fast`) fail under load 15
   to 20 from other sessions and pass alone; commit when load is below about 8.
+
+## Task 3: dev parity and frozen values, done 2026-11-22
+
+Commits `5ebd98f0`, `b8d755e6`, after one review.
+
+### What shipped
+
+- `fast dev` resolves every undeclared page in the task 1 subprocess at startup (never in the dev
+  server process), serves a page ssr while it is "resolving", and serves a static page from the dev
+  page cache once resolved. The child reports each page's files; a watcher change forgets the pages
+  that use the file, a `_layout`/`_middleware` or env change forgets every page, and any change during
+  a running batch discards that batch's results. No resolution runs on the request path (pure page
+  p50 0.33 ms before, 0.36 ms after, load about 11).
+- `X-Fast-Render-Mode` carries the resolved mode, and in dev `X-Fast-Render-Mode-Source` and the trace
+  meta's `data-mode-source` say `declared`, `auto` or `resolving`. The mini studio, Studio's Speed
+  report and routes list and MCP `list_routes` show "static (auto)" or "ssr (auto)" with the reason.
+- FR4: `Date.now()`, `new Date()`, `Math.random()` and `crypto.randomUUID()` called from app code
+  during a static render warn once per page with `file:line`, in `fast build` and dev's terminal.
+- `.fast/dev-render-modes.json` (temp file and rename, pid and start time) lets MCP in the Studio
+  supervisor read dev's modes; a dead or reused pid falls back to the build record.
+
+### Decided
+
+PM, not asked (task 3 review): under `render.default: "auto"` the Speed report makes no render-mode
+suggestion; under `"ssr"` undeclared pages get the old static suggestion and Apply writes the line.
+Implementer proposals accepted: a resolving or just-edited page is served ssr, never its old mode;
+frozen reads count only when the direct caller is app code.
+
+### What running it found
+
+- Dev cannot see edits inside `node_modules` or outside the project root: a stale static result there
+  lasts until a restart (documented in task 4). Build always resolves fresh.
+- Three tests now declare `renderMode = "ssr"` because they test per-request behaviour
+  (`fast-update-notice`'s per-request nonce, `studio-live-server`, the fixture's
+  `server-auth/login`, which counts layout runs per request).
