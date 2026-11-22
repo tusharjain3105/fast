@@ -132,9 +132,11 @@ ordering guarantee across renders. If the bytes move, the hash is wrong and the
 page breaks — intermittently, which is the worst way for it to break. Making the
 state serialisation deterministic is a prerequisite, not a nice-to-have.
 
-Studio injects a dev launcher into development pages. Under a strict CSP that
-script needs nonce treatment, or the first thing security-by-default does is
-kill the dev tools.
+Studio injects the mini studio into development pages (PRD-85; it replaced the
+launcher pill): one inline module script carrying the page's nonce, which imports
+the overlay and the dev bridge, with `'strict-dynamic'` admitting what it loads.
+Under a strict CSP the dev tools keep working through that nonce. A built app
+injects nothing.
 
 ## PRD-77: Headers and CSP
 

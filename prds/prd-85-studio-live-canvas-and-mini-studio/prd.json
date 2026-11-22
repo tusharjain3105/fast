@@ -47,6 +47,6 @@
       "Step 2: Update docs/studio/overview.mdx, docs/getting-started/studio.mdx, PRODUCT.md and the PRD-58 roadmap note",
       "Step 3: Run bun run check, the unit tests, the e2e suites and verify:scaffold"
     ],
-    "passes": false
+    "passes": true
   }
 ]

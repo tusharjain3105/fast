@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**116 of 140 PRDs complete**, 473 of 535 tasks ticked.
+**117 of 140 PRDs complete**, 474 of 535 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (24)
+## Open (23)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -34,7 +34,6 @@ its own commits and solution note saying the old number.
 | 70 | [server-parity](./prd-70-server-parity/) | Server code style and feature parity with Express and Elysia | Not started |
 | 79 | [benchmarks](./prd-79-benchmarks/) | Fast is measured against the frameworks people would pick instead | In progress (3/5) |
 | 80 | [fresh-data-after-a-change](./prd-80-fresh-data-after-a-change/) | A page shows fresh data after a change made on another page | Not started |
-| 85 | [studio-live-canvas-and-mini-studio](./prd-85-studio-live-canvas-and-mini-studio/) | Studio sees the browser: Live canvas and the mini studio | In progress (4/5) |
 | 89 | [prerender-loaders](./prd-89-prerender-loaders/) | Prerendered loader pages, and loaders that return a query | Not started |
 | 90 | [linear-hydration](./prd-90-linear-hydration/) | Hydration cost grows linearly with page size | Not started |
 | 91 | [effects-do-not-pile-up](./prd-91-effects-do-not-pile-up/) | Effects that re-run do not pile up | Not started |
@@ -49,7 +48,7 @@ its own commits and solution note saying the old number.
 | 153 | [server-speed-regression](./prd-153-server-speed-regression/) | Fast's server beats Elysia on every route again, and a check keeps it there | In progress (3/5) |
 | 159 | [security-patches](./prd-159-security-patches/) | Autopatch: security fixes reach running apps without a redeploy | In progress (4/5) |
 
-## Complete (116)
+## Complete (117)
 
 | # | PRD | Title | Tasks | Solution note |
 |---|-----|-------|-------|---------------|
@@ -112,6 +111,7 @@ its own commits and solution note saying the old number.
 | 82 | [studio-2-power-tools](./prd-82-studio-2-power-tools/) | Studio 2 power tools: call as, dry run, typed forms, save as test, apply | 5 | yes |
 | 83 | [studio-request-details](./prd-83-studio-request-details/) | Studio Requests: full request and response details | 3 | yes |
 | 84 | [ssr-single-evaluation](./prd-84-ssr-single-evaluation/) | Server rendering evaluates each reactive child once | 3 | yes |
+| 85 | [studio-live-canvas-and-mini-studio](./prd-85-studio-live-canvas-and-mini-studio/) | Studio sees the browser: Live canvas and the mini studio | 5 | yes |
 | 86 | [shared-compute-updates](./prd-86-shared-compute-updates/) | A compute shown in two places updates in both | 1 | yes |
 | 87 | [lifecycle-after-hydration](./prd-87-lifecycle-after-hydration/) | Lifecycle hooks fire for server-rendered content and For rows | 2 | yes |
 | 88 | [route-types](./prd-88-route-types/) | Route types without writing the path, typed topics, lazy context | 4 | yes |

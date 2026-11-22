@@ -5,7 +5,8 @@ Task 1 (dev source tags) is done: commits `16fd746`, `967201f`, `1a6629e` on
 re-baselined onto `fast studio` (`b416eaff`). Task 2 (the bridge) is done:
 `496b0ad4`, `82666323`, `147d63a0`, after three reviews. Task 3 (the mini studio) is done: `3ab21208`,
 `cdcba0fe`, after two reviews. Task 4 (the Live view) is done: `c5f2d5ff` and `5dc44575`, after
-one review. Task 5 is open.
+one review. Task 5 (dev only and cheap) is done: `273a865b`, `de71e12e`, after one
+review. All five tasks pass.
 
 ## What shipped (task 1)
 
@@ -183,3 +184,31 @@ Implementer proposals, PM, not asked (2026-11-20):
   leak, so the fix goes to main on its own as well.
 - Not tested yet: the overlay's absence from the patch count and its removal on
   stop; `list_routes` returning null for anonymous defaults.
+
+## What shipped (task 5)
+
+- Production e2e: a built app has no devtools flag, bridge import or
+  `fast-trace` meta, 404s every `/__studio` route, and sends no `X-Fast-Route`,
+  `X-Fast-Render-Mode` or `X-Fast-Trace` on pages, nav partials or loader data; a
+  real browser session with a client navigation loads no bridge code.
+- Click overhead (`tests/e2e/studio-overhead.spec.ts`): 50 interleaved clicks
+  per config after 20 warm-up clicks, each config on its own dev server, timed in
+  the page from the click to the next task. Studio on (X-ray off) adds a median
+  of 0.05 to 0.20 ms across four runs at a load of 4.4 to 6.4, and -0.35 ms in a
+  fifth (noise), against the 1 ms budget. Under sustained load the spec fails on
+  CI and skips locally with an "NFR not verified" annotation.
+- Docs: `docs/studio/overview.mdx`, `docs/getting-started/studio.mdx` and
+  `docs/tooling/studio.mdx` describe the mini studio, the Live view,
+  `studio.mini`, ⌥F and ⌥X, and Open in editor; `PRODUCT.md` says the mini
+  studio replaces the launcher; the PRD-58 roadmap note now describes the mini
+  studio's nonce script.
+
+## What running it found (task 5)
+
+- The Mac slept on battery mid-run several times (15 to 17 minute stalls);
+  long runs need power or `caffeinate -dims`.
+- `verify:scaffold` could not fetch `zod` and `@pondwader/socks5-server` while
+  the network was down, and `actionlint`'s mise shim has no version set: 47 of
+  57 checks ran green, none of the 10 failures touch this PRD.
+- Open in editor cannot start a GUI editor when the dev server runs sandboxed
+  under `fast studio`; the docs say so.

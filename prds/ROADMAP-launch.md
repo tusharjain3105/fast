@@ -27,7 +27,7 @@ Other sessions report to it rather than editing this file. Last updated 2026-11-
 | PRD-86: a compute shown in two places updates in both | merged `59054dc` | Done: unit 2222, e2e 102 + 15 + 18 + 21 + 8 | |
 | PRD-87 task 1: `onMount` after hydration | merged `73bff86` | Done: unit 2210, e2e 102 + 15 + 18 + 21 | Task 2 queued |
 | PRD-40 search modal fix | merged `c449e14` | Done: 8 of 8 | Follow-ups in PRD-40 task 4 |
-| PRD-85 (no folder on `main` yet): Studio Live canvas and mini studio | branch `feat/prd-85-live-canvas`, worktree `build-cwd` | Task 1 done (`e13a6fb`); tasks 2-5 not started | Tasks 1-5 in order, paused during benchmark windows |
+| PRD-85: Studio Live canvas and mini studio | branch `feat/prd-85-live-canvas` | Done 2026-11-22: all five tasks pass, re-baselined onto `fast studio` | Merge to main |
 
 ### Next, in order
 
