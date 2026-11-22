@@ -416,6 +416,88 @@ describe("send(): slow and flaky networks", () => {
     expect(calls[0].body.eventId).toBe(calls[1].body.eventId);
   });
 
+  it("a 500 marked retry: false is final: sent once, error is server-error, the queue moves on", async () => {
+    jest.useFakeTimers();
+    const run = login();
+    answer = () =>
+      json(
+        500,
+        { status: 500, title: "Internal Server Error", retry: false },
+        "application/problem+json",
+      );
+    const sent = run.send("submit", { identifier: "ada" });
+    expect(await sent).toMatchObject({ applied: false, state: "identify" });
+    jest.advanceTimersByTime(60_000);
+    await settle();
+    expect(calls).toHaveLength(1);
+    expect([run.error, run.pending, run.slow, run.isPending("submit")]).toEqual([
+      "server-error",
+      false,
+      false,
+      false,
+    ]);
+    answer = () => ok({ state: "otp" });
+    await run.send("submit", { identifier: "ada" });
+    expect([run.error, run.state, calls.length]).toEqual([null, "otp", 2]);
+  });
+
+  it("502, 503, 504 and a 500 without retry: false stay transient: resent", async () => {
+    jest.useFakeTimers();
+    for (const failure of [
+      () => new Response("Bad Gateway", { status: 502 }),
+      () => json(503, {}),
+      () => new Response(null, { status: 504 }),
+      () => json(500, { status: 500, title: "Internal Server Error" }, "application/problem+json"),
+    ]) {
+      calls = [];
+      const run = login();
+      let count = 0;
+      answer = () => (count++ === 0 ? failure() : ok({ state: "otp" }));
+      const sent = run.send("submit");
+      await settle();
+      jest.advanceTimersByTime(RESEND_DELAYS_MS[0]);
+      await settle();
+      expect((await sent).state).toBe("otp");
+      expect(calls).toHaveLength(2);
+      expect(run.error).toBeNull();
+      _resetFlowHandles();
+    }
+  });
+
+  it("dev: a final error shows in the error overlay with the flow, state, event and message", async () => {
+    const shown: unknown[][] = [];
+    const host = globalThis as { __fastShowError?: (...args: unknown[]) => void };
+    host.__fastShowError = (...args) => shown.push(args);
+    try {
+      const run = login();
+      answer = () =>
+        json(
+          500,
+          {
+            status: 500,
+            title: "Internal Server Error",
+            detail: 'flow "login": data does not match its schema: email is invalid',
+            retry: false,
+            code: "FLOW_DATA",
+            flow: "login",
+            state: "identify",
+            event: "submit",
+          },
+          "application/problem+json",
+        );
+      await run.send("submit");
+      expect(shown).toHaveLength(1);
+      const [title, message, detail] = shown[0] as string[];
+      expect(title).toContain("login");
+      expect(title).toContain("submit");
+      expect(message).toContain("data does not match its schema");
+      expect(detail).toContain('state "identify"');
+      expect(detail).toContain("FLOW_DATA");
+    } finally {
+      delete host.__fastShowError;
+    }
+  });
+
   it("the browser's online event resends an offline send", async () => {
     jest.useFakeTimers();
     const run = login();

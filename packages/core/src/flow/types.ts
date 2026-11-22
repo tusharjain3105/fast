@@ -98,10 +98,21 @@ export interface LinkOptions {
   readonly otherDevice: LinkOtherDevice;
 }
 
+// Distributes over a union input, so each variant's fields are keys.
+type InputFields<I> = I extends object ? keyof I & string : never;
+
+/**
+ * `fail()`'s errors: keyed by the event's input fields, since the page reads them as
+ * `run.errors.<field>`. Any key for an event without an input schema.
+ */
+export type FailErrors<I> = unknown extends I
+  ? Readonly<Record<string, string>>
+  : { readonly [K in InputFields<I>]?: string };
+
 export interface HandleArgs<S extends string, D, I, EF = NoEffects> extends EnterArgs<S, D, EF> {
   readonly input: I;
   to(state: S, patch?: Partial<D>): StepDecision<S>;
-  fail(errors: Readonly<Record<string, string>>, patch?: Partial<D>): StepDecision<S>;
+  fail(errors: FailErrors<I>, patch?: Partial<D>): StepDecision<S>;
   ignore(): StepDecision<S>;
 }
 

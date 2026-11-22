@@ -57,9 +57,10 @@ const RESERVED_FIELDS: ReadonlySet<string> = new Set([
 
 /**
  * Why the last send did not go through: the network failed past the resends
- * (`retry()` sends it again), nobody is signed in, or the server refused it.
+ * (`retry()` sends it again), nobody is signed in, the server refused it, or the step
+ * failed in a way a resend would repeat (`server-error`: sent once, not resent).
  */
-export type FlowHandleError = "offline" | "unauthorized" | "refused";
+export type FlowHandleError = "offline" | "unauthorized" | "refused" | "server-error";
 
 export interface FlowSendResult<S extends string = string> {
   /** False when nothing changed: a stale tab, a refusal, input errors or a cooldown. */
@@ -587,7 +588,7 @@ export function createFlowHandle<
     } catch {
       return null;
     }
-    if (response.status >= 500) return null;
+    if (response.status >= 500) return finalFailure(job, response);
     let body: unknown = null;
     try {
       body = await response.json();
@@ -596,6 +597,44 @@ export function createFlowHandle<
       if (Object.is(response.status, 200)) return null;
     }
     return settle(response.status, body);
+  }
+
+  // A 5xx is resent (null) unless the endpoint marked it `retry: false`: the step would
+  // fail the same way again. In dev that failure also goes to the error overlay.
+  async function finalFailure(job: Job, response: Response): Promise<FlowSendResult | null> {
+    let body: unknown = null;
+    try {
+      body = await response.json();
+    } catch {
+      return null;
+    }
+    if (typeof body !== "object" || Object.is(body, null)) return null;
+    const problem = body as Record<string, unknown>;
+    if (!Object.is(problem.retry, false)) return null;
+    showInOverlay(job, problem);
+    batch(() => {
+      error.set("server-error");
+      notice.set(null);
+    });
+    return result(false);
+  }
+
+  function showInOverlay(job: Job, problem: Record<string, unknown>): void {
+    const show = (globalThis as { __fastShowError?: unknown }).__fastShowError;
+    if (typeof show !== "function") return;
+    const text = (value: unknown, fallback: string): string =>
+      typeof value === "string" ? value : fallback;
+    const where = [
+      `flow "${flow}"`,
+      `state "${text(problem.state, job.shown)}"`,
+      `event "${job.name}"`,
+      ...(typeof problem.code === "string" ? [`code ${problem.code}`] : []),
+    ].join(", ");
+    show(
+      `Flow error: ${flow}.${job.name}`,
+      text(problem.detail, text(problem.title, "Internal Server Error")),
+      `${where}\nNot resent: the same event would fail the same way.`,
+    );
   }
 
   // The timeout covers the answer's body too: a body that stalls is a failed attempt.

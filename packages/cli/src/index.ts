@@ -5614,24 +5614,25 @@ export default undefined;
     // PRD-149: before the server answers, so a route's flow.start() wakes the runner.
     const { isFlowsRefusal, startFlows } = await import("./flows");
     let flowsRuntime: Awaited<ReturnType<typeof startFlows>> = null;
+    const startFlowsOptions: Parameters<typeof startFlows>[0] = {
+      projectPath,
+      config: fastConfig,
+      mode: isDev ? "dev" : "start",
+      onImportError: (file, error) => {
+        console.error(kleur.red(`[flows] could not load ${file}:`), error);
+      },
+      onNotice: (line) => console.warn(kleur.yellow(`[flows] ${line}`)),
+      // A page's step paths are read from the flow files it imports: re-read them.
+      onReload: () => {
+        try {
+          routes = pageRoutesFrom(routeIndex?.entries() ?? []);
+        } catch (e) {
+          console.error(kleur.red(`[routes] ${e instanceof Error ? e.message : String(e)}`));
+        }
+      },
+    };
     try {
-      flowsRuntime = await startFlows({
-        projectPath,
-        config: fastConfig,
-        mode: isDev ? "dev" : "start",
-        onImportError: (file, error) => {
-          console.error(kleur.red(`[flows] could not load ${file}:`), error);
-        },
-        onNotice: (line) => console.warn(kleur.yellow(`[flows] ${line}`)),
-        // A page's step paths are read from the flow files it imports: re-read them.
-        onReload: () => {
-          try {
-            routes = pageRoutesFrom(routeIndex?.entries() ?? []);
-          } catch (e) {
-            console.error(kleur.red(`[routes] ${e instanceof Error ? e.message : String(e)}`));
-          }
-        },
-      });
+      flowsRuntime = await startFlows(startFlowsOptions);
     } catch (error) {
       if (!isFlowsRefusal(error)) throw error;
       for (const line of error.messages) console.error(kleur.red(`[flows] ${line}`));
@@ -5640,23 +5641,22 @@ export default undefined;
     }
     if (devMailFile !== null && studioCfg.enabled) {
       const caught = devMailFile;
-      const hasFlows = flowsRuntime !== null;
       studioContext.mail = {
-        available: () => hasFlows || caught.hasMail(),
+        available: () => flowsRuntime !== null || caught.hasMail(),
         list: () => caught.list(),
         clear: () => caught.clear(),
       };
     }
-    if (flowsRuntime !== null && studioCfg.enabled) {
-      const { createStudioFlows } = await import("./studio/flows");
-      const { listFlows } = await import("../../core/src/flow/registry");
-      const runtime = flowsRuntime;
-      studioContext.flows = createStudioFlows({
-        engine: () => runtime.runner.engine,
-        flows: listFlows,
-      });
-    }
-    if (flowsRuntime !== null) {
+    // Studio's panel, the event endpoint and the shutdown task of a started flows runtime.
+    async function installFlows(runtime: NonNullable<typeof flowsRuntime>): Promise<void> {
+      if (studioCfg.enabled) {
+        const { createStudioFlows } = await import("./studio/flows");
+        const { listFlows } = await import("../../core/src/flow/registry");
+        studioContext.flows = createStudioFlows({
+          engine: () => runtime.runner.engine,
+          flows: listFlows,
+        });
+      }
       const { handleFlowEvent } = await import("../../core/src/flow/endpoint");
       const { handleFlowLive } = await import("../../core/src/flow/live");
       const { parseFlowLivePath } = await import("../../core/src/flow/payload-key");
@@ -5686,20 +5686,41 @@ export default undefined;
           ? handleFlowEvent(req, flowEventOptions)
           : handleFlowLive(req, flowEventOptions);
       };
-      const names = flowsRuntime.flows;
-      const pinning = flowsRuntime.pinned ? ", runs pinned to their version" : "";
+      const names = runtime.flows;
+      const pinning = runtime.pinned ? ", runs pinned to their version" : "";
       console.log(
         kleur.dim(
           `   Flows: ${names.length} flow${names.length === 1 ? "" : "s"} (${names.join(", ")}), runner started${pinning}`,
         ),
       );
       // Leases are released on the way out, so another process takes the rows at once.
-      const runtime = flowsRuntime;
       shutdownTasks.push(() =>
         runtime.stop().catch((error: unknown) => {
           console.error(kleur.red("[flows] stopping the runner failed:"), error);
         }),
       );
+    }
+    if (flowsRuntime !== null) await installFlows(flowsRuntime);
+
+    // fast dev: an app with no flow file when it started gets its runtime with its first
+    // one. Without it, a page using the new flow finds no open store until a restart.
+    let flowsBooting: Promise<void> | null = null;
+    function bootFlowsLate(changed: string): void {
+      if (!isDev || flowsRuntime !== null || flowsBooting !== null) return;
+      if (!/^flows\/(?:.+\/)?[^/]+\.flow\.(?:ts|tsx|js|jsx)$/.test(changed)) return;
+      flowsBooting = startFlows(startFlowsOptions)
+        .then(async (runtime) => {
+          if (runtime === null) return;
+          flowsRuntime = runtime;
+          await installFlows(runtime);
+          installShutdownHandlers();
+        })
+        .catch((error: unknown) => {
+          console.error(kleur.red("[flows] starting the runner failed:"), error);
+        })
+        .finally(() => {
+          flowsBooting = null;
+        });
     }
 
     const appRoutes = isDev ? null : prodRoutes();
@@ -5715,7 +5736,10 @@ export default undefined;
     // route's 503 and the drain are fast start's: fast dev stops at once, as before.
     let listening: import("bun").Server<WsData> | null = null;
     const reportsShutdown = health !== null && !isDev;
-    if (reportsShutdown || shutdownTasks.length > 0) {
+    let shutdownHandled = false;
+    function installShutdownHandlers(): void {
+      if (shutdownHandled) return;
+      shutdownHandled = true;
       const exitCodes = { SIGINT: 130, SIGTERM: 143 } as const;
       let shuttingDown = false;
       for (const signal of ["SIGINT", "SIGTERM"] as const) {
@@ -5738,6 +5762,7 @@ export default undefined;
         });
       }
     }
+    if (reportsShutdown || shutdownTasks.length > 0) installShutdownHandlers();
     // PRD-130: outside the tracing wrapper too, so Studio never sees a health poll.
     function healthFirst(options: typeof serveOptions): typeof serveOptions {
       if (health === null) return options;
@@ -6197,6 +6222,7 @@ export default undefined;
       const projectWatcher = watch(projectPath, { recursive: true }, (event, filename) => {
         if (!filename) return;
         const path = filename.split("\\").join("/");
+        bootFlowsLate(path);
         if (path === ENV_FILE || isDotenvFile(path)) {
           const dotenvChanged = isDotenvFile(path);
           envRecheck = envRecheck
