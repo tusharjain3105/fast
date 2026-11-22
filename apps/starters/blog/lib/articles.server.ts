@@ -4,7 +4,7 @@
 // any import that survives resolves to the `.server` stub. Keeping the queries
 // here is what keeps the SQL, and the schema it discloses, out of the browser
 // bundle.
-import { error, Fast, rpc } from "@fast/core/server";
+import { error, Fast, type RowOf, rpc } from "@fast/core/server";
 import { z } from "zod";
 
 import db from "../db";
@@ -13,30 +13,12 @@ import { session, type SessionData } from "../session";
 import { userIdFor } from "./accounts.server";
 import { CreateArticle } from "./schemas";
 
-export interface Article {
-  id: number;
-  slug: string;
-  title: string;
-  body: string;
-  status: string;
-  author: string;
-  likes: number;
-  createdAt: string;
-}
-
-export interface Comment {
-  id: number;
-  author: string;
-  body: string;
-  createdAt: string;
-}
-
-const COLUMNS = "id, slug, title, body, status, author, likes, createdAt";
+// Row types come from the schema in db/index.ts.
+export type Article = RowOf<typeof db.articles>;
+export type Comment = RowOf<typeof db.comments>;
 
 export function listArticles(status: "published" | "draft"): Article[] {
-  return db._db
-    .query(`SELECT ${COLUMNS} FROM articles WHERE status = ? ORDER BY createdAt DESC`)
-    .all(status) as Article[];
+  return db.articles.find({ status }, { orderBy: { createdAt: "desc" } });
 }
 
 /**
@@ -45,9 +27,7 @@ export function listArticles(status: "published" | "draft"): Article[] {
  * Pages render without the session and pass `null`, which limits them to published.
  */
 export function findVisibleArticle(slug: string, viewer: string | null): Article | null {
-  const article = db._db
-    .query(`SELECT ${COLUMNS} FROM articles WHERE slug = ?`)
-    .get(slug) as Article | null;
+  const article = db.articles.findOne({ slug });
   if (article === null) return null;
   if (article.status === "published" || article.author === viewer) return article;
   return null;
@@ -62,11 +42,7 @@ export function findArticleWithComments(
 } {
   const article = findVisibleArticle(slug, viewer);
   if (article === null) return { article: null, comments: [] };
-  const comments = db._db
-    .query(
-      "SELECT id, author, body, createdAt FROM comments WHERE articleId = ? ORDER BY createdAt ASC",
-    )
-    .all(article.id) as Comment[];
+  const comments = db.comments.find({ articleId: article.id }, { orderBy: { createdAt: "asc" } });
   return { article, comments };
 }
 
@@ -83,11 +59,10 @@ export async function articleForRequest(
 export async function draftsForRequest(request: Request): Promise<Article[]> {
   const user = await session.get(request);
   if (!user) return [];
-  return db._db
-    .query(
-      `SELECT ${COLUMNS} FROM articles WHERE status = 'draft' AND author = ? ORDER BY createdAt DESC`,
-    )
-    .all(user.email) as Article[];
+  return db.articles.find(
+    { status: "draft", author: user.email },
+    { orderBy: { createdAt: "desc" } },
+  );
 }
 
 /** Stores a new article by `user` under a fresh slug. */
@@ -104,10 +79,15 @@ export async function insertArticle(
       .slice(0, 50) || "post";
   const slug = `${base}-${Date.now().toString(36)}`;
 
-  db._db.run(
-    "INSERT INTO articles (slug, title, body, status, author, likes, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?)",
-    [slug, title, content, status, user.email, 0, new Date().toISOString()],
-  );
+  db.articles.insert({
+    slug,
+    title,
+    body: content,
+    status,
+    author: user.email,
+    likes: 0,
+    createdAt: new Date(),
+  });
   // A first article ends onboarding: its nudge and follow-up emails are cancelled.
   const userId = user.id ?? userIdFor(user.email);
   if (status === "published" && userId !== null) {

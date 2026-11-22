@@ -240,18 +240,45 @@ export function getAppliedMigrations(db: Database): string[] {
 // db:migrate
 // ---------------------------------------------------------------------------
 
-export async function dbMigrate(opts: { dbPath: string; migrationsDir: string }): Promise<void> {
+export const SCHEMA_DRIFT_HINT =
+  "db/index.ts has changes the database does not: run `bun run db:push`";
+
+// True when the schema declares a table or column the database lacks. db:migrate runs only the
+// SQL files, so a schema edited without a push would otherwise go unnoticed until a query fails.
+export function schemaHasDrift(db: Database, schema: Record<string, TableDef>): boolean {
+  return Object.values(schema).some((tableDef) => {
+    const existing = db.query(`PRAGMA table_info(${quoteIdentifier(tableDef.name)})`).all() as {
+      name: string;
+    }[];
+    if (existing.length === 0) return true;
+    const names = new Set(existing.map((row) => row.name));
+    return Object.keys(tableDef.columns).some((name) => !names.has(name));
+  });
+}
+
+export async function dbMigrate(opts: {
+  dbPath: string;
+  migrationsDir: string;
+  // The schema from db/index.ts, when there is one, to point at db:push after migrating.
+  schema?: Record<string, TableDef>;
+}): Promise<void> {
   if (!existsSync(opts.migrationsDir)) {
     throw new CLIError(`Migrations directory not found: ${opts.migrationsDir}`);
   }
 
   const db = new Database(opts.dbPath);
   ensureMigrationsTable(db);
+  await applyPendingMigrations(db, opts.migrationsDir);
+  if (opts.schema !== undefined && schemaHasDrift(db, opts.schema)) {
+    console.log(kleur.yellow(SCHEMA_DRIFT_HINT));
+  }
+}
 
+async function applyPendingMigrations(db: Database, migrationsDir: string): Promise<void> {
   const applied = new Set(getAppliedMigrations(db));
 
   // Read all up-migration SQL files, sorted lexicographically (ascending filename).
-  const files = readdirSync(opts.migrationsDir)
+  const files = readdirSync(migrationsDir)
     .filter((f) => f.endsWith(".sql") && !f.endsWith(".down.sql"))
     .sort();
 
@@ -263,7 +290,7 @@ export async function dbMigrate(opts: { dbPath: string; migrationsDir: string })
   }
 
   for (const filename of pending) {
-    const sql = await Bun.file(join(opts.migrationsDir, filename)).text();
+    const sql = await Bun.file(join(migrationsDir, filename)).text();
     // Apply migration and record it inside a single transaction for atomicity.
     db.transaction(() => {
       db.exec(sql);

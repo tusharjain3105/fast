@@ -414,6 +414,13 @@ describe("create-fast: --db wires a todos page to the database", () => {
       expect(layout).not.toContain("fast:nav");
       // An unkeyed For matches rows by index; the docs say always key a row.
       expect(page).toContain("key={todo.id}");
+      // PRD-162: the schema uses the typed columns, and the server module the table API.
+      const schema = readFileSync(join(appDir, "db/index.ts"), "utf8");
+      expect(schema).toContain("column.uuid().primaryKey()");
+      expect(schema).toContain("column.timestamp().notNull().defaultNow()");
+      expect(server).toContain("db.todos.find(");
+      expect(server).toContain("db.todos.insert(");
+      expect(server).not.toContain("db._db");
     });
   }
 
@@ -1056,6 +1063,7 @@ describe("create-fast: the commands it prints are runnable", () => {
       build: "fast build",
       start: "fast start",
       "db:migrate": "fast db:migrate",
+      "db:push": "fast db:push",
       "db:seed": "fast db:seed",
       upgrade: "fast upgrade",
     });
@@ -1075,6 +1083,7 @@ describe("create-fast: the commands it prints are runnable", () => {
     await runScaffold(dir, "app");
     const { scripts } = JSON.parse(readFileSync(join(dir, "app", "package.json"), "utf8"));
     expect(scripts["db:migrate"]).toBeUndefined();
+    expect(scripts["db:push"]).toBeUndefined();
     expect(scripts["db:seed"]).toBeUndefined();
   });
 

@@ -310,7 +310,7 @@ export const GET = route(
 // server/todos.server.ts
 export const addTodo = rpc(
   z.tuple([z.string().trim().min(1, "A todo needs a title.").max(200)]),
-  async (title) => { db._db.run("INSERT INTO todos (title, done) VALUES (?, 0)", [title]); },
+  async (title) => { db.todos.insert({ title }); },
 );
 ```
 

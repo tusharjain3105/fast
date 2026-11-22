@@ -49,9 +49,7 @@ const cookieSession = createSession<SessionData>({
 async function get(request: Request): Promise<SessionData | null> {
   const data = await cookieSession.get(request);
   if (data === null) return null;
-  const account = db._db
-    .query("SELECT sessionsValidAfter FROM users WHERE email = ?")
-    .get(data.email) as { sessionsValidAfter: number } | null;
+  const account = db.users.findOne({ email: data.email });
   if (account === null) return null;
   if ((data.since ?? 0) < account.sessionsValidAfter) return null;
   return data;

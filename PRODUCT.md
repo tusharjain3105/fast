@@ -35,7 +35,7 @@ Fast is a **complete e2e framework** — one install, one mental model, everythi
 | Language | TypeScript + TSX |
 | Linter / Formatter | oxlint / `bun fmt` |
 | Server | Elysia (preferred), Hono, Express (adapters) |
-| Database | `createDb` on `bun:sqlite` (`@fast/core/server`); no bundled ORM, bring your own |
+| Database | `createDb` on `bun:sqlite` (`@fast/core/server`) with a typed table API; no bundled ORM, bring your own |
 | Auth | Better Auth (wrapped via fast/auth) |
 | Bundler | Bun bundler |
 | CSS | Bring your own (framework is CSS-agnostic) |
@@ -557,20 +557,51 @@ app.derive(async ({ cookies }) => ({
 import { join } from 'node:path'
 import { column, createDb, table } from '@fast/core/server'
 
-export default createDb({
-  url: join(import.meta.dir, 'app.db'),
-  schema: {
-    users: table('users', {
-      id:    column.integer().primaryKey().autoIncrement(),
-      name:  column.text().notNull(),
-      email: column.text().unique().notNull()
-    })
-  }
+const users = table('users', {
+  id:        column.uuid().primaryKey(),
+  email:     column.text().unique().notNull(),
+  role:      column.enum(['reader', 'admin']).notNull().default('reader'),
+  createdAt: column.timestamp().notNull().defaultNow()
 })
+
+const posts = table('posts', {
+  id:        column.integer().primaryKey().autoIncrement(),
+  authorId:  column.uuid().notNull().references(users.id, { onDelete: 'cascade' }),
+  title:     column.text().notNull(),
+  meta:      column.json<{ tags: string[] }>(),
+  published: column.boolean().notNull().default(false),
+  updatedAt: column.timestamp().notNull().defaultNow().onUpdateNow()
+})
+
+export default createDb({ url: join(import.meta.dir, 'app.db'), schema: { users, posts } })
 ```
 
 `createDb` wraps a `bun:sqlite` `Database` (`db._db`) and keeps the schema beside
-it for the CLI and the Studio database panel. Queries are SQL against `_db`.
+it for the CLI and the Studio database panel. Beyond SQLite's four storage types
+the schema knows `uuid`, `boolean`, `timestamp`, `json<T>` and `enum`, each stored
+in a plain SQLite type with a `CHECK` where one applies, plus foreign keys
+(`.references()`), expression defaults (`.default(sql\`...\`)`) and checks.
+`createDb` turns SQLite's foreign key enforcement on.
+
+### Typed table API
+```ts
+import db from '../db'
+
+const post = db.posts.insert({ authorId, title: 'Hello' })   // id, published, updatedAt filled in
+const drafts = db.posts.find({ authorId, published: false }, { orderBy: { updatedAt: 'desc' }, limit: 20 })
+db.posts.update({ id: post.id }, { published: true })        // updatedAt set to now
+const n = db.users.count({ role: 'admin' })
+const rows = db.sql`SELECT count(*) AS n FROM posts WHERE title LIKE ${'%fast%'}`   // bound
+```
+
+`db.<table>` exists for every table in the schema: `insert`, `insertMany`, `find`,
+`findOne`, `update`, `updateAll`, `delete`, `deleteAll` and `count`, with object
+`where` clauses (equality, arrays as `IN`, `null` as `IS NULL`). It is synchronous,
+like `bun:sqlite`, so it runs inside `db._db.transaction()`. Values map both ways
+(booleans, JSON, ISO timestamps, enums checked); constraint failures throw a
+`DbError` naming the table and column. `RowOf`, `InsertOf` and `UpdateOf` are
+inferred from the schema with no codegen. Joins and aggregates are SQL, through
+`db.sql` (bound parameters) or `db._db`.
 
 ### Bring your own ORM
 Fast ships no ORM. An app that wants Drizzle, Kysely or Prisma installs it and
@@ -580,11 +611,17 @@ come later as its own PRD.
 
 ### CLI
 ```bash
-bun fast db:push       # dev: create missing tables and columns from the schema
-bun fast db:migrate    # apply pending db/migrations/*.sql
+bun fast db:push       # dev: apply db/index.ts, creating missing tables and columns
+bun fast db:migrate    # run pending db/migrations/*.sql, and nothing else
 bun fast db:rollback   # revert last migration with its .down.sql
 bun fast db:seed       # run db/seed.ts
 ```
+
+`db:migrate` runs only the SQL files; a table or column added to `db/index.ts`
+reaches the database through `db:push` or a migration, and `db:migrate` says when
+the schema has something the database lacks. `db:push` refuses what SQLite cannot
+do in place (a foreign key on an existing table, an expression default on a new
+column of one) and points to a migration instead of rebuilding the table.
 
 The Studio database panel (`/__studio`) is the database UI.
 

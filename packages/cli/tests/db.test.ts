@@ -551,6 +551,80 @@ describe("db:migrate: pending migration application", () => {
   });
 });
 
+describe("db:migrate: schema drift hint", () => {
+  const HINT = "db/index.ts has changes the database does not: run `bun run db:push`";
+  let dbPath: string;
+  let migrationsDir: string;
+  let logged: string[];
+  let originalLog: typeof console.log;
+
+  beforeEach(() => {
+    dbPath = join(tmpDir, "test.db");
+    migrationsDir = join(tmpDir, "migrations");
+    mkdirSync(migrationsDir, { recursive: true });
+    writeFileSync(
+      join(migrationsDir, "001_create_users.sql"),
+      `CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL);`,
+    );
+    logged = [];
+    originalLog = console.log;
+    console.log = (...args: unknown[]) => void logged.push(args.join(" "));
+  });
+
+  afterEach(() => {
+    console.log = originalLog;
+  });
+
+  function hints(): string[] {
+    return logged.filter((line) => line.includes(HINT));
+  }
+
+  it("a column in the schema but not the database: prints the hint once, after migrating", async () => {
+    const schema = {
+      users: table("users", {
+        id: column.integer().primaryKey(),
+        name: column.text().notNull(),
+        email: column.text(),
+      }),
+    };
+    await dbMigrate({ dbPath, migrationsDir, schema });
+    expect(hints()).toHaveLength(1);
+    expect(logged.at(-1)).toContain(HINT);
+  });
+
+  it("a table in the schema but not the database: prints the hint", async () => {
+    const schema = {
+      users: table("users", { id: column.integer().primaryKey(), name: column.text() }),
+      posts: table("posts", { id: column.integer().primaryKey() }),
+    };
+    await dbMigrate({ dbPath, migrationsDir, schema });
+    expect(hints()).toHaveLength(1);
+  });
+
+  it("no pending migrations: still prints the hint when the schema has drifted", async () => {
+    await dbMigrate({ dbPath, migrationsDir });
+    logged = [];
+    const schema = {
+      users: table("users", { id: column.integer().primaryKey(), bio: column.text() }),
+    };
+    await dbMigrate({ dbPath, migrationsDir, schema });
+    expect(hints()).toHaveLength(1);
+  });
+
+  it("schema matches the database: prints no hint", async () => {
+    const schema = {
+      users: table("users", { id: column.integer().primaryKey(), name: column.text() }),
+    };
+    await dbMigrate({ dbPath, migrationsDir, schema });
+    expect(hints()).toHaveLength(0);
+  });
+
+  it("no schema given: prints no hint", async () => {
+    await dbMigrate({ dbPath, migrationsDir });
+    expect(hints()).toHaveLength(0);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // Task 3: db:rollback — revert the most recent migration
 // ---------------------------------------------------------------------------
