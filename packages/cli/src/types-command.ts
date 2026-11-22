@@ -7,6 +7,7 @@ import { readIconConfig } from "./icon-config";
 import { writeIconTypes } from "./icon-types";
 import { writeRouteMap } from "./route-map";
 import { resolveRoutesDir } from "./routes-dir";
+import { typedObjectEnabled } from "./routes-object-delivery";
 
 /** Writes the app's generated types; returns how many route files they cover. Throws on a broken route. */
 export function writeAppTypes(
@@ -18,7 +19,7 @@ export function writeAppTypes(
   // The same errors fast dev stops on: a conflict or a refused path override.
   index.entries();
   const files = index.files();
-  writeRouteMap(projectPath, files);
+  writeRouteMap(projectPath, files, { typedObject: typedObjectEnabled(fastConfig) });
   writeIconTypes(projectPath, { sets: readIconConfig(fastConfig).sets });
   return files.length;
 }

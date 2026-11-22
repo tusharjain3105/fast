@@ -55,6 +55,8 @@ export interface DevRenderModesOptions extends Pick<
   debounceMs?: number;
   /** For tests: the batch resolver. */
   resolve?: typeof resolveRenderModeBatch;
+  /** The `routes` map as the dev server holds it now (PRD-161). */
+  routes?: () => ResolveBatchOptions["routes"];
 }
 
 export interface DevRenderModes {
@@ -193,6 +195,7 @@ export function createDevRenderModes(options: DevRenderModesOptions): DevRenderM
             routesDir: options.routesDir,
             compile: options.compile,
             preferences: options.preferences,
+            routes: options.routes?.(),
             reportDeps: true,
             remember: false,
           },

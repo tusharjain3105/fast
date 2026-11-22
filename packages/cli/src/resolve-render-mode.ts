@@ -12,6 +12,7 @@ import { join } from "node:path";
 
 import type { IconCompileOptions } from "../../compiler/src/icons";
 import type { PreferenceSpec } from "../../core/src/preferences/spec";
+import type { _RoutesData } from "../../core/src/router/routes-object";
 import type { PrerenderSettings } from "./render-mode-child";
 import type { PageRequest, PageResult, Params } from "./render-mode-engine";
 import {
@@ -49,6 +50,8 @@ export interface ResolveBatchOptions {
   preferences?: PreferenceSpec[];
   /** Report each page's files (PageResult.deps): the dev server re-resolves when one changes. */
   reportDeps?: boolean;
+  /** The `routes` map the server installs (PRD-161), so a page reading it renders as served. */
+  routes?: _RoutesData | false;
   /**
    * Keep each auto result for cachedRenderMode(). True by default; the dev server keeps
    * them itself, so a result an edit made stale while it resolved is dropped.
@@ -58,7 +61,7 @@ export interface ResolveBatchOptions {
 
 export interface ResolveRenderModeInput extends Omit<
   ResolveBatchOptions,
-  "compile" | "prerender" | "preferences" | "reportDeps" | "remember"
+  "compile" | "prerender" | "preferences" | "reportDeps" | "remember" | "routes"
 > {
   /** The route pattern, e.g. `/posts/:slug`. */
   pattern: string;
@@ -113,6 +116,7 @@ async function runChild(
       compile: options.compile,
       prerender: options.prerender,
       preferences: options.preferences,
+      routes: options.routes,
       reportDeps: options.reportDeps,
     }),
   );

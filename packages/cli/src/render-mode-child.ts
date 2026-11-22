@@ -17,6 +17,7 @@ import { plugin } from "bun";
 
 import type { IconCompileOptions } from "../../compiler/src/icons";
 import type { PreferenceSpec } from "../../core/src/preferences/spec";
+import type { _RoutesData } from "../../core/src/router/routes-object";
 import { createEngine, type PageRequest, type PageResult } from "./render-mode-engine";
 import { LINE_PREFIX } from "./resolve-render-mode";
 
@@ -36,6 +37,8 @@ export interface ChildRequest {
   preferences?: PreferenceSpec[];
   /** Report each page's files, for the dev server's watcher. */
   reportDeps?: boolean;
+  /** The `routes` map the server installs (PRD-161). */
+  routes?: _RoutesData | false;
 }
 
 export interface PrerenderSettings {
@@ -86,6 +89,10 @@ async function main(): Promise<void> {
   if (request.prerender !== undefined) {
     const { _trustAppScripts } = await import("../../core/src/ssr/inline-sources");
     _trustAppScripts(request.prerender.scriptSrc);
+  }
+  if (request.routes !== undefined) {
+    const { _installRoutes } = await import("../../core/src/router/routes-object");
+    _installRoutes(request.routes);
   }
   if (request.preferences !== undefined) {
     const { _setPreferenceSpecs } = await import("../../core/src/preferences/server");

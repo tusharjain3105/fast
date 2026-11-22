@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 
+import type { _RoutesData } from "../../core/src/router/routes-object";
 import type { RouteFileInfo } from "../../core/src/router/scanner";
 
 export function routeMapPath(projectRoot: string): string {
@@ -54,8 +55,28 @@ function routeKeyTree(files: RouteFileInfo[]): RouteKeyTree {
 
 const IDENTIFIER = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
+// The route id keeps the file's `[name]` form, also under `export const path`; the runtime
+// map decides by the same test, so the type and the value cannot disagree.
 function hasParams(file: RouteFileInfo): boolean {
-  return /[:*]/.test(file.routePath);
+  return file.id.includes("[");
+}
+
+function routesDataOf(tree: RouteKeyTree): _RoutesData {
+  const node: Record<string, string | _RoutesData> = {};
+  for (const name of [...tree.keys()].sort()) {
+    const value = tree.get(name);
+    if (value instanceof Map) node[name] = routesDataOf(value);
+    else if (value !== undefined) node[name] = hasParams(value) ? value.id : value.routePath;
+  }
+  return node;
+}
+
+/**
+ * The `routes` object's runtime map (PRD-161), from the tree the type is rendered from: a
+ * static route's routed path, a param route's id (`/blogs/[slug]`), a folder per key level.
+ */
+export function routesData(files: RouteFileInfo[]): _RoutesData {
+  return routesDataOf(routeKeyTree(files));
 }
 
 function renderRouteKeyTree(tree: RouteKeyTree, indent: string): string[] {
@@ -87,8 +108,9 @@ function renderRoutesType(files: RouteFileInfo[]): string[] {
 export function renderRouteMap(
   files: RouteFileInfo[],
   outFile: string,
-  options: { config?: string } = {},
+  options: { config?: string; typedObject?: boolean } = {},
 ): string {
+  const typedObject = options.typedObject !== false;
   const sockets = new Map<string, string | undefined>();
   for (const file of files) {
     const own = file.exports.names.includes("socket")
@@ -113,7 +135,7 @@ export function renderRouteMap(
     .sort()
     .map((topic) => `    ${JSON.stringify(topic)}: ${(topics.get(topic) ?? []).join(" | ")};`);
   const coreTypes = [
-    ...(files.some(hasParams) ? ["_RouteFn"] : []),
+    ...(typedObject && files.some(hasParams) ? ["_RouteFn"] : []),
     ...(topicLines.length === 0 ? [] : ["_SocketSend"]),
   ];
   return [
@@ -135,7 +157,7 @@ export function renderRouteMap(
       : [
           `    config: typeof import(${JSON.stringify(importSpecifier(outFile, options.config))}) extends { default: infer C } ? C : never;`,
         ]),
-    ...renderRoutesType(files),
+    ...(typedObject ? renderRoutesType(files) : []),
     "  }",
     "}",
     "",
@@ -296,14 +318,24 @@ function writeRouteTypes(projectRoot: string, files: RouteFileInfo[]): boolean {
   return changed;
 }
 
-/** Writes the map only when it changed, so an unrelated edit does not churn the type checker. */
-export function writeRouteMap(projectRoot: string, files: RouteFileInfo[]): boolean {
+/**
+ * Writes the map only when it changed, so an unrelated edit does not churn the type checker.
+ * `typedObject: false` (fast.config.ts `routes.typedObject`) leaves the `routes` type out.
+ */
+export function writeRouteMap(
+  projectRoot: string,
+  files: RouteFileInfo[],
+  options: { typedObject?: boolean } = {},
+): boolean {
   const checkFile = routeCheckPath(projectRoot);
   const checkChanged = writeIfChanged(checkFile, renderRouteCheck(files, checkFile));
   const mapFile = routeMapPath(projectRoot);
   const configFile = join(projectRoot, "fast.config.ts");
   const config = existsSync(configFile) ? configFile : undefined;
-  const mapChanged = writeIfChanged(mapFile, renderRouteMap(files, mapFile, { config }));
+  const mapChanged = writeIfChanged(
+    mapFile,
+    renderRouteMap(files, mapFile, { config, typedObject: options.typedObject }),
+  );
   const typesChanged = writeRouteTypes(projectRoot, files);
   return checkChanged || mapChanged || typesChanged;
 }

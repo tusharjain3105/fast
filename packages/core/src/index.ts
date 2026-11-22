@@ -29,8 +29,10 @@ export interface TopicMap {}
 
 export type { Ctx, LoaderArgs, ParamsOf, RoutePath } from "./router/route-types";
 export {
-  routes,
+  _installRoutes,
   type _RouteFn,
+  type _RoutesData,
+  routes,
   type RouteHref,
   type RouteLinkOptions,
   type Routes,

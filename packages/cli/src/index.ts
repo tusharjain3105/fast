@@ -1221,6 +1221,25 @@ export default function Page() {
     // Dev parses the routes directory once and then re-reads one changed file at a time. A
     // conflict or a parse error at boot stops the server naming the files.
     const routeIndex = isDev ? createRouteIndex(routesDir, routesName) : null;
+    // PRD-161: dev holds the `routes` map here, installs it on the server and writes it into
+    // the browser's routes-object.ts; a built server installs the one its build made.
+    const routesDelivery = await import("./routes-object-delivery");
+    const { _installRoutes } = await import("../../core/src/router/routes-object");
+    const typedObject = routesDelivery.typedObjectEnabled(fastConfig);
+    let devRoutesMap: import("../../core/src/router/routes-object")._RoutesData | false | null =
+      null;
+    let devRoutesJson = "";
+    // True when the map changed, which the browsers then hear about.
+    function refreshRoutesMap(): boolean {
+      if (routeIndex === null) return false;
+      const next = routesDelivery.routesRuntimeData(routeIndex.files(), fastConfig);
+      const json = JSON.stringify(next);
+      if (Object.is(json, devRoutesJson)) return false;
+      devRoutesMap = next;
+      devRoutesJson = json;
+      _installRoutes(next);
+      return true;
+    }
     if (routeIndex !== null) {
       try {
         routeIndex.entries();
@@ -1228,7 +1247,8 @@ export default function Page() {
         console.error(kleur.red(`[routes] ${e instanceof Error ? e.message : String(e)}`));
         process.exit(1);
       }
-      writeRouteMap(projectPath, routeIndex.files());
+      writeRouteMap(projectPath, routeIndex.files(), { typedObject });
+      refreshRoutesMap();
       writeIconTypes(projectPath, { sets: iconSets });
       noteLegacyAliases(
         [...routeIndex.files(), ...routeIndex.legacyFiles()],
@@ -4291,7 +4311,11 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
               try {
                 const file = Bun.file(filePath);
                 if (await file.exists()) {
-                  const contents = await file.text();
+                  let contents = await file.text();
+                  // PRD-161: the map as dev holds it now, and the hook a route change reaches.
+                  if (routesDelivery.isRoutesObjectModule(filePath)) {
+                    contents = routesDelivery.devRoutesObjectSource(contents, devRoutesMap);
+                  }
                   const loader = filePath.endsWith(".tsx") ? "tsx" : "ts";
                   const js = await transpileForBrowser(contents, loader);
                   return new Response(remapImports(js, filePath), {
@@ -6010,6 +6034,7 @@ export default undefined;
         routesDir,
         compile: { ssr: ssrTemplates, icons: iconOptions },
         preferences: [...documentConfig.preferences],
+        routes: () => devRoutesMap ?? undefined,
         renderDefault: readRenderDefault(fastConfig),
         recordDir: join(projectPath, ".fast"),
         warn: (line) => console.warn(kleur.yellow(`[render] ${line}`)),
@@ -6075,7 +6100,9 @@ export default undefined;
           devGeneration += 1;
           if (routesFile !== null) routeIndex?.update(routesFile);
           if (routeIndex !== null) {
-            writeRouteMap(projectPath, routeIndex.files());
+            writeRouteMap(projectPath, routeIndex.files(), { typedObject });
+            // Ahead of the update the change queues, so a swapped module reads the new map.
+            if (refreshRoutesMap()) broadcastRaw(`routes:${devRoutesJson}`);
             noteLegacyAliases(
               [...routeIndex.files(), ...routeIndex.legacyFiles()],
               routesDir,
@@ -6340,7 +6367,14 @@ export default undefined;
     const { createRouteIndex, flowStepCollisions } = await import("../../core/src/router/scanner");
     const { writeRouteMap } = await import("./route-map");
     const routeIndex = createRouteIndex(routesDir, routesName);
-    writeRouteMap(projectPath, routeIndex.files());
+    const routesDelivery = await import("./routes-object-delivery");
+    writeRouteMap(projectPath, routeIndex.files(), {
+      typedObject: routesDelivery.typedObjectEnabled(fastConfig),
+    });
+    // PRD-161: one map for the pre-render here, the client bundle and the built server.
+    const routesMap = routesDelivery.routesRuntimeData(routeIndex.files(), fastConfig);
+    const { _installRoutes } = await import("../../core/src/router/routes-object");
+    _installRoutes(routesMap);
     const { writeIconTypes } = await import("./icon-types");
     writeIconTypes(projectPath, { sets: iconSets });
     const { createUnknownExportNotifier } = await import("./route-export-warnings");
@@ -6578,12 +6612,16 @@ if (await _loadRouteFor(location.pathname)) {
         ? "null"
         : `{ filePath: ${JSON.stringify(relative(projectPath, flowLinkFile))}, load: () => ${idFor(relative(projectPath, flowLinkFile))} }`;
 
+    // PRD-161: first, so a route module reading `routes` as it loads finds the map.
+    const routesInstallPath = pathResolve(outDir, "routes-install.ts");
+    await Bun.write(routesInstallPath, routesDelivery.routesInstallSource(routesMap, "@fast/core"));
     const manifestSource = `
 // Auto-generated route manifest. Do not edit.
 //
 // Paths are project-relative so a build made on one machine runs on another;
 // the imports below are the build machine's, and exist only to make the
 // bundler include these modules.
+import ${JSON.stringify(routesInstallPath)};
 ${moduleImports.join("\n")}
 
 export const version = ${routeManifest.version};
@@ -6770,6 +6808,7 @@ export const flowLinkPage = ${flowLinkEntry};
         asset: "[name]-[hash].[ext]",
       },
       plugins: [
+        routesDelivery.routesObjectPlugin(routesMap),
         serverModulePlugin,
         nodeStubPlugin,
         monorepoStubPlugin,
@@ -6802,6 +6841,14 @@ export const flowLinkPage = ${flowLinkEntry};
       process.exit(1);
     } else {
       console.log(kleur.green(`✅ Build complete in ${duration}ms! Assets saved to ${outDir}\n`));
+      const clientTexts = await Promise.all(
+        buildResult.outputs.filter((o) => o.path.endsWith(".js")).map((o) => o.text()),
+      );
+      console.log(
+        kleur.dim(
+          routesDelivery.routesMapReport(routesMap, routesDelivery.routesShipped(clientTexts)),
+        ),
+      );
 
       console.log(kleur.bold("Pages compiled:"));
       for (const r of routes) {
@@ -6910,6 +6957,7 @@ export const flowLinkPage = ${flowLinkEntry};
             routesDir,
             compile: { ssr: ssrTemplates, icons: iconOptions },
             preferences: [...documentConfig.preferences],
+            routes: routesMap,
             prerender: {
               scriptSrc: [...scriptSrc],
               inlineSlot: (await import("../../core/src/ssr/inline-sources"))._INLINE_SLOT,

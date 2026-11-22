@@ -227,6 +227,13 @@ export interface FastRoutesConfig {
    * Default: true
    */
   ariaCurrent?: boolean;
+  /**
+   * Generate the `routes` object (`routes.about` is `"/about"`) and its type from the route
+   * scan. `false` generates neither, and reading `routes` throws an error naming this switch.
+   *
+   * Default: true
+   */
+  typedObject?: boolean;
 }
 
 /** Fast Studio, as an object. */

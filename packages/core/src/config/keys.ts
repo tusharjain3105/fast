@@ -327,6 +327,14 @@ export const CONFIG_KEYS = [
     summary: 'Give the link to the current page `aria-current="page"`. `false` turns it off.',
   },
   {
+    path: "routes.typedObject",
+    type: "boolean",
+    accepts: ["boolean"],
+    defaultValue: true,
+    defaultText: "true",
+    summary: "Generate the `routes` object and its type from the route scan. `false` turns it off.",
+  },
+  {
     path: "studio",
     type: "boolean or object",
     accepts: ["boolean", "object"],

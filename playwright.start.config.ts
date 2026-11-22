@@ -35,6 +35,7 @@ export default defineConfig({
     "validation.spec.ts",
     "form-posts.spec.ts",
     "body-post.spec.ts",
+    "routes-object.spec.ts",
   ],
   timeout: 30_000,
   retries: 1,
