@@ -53,6 +53,27 @@ Commit `294a482d`, after one review.
 ### What running it found
 
 - A route is a param route when its id contains `[` (same test for the type and the runtime).
-- Known limits: a third-party package prebundled in dev that reads `routes` gets its own core copy
-  without the map; `env.ts` runs before the map is installed in a built server, so it cannot read
+- Known limit: `env.ts` runs before the map is installed in a built server, so it cannot read
   `routes` at top level.
+
+## Task 3: docs and migration, done 2026-11-22
+
+Commits `51293551`, `3d38e71e`. All three tasks pass.
+
+### What shipped
+
+- `docs/routing/linking-with-routes.mdx`, linked from the docs index, navigation, export-based routing
+  and `RoutePath`; `PRODUCT.md`.
+- create-fast templates and the blog starter use `routes.*` for internal links, form actions and
+  redirects; external links, `#` anchors and API fetches stay strings.
+- Task 2 follow-ups: special characters in URLs round-trip in the injected map (U+2028/2029 escaped);
+  "shipped" comes from the bundler's metafile, not a text search; dev's npm prebundle keeps
+  `@fast/core` external, so a prebundled package shares the page's core (and its map, and its
+  reactive state).
+
+### What running it found
+
+- Map sizes: blog starter 401 B (now shipped, its nav uses `routes`), plain template 40 B, plain-full
+  130 B.
+- `verify:scaffold` needs `MISE_ACTIONLINT_VERSION` set on this machine (mise has no actionlint
+  version for the directory).
