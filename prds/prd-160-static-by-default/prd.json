@@ -1,0 +1,42 @@
+[
+  {
+    "category": "functional",
+    "description": "Resolve a page's mode: extend PRD-105's tracker to route params, query and url reads and to data loads (loader, query, rpc, fetch, createDb reads, Fast.server), combine it with the source check of the page, its layouts, middleware and local imports, and return static or ssr with the first blocking read and its file:line",
+    "steps": [
+      "Step 1: Write core and CLI tests on fixture pages: pure page static; cookie, header, session, query, params, middleware read, layout read, loader, query(), rpc(), fetch, .server import, createDb read each give ssr with the right reason and file:line; declared modes are returned unchanged",
+      "Step 2: Extend the tracker and add data-load recording during a tracked render",
+      "Step 3: Implement one resolver used by every caller, replacing the hardcoded ?? \"ssr\" defaults"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Build and serve: fast build resolves every undeclared page, pre-renders the static ones through the existing static path and prints the route table; fast start serves them; render.default: \"ssr\" in fast.config.ts restores the old default",
+    "steps": [
+      "Step 1: Write CLI tests for the route table, render.default validation and off switch, declared modes winning, and fast start serving auto-static pages; a production e2e that pure fixture pages are static and hydrate while a cookie-reading page stays ssr",
+      "Step 2: Wire the resolver into fast build and the static pre-render path without rendering a page twice",
+      "Step 3: Add render.default to the typed config and its docs row"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Dev parity and frozen values: fast dev serves each page in its resolved mode and re-resolves on change; X-Fast-Render-Mode, the mini studio, Studio's Speed report, Studio's routes list and MCP list_routes show the resolved mode and reason; Date, Math.random and randomUUID read during a static render warn once with file:line",
+    "steps": [
+      "Step 1: Write tests: dev and start agree on every fixture page; editing a page to read a cookie flips it to ssr in dev; the frozen-value warning fires once per page; Speed report and mini studio show 'static (auto)' or 'ssr (auto)' with the reason",
+      "Step 2: Implement dev resolution with a per-page cache invalidated by the watcher",
+      "Step 3: Implement the frozen-value warning and the Studio, mini studio and MCP displays"
+    ],
+    "passes": false
+  },
+  {
+    "category": "non-functional",
+    "description": "Docs and migration: rendering docs, PRODUCT.md, templates and starters drop redundant renderMode lines, roadmap updated; every suite and verify:scaffold green",
+    "steps": [
+      "Step 1: Update docs/rendering, PRODUCT.md, create-fast templates and starters",
+      "Step 2: Run bun run check, bun run test, the main, production and start Playwright configs and verify:scaffold",
+      "Step 3: Record build-time cost and any page that changed mode in the starters in the solution note"
+    ],
+    "passes": false
+  }
+]
