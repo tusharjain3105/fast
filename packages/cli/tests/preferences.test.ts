@@ -40,10 +40,8 @@ export default defineConfig({
 const PAGES: Record<string, string> = {
   "routes/_layout.tsx": `import "./app.css";\nexport default function Layout({ children }) { return <div>{children}</div>; }\n`,
   "routes/app.css": `[data-theme="dark"] body { background: #000; }\n`,
-  // Declared ssr: the per-request page; a page reading only a preference is static by default.
   "routes/live.tsx":
     `import { preference } from "@fast/core";\n` +
-    `export const renderMode = "ssr";\n` +
     `export default function Live() { const theme = preference("theme"); return <p id="t">{String(theme.value)}</p>; }\n`,
   "routes/still.tsx":
     `export const renderMode = "static";\n` +

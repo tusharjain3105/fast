@@ -3,6 +3,7 @@
 // server (fast dev, fast start, fast build), so a browser bundle never imports it.
 
 import { serverStorage } from "../server/context";
+import { _noteRenderRead } from "../ssr/read-probe";
 import { isTrackedFill } from "../ssr/tracked-fill";
 import { _setServerPreference, _undeclaredPreference, type Preference } from "./preference";
 import { type PreferenceSpec, type PreferenceValue, validPreference } from "./spec";
@@ -21,6 +22,9 @@ export function _setPreferenceSpecs(list: readonly PreferenceSpec[]): void {
 // ---------------------------------------------------------------------------
 
 function serverChoice(spec: PreferenceSpec): PreferenceValue {
+  // PRD-160: the visitor's choice, so a page reading one is not resolved static. Only a
+  // strict tracked render listens; a cache fill still renders the default below.
+  _noteRenderRead("request", `preference "${spec.name}"`);
   const context = serverStorage.getStore();
   // A cache fill is served to every visitor: it renders the default, and the head script
   // applies each visitor's own choice. Checked first, so the fill records no cookie read.

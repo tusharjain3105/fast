@@ -25,6 +25,7 @@ const imports = {
   rpc: `import { rpc } from "${CORE}/rpc/marker";`,
   createDb: `import { createDb } from "${CORE}/db";`,
   Fast: `import { Fast } from "${CORE}/server/context";`,
+  preference: `import { preference } from "${CORE}/preferences/preference";`,
 };
 
 function page(body: string, head = ""): string {
@@ -48,6 +49,10 @@ ${body}
 
 const FILES: Record<string, string> = {
   "routes/about.tsx": page(`  return h("h1", null, "About us");`),
+  "routes/themed.tsx": page(
+    `  const theme = preference("theme").value;\n  return h("p", null, String(theme));`,
+    imports.preference,
+  ),
   "routes/cookie.tsx": page(
     `  const theme = server?.cookies.get("theme");\n  return h("p", null, String(theme));`,
     imports.server,
@@ -464,6 +469,37 @@ describe("resolveRenderMode(): a subprocess does the work", () => {
     expect(spin?.[0]).toMatchObject({ mode: "ssr", reason: "render timed out", path: "/spin" });
     expect(about?.[0]).toMatchObject({ mode: "static", path: "/about" });
     expect(Date.now() - started).toBeLessThan(10_000);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 2 review: a preference is the visitor's, so reading one is a request read
+// ---------------------------------------------------------------------------
+
+describe("resolveRenderModeBatch(): preferences", () => {
+  const THEME = {
+    name: "theme",
+    cookie: "fast-pref-theme",
+    values: ["light", "dark"],
+    default: "light",
+    target: { attribute: "data-theme" },
+  };
+
+  it("a page rendering preference(name).value: ssr, naming it and its line", async () => {
+    const [themed, about] = await resolveRenderModeBatch(
+      { root: ROOT, routesDir: ROUTES, preferences: [THEME] },
+      [
+        { file: join(ROOT, "routes/themed.tsx"), pattern: "/themed" },
+        { file: join(ROOT, "routes/about.tsx"), pattern: "/about" },
+      ],
+    );
+    expect(themed?.[0]).toMatchObject({
+      mode: "ssr",
+      source: "auto",
+      reason: 'reads preference "theme"',
+      at: lineOf("routes/themed.tsx", 'preference("theme")'),
+    });
+    expect(about?.[0]).toMatchObject({ mode: "static", source: "auto" });
   });
 });
 

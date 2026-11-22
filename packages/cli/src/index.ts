@@ -3387,6 +3387,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
               ? cachedRenderMode(
                   pathResolve(projectPath, route.filePath),
                   metaModule.renderMode || undefined,
+                  url.pathname,
                 ).mode
               : "ssr";
           if (served !== null) served.mode = pageRenderMode;
@@ -4832,9 +4833,13 @@ export default undefined;
 
       // What renderPage would do for this module, with nothing to await: an
       // "ssr" page with a default export, no loader and no module query.
-      function isPlainSsrPage(module: Record<string, unknown>, file: string): boolean {
+      function isPlainSsrPage(
+        module: Record<string, unknown>,
+        file: string,
+        path: string,
+      ): boolean {
         // As renderPage reads it: any falsy renderMode is undeclared.
-        const mode = cachedRenderMode(file, module.renderMode || undefined).mode;
+        const mode = cachedRenderMode(file, module.renderMode || undefined, path).mode;
         if (!module.default || !Object.is(mode, "ssr")) return false;
         if (typeof module.loader === "function") return false;
         for (const key of Object.keys(module)) {
@@ -4871,7 +4876,7 @@ export default undefined;
         const pageModule = loadedNow(route.load?.());
         if (
           pageModule === null ||
-          !isPlainSsrPage(pageModule, pathResolve(projectPath, route.filePath))
+          !isPlainSsrPage(pageModule, pathResolve(projectPath, route.filePath), path)
         )
           return null;
         const layouts: LayoutComponent[] = [];
@@ -6857,9 +6862,9 @@ export const flowLinkPage = ${flowLinkEntry};
             root: projectPath,
             routesDir,
             compile: { ssr: ssrTemplates, icons: iconOptions },
+            preferences: [...documentConfig.preferences],
             prerender: {
               scriptSrc: [...scriptSrc],
-              preferences: [...documentConfig.preferences],
               inlineSlot: (await import("../../core/src/ssr/inline-sources"))._INLINE_SLOT,
             },
           },
@@ -6878,7 +6883,7 @@ export const flowLinkPage = ${flowLinkEntry};
       }
 
       const tablePages: import("./build-render-modes").TablePage[] = [];
-      const autoModes = new Map<string, import("./resolved-render-mode").RenderModeResolution>();
+      const autoPages: { file: string; pattern: string; tableIndex: number }[] = [];
       for (const { index, module: mod } of pageModules) {
         const r = routes[index];
         if (r === undefined) continue;
@@ -6890,18 +6895,8 @@ export const flowLinkPage = ${flowLinkEntry};
         } else if (paths === undefined) {
           tablePages.push({ route, paths: [], off: true });
         } else {
+          autoPages.push({ file: r.filePath, pattern: r.path, tableIndex: tablePages.length });
           tablePages.push({ route, paths });
-          const blocked = paths.find((path) => path.mode !== "static");
-          const summary = blocked ?? paths[0];
-          if (summary !== undefined) {
-            const { mode, source, reason, at } = summary;
-            autoModes.set(r.filePath, {
-              mode,
-              source,
-              ...(reason === undefined ? {} : { reason }),
-              ...(at === undefined ? {} : { at }),
-            });
-          }
         }
         const prerendered = (paths ?? []).flatMap((path) =>
           path.mode === "static" && path.content !== undefined
@@ -6945,10 +6940,8 @@ export const flowLinkPage = ${flowLinkEntry};
           console.warn(kleur.yellow(`  ⚠ Skipped static pre-render for ${r.path}: ${err}`));
         }
       }
-      if (renderDefault === "auto") renderModes.writeRenderModes(outDir, projectPath, autoModes);
-      if (tablePages.length > 0) {
-        console.log(`\n${renderModes.formatRouteTable(renderModes.routeTableRows(tablePages))}\n`);
-      }
+      // A path the pre-render skipped is answered live: recorded and shown as ssr.
+      const skippedReasons = new Map<string, string>();
       if (staticRoutes.length > 0) {
         // A pre-rendered page that reads preference(name) renders its default (PRD-144).
         const { _setPreferenceSpecs } = await import("../../core/src/preferences/server");
@@ -6958,7 +6951,10 @@ export const flowLinkPage = ${flowLinkEntry};
           staticResults = await prerenderStaticRoutes(staticRoutes, {
             outputDir: pathResolve(outDir, "static"),
             manifest: assetManifest,
-            onSkip: (path) => skippedStaticPaths.push(path),
+            onSkip: (path, reason) => {
+              skippedStaticPaths.push(path);
+              skippedReasons.set(path, reason);
+            },
             bootScript: bootScriptFor(clientManifest.entry),
             titleConfig,
             seo: siteSeo?.config,
@@ -6982,6 +6978,32 @@ export const flowLinkPage = ${flowLinkEntry};
         for (const res of staticResults) {
           console.log(kleur.dim(`  [static] ${res.path.padEnd(25, " ")} → ${res.file}`));
         }
+      }
+      const autoRecord = new Map<string, import("./build-render-modes").RecordedPage>();
+      for (const { file, pattern, tableIndex } of autoPages) {
+        const tablePage = tablePages[tableIndex];
+        if (tablePage === undefined) continue;
+        const recorded = renderModes.recordedPage(pattern, tablePage.paths, skippedReasons);
+        if (recorded === null) continue;
+        autoRecord.set(file, recorded);
+        if (recorded.paths !== undefined) {
+          tablePages[tableIndex] = {
+            route: tablePage.route,
+            paths: Object.entries(recorded.paths).map(([path, resolution]) => ({
+              path,
+              ...resolution,
+            })),
+          };
+        } else {
+          tablePages[tableIndex] = {
+            route: tablePage.route,
+            paths: [{ path: pattern, ...recorded }],
+          };
+        }
+      }
+      if (renderDefault === "auto") renderModes.writeRenderModes(outDir, projectPath, autoRecord);
+      if (tablePages.length > 0) {
+        console.log(`\n${renderModes.formatRouteTable(renderModes.routeTableRows(tablePages))}\n`);
       }
 
       // PRD-127: sitemap.xml and robots.txt beside the copied public files, which

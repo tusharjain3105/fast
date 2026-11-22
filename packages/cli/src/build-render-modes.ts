@@ -6,7 +6,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 
 import type { RenderModeResolution } from "./resolved-render-mode";
-import { _rememberRenderMode, isRenderMode } from "./resolved-render-mode";
+import { _rememberPathModes, _rememberRenderMode, isRenderMode } from "./resolved-render-mode";
 
 export type RenderDefault = "auto" | "ssr";
 
@@ -99,17 +99,62 @@ export function routeDisplay(pattern: string): string {
     .join("/");
 }
 
+/** A page in the record: its own resolution and, for a params() page, each listed path's. */
+export interface RecordedPage extends RenderModeResolution {
+  paths?: Record<string, RenderModeResolution>;
+}
+
+function plain(resolution: RenderModeResolution): RenderModeResolution {
+  const out: RenderModeResolution = { mode: resolution.mode, source: resolution.source };
+  if (resolution.reason !== undefined) out.reason = resolution.reason;
+  if (resolution.at !== undefined) out.at = resolution.at;
+  return out;
+}
+
+/**
+ * A page's record from its resolved paths and the paths the pre-render skipped:
+ * a skipped path is served live, so it is ssr. The page is ssr when any path is.
+ */
+export function recordedPage(
+  pattern: string,
+  paths: readonly TablePath[],
+  skipped: ReadonlyMap<string, string>,
+): RecordedPage | null {
+  const served = paths.map((path): TablePath => {
+    const reason = skipped.get(path.path);
+    if (path.mode !== "static" || reason === undefined) return path;
+    return { path: path.path, mode: "ssr", source: "auto", reason: `not pre-rendered: ${reason}` };
+  });
+  const first = served[0];
+  if (first === undefined) return null;
+  const page: RecordedPage = plain(served.find((path) => path.mode !== "static") ?? first);
+  if (served.some((path) => path.path !== pattern)) {
+    page.paths = Object.fromEntries(served.map((path) => [path.path, plain(path)]));
+  }
+  return page;
+}
+
 /** Writes each page's auto resolution, keyed by its file relative to the project. */
 export function writeRenderModes(
   outDir: string,
   projectPath: string,
-  resolved: ReadonlyMap<string, RenderModeResolution>,
+  resolved: ReadonlyMap<string, RecordedPage>,
 ): void {
-  const record: Record<string, RenderModeResolution> = {};
-  for (const [file, resolution] of resolved) {
-    record[relative(projectPath, file).split("\\").join("/")] = resolution;
+  const record: Record<string, RecordedPage> = {};
+  for (const [file, page] of resolved) {
+    record[relative(projectPath, file).split("\\").join("/")] = page;
   }
   writeFileSync(join(outDir, RENDER_MODES_FILE), `${JSON.stringify(record, null, 2)}\n`);
+}
+
+function readResolution(value: unknown): RenderModeResolution | null {
+  const resolution = value as Partial<RenderModeResolution> | null;
+  if (resolution === null || typeof resolution !== "object") return null;
+  if (!isRenderMode(resolution.mode)) return null;
+  const entry: RenderModeResolution = { mode: resolution.mode, source: "auto" };
+  if (typeof resolution.reason === "string") entry.reason = resolution.reason;
+  if (typeof resolution.at === "string") entry.at = resolution.at;
+  return entry;
 }
 
 /**
@@ -129,13 +174,20 @@ export function loadRenderModes(distDir: string, projectPath: string): number {
   if (record === null || typeof record !== "object") return 0;
   let count = 0;
   for (const [page, value] of Object.entries(record as Record<string, unknown>)) {
-    const resolution = value as Partial<RenderModeResolution> | null;
-    if (resolution === null || !isRenderMode(resolution.mode)) continue;
-    const entry: RenderModeResolution = { mode: resolution.mode, source: "auto" };
-    if (typeof resolution.reason === "string") entry.reason = resolution.reason;
-    if (typeof resolution.at === "string") entry.at = resolution.at;
-    _rememberRenderMode(page, entry);
-    _rememberRenderMode(resolve(projectPath, page), entry);
+    const entry = readResolution(value);
+    if (entry === null) continue;
+    const listed = (value as { paths?: unknown }).paths;
+    const paths = new Map<string, RenderModeResolution>();
+    if (listed !== null && typeof listed === "object") {
+      for (const [path, pathValue] of Object.entries(listed as Record<string, unknown>)) {
+        const pathEntry = readResolution(pathValue);
+        if (pathEntry !== null) paths.set(path, pathEntry);
+      }
+    }
+    for (const key of [page, resolve(projectPath, page)]) {
+      _rememberRenderMode(key, entry);
+      if (paths.size > 0) _rememberPathModes(key, paths);
+    }
     count++;
   }
   return count;

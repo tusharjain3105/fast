@@ -88,6 +88,24 @@ export default function Doc(props: { params: { slug: string } }): Node {
   return next();
 }
 `,
+  // One path reads the request: each path is served in its own mode.
+  "routes/mixed/[slug].tsx": `import { server } from "@fast/core";
+export function params(): { slug: string }[] {
+  return [{ slug: "a" }, { slug: "b" }];
+}
+export default function Mixed(props: { params: { slug: string } }): Node {
+  const extra = props.params.slug === "b" ? String(server?.cookies.get("theme") ?? "none") : "";
+  return <p>mixed {props.params.slug} {extra}</p>;
+}
+`,
+  // A params() entry that names no slug: resolved static, but the build cannot write it.
+  "routes/gaps/[slug].tsx": `export function params(): Record<string, string>[] {
+  return [{ slug: "a" }, { other: "x" }];
+}
+export default function Gap(props: { params: Record<string, string> }): Node {
+  return <p>gap {props.params.slug ?? "none"}</p>;
+}
+`,
   "routes/served.tsx": `export const navigation = "server";
 export default function Served(): Node { return <p>served</p>; }
 `,
@@ -179,6 +197,13 @@ async function start(app: string): Promise<StartedServer> {
   return { get: (path, headers = {}) => fetch(`${base}${path}`, { headers }), stop };
 }
 
+interface RecordedPage {
+  mode: string;
+  source?: string;
+  reason?: string;
+  paths?: Record<string, { mode: string; source?: string; reason?: string }>;
+}
+
 // The document with the page's own chunk name, the one part that differs between two pages.
 function withoutPageChunk(html: string): string {
   return html.replace(/\/routes\/twin-(?:auto|declared)-[a-z0-9]+\.js/g, "/routes/twin.js");
@@ -263,6 +288,30 @@ describe("fast build: undeclared pages resolve, static ones are pre-rendered", (
     // Declared pages carry their mode in their export.
     expect(record["routes/admin.tsx"]).toBeUndefined();
   });
+
+  it("records a params() page's paths, each with its own mode", () => {
+    const record = JSON.parse(
+      readFileSync(join(app, ".fast", "dist", "render-modes.json"), "utf8"),
+    ) as Record<string, RecordedPage>;
+    const mixed = record["routes/mixed/[slug].tsx"];
+    expect(mixed?.mode).toBe("ssr");
+    expect(mixed?.paths?.["/mixed/a"]).toEqual({ mode: "static", source: "auto" });
+    expect(mixed?.paths?.["/mixed/b"]?.mode).toBe("ssr");
+    expect(existsSync(staticFile(app, "/mixed/a"))).toBe(true);
+    expect(existsSync(staticFile(app, "/mixed/b"))).toBe(false);
+  });
+
+  it("a path resolved static whose pre-render was skipped is recorded ssr", () => {
+    const record = JSON.parse(
+      readFileSync(join(app, ".fast", "dist", "render-modes.json"), "utf8"),
+    ) as Record<string, RecordedPage>;
+    const gaps = record["routes/gaps/[slug].tsx"];
+    expect(gaps?.mode).toBe("ssr");
+    expect(gaps?.paths?.["/gaps/a"]?.mode).toBe("static");
+    expect(gaps?.paths?.["/gaps/:slug"]?.mode).toBe("ssr");
+    expect(gaps?.paths?.["/gaps/:slug"]?.reason).toStartWith("not pre-rendered: ");
+    expect(gaps?.reason).toStartWith("not pre-rendered: ");
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -315,6 +364,18 @@ describe("fast start: auto-static pages are served from the build", () => {
     const nav = await server.get("/served", { "x-fast-nav": "1" });
     expect(nav.headers.get("content-type")).toContain("application/json");
     expect(JSON.stringify(await nav.json())).toContain("served");
+  });
+
+  it("a params() page with mixed paths: each path served in its own mode", async () => {
+    const a = await server.get("/mixed/a");
+    expect(a.headers.get("x-fast-cache")).toBe("HIT");
+    const aNav = await server.get("/mixed/a", { "x-fast-nav": "1" });
+    expect(aNav.headers.get("x-fast-cache")).not.toBeNull();
+    const b = await server.get("/mixed/b", { cookie: "theme=dark" });
+    expect(b.headers.get("x-fast-cache")).toBeNull();
+    expect(await b.text()).toContain("dark");
+    const bNav = await server.get("/mixed/b", { "x-fast-nav": "1" });
+    expect(bNav.headers.get("x-fast-cache")).toBeNull();
   });
 
   it("an ssr page is rendered per request", async () => {

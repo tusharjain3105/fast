@@ -11,9 +11,14 @@
 import { join } from "node:path";
 
 import type { IconCompileOptions } from "../../compiler/src/icons";
+import type { PreferenceSpec } from "../../core/src/preferences/spec";
 import type { PrerenderSettings } from "./render-mode-child";
 import type { PageRequest, PageResult, Params } from "./render-mode-engine";
-import { _rememberRenderMode, type RenderModeResolution } from "./resolved-render-mode";
+import {
+  _rememberPathModes,
+  _rememberRenderMode,
+  type RenderModeResolution,
+} from "./resolved-render-mode";
 
 export {
   cachedRenderMode,
@@ -40,9 +45,14 @@ export interface ResolveBatchOptions {
   compile?: { ssr?: boolean; icons?: IconCompileOptions };
   /** `fast build`'s pre-render settings: each static path comes back with its markup. */
   prerender?: PrerenderSettings;
+  /** The app's preferences (fast.config.ts), declared in the child as the server declares them. */
+  preferences?: PreferenceSpec[];
 }
 
-export interface ResolveRenderModeInput extends Omit<ResolveBatchOptions, "compile" | "prerender"> {
+export interface ResolveRenderModeInput extends Omit<
+  ResolveBatchOptions,
+  "compile" | "prerender" | "preferences"
+> {
   /** The route pattern, e.g. `/posts/:slug`. */
   pattern: string;
   pageFile: string;
@@ -93,6 +103,7 @@ async function runChild(
       pages,
       compile: options.compile,
       prerender: options.prerender,
+      preferences: options.preferences,
     }),
   );
   await child.stdin.end();
@@ -195,6 +206,12 @@ export async function resolveRenderModeBatch(
     if (first === undefined || first.source !== "auto") continue;
     const ssr = results.find((result) => result.mode !== "static");
     _rememberRenderMode(page.file, resolutionOf(ssr ?? first));
+    if (results.some((result) => result.path !== page.pattern)) {
+      _rememberPathModes(
+        page.file,
+        new Map(results.map((result) => [result.path, resolutionOf(result)])),
+      );
+    }
   }
   return out;
 }

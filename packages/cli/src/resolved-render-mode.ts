@@ -37,22 +37,45 @@ const NOT_RESOLVED: RenderModeResolution = {
 // Keyed by page file. Filled by resolveRenderMode(); the dev server's watcher
 // forgets a page when it, a layout or an import changes.
 const resolved = new Map<string, RenderModeResolution>();
+// A params() page's listed paths, each with its own resolution, by page file.
+const resolvedPaths = new Map<string, ReadonlyMap<string, RenderModeResolution>>();
 
 /** Records a page's auto resolution for cachedRenderMode(). Internal to the resolver. */
 export function _rememberRenderMode(pageFile: string, resolution: RenderModeResolution): void {
   resolved.set(pageFile, resolution);
 }
 
+/** Records the resolution of each listed path of a params() page. Internal to the resolver. */
+export function _rememberPathModes(
+  pageFile: string,
+  paths: ReadonlyMap<string, RenderModeResolution>,
+): void {
+  resolvedPaths.set(pageFile, paths);
+}
+
 /** Drops a page's remembered resolution, or every one with no argument. */
 export function forgetRenderMode(pageFile?: string): void {
-  if (pageFile === undefined) resolved.clear();
-  else resolved.delete(pageFile);
+  if (pageFile === undefined) {
+    resolved.clear();
+    resolvedPaths.clear();
+    return;
+  }
+  resolved.delete(pageFile);
+  resolvedPaths.delete(pageFile);
 }
 
 /**
  * The mode to show or serve for a page without rendering it: the declared mode,
- * else the last auto resolution of the page, else ssr until one runs.
+ * else the last auto resolution of `path` when the page's params() listed it, else
+ * of the page, else ssr until one runs.
  */
-export function cachedRenderMode(pageFile: string, exported: unknown): RenderModeResolution {
-  return declaredRenderMode(exported) ?? resolved.get(pageFile) ?? { ...NOT_RESOLVED };
+export function cachedRenderMode(
+  pageFile: string,
+  exported: unknown,
+  path?: string,
+): RenderModeResolution {
+  const declared = declaredRenderMode(exported);
+  if (declared !== null) return declared;
+  const forPath = path === undefined ? undefined : resolvedPaths.get(pageFile)?.get(path);
+  return forPath ?? resolved.get(pageFile) ?? { ...NOT_RESOLVED };
 }
