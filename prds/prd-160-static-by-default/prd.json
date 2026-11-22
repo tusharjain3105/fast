@@ -7,7 +7,7 @@
       "Step 2: Extend the tracker and add data-load recording during a tracked render",
       "Step 3: Implement one resolver used by every caller, replacing the hardcoded ?? \"ssr\" defaults"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
