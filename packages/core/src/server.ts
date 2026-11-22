@@ -15,6 +15,7 @@ export type {
   ColumnDef,
   ColumnKind,
   ColumnReference,
+  Db,
   DbConfig,
   DbInstance,
   ForeignKeyAction,
@@ -24,6 +25,20 @@ export type {
   TableDef,
 } from "./db";
 export { column, createDb, sql, table } from "./db";
+export {
+  type DbConstraint,
+  type DbError,
+  type FindOptions,
+  type InsertOf,
+  isDbError,
+  type OrderBy,
+  type RowOf,
+  type SqlParam,
+  type SqlRunner,
+  type TableApi,
+  type UpdateOf,
+  type Where,
+} from "./server/db-table";
 export { compose } from "./middleware/compose";
 export { cors, type CorsOptions, type CorsOrigin } from "./middleware/cors";
 export { MiddlewareError } from "./middleware/errors";

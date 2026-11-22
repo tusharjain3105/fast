@@ -51,18 +51,26 @@ function timed<T>(hook: SqlHook, sql: string, run: () => T): T {
 }
 
 function instrumentStatement(statement: Statement, sql: string): Statement {
+  // One wrapper per method per statement: a cached statement run in a loop allocates nothing.
+  const wrappers = new Map<string | symbol, unknown>();
   return new Proxy(statement, {
     get(target, key) {
       const value: unknown = Reflect.get(target, key, target);
       if (typeof value !== "function") return value;
+      const cached = wrappers.get(key);
+      if (cached !== undefined) return cached;
       const method = value as (...args: unknown[]) => unknown;
-      if (typeof key !== "string" || !STATEMENT_RUNNERS.has(key)) return method.bind(target);
-      return (...args: unknown[]): unknown => {
-        noteDbRead(sql);
-        const hook = currentHook();
-        if (hook === undefined) return method.apply(target, args);
-        return timed(hook, sql, () => method.apply(target, args));
-      };
+      const wrapper =
+        typeof key !== "string" || !STATEMENT_RUNNERS.has(key)
+          ? method.bind(target)
+          : (...args: unknown[]): unknown => {
+              noteDbRead(sql);
+              const hook = currentHook();
+              if (hook === undefined) return method.apply(target, args);
+              return timed(hook, sql, () => method.apply(target, args));
+            };
+      wrappers.set(key, wrapper);
+      return wrapper;
     },
   });
 }

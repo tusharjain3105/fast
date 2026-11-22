@@ -1,6 +1,13 @@
 import { Database } from "bun:sqlite";
 
 import { NOW_SQL } from "./server/db-ddl";
+import {
+  type ColumnsOf,
+  createSqlRunner,
+  createTableApi,
+  type SqlRunner,
+  type TableApi,
+} from "./server/db-table";
 import { isSqlFragment, rawSql, sql, type SqlFragment } from "./server/sql-fragment";
 import { instrumentSqlite } from "./server/trace-sqlite";
 
@@ -190,12 +197,15 @@ export const column = {
   },
 };
 
-type TableColumns = Record<string, ColumnBuilder | ColumnDef>;
+export type TableColumns = Record<string, ColumnBuilder | ColumnDef>;
+
+/** Type-only key carrying a table's declared columns, so rows can be inferred from it. */
+export declare const TABLE_COLUMNS: unique symbol;
 
 /** A table: its name and column defs, plus each column by name for `.references()`. */
 export type Table<TColumns extends TableColumns = TableColumns> = TableDef & {
   readonly [K in Exclude<keyof TColumns, keyof TableDef>]: TColumns[K];
-};
+} & { readonly [TABLE_COLUMNS]?: TColumns };
 
 // table — defines a named table with typed columns.
 // Accepts either raw ColumnDef objects or ColumnBuilder instances.
@@ -220,9 +230,9 @@ export function table<TColumns extends TableColumns>(
 // DB instance — wraps a Bun SQLite Database with schema metadata
 // ---------------------------------------------------------------------------
 
-export interface DbConfig {
+export interface DbConfig<TSchema extends Record<string, TableDef> = Record<string, TableDef>> {
   url: string;
-  schema?: Record<string, TableDef>;
+  schema?: TSchema;
 }
 
 export interface DbInstance {
@@ -230,15 +240,40 @@ export interface DbInstance {
   readonly _config: DbConfig;
 }
 
+const RESERVED_KEYS = new Set(["_db", "_config", "sql"]);
+type ReservedKey = "_db" | "_config" | "sql";
+
+/** A createDb() result: the instance, db.sql, and db.<key> for each schema table. */
+export type Db<TSchema extends Record<string, TableDef> = Record<never, never>> = DbInstance & {
+  /** Runs a tagged template with its values bound as parameters; returns plain rows. */
+  readonly sql: SqlRunner;
+} & (string extends keyof TSchema
+    ? Record<never, never>
+    : { readonly [K in Exclude<keyof TSchema, ReservedKey>]: TableApi<ColumnsOf<TSchema[K]>> });
+
 // createDb — constructs a DbInstance from a config object.
 // Used in user projects: `export default createDb({ url: '...', schema })`
-export function createDb(config: DbConfig): DbInstance {
+export function createDb<TSchema extends Record<string, TableDef> = Record<never, never>>(
+  config: DbConfig<TSchema>,
+): Db<TSchema> {
   const database = new Database(config.url);
   // SQLite leaves foreign keys unenforced per connection unless asked; references() relies on it.
   database.exec("PRAGMA foreign_keys = ON");
-  return {
-    // Costs one property lookup per call unless a dev server is tracing.
-    _db: instrumentSqlite(database),
+  // Costs one property lookup per call unless a dev server is tracing.
+  const instrumented = instrumentSqlite(database);
+  const schema: Record<string, TableDef> = config.schema ?? {};
+  const db: Record<string, unknown> = {
+    _db: instrumented,
     _config: config,
+    sql: createSqlRunner(instrumented),
   };
+  for (const [key, def] of Object.entries(schema)) {
+    if (RESERVED_KEYS.has(key)) {
+      throw new Error(
+        `createDb(): the schema key "${key}" is taken by db.${key}; give that table another key`,
+      );
+    }
+    db[key] = createTableApi(instrumented, key, def, schema);
+  }
+  return db as unknown as Db<TSchema>;
 }
