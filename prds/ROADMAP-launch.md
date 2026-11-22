@@ -132,6 +132,10 @@ PRD order:
 5. Dynamic values, `ssr()` and `csr()`.
 6. Static components: static pages are PRD-160; static components that ship no JS remain their own PRD.
 
+### PRD-161: typed routes object (done 2026-11-22)
+
+`import { routes } from "@fast/core"`: `routes.about` is `"/about"`, `routes.blogs.slug({ slug })` builds a checked URL. Depends on PRD-74 and PRD-88 (both done). Builds after PRD-160 task 2, since both touch the route scan in `packages/cli/src/index.ts`.
+
 ### PRD-163: insert trusted HTML (2026-11-22)
 
 `<article innerHTML={trustedHtml(html)} />` and a built-in `sanitizeHtml`, rendered on the server and adopted by hydration. Builds right after PRD-161, before PRD-162.

@@ -1,4 +1,4 @@
-import { compute, For, Show, state } from "@fast/core";
+import { compute, For, routes, Show, state } from "@fast/core";
 
 import { draftsForRequest } from "../../lib/articles.server";
 import type { Article } from "../index";
@@ -24,7 +24,7 @@ export default function Drafts({ data }: PageProps<typeof loader>) {
       <Show when={compute(() => drafts.value.length === 0)}>
         <p className="text-muted-foreground" data-testid="empty-drafts">
           No drafts.{" "}
-          <a href="/new" className="underline">
+          <a href={routes.new.index} className="underline">
             Start writing →
           </a>
         </p>
@@ -38,7 +38,10 @@ export default function Drafts({ data }: PageProps<typeof loader>) {
               className="rounded-md border border-border p-4"
               data-testid="draft-item"
             >
-              <a href={`/articles/${a.slug}`} className="font-medium hover:underline">
+              <a
+                href={routes.articles.slug.index({ slug: a.slug })}
+                className="font-medium hover:underline"
+              >
                 {a.title}
               </a>
               <p className="mt-1 text-sm text-muted-foreground">by {a.author}</p>

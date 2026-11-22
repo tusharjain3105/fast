@@ -64,6 +64,8 @@ So `tsc`, `bun run check` and the editor all resolve it once it has been written
 
 For code outside a route file, such as a shared helper, `Ctx<"/users/[id]">` and `LoaderArgs<"/users/[id]">` from `@fast/core` take the route's key and accept only keys in the map. Plain `Ctx`, or no annotation at all, keeps working.
 
+`RoutePath` from `@fast/core` is the union of those keys (`"/" | "/users/[id]" | ...`), any string before the map is written. It types a pattern, not a URL with its params filled in. To link to a route, use [`routes`](linking-with-routes.mdx): `routes.users.id({ id })` builds `/users/<id>` from the same map, and its static values are assignable to `RoutePath`.
+
 ### Route exports
 
 Every export Fast reads from a route file. `P` is the route's key in the map.

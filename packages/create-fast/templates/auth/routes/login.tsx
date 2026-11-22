@@ -1,3 +1,4 @@
+import { routes } from "@fast/core";
 import { CSRF_FIELD, csrfToken } from "@fast/core/server";
 
 import type { PageProps } from "./$types";
@@ -7,7 +8,10 @@ import type { PageProps } from "./$types";
 export function POST(): Response {
   return new Response(null, {
     status: 303,
-    headers: { Location: "/admin", "Set-Cookie": "user=demo; Path=/; HttpOnly; SameSite=Lax" },
+    headers: {
+      Location: routes.admin.index,
+      "Set-Cookie": "user=demo; Path=/; HttpOnly; SameSite=Lax",
+    },
   });
 }
 
@@ -25,7 +29,7 @@ export default function Login({ data }: PageProps<typeof loader>) {
       <p style={{ color: "#94a3b8" }}>
         /admin is guarded by middleware. This demo login sets a cookie.
       </p>
-      <form method="post" action="/login">
+      <form method="post" action={routes.login}>
         <input type="hidden" name={CSRF_FIELD} value={data.csrf} />
         <button type="submit" style={{ padding: "0.5rem 1rem", borderRadius: "0.5rem" }}>
           Log in as demo

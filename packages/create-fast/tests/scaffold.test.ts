@@ -253,7 +253,7 @@ describe("create-fast: base project", () => {
   it("home page demonstrates state() and links to the second page", () => {
     const page = readFileSync(join(appDir, "routes/index.tsx"), "utf8");
     expect(page).toContain("state(");
-    expect(page).toContain('href="/about"');
+    expect(page).toContain("href={routes.about.index}");
   });
 });
 
@@ -410,7 +410,7 @@ describe("create-fast: --db wires a todos page to the database", () => {
       expect(page).toContain("action: addTodo");
       expect(server).toContain("async ({ title })");
       const layout = readFileSync(join(appDir, "routes/_layout.tsx"), "utf8");
-      expect(layout).toContain('href="/todos"');
+      expect(layout).toContain("href={routes.todos.index}");
       expect(layout).not.toContain("fast:nav");
       // An unkeyed For matches rows by index; the docs say always key a row.
       expect(page).toContain("key={todo.id}");
@@ -421,12 +421,13 @@ describe("create-fast: --db wires a todos page to the database", () => {
   it("--tailwind: every nav link styles its aria-current page", async () => {
     await runScaffold(tmpDir, "app", ["--tailwind", "--db", "--auth", "--no-git", "--no-install"]);
     const layout = readFileSync(join(tmpDir, "app/routes/_layout.tsx"), "utf8");
-    const links = layout.match(/<a\s+href="[^"]+"[^>]*>/g) ?? [];
-    expect(links.map((l) => l.match(/href="([^"]+)"/)?.[1])).toEqual([
-      "/",
-      "/about",
-      "/todos",
-      "/admin",
+    // PRD-161: every nav link is a routes value, the injected ones included.
+    const links = layout.match(/<a\s+href=\{[^}]+\}[^>]*>/g) ?? [];
+    expect(links.map((l) => l.match(/href=\{([^}]+)\}/)?.[1])).toEqual([
+      "routes.index",
+      "routes.about.index",
+      "routes.todos.index",
+      "routes.admin.index",
     ]);
     expect(layout).toContain("aria-[current=page]:text-foreground");
     // The brand link to / is already bold; every other link highlights on its own page.
@@ -439,7 +440,7 @@ describe("create-fast: --db wires a todos page to the database", () => {
     expect(existsSync(join(appDir, "server"))).toBe(false);
     expect(existsSync(join(appDir, "routes/todos"))).toBe(false);
     const layout = readFileSync(join(appDir, "routes/_layout.tsx"), "utf8");
-    expect(layout).not.toContain('href="/todos"');
+    expect(layout).not.toContain("routes.todos");
     expect(layout).not.toContain("fast:nav");
   });
 });
@@ -468,7 +469,7 @@ describe("create-fast: --auth adds a protected admin area", () => {
         "export function POST",
       );
       const layout = readFileSync(join(appDir, "routes/_layout.tsx"), "utf8");
-      expect(layout).toContain('href="/admin"');
+      expect(layout).toContain("href={routes.admin.index}");
     });
   }
 
@@ -478,7 +479,7 @@ describe("create-fast: --auth adds a protected admin area", () => {
     expect(existsSync(join(appDir, "routes/admin"))).toBe(false);
     expect(existsSync(join(appDir, "routes/login.tsx"))).toBe(false);
     const layout = readFileSync(join(appDir, "routes/_layout.tsx"), "utf8");
-    expect(layout).not.toContain('href="/admin"');
+    expect(layout).not.toContain("routes.admin");
   });
 });
 

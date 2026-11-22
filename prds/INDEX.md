@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**118 of 143 PRDs complete**, 478 of 545 tasks ticked.
+**119 of 144 PRDs complete**, 481 of 548 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -50,7 +50,7 @@ its own commits and solution note saying the old number.
 | 163 | [inner-html](./prd-163-inner-html/) | Insert trusted HTML that paints with the page | Not started |
 | 164 | [markdown-components](./prd-164-markdown-components/) | A Markdown file is a component, and a page | Not started |
 
-## Complete (118)
+## Complete (119)
 
 | # | PRD | Title | Tasks | Solution note |
 |---|-----|-------|-------|---------------|
@@ -172,6 +172,7 @@ its own commits and solution note saying the old number.
 | 152 | [compile-binary](./prd-152-compile-binary/) | `fast build --compile` makes a binary that starts, and runs from anywhere | 3 | yes |
 | 154 | [studio-workbench](./prd-154-studio-workbench/) | Fast Studio is where you build the app, not only where you inspect it | 5 | yes |
 | 160 | [static-by-default](./prd-160-static-by-default/) | A page that does not need the request is static, without saying so | 4 | yes |
+| 161 | [routes-object](./prd-161-routes-object/) | Every route is a typed value: `routes.about` is `"/about"` | 3 | yes |
 
 ## Planned, with no folder yet
 

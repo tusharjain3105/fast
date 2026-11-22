@@ -1,3 +1,4 @@
+import { routes } from "@fast/core";
 import { type Middleware, redirectResponse } from "@fast/core/server";
 
 // Runs on the server for every request under /admin: the page, any route or
@@ -8,7 +9,7 @@ import { type Middleware, redirectResponse } from "@fast/core/server";
 // @fast/session, which signs the cookie so it cannot be forged.
 const middleware: Middleware = async (ctx, next) => {
   const user = ctx.cookies.get("user");
-  if (user === undefined) return redirectResponse("/login");
+  if (user === undefined) return redirectResponse(routes.login);
   // Route handlers and rpc functions beneath read this through Fast.server.
   ctx.session = { user };
   const response = await next();

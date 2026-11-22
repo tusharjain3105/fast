@@ -13,10 +13,13 @@ import { dirname, join, relative, resolve } from "node:path";
 
 import { plugin } from "bun";
 
+import { routesData } from "../../../cli/src/route-map";
 import { withRpcIds } from "../../../cli/src/rpc-modules";
 import { _renderOutletSSR } from "../../../core/src/dom/layout-outlet";
 import { _setPreferenceSpecs } from "../../../core/src/preferences/server";
 import { readPreferenceSpecs } from "../../../core/src/preferences/spec";
+import { _installRoutes } from "../../../core/src/router/routes-object";
+import { createRouteIndex } from "../../../core/src/router/scanner";
 import { renderToString } from "../../../core/src/ssr/render";
 import { runWithServerUrl } from "../../../core/src/ssr/server-url";
 import { transform } from "../../src/index";
@@ -248,6 +251,8 @@ if (existsSync(configFile)) {
   const config = (await import(configFile)).default as { preferences?: unknown } | undefined;
   _setPreferenceSpecs(readPreferenceSpecs(config?.preferences));
 }
+// As the server does: the routes object holds the app's map before a page reads it (PRD-161).
+_installRoutes(routesData(createRouteIndex(routesDir).files()));
 const viewers: [string, string | undefined][] = [["anon", undefined]];
 if (fixture.sessionEmail !== undefined) {
   viewers.push(["signed in", await signIn(fixture.sessionEmail)]);

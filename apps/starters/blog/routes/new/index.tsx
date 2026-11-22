@@ -1,4 +1,4 @@
-import { Form, form } from "@fast/core";
+import { Form, form, routes } from "@fast/core";
 
 import { createArticle } from "../../lib/articles.server";
 import { Button } from "../_ui/button";
@@ -18,7 +18,10 @@ const draft = form({
     status: { value: "draft" as "draft" | "published" },
   },
   action: createArticle,
-  redirect: (saved) => (saved.status === "published" ? `/articles/${saved.slug}` : "/drafts"),
+  redirect: (saved) =>
+    saved.status === "published"
+      ? routes.articles.slug.index({ slug: saved.slug })
+      : routes.drafts.index,
 });
 
 export default function NewArticle() {

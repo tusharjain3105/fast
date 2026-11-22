@@ -26,6 +26,7 @@ describe("renderRouteMap() - generated declarations", () => {
           filePath: "/app/routes/users/[id].tsx",
           routePath: "/users/:id",
           id: "/users/[id]",
+          key: ["users", "id"],
           exports: {
             names: ["default"],
             literals: {},
@@ -39,6 +40,7 @@ describe("renderRouteMap() - generated declarations", () => {
           filePath: "/app/routes/chat.tsx",
           routePath: "/chat",
           id: "/chat",
+          key: ["chat"],
           exports: {
             names: ["socket"],
             literals: {},

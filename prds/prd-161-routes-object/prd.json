@@ -1,0 +1,32 @@
+[
+  {
+    "category": "functional",
+    "description": "The map: derive every route's key path and URL from the same scan as RouteMap (camelCase per file segment, groups and _ files skipped, export const path for the value, params as functions), refuse collisions with both files named, and write the routes type into .fast/routes.d.ts",
+    "steps": [
+      "Step 1: Write CLI tests for key derivation (index, nested, kebab, snake, dotted, leading digit, groups, _ files, export const path, params, catch-all, optional), collisions and the generated .d.ts; tsc type tests for literal values, RoutePath assignability, missing routes and params as errors",
+      "Step 2: Implement the derivation in the route scan and the collision check in fast dev and fast build",
+      "Step 3: Generate the routes type in .fast/routes.d.ts and declare the loose fallback in @fast/core"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "Runtime: routes works on the server and in the browser in fast dev, build and start, refreshes in fast dev when routes change, encodes params, appends query and hash, and ships nothing to the browser when unused",
+    "steps": [
+      "Step 1: Write core tests for values, encoding, query and hash; a build test that an app not importing routes ships no map and one that does reports its size; an e2e on the fixture app that routes links navigate on the client and server-render the same href, and that a route added in dev is available without a restart",
+      "Step 2: Implement the runtime map delivery for server and client and the dev refresh",
+      "Step 3: Add routes.typedObject to the typed config as the off switch"
+    ],
+    "passes": true
+  },
+  {
+    "category": "non-functional",
+    "description": "Docs and migration: a Linking with routes section in docs/routing, PRODUCT.md, create-fast templates and starters use routes in their navs; every suite and verify:scaffold green",
+    "steps": [
+      "Step 1: Update docs/routing, PRODUCT.md, templates and starters",
+      "Step 2: Run bun run check, bun run test, the main, production and start Playwright configs and verify:scaffold",
+      "Step 3: Record the map size for the starters in the solution note"
+    ],
+    "passes": true
+  }
+]

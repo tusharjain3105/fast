@@ -1,3 +1,4 @@
+import { routes } from "@fast/core";
 import { CSRF_FIELD, csrfToken } from "@fast/core/server";
 
 import type { PageProps } from "./$types";
@@ -20,7 +21,7 @@ export default function Admin({ data }: PageProps<typeof loader>) {
     <main style={{ maxWidth: "32rem", margin: "0 auto", padding: "2.5rem 1.5rem" }}>
       <h1 style={{ color: "#38bdf8" }}>Admin</h1>
       <p>Only a logged-in caller gets this far.</p>
-      <form method="post" action="/logout">
+      <form method="post" action={routes.logout}>
         <input type="hidden" name={CSRF_FIELD} value={data.csrf} />
         <button type="submit" style={{ padding: "0.5rem 1rem", borderRadius: "0.5rem" }}>
           Log out

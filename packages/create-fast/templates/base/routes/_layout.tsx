@@ -1,6 +1,6 @@
 // Root layout — mounts once and wraps every page. Only reactive expressions
 // inside update; the layout shell itself never re-renders.
-import type { LayoutProps } from "@fast/core";
+import { type LayoutProps, routes } from "@fast/core";
 
 export default function RootLayout({ children }: LayoutProps) {
   return (
@@ -21,10 +21,10 @@ export default function RootLayout({ children }: LayoutProps) {
           borderBottom: "1px solid #1e293b",
         }}
       >
-        <a href="/" style={{ color: "#38bdf8", textDecoration: "none" }}>
+        <a href={routes.index} style={{ color: "#38bdf8", textDecoration: "none" }}>
           Home
         </a>
-        <a href="/about" style={{ color: "#38bdf8", textDecoration: "none" }}>
+        <a href={routes.about.index} style={{ color: "#38bdf8", textDecoration: "none" }}>
           About
         </a>
         {/* fast:nav */}
