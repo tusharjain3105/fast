@@ -126,7 +126,7 @@ PRD order:
 1. Cache bug fixes: the loader runs before the cache check, `revalidate = 0` becomes 60, the
    query string is missing from the key, ISR headers are dropped, the docs are out of sync.
 2. PRD-103.
-3. Request reads as tracked reads: PRD-160 (static by default, 2026-11-22) uses PRD-105's tracker to resolve
+3. Request reads as tracked reads: PRD-160 (static by default, done 2026-11-22) uses PRD-105's tracker to resolve
    every undeclared page to static or SSR.
 4. Data cache and revalidation.
 5. Dynamic values, `ssr()` and `csr()`.

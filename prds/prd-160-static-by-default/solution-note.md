@@ -1,6 +1,6 @@
 # PRD-160 solution note
 
-Written as each task lands.
+All four tasks pass (2026-11-22).
 
 ## Task 1: resolve a page's mode, done 2026-11-22
 
@@ -118,3 +118,25 @@ frozen reads count only when the direct caller is app code.
 - Three tests now declare `renderMode = "ssr"` because they test per-request behaviour
   (`fast-update-notice`'s per-request nonce, `studio-live-server`, the fixture's
   `server-auth/login`, which counts layout runs per request).
+
+## Task 4: docs and migration, done 2026-11-22
+
+Commit `8aa8b0f4`.
+
+### What shipped
+
+- `docs/rendering/static-by-default.mdx` (the rules, the route table, dev display, frozen values,
+  pure middleware, the off switch, the dev blind spot); `isr-ppr-static.mdx` no longer says the
+  default is `"ssr"`; linked from the rendering, routing, CORS, context, Studio, config and env pages.
+- `PRODUCT.md`: the static-by-default rules replace the old auto-detection list.
+- `verify:scaffold` prints each build's route table and checks that the templates' `/` and `/about`
+  are static and every other page (and every blog starter page) is ssr: 496 of 496 checks pass.
+
+### What running it found
+
+- No template or starter declared a `renderMode`, so nothing was removed. The base templates' `/` and
+  `/about` changed from ssr to static; their About text now says "pre-rendered at build".
+- Blog starter: every page stays ssr (`/` calls `fetch()`, `/drafts` and `/login` have loaders, `/new`
+  imports `.server`, `/articles/[slug]` has params and a loader).
+- Build cost: about 4 ms per undeclared page (task 2); the e2e fixture app's build went from about
+  0.43 s to 0.83 s for 92 resolved pages.
