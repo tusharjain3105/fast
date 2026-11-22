@@ -56,3 +56,30 @@ Commits `09efadd2`, `0f7e731f`, after one review (no injection path found).
 - Building `trace-sqlite.ts` statement wrappers once per method (lazily) made every app's raw `_db`
   statements cheaper too.
 - Schema keys `_db`, `_config` and `sql` are refused, since they would hide the db's own properties.
+
+## Task 3: Studio and MCP, done 2026-11-23
+
+Commits `9570c657`, `17af146b`, after one review (no injection path found).
+
+- `read-schema.ts` reads every new builder (kind, not null, literal or expression default, enum values,
+  JSON type, references with actions, checks) without running app code; the Database panel shows a
+  kind label and chips (pk, unique, default, on update now, references); MCP `read_schema` carries them.
+- `create_entity` writes uuid ids, `boolean()`, `timestamp()` with `created_at`/`updated_at`
+  (`onUpdateNow`), enums, and relations as `.references()` (restrict by default, cascade opt-in), as a
+  const above `createDb`; the server module uses the table API. Names that clash with any existing
+  schema key, table, entity or binding are refused (the review found an aliased key could be
+  overwritten); the generated code type-checks and `db:push` enforces its foreign keys.
+
+## Task 4: docs and migration, done 2026-11-23
+
+Commit `396a000b`. All four tasks pass.
+
+- `docs/data/database.mdx` rewritten (types, the table API, `sql` vs `db.sql`, `DbError`, what `db:push`
+  refuses and warns, foreign keys now enforced, migrate vs push); `PRODUCT.md`.
+- `fast db:migrate` prints "db/index.ts has changes the database does not: run `bun run db:push`" when
+  the schema declares a table or column the database lacks (a user ran `db:migrate` after editing the
+  schema and saw nothing happen).
+- The create-fast db template has a `db:push` script and uses `uuid`, `boolean`, `timestamp` and the
+  table API; the blog starter uses the table API for its own tables (two writes stay as `db.sql`: an
+  upsert and an increment the API does not express).
+- Suites: unit 7698, main Playwright 379, production 102, blog 42, `verify:scaffold` 496 of 496.

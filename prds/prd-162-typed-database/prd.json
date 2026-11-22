@@ -27,7 +27,7 @@
       "Step 2: Implement the reader and panel changes",
       "Step 3: Update create_entity and the other build tools that write tables"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "non-functional",
@@ -37,6 +37,6 @@
       "Step 2: Run bun run check, bun run test, the main, production and start Playwright configs and verify:scaffold",
       "Step 3: Record the benchmark and anything apps had to change in the solution note"
     ],
-    "passes": false
+    "passes": true
   }
 ]
