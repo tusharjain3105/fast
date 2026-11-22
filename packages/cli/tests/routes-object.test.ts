@@ -114,6 +114,53 @@ describe("routes object: key derivation", () => {
     expect(ids).toEqual({ legacy: "/u/[id]", "old.home": "/start" });
   });
 
+  it("a file beside a folder of the same name is that folder's index", () => {
+    const dir = app({
+      "routes/blogs.tsx": PAGE,
+      "routes/blogs/[slug].tsx": PAGE,
+      "routes/users/[id].ts": HANDLER,
+      "routes/users/[id]/posts/[post].ts": HANDLER,
+      "routes/a.tsx": PAGE,
+      "routes/a/b.tsx": PAGE,
+      "routes/a/b/c.tsx": PAGE,
+    });
+    expect(keysOf(dir)).toEqual({
+      "blogs.tsx": "blogs.index",
+      "blogs/[slug].tsx": "blogs.slug",
+      "users/[id].ts": "users.id.index",
+      "users/[id]/posts/[post].ts": "users.id.posts.post",
+      "a.tsx": "a.index",
+      "a/b.tsx": "a.b.index",
+      "a/b/c.tsx": "a.b.c",
+    });
+    expect(refusal(dir)).toBe("");
+  });
+
+  it("a page beside the folder's index handler for one URL is one key", () => {
+    const dir = app({ "routes/login.tsx": PAGE, "routes/login/index.ts": HANDLER });
+    expect(keysOf(dir)).toEqual({ "login.tsx": "login.index", "login/index.ts": "login.index" });
+    expect(refusal(dir)).toBe("");
+  });
+
+  it("two pages for one URL, file and folder index, keep the duplicate-URL error", () => {
+    const dir = app({ "routes/login.tsx": PAGE, "routes/login/index.tsx": PAGE });
+    const message = refusal(dir);
+    expect(message).toContain("Two files both provide a page for /login");
+    expect(message).toContain(join(dir, "routes", "login.tsx"));
+    expect(message).toContain(join(dir, "routes", "login", "index.tsx"));
+  });
+
+  it("a file keyed into its folder still collides with a sibling of the same key", () => {
+    const dir = app({
+      "routes/blogs.tsx": PAGE,
+      "routes/blogs/index.tsx": `export const path = "/all-blogs";\n${PAGE}`,
+    });
+    const message = refusal(dir);
+    expect(message).toContain(join(dir, "routes", "blogs.tsx"));
+    expect(message).toContain(join(dir, "routes", "blogs", "index.tsx"));
+    expect(message).toContain("routes.blogs.index");
+  });
+
   it("optional segments: the scanner has no [[name]] syntax, so the key is the bare name", () => {
     const dir = app({ "routes/opt/[[slug]].tsx": PAGE });
     expect(keysOf(dir)).toEqual({ "opt/[[slug]].tsx": "opt.slug" });
@@ -138,14 +185,6 @@ describe("routes object: collisions", () => {
     expect(message).toContain(join(dir, "routes", "contact-me.tsx"));
     expect(message).toContain(join(dir, "routes", "contactMe.tsx"));
     expect(message).toContain("routes.contactMe");
-  });
-
-  it("refuses a route key equal to a sibling folder's key, naming both files", () => {
-    const dir = app({ "routes/blogs.tsx": PAGE, "routes/blogs/[slug].tsx": PAGE });
-    const message = refusal(dir);
-    expect(message).toContain(join(dir, "routes", "blogs.tsx"));
-    expect(message).toContain(join(dir, "routes", "blogs", "[slug].tsx"));
-    expect(message).toContain("routes.blogs");
   });
 
   it("refuses the same key reached through a route group", () => {
@@ -203,10 +242,24 @@ describe("routes object: .fast/routes.d.ts", () => {
       "routes/blogs/[slug].tsx": PAGE,
       "routes/docs/[...path].tsx": PAGE,
       "routes/legacy.tsx": `export const path = "/u/[id]";\n${PAGE}`,
+      "routes/users/[id].ts": HANDLER,
+      "routes/users/[id]/posts/[post].ts": HANDLER,
     });
     writeRouteMap(dir, createRouteIndex(join(dir, "routes")).files());
     const out = readFileSync(routeMapPath(dir), "utf8");
     expect(out).toContain('import type { _RouteFn } from "@fast/core";');
+    expect(out).toContain(
+      [
+        "      readonly users: {",
+        "        readonly id: {",
+        '          readonly index: _RouteFn<"/users/[id]">;',
+        "          readonly posts: {",
+        '            readonly post: _RouteFn<"/users/[id]/posts/[post]">;',
+        "          };",
+        "        };",
+        "      };",
+      ].join("\n"),
+    );
     expect(out).toContain(
       [
         "  interface FastRegister {",
@@ -222,8 +275,6 @@ describe("routes object: .fast/routes.d.ts", () => {
         "      };",
         '      readonly index: "/";',
         '      readonly legacy: _RouteFn<"/u/[id]">;',
-        "    };",
-        "  }",
       ].join("\n"),
     );
   });
@@ -251,6 +302,8 @@ const TYPED_ROUTES: Record<string, string> = {
   "routes/docs/[...path].tsx": PAGE,
   "routes/(marketing)/pricing.tsx": PAGE,
   "routes/legacy.tsx": `export const path = "/u/[id]";\n${PAGE}`,
+  "routes/users/[id].ts": HANDLER,
+  "routes/users/[id]/posts/[post].ts": HANDLER,
 };
 
 describe("routes object: types", () => {
@@ -274,6 +327,8 @@ export const withQuery: string = routes.blogs.slug(
 );
 export const doc: \`/docs/\${string}\` = routes.docs.path({ path: ["a", "b"] });
 export const legacy: \`/u/\${string}\` = routes.legacy({ id: "1" });
+export const user: \`/users/\${string}\` = routes.users.id.index({ id: "1" });
+export const userPost: string = routes.users.id.posts.post({ id: "1", post: "2" });
 
 // @ts-expect-error no routes/abuot.tsx
 routes.abuot;
@@ -285,6 +340,8 @@ routes.blogs.slug({ slug: 1 });
 routes.docs.path({ path: "a/b" });
 // @ts-expect-error no such param
 routes.legacy({ id: "1", other: "2" });
+// @ts-expect-error a nested param route takes its parent's params too
+routes.users.id.posts.post({ post: "2" });
 // @ts-expect-error a static route is a string, not a function
 routes.about({});
 // @ts-expect-error "/about" is not "/blogs"

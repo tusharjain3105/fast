@@ -84,7 +84,10 @@ export interface RouteFileInfo {
   routePath: string;
   /** Route map key: the file-style path (/users/[id]) or the path override. */
   id: string;
-  /** Where the route sits in the `routes` object: `["blogs", "slug"]` (PRD-161). */
+  /**
+   * Where the route sits in the `routes` object: `["blogs", "slug"]` (PRD-161). A file beside
+   * a folder of routes with its key gets `index` appended by `files()`.
+   */
   key: string[];
   exports: RouteExports;
   /** Methods with a body that this file's handler is proven never to read (PRD-88 FR4). */
@@ -444,13 +447,27 @@ function routeKeyLabel(key: readonly string[]): string {
 }
 
 /**
- * Refuses route files the `routes` object cannot hold apart (PRD-161): two keys alike for
- * different URLs, or a route whose key is also a folder of routes, since a URL string cannot
- * hold the folder's routes.
+ * A route whose key is also a folder of routes moves into that folder as its `index`
+ * (`blogs.tsx` beside `blogs/[slug].tsx` is `routes.blogs.index`), since a URL string cannot
+ * hold the folder's routes. Worked out over the whole set, because a sibling added later
+ * changes the answer.
  */
+function withFolderIndexKeys(files: readonly RouteFileInfo[]): RouteFileInfo[] {
+  const folders = new Set<string>();
+  for (const file of files) {
+    for (let length = 1; length < file.key.length; length++) {
+      folders.add(file.key.slice(0, length).join("/"));
+    }
+  }
+  return files.map((file) =>
+    folders.has(file.key.join("/")) ? { ...file, key: [...file.key, "index"] } : file,
+  );
+}
+
+/** Refuses two route files that give one key in the `routes` object for different URLs. */
 function checkRouteKeys(files: readonly RouteFileInfo[]): void {
   const ordered = [...files].sort((a, b) => a.filePath.localeCompare(b.filePath));
-  const leaves = new Map<string, RouteFileInfo>();
+  const seen = new Map<string, RouteFileInfo>();
   for (const file of ordered) {
     if (file.key.includes("")) {
       throw new RouteTableError(
@@ -459,9 +476,9 @@ function checkRouteKeys(files: readonly RouteFileInfo[]): void {
       );
     }
     const joined = file.key.join("/");
-    const existing = leaves.get(joined);
+    const existing = seen.get(joined);
     if (existing === undefined) {
-      leaves.set(joined, file);
+      seen.set(joined, file);
       continue;
     }
     // A page and a handler file for one URL are one route.
@@ -470,17 +487,6 @@ function checkRouteKeys(files: readonly RouteFileInfo[]): void {
       `${existing.filePath} and ${file.filePath} both name ${routeKeyLabel(file.key)} in the ` +
         `routes object. Rename one of them.`,
     );
-  }
-  for (const file of ordered) {
-    for (let length = 1; length < file.key.length; length++) {
-      const leaf = leaves.get(file.key.slice(0, length).join("/"));
-      if (leaf === undefined) continue;
-      throw new RouteTableError(
-        `${leaf.filePath} is ${routeKeyLabel(leaf.key)} in the routes object, but ${file.filePath} ` +
-          `is ${routeKeyLabel(file.key)}, inside it. Move ${basename(leaf.filePath)} into its ` +
-          `folder as index (the URL stays), or rename one of them.`,
-      );
-    }
   }
 }
 
@@ -721,15 +727,14 @@ export function createRouteIndex(dir: string, label: string = basename(dir)): Ro
 
   function entries(): ScannedRouteEntry[] {
     for (const error of broken.values()) throw error;
-    const files = [...byFile.values()];
-    const merged = mergeRouteFiles(dir, files);
-    checkRouteKeys(files);
+    const merged = mergeRouteFiles(dir, [...byFile.values()]);
+    checkRouteKeys(withFolderIndexKeys([...byFile.values()]));
     return merged;
   }
 
   walk(dir);
   return {
-    files: () => [...byFile.values()],
+    files: () => withFolderIndexKeys([...byFile.values()]),
     legacyFiles: () => [...legacy.values()],
     helperFiles: () => [...helpers.values()],
     layoutFiles: () => [...layouts.keys()],

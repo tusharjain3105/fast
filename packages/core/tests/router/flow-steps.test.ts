@@ -52,17 +52,13 @@ describe("scanRoutes(): flow step paths", () => {
   });
 
   it("a real route at <page>/<step> is a collision, named", async () => {
-    // PRD-161: login/otp.tsx beside login.tsx is a routes key collision, so reach the step by path.
-    write(
-      "routes/otp.tsx",
-      `export const path = "/login/otp";\nexport default function P() { return null; }\n`,
-    );
+    write("routes/login/otp.tsx", `export default function P() { return null; }\n`);
     try {
       const collisions = flowStepCollisions(await scanRoutes(ROUTES));
       expect(collisions).toHaveLength(1);
       expect(collisions[0]).toContain("/login/otp");
     } finally {
-      rmSync(join(ROUTES, "otp.tsx"), { force: true });
+      rmSync(join(ROUTES, "login"), { recursive: true, force: true });
     }
     expect(flowStepCollisions(await scanRoutes(ROUTES))).toEqual([]);
   });
