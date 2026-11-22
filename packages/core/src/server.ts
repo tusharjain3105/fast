@@ -10,8 +10,20 @@ export type { Ctx, LoaderArgs } from "./router/route-types";
 
 export { invokeRouteHandler } from "./adapters/handler";
 export type { FastAdapter } from "./adapters/types";
-export type { ColumnBuilder, ColumnDef, DbConfig, DbInstance, TableDef } from "./db";
-export { column, createDb, table } from "./db";
+export type {
+  ColumnBuilder,
+  ColumnDef,
+  ColumnKind,
+  ColumnReference,
+  DbConfig,
+  DbInstance,
+  ForeignKeyAction,
+  ForeignKeyOptions,
+  SqlFragment,
+  Table,
+  TableDef,
+} from "./db";
+export { column, createDb, sql, table } from "./db";
 export { compose } from "./middleware/compose";
 export { cors, type CorsOptions, type CorsOrigin } from "./middleware/cors";
 export { MiddlewareError } from "./middleware/errors";

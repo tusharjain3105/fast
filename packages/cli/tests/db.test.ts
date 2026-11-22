@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { column, createDb, table } from "../../core/src/db";
+import { column, createDb, sql, table, type TableDef } from "../../core/src/db";
 import {
   applySchema,
   CLIError,
@@ -170,6 +170,213 @@ describe("db:push: schema application", () => {
 
   it("throws CLIError when db/index.ts is missing", async () => {
     await expect(dbPush({ projectRoot: tmpDir })).rejects.toThrow(CLIError);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-162 task 1: new column types and constraints through db:push
+// ---------------------------------------------------------------------------
+function shapeSchema(): Record<string, TableDef> {
+  const users = table("users", {
+    id: column.uuid().primaryKey(),
+    email: column.text().notNull().unique(),
+    role: column.enum(["reader", "author", "admin"]).notNull().default("reader"),
+    suspended: column.boolean().notNull().default(false),
+    createdAt: column.timestamp().notNull().defaultNow(),
+  });
+  const posts = table("posts", {
+    id: column.uuid().primaryKey(),
+    authorId: column.uuid().notNull().references(users.id, { onDelete: "cascade" }),
+    title: column.text().notNull(),
+    meta: column.json<{ tags: string[] }>(),
+    status: column.enum(["draft", "published"]).notNull().default("draft"),
+    publishedAt: column.timestamp(),
+    updatedAt: column.timestamp().notNull().defaultNow().onUpdateNow(),
+  });
+  return { users, posts };
+}
+
+describe("db:push: new column types and constraints", () => {
+  it("a new table gets its defaults, CHECKs and foreign keys, and SQLite enforces them", async () => {
+    const dbInstance = createDb({ url: join(tmpDir, "app.db"), schema: shapeSchema() });
+    await dbPush({ projectRoot: tmpDir, dbInstance });
+    const db = dbInstance._db;
+
+    expect(db.query("PRAGMA foreign_key_list(posts)").all()).toMatchObject([
+      { table: "users", from: "authorId", to: "id", on_delete: "CASCADE", on_update: "NO ACTION" },
+    ]);
+
+    db.run("INSERT INTO users (email) VALUES ('a@example.com')");
+    const user = db.query("SELECT * FROM users").get() as Record<string, string | number>;
+    expect(user.id).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
+    expect(user.role).toBe("reader");
+    expect(user.suspended).toBe(0);
+    expect(user.createdAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+
+    expect(() =>
+      db.run("INSERT INTO users (email, role) VALUES ('b@example.com', 'owner')"),
+    ).toThrow(/CHECK constraint failed/);
+    expect(() =>
+      db.run("INSERT INTO users (email, suspended) VALUES ('c@example.com', 2)"),
+    ).toThrow(/CHECK constraint failed/);
+    expect(() =>
+      db.run("INSERT INTO posts (authorId, title) VALUES ('no-such-user', 'Hello')"),
+    ).toThrow(/FOREIGN KEY constraint failed/);
+    expect(() =>
+      db.run("INSERT INTO posts (authorId, title, meta) VALUES (?, 'Hello', '{oops')", [user.id]),
+    ).toThrow(/CHECK constraint failed/);
+
+    db.run("INSERT INTO posts (authorId, title) VALUES (?, 'Hello')", [user.id]);
+    expect(db.query("SELECT status FROM posts").get()).toEqual({ status: "draft" });
+    db.run("DELETE FROM users");
+    expect(db.query("SELECT count(*) AS n FROM posts").get()).toEqual({ n: 0 });
+  });
+
+  it("pushing the same schema again changes nothing and refuses nothing", async () => {
+    const dbInstance = createDb({ url: join(tmpDir, "app.db"), schema: shapeSchema() });
+    await dbPush({ projectRoot: tmpDir, dbInstance });
+    const before = dbInstance._db.query("SELECT sql FROM sqlite_master ORDER BY name").all();
+    await dbPush({ projectRoot: tmpDir, dbInstance });
+    expect(dbInstance._db.query("SELECT sql FROM sqlite_master ORDER BY name").all()).toEqual(
+      before,
+    );
+  });
+
+  it("a new column on an existing table gets its type, default and CHECK", async () => {
+    const dbPath = join(tmpDir, "app.db");
+    const seed = new Database(dbPath);
+    seed.exec('CREATE TABLE "todos" ("id" INTEGER PRIMARY KEY)');
+    seed.run("INSERT INTO todos (id) VALUES (1)");
+    seed.close();
+
+    const dbInstance = createDb({
+      url: dbPath,
+      schema: {
+        todos: table("todos", {
+          id: column.integer().primaryKey(),
+          done: column.boolean().notNull().default(false),
+          priority: column.enum(["low", "high"]).notNull().default("low"),
+          tags: column.json<string[]>(),
+          title: column.text().check(sql`length("title") > 0`),
+        }),
+      },
+    });
+    await dbPush({ projectRoot: tmpDir, dbInstance });
+    const db = dbInstance._db;
+
+    expect(db.query("SELECT done, priority, tags FROM todos").get()).toEqual({
+      done: 0,
+      priority: "low",
+      tags: null,
+    });
+    expect(() => db.run("UPDATE todos SET done = 5")).toThrow(/CHECK constraint failed/);
+    expect(() => db.run("UPDATE todos SET priority = 'urgent'")).toThrow(/CHECK constraint failed/);
+    expect(() => db.run("UPDATE todos SET tags = 'not json'")).toThrow(/CHECK constraint failed/);
+    expect(() => db.run("UPDATE todos SET title = ''")).toThrow(/CHECK constraint failed/);
+    // The added columns' CHECKs are found again, so a second push refuses nothing.
+    await dbPush({ projectRoot: tmpDir, dbInstance });
+  });
+
+  it("refuses a new foreign key on an existing table, names it, and changes nothing", async () => {
+    const dbPath = join(tmpDir, "app.db");
+    const seed = new Database(dbPath);
+    seed.exec('CREATE TABLE "users" ("id" TEXT PRIMARY KEY)');
+    seed.exec('CREATE TABLE "posts" ("id" INTEGER PRIMARY KEY)');
+    seed.close();
+
+    const users = table("users", { id: column.uuid().primaryKey() });
+    const dbInstance = createDb({
+      url: dbPath,
+      schema: {
+        users,
+        posts: table("posts", {
+          id: column.integer().primaryKey(),
+          title: column.text(),
+          authorId: column.uuid().references(users.id),
+        }),
+        tags: table("tags", { id: column.integer().primaryKey() }),
+      },
+    });
+
+    const err = await dbPush({ projectRoot: tmpDir, dbInstance }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(CLIError);
+    const message = (err as CLIError).message;
+    expect(message).toContain('"posts"."authorId"');
+    expect(message).toContain("foreign key");
+    expect(message).toContain("db/migrations/");
+    expect(message).toContain("db:migrate");
+
+    const db = dbInstance._db;
+    const cols = db.query("PRAGMA table_info(posts)").all() as { name: string }[];
+    expect(cols.map((c) => c.name)).toEqual(["id"]);
+    expect(db.query("SELECT name FROM sqlite_master WHERE name = 'tags'").get()).toBeNull();
+  });
+
+  it("refuses a foreign key added to an existing column", async () => {
+    const dbPath = join(tmpDir, "app.db");
+    const seed = new Database(dbPath);
+    seed.exec('CREATE TABLE "users" ("id" TEXT PRIMARY KEY)');
+    seed.exec('CREATE TABLE "posts" ("id" INTEGER PRIMARY KEY, "authorId" TEXT)');
+    seed.close();
+
+    const users = table("users", { id: column.text().primaryKey() });
+    const dbInstance = createDb({
+      url: dbPath,
+      schema: {
+        users,
+        posts: table("posts", {
+          id: column.integer().primaryKey(),
+          authorId: column.text().references(users.id, { onDelete: "cascade" }),
+        }),
+      },
+    });
+    await expect(dbPush({ projectRoot: tmpDir, dbInstance })).rejects.toThrow(
+      /"posts"."authorId".*foreign key/,
+    );
+  });
+
+  it("refuses a changed CHECK on an existing column", async () => {
+    const dbPath = join(tmpDir, "app.db");
+    const first = createDb({
+      url: dbPath,
+      schema: { posts: table("posts", { status: column.enum(["draft", "published"]) }) },
+    });
+    await dbPush({ projectRoot: tmpDir, dbInstance: first });
+    first._db.close();
+
+    const second = createDb({
+      url: dbPath,
+      schema: {
+        posts: table("posts", { status: column.enum(["draft", "published", "archived"]) }),
+      },
+    });
+    const err = await dbPush({ projectRoot: tmpDir, dbInstance: second }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(CLIError);
+    expect((err as CLIError).message).toContain('"posts"."status"');
+    expect((err as CLIError).message).toContain("CHECK");
+  });
+
+  it("refuses a new column whose default is an expression, which SQLite cannot add", async () => {
+    const dbPath = join(tmpDir, "app.db");
+    const seed = new Database(dbPath);
+    seed.exec('CREATE TABLE "posts" ("id" INTEGER PRIMARY KEY)');
+    seed.close();
+
+    const dbInstance = createDb({
+      url: dbPath,
+      schema: {
+        posts: table("posts", {
+          id: column.integer().primaryKey(),
+          createdAt: column.timestamp().notNull().defaultNow(),
+        }),
+      },
+    });
+    const err = await dbPush({ projectRoot: tmpDir, dbInstance }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(CLIError);
+    expect((err as CLIError).message).toContain('"posts"."createdAt"');
+    expect((err as CLIError).message).toContain("expression default");
   });
 });
 

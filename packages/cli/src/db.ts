@@ -2,8 +2,18 @@ import { Database } from "bun:sqlite";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
-import type { ColumnDef, DbInstance, TableDef } from "@fast/core/server";
+import type { ColumnReference, DbInstance, TableDef } from "@fast/core/server";
 import kleur from "kleur";
+
+import {
+  columnChecks,
+  columnDefault,
+  columnSQL,
+  createTableSQL,
+  foreignKeyAction,
+  quoteIdentifier,
+} from "../../core/src/server/db-ddl";
+import { isSqlFragment } from "../../core/src/server/sql-fragment";
 
 // ---------------------------------------------------------------------------
 // CLIError — user-facing errors that map to a specific exit code.
@@ -24,50 +34,116 @@ export class CLIError extends Error {
 // Schema helpers — generate SQL DDL from TableDef, apply to SQLite
 // ---------------------------------------------------------------------------
 
-function defaultSQL(value: string | number | null): string {
-  if (value === null) return "NULL";
-  if (typeof value === "number") {
-    if (!Number.isFinite(value))
-      throw new CLIError(`A column default must be a finite number, got ${value}`);
-    return String(value);
-  }
-  return `'${value.replaceAll("'", "''")}'`;
+const MIGRATION_ROUTE =
+  "Write a migration in db/migrations/ (rebuild the table: create the new one, copy the rows, " +
+  "drop the old, rename) and apply it with `fast db:migrate`.";
+
+interface ForeignKeyRow {
+  from: string;
+  table: string;
+  to: string;
+  on_update: string;
+  on_delete: string;
 }
 
-function buildColumnSQL(name: string, def: ColumnDef): string {
-  let sql = `"${name}" ${def.type.toUpperCase()}`;
-  if (def.primaryKey) sql += " PRIMARY KEY";
-  // AUTOINCREMENT only valid after PRIMARY KEY on integer columns in SQLite
-  if (def.autoIncrement && def.primaryKey) sql += " AUTOINCREMENT";
-  if (def.notNull && !def.primaryKey) sql += " NOT NULL";
-  if (def.unique && !def.primaryKey) sql += " UNIQUE";
-  if (def.default !== undefined) sql += ` DEFAULT ${defaultSQL(def.default)}`;
-  return sql;
+function hasForeignKey(rows: ForeignKeyRow[], column: string, reference: ColumnReference): boolean {
+  return rows.some(
+    (row) =>
+      row.from === column &&
+      row.table === reference.table &&
+      row.to === reference.column &&
+      row.on_delete === foreignKeyAction(reference.onDelete) &&
+      row.on_update === foreignKeyAction(reference.onUpdate),
+  );
+}
+
+// What db:push would do to an existing table, or why SQLite cannot do it in place.
+function planExistingTable(
+  db: Database,
+  tableDef: TableDef,
+  existing: Set<string>,
+): {
+  statements: string[];
+  refusals: string[];
+} {
+  const statements: string[] = [];
+  const refusals: string[] = [];
+  const table = quoteIdentifier(tableDef.name);
+  const foreignKeys = db.query(`PRAGMA foreign_key_list(${table})`).all() as ForeignKeyRow[];
+  const createSQL =
+    (
+      db
+        .query("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?")
+        .get(tableDef.name) as { sql: string } | null
+    )?.sql ?? "";
+
+  for (const [name, def] of Object.entries(tableDef.columns)) {
+    const where = `"${tableDef.name}"."${name}"`;
+    if (!existing.has(name)) {
+      const value = columnDefault(def);
+      if (def.references !== undefined) {
+        refusals.push(
+          `${where}: db:push cannot add a foreign key to the existing table "${tableDef.name}" ` +
+            `(SQLite has no ALTER TABLE for it).`,
+        );
+      } else if (value !== undefined && isSqlFragment(value)) {
+        const expression = def.default === undefined ? "a generated uuid" : value.text;
+        refusals.push(
+          `${where}: db:push cannot add a column with an expression default (${expression}) to ` +
+            `the existing table "${tableDef.name}"; SQLite only adds constant defaults.`,
+        );
+      } else {
+        statements.push(`ALTER TABLE ${table} ADD COLUMN ${columnSQL(name, def)}`);
+      }
+      continue;
+    }
+    if (def.references !== undefined && !hasForeignKey(foreignKeys, name, def.references)) {
+      refusals.push(
+        `${where}: db:push cannot add or change a foreign key on the existing table ` +
+          `"${tableDef.name}" (SQLite has no ALTER TABLE for it).`,
+      );
+    }
+    // A table db:push made holds each CHECK exactly as columnSQL writes it.
+    const missing = columnChecks(name, def).filter((check) => !createSQL.includes(check));
+    if (missing.length > 0) {
+      refusals.push(
+        `${where}: db:push cannot add or change ${missing.join(", ")} on the existing table ` +
+          `"${tableDef.name}" (SQLite has no ALTER TABLE for constraints).`,
+      );
+    }
+  }
+  return { statements, refusals };
 }
 
 // applySchema — diffing CREATE TABLE / ALTER TABLE against the live SQLite schema.
 // New tables are created. New columns on existing tables are added via ALTER TABLE.
-// Column modifications and deletions are out of scope for db:push (use migrations).
+// A change SQLite cannot make in place (a foreign key, a constraint, an expression default on a
+// new column) is refused before anything runs; column changes and deletions are left to migrations.
 export function applySchema(db: Database, schema: Record<string, TableDef>): void {
-  for (const tableDef of Object.values(schema)) {
-    const existing = db.query(`PRAGMA table_info("${tableDef.name}")`).all() as { name: string }[];
-
-    if (existing.length === 0) {
-      // Table does not exist — create it from scratch.
-      const colDefs = Object.entries(tableDef.columns)
-        .map(([name, def]) => buildColumnSQL(name, def))
-        .join(", ");
-      db.exec(`CREATE TABLE "${tableDef.name}" (${colDefs})`);
-    } else {
-      // Table exists — add any columns that are missing.
-      const existingCols = new Set(existing.map((r) => r.name));
-      for (const [name, def] of Object.entries(tableDef.columns)) {
-        if (!existingCols.has(name)) {
-          db.exec(`ALTER TABLE "${tableDef.name}" ADD COLUMN ${buildColumnSQL(name, def)}`);
-        }
+  const statements: string[] = [];
+  const refusals: string[] = [];
+  try {
+    for (const tableDef of Object.values(schema)) {
+      const existing = db.query(`PRAGMA table_info(${quoteIdentifier(tableDef.name)})`).all() as {
+        name: string;
+      }[];
+      if (existing.length === 0) {
+        statements.push(createTableSQL(tableDef));
+        continue;
       }
+      const plan = planExistingTable(db, tableDef, new Set(existing.map((row) => row.name)));
+      statements.push(...plan.statements);
+      refusals.push(...plan.refusals);
     }
+  } catch (err) {
+    // A bad default in the schema is the developer's to fix, reported like any other CLI error.
+    if (err instanceof Error && /finite number/.test(err.message)) throw new CLIError(err.message);
+    throw err;
   }
+  if (refusals.length > 0) {
+    throw new CLIError(`${refusals.join("\n")}\n${MIGRATION_ROUTE}`);
+  }
+  for (const statement of statements) db.exec(statement);
 }
 
 // ---------------------------------------------------------------------------
