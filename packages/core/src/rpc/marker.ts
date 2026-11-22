@@ -17,6 +17,7 @@ import {
   type StandardOutput,
   type StandardSchemaV1,
 } from "../socket/standard-schema";
+import { _noteRenderRead } from "../ssr/read-probe";
 import { validationError } from "../validation/error";
 import { inputSchemasEnabled, responseSchemasEnabled } from "../validation/mode";
 import { checkResponse } from "../validation/response";
@@ -88,7 +89,10 @@ export function rpc(
   const response = (withSchema ? third : (second as RpcOptions | undefined))?.response;
 
   if (schema === undefined && response === undefined) {
-    const callable = async (...args: unknown[]): Promise<unknown> => fn(...args);
+    const callable = async (...args: unknown[]): Promise<unknown> => {
+      _noteRenderRead("load", "rpc()");
+      return fn(...args);
+    };
     return Object.defineProperty(callable, RPC, {
       value: true,
       enumerable: false,
@@ -98,6 +102,7 @@ export function rpc(
   // A call on the server is checked as a browser call is: fn always gets the arguments'
   // output, and SSR renders only the declared fields.
   const callable = async (...args: unknown[]): Promise<unknown> => {
+    _noteRenderRead("load", "rpc()");
     let input = args;
     if (schema !== undefined && inputSchemasEnabled()) {
       const checked = await checkStandard(schema, args);

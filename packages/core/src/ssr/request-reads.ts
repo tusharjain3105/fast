@@ -4,15 +4,45 @@
 // that read a cookie, a header or the session would hand one visitor's data to
 // the next. The fill runs against these wrappers instead of the real request and
 // context; any read lands in `reads()` and the result is not cached.
+//
+// PRD-160: a strict tracking, run to decide a page's render mode, also records
+// the url beyond its path (the query, `url.href`, route params, `request.url`)
+// and every data load (fetch, query(), rpc(), a database read, Fast.server), each
+// with the app file:line it came from when `root` is given.
 
-import type { FastServerContext } from "../server/context";
+import { AsyncLocalStorage } from "node:async_hooks";
+
+import { type FastServerContext, serverStorage } from "../server/context";
+import { _setRenderReadProbe, type RenderReadKind } from "./read-probe";
+
+/** One read: from the request, or a data load; `at` is the app-relative `file:line`. */
+export interface RequestRead {
+  kind: RenderReadKind;
+  what: string;
+  at?: string;
+}
+
+export interface TrackOptions {
+  /** Also record url, params and data-load reads (PRD-160). */
+  strict?: boolean;
+  /** The app's root: a read's `at` is the first stack frame under it, relative to it. */
+  root?: string;
+}
 
 export interface TrackedRequest {
   /** The fill's request: its headers, body and clones are tracked. */
   request: Request;
   /** The server context the fill runs in, or undefined outside a request scope. */
   context: FastServerContext | undefined;
+  /** The request reads, as strings, in first-read order. */
   reads(): readonly string[];
+  /** Every read with its kind and location, data loads included, in first-read order. */
+  records(): readonly RequestRead[];
+  /**
+   * Runs `fn` in the tracked context; under `strict`, also with url, data-load
+   * and fetch recording on until what `fn` returns settles.
+   */
+  run<T>(fn: () => T): T;
   /** Ends the fill: a later read goes to `onLateRead` instead of `reads()`. */
   seal(onLateRead: (what: string) => void): void;
 }
@@ -60,6 +90,81 @@ function isDataRead(key: PropertyKey): boolean {
   return typeof key !== "symbol" && !Object.is(key, "then");
 }
 
+// Frames inside Fast itself are never where the app read something.
+function isFrameworkFrame(file: string): boolean {
+  return (
+    file.includes("/node_modules/") ||
+    file.includes("/packages/core/src/") ||
+    file.includes("/packages/cli/src/")
+  );
+}
+
+/** The first stack frame under `root`, as `file:line` relative to it, or undefined. */
+export function _appLocation(stack: string | undefined, root: string): string | undefined {
+  const base = root.endsWith("/") ? root : `${root}/`;
+  for (const line of (stack ?? "").split("\n").slice(1)) {
+    const match = /(?:^|[\s(@])((?:file:\/\/)?\/(?:(?!:\d+:\d+\)).)*):(\d+):(\d+)\)?\s*$/.exec(
+      line,
+    );
+    if (match === null) continue;
+    const file = match[1].replace(/^file:\/\//, "").replace(/\?.*$/, "");
+    if (!file.startsWith(base) || isFrameworkFrame(file)) continue;
+    // Sliced by hand: client builds stub node:path, and this module reaches them.
+    return `${file.slice(base.length)}:${match[2]}`;
+  }
+  return undefined;
+}
+
+type Recorder = (kind: RenderReadKind, what: string) => void;
+
+// The strict tracking a call runs under, found through the async context so a
+// concurrent request's reads never land in it.
+const strictRecorders = new AsyncLocalStorage<Recorder>();
+let strictRuns = 0;
+let untrackedFetch: typeof fetch | null = null;
+let trackedFetch: typeof fetch | null = null;
+
+function noteStrict(kind: RenderReadKind, what: string): void {
+  strictRecorders.getStore()?.(kind, what);
+}
+
+// The probe and the fetch wrapper exist only while a strict run is in flight, so
+// every other request pays nothing for them.
+function beginStrict(): void {
+  strictRuns++;
+  if (strictRuns > 1) return;
+  _setRenderReadProbe(noteStrict);
+  const passthrough = globalThis.fetch;
+  untrackedFetch = passthrough;
+  const wrapper = (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    noteStrict("load", "fetch()");
+    return passthrough(input, init);
+  };
+  trackedFetch = Object.assign(wrapper, passthrough) as typeof fetch;
+  globalThis.fetch = trackedFetch;
+}
+
+function endStrict(): void {
+  strictRuns--;
+  if (strictRuns > 0) return;
+  _setRenderReadProbe(null);
+  // Something else replaced fetch meanwhile (a test's mock): leave theirs in place.
+  if (untrackedFetch !== null && Object.is(globalThis.fetch, trackedFetch)) {
+    globalThis.fetch = untrackedFetch;
+  }
+  untrackedFetch = null;
+  trackedFetch = null;
+}
+
+// URL fields that carry more than the path a static page is built for.
+const URL_QUERY_KEYS = new Set<PropertyKey>([
+  "search",
+  "searchParams",
+  "href",
+  "toString",
+  "toJSON",
+]);
+
 /** True for the context of a cache fill that records request reads. */
 export function isTrackedFill(context: unknown): boolean {
   if (typeof context !== "object" || context === null) return false;
@@ -88,14 +193,31 @@ export function trackRequestReads(
   request: Request,
   context: FastServerContext | undefined,
   url?: string,
+  options: TrackOptions = {},
 ): TrackedRequest {
+  const strict = options.strict === true;
+  const root = options.root;
   // Each read once, in first-read order: spreading the headers reads every key twice.
-  const reads = new Set<string>();
+  const reads = new Map<string, RequestRead>();
   let onLate: ((what: string) => void) | null = null;
 
+  function recordAs(kind: RenderReadKind, what: string): void {
+    if (onLate !== null) {
+      onLate(what);
+      return;
+    }
+    const key = `${kind}:${what}`;
+    if (reads.has(key)) return;
+    const read: RequestRead = { kind, what };
+    if (root !== undefined) {
+      const at = _appLocation(new Error().stack, root);
+      if (at !== undefined) read.at = at;
+    }
+    reads.set(key, read);
+  }
+
   function record(what: string): void {
-    if (onLate === null) reads.add(what);
-    else onLate(what);
+    recordAs("request", what);
   }
 
   function trackHeaders(headers: Headers): Headers {
@@ -131,7 +253,9 @@ export function trackRequestReads(
         const source = ROUTER_KEYS.has(key) ? request : target;
         const value: unknown = Reflect.get(source, key, source);
         if (typeof value !== "function") {
-          if (isDataRead(key) && !SAFE_REQUEST_KEYS.has(key)) record(String(key));
+          // A static page is one page for every query: under strict, the URL counts.
+          if (strict && key === "url") record("request.url");
+          else if (isDataRead(key) && !SAFE_REQUEST_KEYS.has(key)) record(String(key));
           return value;
         }
         const method = value as (...args: unknown[]) => unknown;
@@ -190,13 +314,24 @@ export function trackRequestReads(
     // What the fill put there itself is its own data, not the request's.
     const written = new Set<PropertyKey>();
     const fillUrl = new URL(url ?? request.url);
+    function contextUrl(): URL {
+      const copy = new URL(fillUrl);
+      if (!strict) return copy;
+      return new Proxy(copy, {
+        get(target, key) {
+          if (URL_QUERY_KEYS.has(key)) record("url.search");
+          const value: unknown = Reflect.get(target, key, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+    }
     return new Proxy(real, {
       get(target, key) {
         if (key === TRACKED_FILL) return true;
         if (key === "cookies") return cookies;
         if (key === "headers") return headers;
         if (key === "request") return trackedRequest;
-        if (key === "url") return new URL(fillUrl);
+        if (key === "url") return contextUrl();
         if (key === "routeUrl") {
           const routeUrl = target.routeUrl;
           if (routeUrl === undefined) return undefined;
@@ -221,10 +356,31 @@ export function trackRequestReads(
     });
   }
 
+  const trackedContext = context === undefined ? undefined : trackContext(context);
+
+  function inScope<T>(fn: () => T): T {
+    return trackedContext === undefined ? fn() : serverStorage.run(trackedContext, fn);
+  }
+
   return {
     request: trackedRequest,
-    context: context === undefined ? undefined : trackContext(context),
-    reads: () => [...reads],
+    context: trackedContext,
+    reads: () => [...reads.values()].filter((r) => r.kind === "request").map((r) => r.what),
+    records: () => [...reads.values()],
+    run<T>(fn: () => T): T {
+      if (!strict) return inScope(fn);
+      beginStrict();
+      let result: T;
+      try {
+        result = strictRecorders.run(recordAs, () => inScope(fn));
+      } catch (failure) {
+        endStrict();
+        throw failure;
+      }
+      if (result instanceof Promise) return result.finally(endStrict) as T;
+      endStrict();
+      return result;
+    },
     seal(onLateRead) {
       onLate = onLateRead;
     },
