@@ -2,6 +2,7 @@
 // output (pages, route handlers, socket exports) into a flat, UI-friendly list.
 
 import type { HttpMethod, RenderMode } from "../../../core/src/router/routes";
+import { cachedRenderMode, modeSource, renderModeLabel } from "../resolved-render-mode";
 
 export type RouteKind = "page" | "api" | "ws";
 
@@ -12,8 +13,15 @@ export interface StudioRoute {
   filePath: string;
   // Pages only:
   renderMode?: RenderMode;
-  // False when the page has no renderMode export and falls back to ssr.
+  // False when the page has no renderMode export: Fast resolves it (PRD-160).
   renderModeDeclared?: boolean;
+  // declared, auto, or resolving (served ssr until the first resolution lands).
+  renderModeSource?: "declared" | "auto" | "resolving";
+  // "static (auto)", "ssr (declared)", "resolving".
+  renderModeLabel?: string;
+  // Why auto chose ssr, and where, as an app-relative file:line.
+  renderModeReason?: string;
+  renderModeAt?: string;
   hasGuard?: boolean;
   serverNav?: boolean;
   // API routes only:
@@ -70,13 +78,18 @@ export function collectRoutes(input: RouteCollectionInput): StudioRoute[] {
 
   for (const page of input.pages) {
     const meta = input.pageMeta?.[page.filePath];
+    const resolution = cachedRenderMode(page.filePath, meta?.renderMode);
     result.push({
       path: page.path,
       kind: "page",
       paramNames: paramNamesFromPath(page.path),
       filePath: page.filePath,
-      renderMode: meta?.renderMode ?? "ssr",
+      renderMode: resolution.mode,
       renderModeDeclared: meta?.renderMode !== undefined,
+      renderModeSource: modeSource(resolution),
+      renderModeLabel: renderModeLabel(resolution),
+      ...(resolution.reason === undefined ? {} : { renderModeReason: resolution.reason }),
+      ...(resolution.at === undefined ? {} : { renderModeAt: resolution.at }),
       hasGuard: meta?.hasGuard ?? false,
       serverNav: meta?.navigation === "server",
     });

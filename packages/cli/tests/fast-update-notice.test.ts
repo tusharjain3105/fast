@@ -26,7 +26,8 @@ function writeApp(config?: string): string {
     "tsconfig.json": JSON.stringify({
       compilerOptions: { jsx: "react-jsx", jsxImportSource: "@fast/core" },
     }),
-    "routes/index.tsx": `export default function Home() { return <p>home</p>; }\n`,
+    // ssr: the notice carries a per-request nonce, which a static page's sealed blocks do not (PRD-160).
+    "routes/index.tsx": `export const renderMode = "ssr";\nexport default function Home() { return <p>home</p>; }\n`,
     // A stand-in for an installed Fast package, so the test edits a copy rather
     // than the framework source every other suite is running.
     "node_modules/@fast/session/package.json": JSON.stringify({ name: "@fast/session" }),
@@ -212,7 +213,7 @@ describe("fast dev - a Fast package changes under a running server", () => {
   it("an app edit never prints the notice", async () => {
     writeFileSync(
       join(dir, "routes", "index.tsx"),
-      `export default function Home() { return <p>home 2</p>; }\n`,
+      `export const renderMode = "ssr";\nexport default function Home() { return <p>home 2</p>; }\n`,
     );
     await Bun.sleep(1000);
     expect(dev.output()).toContain("[hmr]");

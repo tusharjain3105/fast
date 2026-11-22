@@ -1,6 +1,7 @@
 // Cross-origin requests, as a middleware a _middleware.ts exports (PRD-107).
 
 import { RPC_PATH } from "../rpc/endpoint";
+import { _markPure } from "./pure";
 import type { Middleware, MiddlewareContext, Next } from "./types";
 
 /** Who may call: `"*"`, one origin, a list, a pattern, or a decision per origin. */
@@ -249,7 +250,11 @@ export function cors(options: CorsOptions): Middleware {
     }
   }
 
-  return function corsMiddleware(ctx: MiddlewareContext, next: Next): Response | Promise<Response> {
+  // Pure for PRD-160: it only adds response headers, never what the page renders.
+  return _markPure(function corsMiddleware(
+    ctx: MiddlewareContext,
+    next: Next,
+  ): Response | Promise<Response> {
     // Cookie-authenticated and CSRF-guarded: opening it to other origins is not cors()'s call.
     if (Object.is(ctx.url.pathname, RPC_PATH)) return next();
     const request = ctx.request;
@@ -261,5 +266,5 @@ export function cors(options: CorsOptions): Middleware {
       return preflight(request, allowed);
     }
     return next().then((response) => decorate(response, allowed));
-  };
+  });
 }

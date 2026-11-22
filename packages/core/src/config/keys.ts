@@ -263,6 +263,24 @@ export const CONFIG_KEYS = [
     summary: "Compile server markup to string templates. `FAST_SSR_TEMPLATES` overrides it.",
   },
   {
+    path: "render",
+    type: "object",
+    accepts: ["object"],
+    defaultText: BLOCK_DEFAULT,
+    summary: "How pages that declare no `renderMode` are rendered.",
+  },
+  {
+    path: "render.default",
+    type: "string",
+    accepts: ["string"],
+    oneOf: ["auto", "ssr"],
+    defaultValue: "auto",
+    defaultText: '"auto"',
+    summary:
+      '`"auto"`: `fast build` and `fast dev` make a page static when it reads nothing from the ' +
+      'request and loads no data, ssr otherwise. `"ssr"` renders every such page per request.',
+  },
+  {
     path: "dev",
     type: "object",
     accepts: ["object"],

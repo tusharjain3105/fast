@@ -594,7 +594,7 @@ describe("fast start: an ssr page's <html> from a cookie holding replacement pat
   it("writes $', $`, $& and $$ as they are, and leaves the head intact", async () => {
     const config = `export default { preferences: { nick: { type: "string", pattern: /.*/, default: "x" } } };\n`;
     const dir = writeApp("dollar", config, {
-      "routes/plain.tsx": `export default function Plain() { return <p>plain</p>; }\n`,
+      "routes/plain.tsx": `export const renderMode = "ssr";\nexport default function Plain() { return <p>plain</p>; }\n`,
     });
     expect(runCli(["build"], dir).code).toBe(0);
     const start = await serve(dir, "start");

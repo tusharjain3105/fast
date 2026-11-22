@@ -308,3 +308,38 @@ test.describe("mini studio", () => {
     await expect(mini(page)).toHaveCount(1);
   });
 });
+
+// PRD-160: an undeclared page shows the mode the dev server resolved, and why.
+test.describe("mini studio: resolved render modes", () => {
+  async function settledPill(page: Page, path: string, label: string): Promise<void> {
+    // Served ssr, "resolving", until the dev server's first resolution of the page lands.
+    await expect
+      .poll(
+        async () => {
+          await page.goto(path);
+          await expect(pill(page)).toBeVisible();
+          return (await pill(page).textContent()) ?? "";
+        },
+        { timeout: 20_000 },
+      )
+      .toContain(label);
+  }
+
+  test("a pure page: static (auto)", async ({ page }) => {
+    await settledPill(page, "/auto-static", "static (auto)");
+    await pill(page).click();
+    await mini(page).getByRole("tab", { name: "Speed" }).click();
+    const speed = mini(page).locator('[data-part="speed"]');
+    await expect(speed).toContainText("static (auto)");
+    await expect(speed).toContainText("nothing on this page reads the request");
+  });
+
+  test("a page reading a cookie: ssr (auto), with the read and its file:line", async ({ page }) => {
+    await settledPill(page, "/auto-static/cookie", "ssr (auto)");
+    await pill(page).click();
+    await mini(page).getByRole("tab", { name: "Speed" }).click();
+    const speed = mini(page).locator('[data-part="speed"]');
+    await expect(speed).toContainText('reads cookie "flavour"');
+    await expect(speed).toContainText("routes/auto-static/cookie.tsx:5");
+  });
+});

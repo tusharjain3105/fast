@@ -23,6 +23,8 @@ export interface PageMessage {
   /** The route pattern and render mode the dev server rendered, from the fast-trace meta tag. */
   route: string | null;
   mode: string | null;
+  /** PRD-160: declared, auto, or resolving (served ssr until the dev server resolves it). */
+  modeSource?: string | null;
   /** The trace of the request that served the document. */
   trace: string | null;
   timings: { firstPaint: number | null; hydrate: number | null; jsBytes: number | null };
@@ -127,6 +129,7 @@ const TRACE_HEADER = "X-Fast-Trace";
 // Set by the dev server beside the trace id when Studio is on.
 const ROUTE_HEADER = "X-Fast-Route";
 const MODE_HEADER = "X-Fast-Render-Mode";
+const MODE_SOURCE_HEADER = "X-Fast-Render-Mode-Source";
 const MISMATCH_PREFIX = "[fast] hydration mismatch";
 
 const ACTION_EVENTS = ["click", "input", "change", "submit", "keydown"] as const;
@@ -166,6 +169,7 @@ interface NavRequest {
   trace: string | null;
   route: string | null;
   mode: string | null;
+  modeSource: string | null;
 }
 
 interface Remembered {
@@ -523,7 +527,15 @@ export function createLiveRecorder(options: LiveRecorderOptions): LiveRecorder {
     }
     const nav: NavRequest | null =
       call.kind === "nav"
-        ? { path: call.name, started, settled: false, trace: null, route: null, mode: null }
+        ? {
+            path: call.name,
+            started,
+            settled: false,
+            trace: null,
+            route: null,
+            mode: null,
+            modeSource: null,
+          }
         : null;
     if (nav !== null) {
       navRequests.push(nav);
@@ -538,6 +550,7 @@ export function createLiveRecorder(options: LiveRecorderOptions): LiveRecorder {
         nav.trace = entry.trace;
         nav.route = response?.headers.get(ROUTE_HEADER) ?? null;
         nav.mode = response?.headers.get(MODE_HEADER) ?? null;
+        nav.modeSource = response?.headers.get(MODE_SOURCE_HEADER) ?? null;
         if (pendingNav !== null) requestFrame();
       }
       if (action !== null) {
@@ -613,6 +626,7 @@ export function createLiveRecorder(options: LiveRecorderOptions): LiveRecorder {
       path: currentPath(),
       route: meta?.getAttribute("data-route") ?? null,
       mode: meta?.getAttribute("data-mode") ?? null,
+      modeSource: meta?.getAttribute("data-mode-source") ?? null,
       trace: meta?.getAttribute("content") ?? null,
       timings: { firstPaint: firstPaint(), hydrate, jsBytes: scriptBytes() },
       mismatches: mismatches.slice(),
@@ -665,6 +679,7 @@ export function createLiveRecorder(options: LiveRecorderOptions): LiveRecorder {
       path: nav.path,
       route: request?.route ?? matchRoute(nav.path.split(/[?#]/)[0] ?? "/")?.route.path ?? null,
       mode: request?.mode ?? null,
+      modeSource: request?.modeSource ?? null,
       trace: request?.trace ?? null,
       // Paint, hydration and script size belong to a document load, not a navigation.
       timings: { firstPaint: null, hydrate: null, jsBytes: null },

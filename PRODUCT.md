@@ -388,12 +388,31 @@ guard: async ({ cookies }) => {
 | `ppr` | Build (shell) + request (holes) | CDN shell + edge fill | Product pages with personalization |
 | `ssr` | Every request | Edge/server | Dashboards, auth-gated pages |
 
-### Auto-detection
-The compiler analyzes each page's reactive dependency chain:
-- No `query()` / no runtime signals → `static`
-- `query()` with no runtime deps → `static` (data fetched at build)
-- `query()` depends on `Fast.url.params` → `ppr`
-- Depends on auth/session → `ssr`
+### Static by default
+A page that declares no `renderMode` is resolved by `fast build` and `fast dev` (PRD-160):
+`static` when it provably needs nothing from the request, `ssr` otherwise. Auto never chooses
+ISR or PPR; those trade freshness for speed and are declared. "Never wrong beats sometimes
+useful", so a page is static only when all of these hold:
+- No guard, and route params only with a `params()` export (each listed path resolves alone)
+- The page, its layouts, the middleware above it and every app module they import (through
+  tsconfig paths and aliases, no depth cap) load no data: no `loader`, `query()`, `rpc()`,
+  `fetch`, `Fast.server`, `.server` import or `createDb` read, and no database, cache or
+  network client import (`bun:sqlite`, `pg`, `ioredis`, `@fast/session`, ...)
+- Every middleware above it is pure (`cors()`, `compose()` of pure ones, or
+  `export const pure = true`); middleware is never run to find out
+- Importing those modules and one tracked render of the layouts and the page read nothing from
+  the request: no header, cookie, session, `Fast.server` field, query string, `request.url`,
+  route param or `preference()`
+
+Pages that load data stay `ssr` until the data cache can prove their data fresh. `Date.now()`,
+`new Date()`, `Math.random()` and `crypto.randomUUID()` in a static render are frozen at build,
+with a warning naming each call's `file:line`.
+
+`fast build` prints a route table (route, mode, `declared` or `auto` with the reason and
+`file:line`) and pre-renders the static pages; `fast start` serves them as files. In dev the
+resolved mode is in `X-Fast-Render-Mode`, `X-Fast-Render-Mode-Source`, the mini studio and
+Studio's Speed report. A declared `renderMode` always wins; `render: { default: "ssr" }` in
+`fast.config.ts` turns auto off for the whole app.
 
 ### PPR — `<Dynamic>` boundary
 ```tsx

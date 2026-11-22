@@ -131,20 +131,16 @@ test.describe("Apply", () => {
   });
   test.afterEach(() => writeFileSync(pageFile, original));
 
-  test("previews the line, writes it on confirm, and re-measures the page", async ({ page }) => {
+  // PRD-160: an undeclared page is resolved, so Speed offers it no line to apply: the page
+  // is static (auto) as it stands, and its file is left alone.
+  test("an undeclared page needs no line: it is static (auto) as it is", async ({ page }) => {
     await page.goto("/__studio#/speed");
     const row = page.locator(".table-row", { hasText: "/apply-me" });
-    await expect(row).toContainText("could be static", { timeout: 10_000 });
+    await expect(row).toContainText("static (auto)", { timeout: 20_000 });
+    await expect(row).not.toContainText("could be");
     await row.click();
     const detail = page.getByRole("complementary", { name: "Page detail" });
-    await detail.getByRole("button", { name: "Apply and re-measure" }).click();
-    await expect(detail.getByLabel("The change")).toContainText('+ export const renderMode = "static";');
+    await expect(detail.getByRole("button", { name: "Apply and re-measure" })).toHaveCount(0);
     expect(readFileSync(pageFile, "utf8")).toBe(original);
-
-    await detail.getByRole("button", { name: "Write it" }).click();
-    await expect(detail).toContainText("Now static", { timeout: 15_000 });
-    await expect(detail).not.toContainText("measuring", { timeout: 20_000 });
-    expect(readFileSync(pageFile, "utf8")).toContain('export const renderMode = "static";');
-    await expect(page.locator(".table-row", { hasText: "/apply-me" })).toContainText("static");
   });
 });

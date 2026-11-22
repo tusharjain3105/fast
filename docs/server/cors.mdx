@@ -144,6 +144,10 @@ Caveats:
   the headers. Put middleware that can throw outside `cors()` in `compose()`, or have
   it catch and return a `Response`.
 - Files in `public/` skip middleware, so `cors()` does not cover them.
+- `cors()` is pure: it reads nothing a page renders from, so a page under it, or under a
+  `compose()` of pure middleware, can still be [static by default](../rendering/static-by-default.mdx).
+  `compose(timing, cors(...))` above is not pure, so the pages under it render per
+  request, unless the file says otherwise with `export const pure = true`.
 - A route that sets its own `Access-Control-Allow-Origin` keeps it.
 - With `credentials: true`, `fetch` must also pass `credentials: "include"`, and the
   session cookie needs `SameSite=None; Secure` to be sent cross-site.

@@ -45,8 +45,9 @@ Open the pill for three tabs:
 - **Inspect**: with X-ray on, hovering outlines a node with its component, data path and
   last change; a click pins it and lists its `file:line` and the signals it reads, with
   values. The click does not reach your app.
-- **Speed**: the page's render mode and why, server, paint, hydrate and JavaScript, and the
-  faster mode when there is one, with "See in Speed".
+- **Speed**: the page's render mode and why ("static (auto)" or "ssr (auto)" with the blocking
+  read and its `file:line` for a page that declares none), server, paint, hydrate and
+  JavaScript, with "See in Speed".
 
 Keys, on any dev page:
 
@@ -104,7 +105,7 @@ The top bar shows how many app tabs are connected. The full signal graph stays i
 | View | Purpose |
 |---|---|
 | **Requests** | Live list of every request the app answered, each with its server waterfall (middleware, load, compile, render, SQL), route, context and response sizes. |
-| **Speed** | Per page render mode and why, dev server time without compile, HTML size, and a faster mode with the line to add when one is provably safe. |
+| **Speed** | Per page render mode and why (for an undeclared page, the [resolved mode](../rendering/static-by-default.mdx) and what kept it SSR, with `file:line`), dev server time without compile, and HTML size. Under `render: { default: "ssr" }`, a faster mode with the line to add when one is provably safe. |
 | **Playground** | Endpoints read from your routes and `rpc()` exports, called through the real endpoints, every response linked to its trace. |
 | **Signals** | Live dependency graph of your `state` / `store` / `compute` / `query` signals, with values, edges and cycle detection. |
 | **Database** | Schema, migrations, seed runner and a SQL runner that refuses writes by default. |

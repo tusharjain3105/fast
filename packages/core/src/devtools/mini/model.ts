@@ -300,4 +300,12 @@ export function modeWords(mode: string | null): string {
   return MODE_WORDS[mode] ?? mode;
 }
 
+/** The pill's mode: `static (auto)`, `ssr (declared)`, `resolving`, or the bare mode. */
+export function modeLabel(mode: string | null, source: string | null | undefined): string | null {
+  if (mode === null) return null;
+  if (source === "resolving") return "resolving";
+  if (source === "auto" || source === "declared") return `${mode} (${source})`;
+  return mode;
+}
+
 export const MODES = ["static", "isr", "ppr", "ssr"] as const;

@@ -463,23 +463,15 @@ type PrerenderRoute = Omit<RouteConfig, "loader"> & {
   image?: unknown;
   /** The layouts' title and seo exports, outermost first, as `layouts` lists their components. */
   layoutTitles?: readonly (TitleModule & SeoModule)[];
+  /**
+   * PRD-160: the paths the resolver found static, each with the markup its tracked render
+   * made. Only these paths are pre-rendered, from that markup, so no page renders twice.
+   */
+  prerendered?: readonly { params: Record<string, string>; content: string }[];
 };
 
 async function prerenderTrusted(
-  routes: Array<
-    Omit<RouteConfig, "loader"> & {
-      filePath?: string;
-      loader?: unknown;
-      hydrate?: boolean;
-      /** The page module's `title` export. */
-      title?: unknown;
-      /** The page module's `description` and `image` exports (PRD-127). */
-      description?: unknown;
-      image?: unknown;
-      /** The layouts' title and seo exports, outermost first, as `layouts` lists their components. */
-      layoutTitles?: readonly (TitleModule & SeoModule)[];
-    }
-  >,
+  routes: PrerenderRoute[],
   options: PrerenderOptions,
 ): Promise<StaticBuildResult[]> {
   const results: StaticBuildResult[] = [];
@@ -495,13 +487,17 @@ async function prerenderTrusted(
 
     // oxlint-disable-next-line typescript/no-explicit-any -- optional .params on component
     const paramsFn = route.params ?? (route.page as any).params;
-    const paramSets: Array<Record<string, string>> = paramsFn
-      ? await Promise.resolve(paramsFn())
-      : [{}];
+    const given = route.prerendered;
+    const paramSets: Array<Record<string, string>> =
+      given !== undefined
+        ? given.map((path) => path.params)
+        : paramsFn
+          ? await Promise.resolve(paramsFn())
+          : [{}];
 
     const entry = route.filePath ? options.manifest[route.filePath] : undefined;
 
-    for (const params of paramSets) {
+    for (const [index, params] of paramSets.entries()) {
       // `..` or a `/` would land on another page's file, the home page's for `/p/..`.
       const bad = badParam(route.path, params);
       if (bad !== null) throw paramValueError(route.path, bad);
@@ -546,23 +542,26 @@ async function prerenderTrusted(
       // A page scope, as a request has: outside one, `url` on the server is the
       // neutral default (PRD-117).
       _setSSRUrl(urlPath, route.path);
+      const ready = given?.[index]?.content;
       let content: string;
       try {
-        content = await _runPrebuild(() =>
-          runWithServerUrl(new Request(url), route.path, () =>
-            renderToString(
-              () =>
-                _renderOutletSSR({
-                  layouts:
-                    (route.layouts as PrerenderComponent[] | undefined) ?? options.layouts ?? [],
-                  page: route.page as PrerenderComponent,
-                  params,
-                  data: loaded.data,
-                }),
-              { state },
+        content =
+          ready ??
+          (await _runPrebuild(() =>
+            runWithServerUrl(new Request(url), route.path, () =>
+              renderToString(
+                () =>
+                  _renderOutletSSR({
+                    layouts:
+                      (route.layouts as PrerenderComponent[] | undefined) ?? options.layouts ?? [],
+                    page: route.page as PrerenderComponent,
+                    params,
+                    data: loaded.data,
+                  }),
+                { state },
+              ),
             ),
-          ),
-        );
+          ));
       } catch (failure) {
         // A page that renders a flow depends on the visitor: `fast start` renders it per
         // request instead (PRD-150). Any other render error still fails the build.

@@ -104,7 +104,8 @@ import {
 import { HMR_REGISTRY_STUB, isHmrRegistryModule } from "./hmr-stub";
 import { ImportGraph, projectImports } from "./import-graph";
 import { readLatestRelease, shouldCheckForUpdate, updateNotice } from "./releases";
-import { resolveSourceFile } from "./resolve-source";
+import { resolveRelativeImport, resolveSourceFile } from "./resolve-source";
+import { cachedRenderMode, modeSource } from "./resolved-render-mode";
 import { loaderReply, navPartialReply, runLoader } from "./route-loader";
 import { routeRegistrations } from "./route-registrations";
 import {
@@ -1815,11 +1816,16 @@ startMiniStudio(${JSON.stringify({ mount: studioCfg.mountPath })});</script>`
               const source = await Bun.file(r.filePath)
                 .text()
                 .catch(() => "");
+              const resolution = cachedRenderMode(
+                r.filePath,
+                r.renderModeDeclared === true ? r.renderMode : undefined,
+              );
               return {
                 path: r.path,
                 file: relative(projectPath, r.filePath),
-                renderMode: r.renderMode ?? "ssr",
+                renderMode: resolution.mode,
                 declared: r.renderModeDeclared ?? false,
+                resolution,
                 hasGuard: r.hasGuard ?? false,
                 source,
                 layoutSources: layoutChain(routesDir, r.filePath)
@@ -1829,7 +1835,10 @@ startMiniStudio(${JSON.stringify({ mount: studioCfg.mountPath })});</script>`
               };
             }),
         );
-        return buildSpeedReport(pages, traces.entries(), stripServerExports);
+        const { readRenderDefault } = await import("./build-render-modes");
+        return buildSpeedReport(pages, traces.entries(), stripServerExports, {
+          renderDefault: readRenderDefault(fastConfig),
+        });
       };
       studioContext.getCatalog = async () => {
         const { buildCatalog } = await import("./studio/playground");
@@ -2408,6 +2417,12 @@ startMiniStudio(${JSON.stringify({ mount: studioCfg.mountPath })});</script>`
       (clientManifest?.hashed ?? []).map((url) => join(clientDistDir, url)),
     );
     const staticFiles = isDev ? new Set<string>() : listFiles(staticDistDir);
+    // PRD-160: the modes `fast build` resolved, so an auto-static page is served as a
+    // declared static one, and Studio and the MCP tools name its mode.
+    if (!isDev) {
+      const { loadRenderModes } = await import("./build-render-modes");
+      loadRenderModes(pathResolve(projectPath, ".fast", "dist"), projectPath);
+    }
     // The hashes `fast build` took from each pre-rendered page's bytes.
     const prerenderedSources = isDev ? {} : readInlineSourcesFile(staticDistDir);
     type InlineSourceList = (typeof prerenderedSources)[string];
@@ -3067,11 +3082,14 @@ startMiniStudio(${JSON.stringify({ mount: studioCfg.mountPath })});</script>`
       // keep extensionless paths while `import` paths get `.ts`, the SAME module loads
       // at two URLs (/foo and /foo.ts) → two module instances → split module-level
       // state (e.g. the hydration registry), which silently breaks hydration.
+      //
+      // A directory import (`"."`, `".."`, `"./ui"`) is legal for TypeScript and Bun
+      // but not for the browser, which rejects `"."` outright and fetches `/ui` as a
+      // file. So every relative specifier is resolved to its file as Bun resolves it.
       result = result.replace(
-        /((?:import|export)\b[^'"]*?\bfrom\s*['"]|import\s*['"])(\.\/|\.\.\/)([^'"]+)(['"])/g,
-        (_match, p1, p2, p3, p4) => {
-          const relativePath = p2 + p3;
-          const resolved = resolve(dirname(currentFilePath), relativePath);
+        /((?:import|export)\b[^'"]*?\bfrom\s*['"]|import\s*['"])(\.\.?(?:\/[^'"]*)?)(['"])/g,
+        (_match, p1: string, specifier: string, p3: string) => {
+          const resolved = resolveRelativeImport(specifier, currentFilePath);
 
           // Correctly map monorepo source directories to their server-side aliases
           const monorepoMappings = [
@@ -3095,15 +3113,7 @@ startMiniStudio(${JSON.stringify({ mount: studioCfg.mountPath })});</script>`
             if (!projectRelative.startsWith("/")) projectRelative = `/${projectRelative}`;
           }
 
-          // Append extension if missing (to ensure browser resolves correct file)
-          if (!projectRelative.includes(".")) {
-            if (existsSync(`${resolved}.ts`)) projectRelative += ".ts";
-            else if (existsSync(`${resolved}.tsx`)) projectRelative += ".tsx";
-            else if (existsSync(join(resolved, "index.ts"))) projectRelative += "/index.ts";
-            else if (existsSync(join(resolved, "index.tsx"))) projectRelative += "/index.tsx";
-          }
-
-          return `${p1}${projectRelative}${p4}`;
+          return `${p1}${projectRelative}${p3}`;
         },
       );
 
@@ -3225,14 +3235,20 @@ startMiniStudio(${JSON.stringify({ mount: studioCfg.mountPath })});</script>`
      * PRD-85 FR2: the dev page names the trace that served it, with its route and render mode,
      * for the Studio bridge's `page` message. Studio is dev-only, so a build never has it.
      */
-    function traceMeta(page: { route: string; mode: string } | undefined): string {
+    type ShellPage = { route: string; mode: string; source?: string | null };
+
+    function traceMeta(page: ShellPage | undefined): string {
       if (!studioCfg.enabled) return "";
       const id = currentTraceId();
       if (id === null) return "";
+      const source =
+        page?.source === null || page?.source === undefined
+          ? ""
+          : ` data-mode-source="${escapeAttr(page.source)}"`;
       const about =
         page === undefined
           ? ""
-          : ` data-route="${escapeAttr(page.route)}" data-mode="${escapeAttr(page.mode)}"`;
+          : ` data-route="${escapeAttr(page.route)}" data-mode="${escapeAttr(page.mode)}"${source}`;
       return `\n    <meta name="fast-trace" content="${escapeAttr(id)}"${about}>`;
     }
 
@@ -3245,7 +3261,7 @@ startMiniStudio(${JSON.stringify({ mount: studioCfg.mountPath })});</script>`
         title?: string;
         seoTags?: string;
         html?: string;
-        page?: { route: string; mode: string };
+        page?: ShellPage;
       } = {},
     ): DocumentShell {
       const { hydrate = false, title, seoTags = "", html = htmlOpen, page } = options;
@@ -3276,15 +3292,19 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
       };
     }
 
+    type ServedMode = { mode: string | null; source: string | null };
+
     /**
      * PRD-85: with Studio on, a page's response (a document, a navigation partial or loader
      * data) names its route and render mode, so the bridge's `page` after a client navigation
      * says what the server served, beside the response's trace id.
      */
-    function withPageHeaders(res: Response, route: string, mode: string | null): Response {
+    function withPageHeaders(res: Response, route: string, served: ServedMode): Response {
       const named = (target: Response): Response => {
         target.headers.set("X-Fast-Route", route);
-        if (mode !== null) target.headers.set("X-Fast-Render-Mode", mode);
+        if (served.mode !== null) target.headers.set("X-Fast-Render-Mode", served.mode);
+        // PRD-160: declared, auto, or resolving (served ssr until the first resolution lands).
+        if (served.source !== null) target.headers.set("X-Fast-Render-Mode-Source", served.source);
         return target;
       };
       try {
@@ -3303,9 +3323,9 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
       routeParams: RouteParams,
     ): Promise<Response> {
       if (!studioCfg.enabled) return renderPageResponse(req, url, route, routeParams, null);
-      const served: { mode: string | null } = { mode: null };
+      const served: ServedMode = { mode: null, source: null };
       return renderPageResponse(req, url, route, routeParams, served).then((res) =>
-        withPageHeaders(res, route.path, served.mode),
+        withPageHeaders(res, route.path, served),
       );
     }
 
@@ -3315,7 +3335,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
       route: LoadableRoute,
       routeParams: RouteParams,
       // Filled with the render mode once the page module says it, for withPageHeaders.
-      served: { mode: string | null } | null,
+      served: ServedMode | null,
     ): Promise<Response> {
       return runWithServerUrl(req, route.path, async (): Promise<Response> => {
         const tTotalStart = performance.now();
@@ -3372,9 +3392,19 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
             : await loadPageModule();
           // PRD-49: a form post's render is this visitor's alone, whatever the page caches.
           const formPostStatus = formPostRenders.get(req);
-          const pageRenderMode =
-            formPostStatus === undefined ? metaModule.renderMode || "ssr" : "ssr";
-          if (served !== null) served.mode = pageRenderMode;
+          const resolvedMode =
+            formPostStatus === undefined
+              ? cachedRenderMode(
+                  pathResolve(projectPath, route.filePath),
+                  metaModule.renderMode || undefined,
+                  url.pathname,
+                )
+              : null;
+          const pageRenderMode = resolvedMode?.mode ?? "ssr";
+          if (served !== null) {
+            served.mode = pageRenderMode;
+            served.source = resolvedMode === null ? null : modeSource(resolvedMode);
+          }
           if (tracing) {
             annotateTrace({
               kind: "page",
@@ -3824,7 +3854,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
             title: rendered.title,
             seoTags: seoTagsFor(rendered.title, rendered.seo, url.pathname),
             html: pageRenderMode === "ssr" ? ssrHtmlOpen(req) : htmlOpen,
-            page: { route: route.path, mode: pageRenderMode },
+            page: { route: route.path, mode: pageRenderMode, source: served?.source ?? null },
           });
           const html = shell.head + ssrContent + shell.tail;
 
@@ -4779,6 +4809,8 @@ export default undefined;
        */
       function prebuiltPage(path: string, plan: ProdPlan): MethodRoutes | null {
         if (plan.staticHtml === null || plan.clientFile !== null) return null;
+        // A server-nav page answers a navigation with a partial: the planned route tells them apart.
+        if (Object.is(plan.page?.route.serverNav, true)) return null;
         if (plan.entry?.methods.GET !== undefined || plan.entry?.methods.HEAD !== undefined) {
           return null;
         }
@@ -4815,9 +4847,14 @@ export default undefined;
 
       // What renderPage would do for this module, with nothing to await: an
       // "ssr" page with a default export, no loader and no module query.
-      function isPlainSsrPage(module: Record<string, unknown>): boolean {
-        // `||` as renderPage reads it: any falsy renderMode is "ssr".
-        if (!module.default || !Object.is(module.renderMode || "ssr", "ssr")) return false;
+      function isPlainSsrPage(
+        module: Record<string, unknown>,
+        file: string,
+        path: string,
+      ): boolean {
+        // As renderPage reads it: any falsy renderMode is undeclared.
+        const mode = cachedRenderMode(file, module.renderMode || undefined, path).mode;
+        if (!module.default || !Object.is(mode, "ssr")) return false;
         if (typeof module.loader === "function") return false;
         for (const key of Object.keys(module)) {
           const value = module[key];
@@ -4851,7 +4888,11 @@ export default undefined;
         // A flow page's title and redirects depend on its run (PRD-150): the general path.
         if (Object.is(route.serverNav, true)) return null;
         const pageModule = loadedNow(route.load?.());
-        if (pageModule === null || !isPlainSsrPage(pageModule)) return null;
+        if (
+          pageModule === null ||
+          !isPlainSsrPage(pageModule, pathResolve(projectPath, route.filePath), path)
+        )
+          return null;
         const layouts: LayoutComponent[] = [];
         const layoutModules: PageModule[] = [];
         const layoutFiles = layoutFilesFor(route);
@@ -5960,8 +6001,36 @@ export default undefined;
       // or starts importing Tailwind, which is itself a stylesheet change.
       let generatedStyles = await findGeneratedStylesheets(routesDir);
 
+      // PRD-160: each undeclared page is served in the mode `fast build` would give it,
+      // resolved in the resolver's subprocess off the request path, ssr until it lands.
+      const { createDevRenderModes } = await import("./dev-render-modes");
+      const { readRenderDefault } = await import("./build-render-modes");
+      const devModes = createDevRenderModes({
+        root: projectPath,
+        routesDir,
+        compile: { ssr: ssrTemplates, icons: iconOptions },
+        preferences: [...documentConfig.preferences],
+        renderDefault: readRenderDefault(fastConfig),
+        recordDir: join(projectPath, ".fast"),
+        warn: (line) => console.warn(kleur.yellow(`[render] ${line}`)),
+        pages: () => {
+          const declared = new Set(
+            (routeIndex?.files() ?? [])
+              .filter((file) => file.exports.names.includes("renderMode"))
+              .map((file) => file.filePath),
+          );
+          return routes.map((route) => ({
+            file: pathResolve(projectPath, route.filePath),
+            pattern: route.path,
+            layoutFiles: layoutFilesFor(route),
+            declared: declared.has(route.filePath),
+          }));
+        },
+      });
+      devModes.start();
+
       // Closed together on exit, so no watcher outlives the server.
-      const devWatchers: { close(): void }[] = [];
+      const devWatchers: { close(): void }[] = [{ close: () => devModes.stop() }];
       // What every source change does on the server, whichever watcher saw it.
       // `routesFile` is set for a file under the routes directory, whose route
       // table entry may have changed with it.
@@ -6052,6 +6121,8 @@ export default undefined;
           // is not, so the server would keep rendering an edited component.
           if (message.kind !== "css") evictServerModules(file, projectPath);
           applySourceChange(message, filename, `[hmr] ${event}: ${filename}`, file);
+          // After the route list is updated, so a new page is resolved too.
+          if (message.kind !== "css") devModes.changed(file);
         }
       });
       devWatchers.push(appWatcher);
@@ -6079,6 +6150,7 @@ export default undefined;
         const changed = !Object.is(problem, envProblem);
         envProblem = problem;
         devGeneration += 1;
+        devModes.changedAll();
         pageCaches.pages.clear();
         pageCaches.shells.clear();
         _clearISRCache();
@@ -6099,6 +6171,8 @@ export default undefined;
         }
         if (!watchesOutsideRoutes(path, routesName, publicName)) return;
         const isCss = /\.css$/i.test(path);
+        // The resolver's child imports what the server may not have loaded yet.
+        if (!isCss) devModes.changed(join(projectPath, path));
         const evicted = isCss ? [] : evictServerModules(join(projectPath, path), projectPath);
         const message = planProjectChange(path, importGraph, String(Date.now()), generatedStyles, {
           browser: importGraph.has(path),
@@ -6797,21 +6871,97 @@ export const flowLinkPage = ${flowLinkEntry};
         image: unknown;
         layoutTitles: (import("../../core/src/router/title").TitleModule &
           import("../../core/src/router/seo").SeoModule)[];
+        prerendered?: { params: Record<string, string>; content: string }[];
       }> = [];
+      const { appScriptSources, readSecurityConfig } = await import("./security-config");
+      const documentConfig = readDocumentConfig(fastConfig);
+      const scriptSrc = appScriptSources(readSecurityConfig(fastConfig?.security));
+      const pageModules: { index: number; module: Record<string, unknown> }[] = [];
       for (const [i, r] of routes.entries()) {
         try {
-          const mod = await import(r.filePath);
-          if ((mod.renderMode ?? "ssr") !== "static") continue;
-          if (typeof mod.default !== "function") continue;
+          pageModules.push({ index: i, module: await import(r.filePath) });
+        } catch (err) {
+          // PRD-129: a server key unset at build time stops the build, naming the page.
+          const { isEnvBuildError } = await import("../../core/src/env");
+          if (isEnvBuildError(err)) {
+            console.error(kleur.red(`✗ ${r.path}: ${err.message}`));
+            process.exit(1);
+          }
+          console.warn(kleur.yellow(`  ⚠ Skipped static pre-render for ${r.path}: ${err}`));
+        }
+      }
+
+      // PRD-160: every page that declares no renderMode is resolved in one batch, in a
+      // subprocess. A path it finds static comes back with the markup of the render that
+      // proved it, and is pre-rendered from that markup below.
+      const renderModes = await import("./build-render-modes");
+      const { declaredRenderMode } = await import("./resolved-render-mode");
+      const renderDefault = renderModes.readRenderDefault(fastConfig);
+      const undeclared = pageModules.filter(
+        ({ module }) => declaredRenderMode(module.renderMode) === null,
+      );
+      const resolvedPaths = new Map<number, import("./resolve-render-mode").PageResult[]>();
+      if (renderDefault === "auto" && undeclared.length > 0) {
+        const { resolveRenderModeBatch } = await import("./resolve-render-mode");
+        const resolveStart = performance.now();
+        const results = await resolveRenderModeBatch(
+          {
+            root: projectPath,
+            routesDir,
+            compile: { ssr: ssrTemplates, icons: iconOptions },
+            preferences: [...documentConfig.preferences],
+            prerender: {
+              scriptSrc: [...scriptSrc],
+              inlineSlot: (await import("../../core/src/ssr/inline-sources"))._INLINE_SLOT,
+            },
+          },
+          undeclared.map(({ index }) => ({
+            file: routes[index]?.filePath ?? "",
+            pattern: routes[index]?.path ?? "",
+            layoutFiles: layoutChains[index] ?? [],
+            expandParams: true,
+          })),
+        );
+        for (const [n, { index }] of undeclared.entries()) {
+          resolvedPaths.set(index, results[n] ?? []);
+        }
+        const took = Math.round(performance.now() - resolveStart);
+        console.log(kleur.dim(`Resolved ${undeclared.length} page render modes in ${took}ms`));
+      }
+
+      const tablePages: import("./build-render-modes").TablePage[] = [];
+      const autoPages: { file: string; pattern: string; tableIndex: number }[] = [];
+      for (const { index, module: mod } of pageModules) {
+        const r = routes[index];
+        if (r === undefined) continue;
+        const route = renderModes.routeDisplay(r.path);
+        const declared = declaredRenderMode(mod.renderMode);
+        const paths = resolvedPaths.get(index);
+        if (declared !== null) {
+          tablePages.push({ route, paths: [{ path: r.path, ...declared }] });
+        } else if (paths === undefined) {
+          tablePages.push({ route, paths: [], off: true });
+        } else {
+          autoPages.push({ file: r.filePath, pattern: r.path, tableIndex: tablePages.length });
+          tablePages.push({ route, paths });
+        }
+        const prerendered = (paths ?? []).flatMap((path) =>
+          path.mode === "static" && path.content !== undefined
+            ? [{ params: path.params as Record<string, string>, content: path.content }]
+            : [],
+        );
+        const isStatic = declared?.mode === "static" || prerendered.length > 0;
+        if (!isStatic || typeof mod.default !== "function") continue;
+        try {
           const layoutModules: Record<string, unknown>[] = await Promise.all(
-            (layoutChains[i] ?? []).map(async (file) => await import(file)),
+            (layoutChains[index] ?? []).map(async (file) => await import(file)),
           );
           staticRoutes.push({
             path: r.path,
             filePath: r.filePath,
             render: "static",
-            page: mod.default,
-            params: mod.params,
+            page: mod.default as (typeof staticRoutes)[number]["page"],
+            params: mod.params as (typeof staticRoutes)[number]["params"],
             loader: mod.loader,
             hydrate: mod.hydrate !== false,
             layouts: layoutModules.map(
@@ -6826,9 +6976,9 @@ export const flowLinkPage = ${flowLinkEntry};
               description: layoutModule.description,
               image: layoutModule.image,
             })),
+            ...(declared === null ? { prerendered } : {}),
           });
         } catch (err) {
-          // PRD-129: a server key unset at build time stops the build, naming the page.
           const { isEnvBuildError } = await import("../../core/src/env");
           if (isEnvBuildError(err)) {
             console.error(kleur.red(`✗ ${r.path}: ${err.message}`));
@@ -6837,9 +6987,9 @@ export const flowLinkPage = ${flowLinkEntry};
           console.warn(kleur.yellow(`  ⚠ Skipped static pre-render for ${r.path}: ${err}`));
         }
       }
+      // A path the pre-render skipped is answered live: recorded and shown as ssr.
+      const skippedReasons = new Map<string, string>();
       if (staticRoutes.length > 0) {
-        const { appScriptSources, readSecurityConfig } = await import("./security-config");
-        const documentConfig = readDocumentConfig(fastConfig);
         // A pre-rendered page that reads preference(name) renders its default (PRD-144).
         const { _setPreferenceSpecs } = await import("../../core/src/preferences/server");
         _setPreferenceSpecs(documentConfig.preferences);
@@ -6848,13 +6998,16 @@ export const flowLinkPage = ${flowLinkEntry};
           staticResults = await prerenderStaticRoutes(staticRoutes, {
             outputDir: pathResolve(outDir, "static"),
             manifest: assetManifest,
-            onSkip: (path) => skippedStaticPaths.push(path),
+            onSkip: (path, reason) => {
+              skippedStaticPaths.push(path);
+              skippedReasons.set(path, reason);
+            },
             bootScript: bootScriptFor(clientManifest.entry),
             titleConfig,
             seo: siteSeo?.config,
             appTags: appManifest.appHeadTags(siteApp),
             document: documentConfig,
-            scriptSrc: appScriptSources(readSecurityConfig(fastConfig?.security)),
+            scriptSrc,
             preloads: (filePath) => {
               const i = routes.findIndex((r) => Object.is(r.filePath, filePath));
               return [filePath, ...(layoutChains[i] ?? [])].flatMap(
@@ -6872,6 +7025,45 @@ export const flowLinkPage = ${flowLinkEntry};
         for (const res of staticResults) {
           console.log(kleur.dim(`  [static] ${res.path.padEnd(25, " ")} → ${res.file}`));
         }
+      }
+      const autoRecord = new Map<string, import("./build-render-modes").RecordedPage>();
+      for (const { file, pattern, tableIndex } of autoPages) {
+        const tablePage = tablePages[tableIndex];
+        if (tablePage === undefined) continue;
+        const recorded = renderModes.recordedPage(pattern, tablePage.paths, skippedReasons);
+        if (recorded === null) continue;
+        autoRecord.set(file, recorded);
+        if (recorded.paths !== undefined) {
+          tablePages[tableIndex] = {
+            route: tablePage.route,
+            paths: Object.entries(recorded.paths).map(([path, resolution]) => ({
+              path,
+              ...resolution,
+            })),
+          };
+        } else {
+          tablePages[tableIndex] = {
+            route: tablePage.route,
+            paths: [{ path: pattern, ...recorded }],
+          };
+        }
+      }
+      if (renderDefault === "auto") renderModes.writeRenderModes(outDir, projectPath, autoRecord);
+      if (tablePages.length > 0) {
+        console.log(`\n${renderModes.formatRouteTable(renderModes.routeTableRows(tablePages))}\n`);
+      }
+      // PRD-160 FR4: once per page, the clock and random reads its pre-render froze.
+      const { frozenWarning } = await import("./frozen-values");
+      for (const [index, paths] of resolvedPaths) {
+        const frozen = new Map<string, import("./frozen-values").FrozenRead>();
+        for (const path of paths) {
+          if (path.mode !== "static" || skippedReasons.has(path.path)) continue;
+          for (const read of path.frozen ?? []) frozen.set(`${read.what}@${read.at}`, read);
+        }
+        const route = routes[index];
+        if (frozen.size === 0 || route === undefined) continue;
+        const line = frozenWarning(renderModes.routeDisplay(route.path), [...frozen.values()]);
+        console.warn(kleur.yellow(`  ⚠ ${line}`));
       }
 
       // PRD-127: sitemap.xml and robots.txt beside the copied public files, which

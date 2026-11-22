@@ -166,6 +166,8 @@ export default middleware;
 
 One function per file, composed by directory depth with the root outermost. A `_middleware.ts` inside a `(name)` route group covers the routes filed under that group rather than a URL prefix, and runs after the URL middleware above it; see [route groups](../routing/introduction.mdx#route-groups). `ctx` is the same object `Fast.server` returns further down, so a root middleware that assigns `ctx.session` fills it for every page, handler and server function beneath it. Returning a `Response` stops the chain; a middleware that throws becomes a 500, its message hidden behind a request id in `fast start` as for a handler. A `_middleware.ts` that fails to load makes the paths it covers refuse to serve rather than serve unguarded: `fast start` exits, and `fast dev` shows the error.
 
+A page under a middleware is rendered per request, since Fast never runs a middleware to find out what it reads: a page that declares no `renderMode` is SSR with the reason "middleware runs per request". `cors()`, `compose()` of pure middleware, and a `_middleware.ts` with `export const pure = true` are the exceptions, and leave the pages beneath them free to be [static by default](../rendering/static-by-default.mdx).
+
 Cookies:
 
 ```ts

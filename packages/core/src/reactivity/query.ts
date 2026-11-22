@@ -1,3 +1,4 @@
+import { _noteRenderRead } from "../ssr/read-probe";
 import { queueNotification } from "./batch";
 import { onScopeDispose } from "./cleanup";
 import { _trackInto, type Effect, markSignal, unlinkEffect } from "./context";
@@ -81,6 +82,8 @@ type Getter<T> = (signal: AbortSignal) => Promise<T>;
 export function query<T>(getter: Getter<T>, options?: QueryOptions): QueryResult<T> {
   const ssrKey = options?.key;
   const madeOnServer = isSSR;
+  // Noted wherever it is made: a module-level query() may be imported before isSSR is set.
+  _noteRenderRead("load", "query()");
   const shareable = ssrKey !== undefined && options?.share !== false;
   // Browser queries with a key share one entry (PRD-139); the rest pay no lookup.
   const sharedKey = !madeOnServer && shareable ? ssrKey : undefined;

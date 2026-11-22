@@ -23,7 +23,9 @@ export default function Layout(props: { children: unknown }) {
   return <main>{props.children}</main>;
 }
 `,
+  // Declared ssr: the goldens pin the ssr documents as they were before PRD-127.
   "routes/index.tsx": `export const title = "Home";
+export const renderMode = "ssr";
 export const description = "The home page";
 export const image = "/home.png";
 
@@ -44,6 +46,7 @@ export default function Post(props: { params: { slug: string } }) {
 }
 `,
   "routes/served.tsx": `export const navigation = "server";
+export const renderMode = "ssr";
 export const description = "A server-nav page";
 
 export default function Served() { return <p>served</p>; }

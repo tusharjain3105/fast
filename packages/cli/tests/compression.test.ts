@@ -516,6 +516,8 @@ async function startApp(
   write(
     "routes/index.tsx",
     `import { state } from "@fast/core";\n` +
+      // Declared: the nonced ssr page; a pure page is static by default.
+      `export const renderMode = "ssr";\n` +
       `export default function Home() {\n` +
       `  const n = state(0);\n` +
       `  return <main><button onClick={() => n.value++}>{n.value}</button><p>{${text}}</p></main>;\n` +

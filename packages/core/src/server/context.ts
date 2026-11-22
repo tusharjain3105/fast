@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 
+import { _noteRenderRead } from "../ssr/read-probe";
 import type { CookieAPI } from "./cookie";
 
 /** The request's path and matched route pattern, so `url` on the server is per request. */
@@ -48,6 +49,7 @@ export const Fast = {
   get server(): FastServerContext | null {
     // Never expose server state to browser bundles.
     if (typeof window !== "undefined") return null;
+    _noteRenderRead("load", "Fast.server");
     return serverStorage.getStore() ?? null;
   },
 };

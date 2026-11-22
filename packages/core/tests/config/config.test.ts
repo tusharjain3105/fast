@@ -17,6 +17,7 @@ import {
   type FastHstsConfig,
   type FastIconsConfig,
   type FastPublicMemoryConfig,
+  type FastRenderConfig,
   type FastRoutesConfig,
   type FastSecurityConfig,
   type FastSecurityHeadersConfig,
@@ -64,6 +65,7 @@ const BLOCK_VARIABLES: Record<string, string> = {
   routes: "routes",
   server: "server",
   ssr: "ssr",
+  render: "render",
   studio: "studio",
   flows: "flows",
   security: "security",
@@ -155,6 +157,7 @@ describe("FastConfig: one documented member per listed key", () => {
     const cache: Equal<keyof FastCacheConfig, FieldsOf<"cache">> = true;
     const dev: Equal<keyof FastDevConfig, FieldsOf<"dev">> = true;
     const ssr: Equal<keyof FastSsrConfig, FieldsOf<"ssr">> = true;
+    const render: Equal<keyof FastRenderConfig, FieldsOf<"render">> = true;
     const routes: Equal<keyof FastRoutesConfig, FieldsOf<"routes">> = true;
     const studio: Equal<keyof FastStudioConfig, FieldsOf<"studio">> = true;
     const flows: Equal<keyof FastFlowsConfig, FieldsOf<"flows">> = true;
@@ -170,9 +173,10 @@ describe("FastConfig: one documented member per listed key", () => {
     const seo: Equal<keyof FastSeoConfig, FieldsOf<"seo">> = true;
     const app: Equal<keyof FastAppConfig, FieldsOf<"app">> = true;
     const appIcons: Equal<keyof FastAppIconsConfig, FieldsOf<"app.icons">> = true;
-    expect([top, server, cache, dev, ssr, routes, studio, flows, memory, icons]).not.toContain(
+    expect([top, server, cache, dev, ssr, render, routes, studio, flows, memory]).not.toContain(
       false,
     );
+    expect(icons).toBe(true);
     expect([
       security,
       csp,

@@ -158,7 +158,8 @@ const PAGES: Record<string, string> = {
     `  return <main><p>{n.value}</p><button onClick={() => {}}>x</button></main>;\n` +
     `}\n`,
   "routes/broken.tsx": `export default function Broken() { throw new Error("broken on purpose"); }\n`,
-  "routes/plain.tsx": `export default function Plain() { return <main><p>plain</p></main>; }\n`,
+  // Declared ssr: the plain ssr page; a pure page is static by default.
+  "routes/plain.tsx": `export const renderMode = "ssr";\nexport default function Plain() { return <main><p>plain</p></main>; }\n`,
   "routes/spa.tsx":
     `export const renderMode = "client";\n` +
     `export default function Spa() { return <main><p>spa</p></main>; }\n`,
