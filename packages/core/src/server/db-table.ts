@@ -106,7 +106,7 @@ export interface TableApi<TColumns = Record<string, ColumnDef>> {
   insert(row: InsertRow<TColumns>): Row<TColumns>;
   /** Inserts in one transaction: every row or none. */
   insertMany(rows: readonly InsertRow<TColumns>[]): Row<TColumns>[];
-  find(where?: Where<TColumns>, options?: FindOptions<TColumns>): Row<TColumns>[];
+  find(where?: Where<TColumns> | null, options?: FindOptions<TColumns>): Row<TColumns>[];
   findOne(
     where: Where<TColumns>,
     options?: Pick<FindOptions<TColumns>, "orderBy">,
@@ -117,7 +117,7 @@ export interface TableApi<TColumns = Record<string, ColumnDef>> {
   /** Returns how many rows were deleted. An empty where is refused: use deleteAll(). */
   delete(where: Where<TColumns>): number;
   deleteAll(): number;
-  count(where?: Where<TColumns>): number;
+  count(where?: Where<TColumns> | null): number;
 }
 
 export type SqlParam = string | number | bigint | boolean | null | Date | Uint8Array;
@@ -192,21 +192,84 @@ interface WhereShape {
   params: unknown[];
 }
 
+/** The prepared statements one db keeps for its table API; the least recently used goes first. */
+export const STATEMENT_CACHE_LIMIT = 256;
+
 const IN_FORM = "\u0001";
 const NULL_FORM = "\u0002";
 const EQ_FORM = "\u0003";
 const ASC_FORM = "\u0004";
 const DESC_FORM = "\u0005";
 
+// Sorted, so the same columns in any key order share one statement.
+function sortedKeys(record: Record<string, unknown>): string[] {
+  return Object.keys(record).sort();
+}
+
+export interface StatementCache {
+  /** A table's own statements, counted against the db's one bound. */
+  forTable(): (key: string, build: () => string) => Statement;
+}
+
+interface CachedStatement {
+  statement: Statement;
+  used: number;
+}
+
+/** One per db: a bounded LRU, so unbounded shapes (orderBy combinations) cannot grow it forever. */
+export function createStatementCache(
+  database: Database,
+  limit = STATEMENT_CACHE_LIMIT,
+): StatementCache {
+  const tables: Map<string, CachedStatement>[] = [];
+  let size = 0;
+  let tick = 0;
+  // A hit only stamps its entry; the scan for the least recent runs on a miss with the cache full.
+  function evictOldest(): void {
+    let oldest: { table: Map<string, CachedStatement>; key: string } | undefined;
+    let oldestUsed = Number.POSITIVE_INFINITY;
+    for (const table of tables) {
+      for (const [key, entry] of table) {
+        if (entry.used >= oldestUsed) continue;
+        oldestUsed = entry.used;
+        oldest = { table, key };
+      }
+    }
+    if (oldest === undefined) return;
+    oldest.table.get(oldest.key)?.statement.finalize();
+    oldest.table.delete(oldest.key);
+    size--;
+  }
+  return {
+    forTable() {
+      const statements = new Map<string, CachedStatement>();
+      tables.push(statements);
+      return (key, build) => {
+        const cached = statements.get(key);
+        if (cached !== undefined) {
+          cached.used = ++tick;
+          return cached.statement;
+        }
+        if (size >= limit) evictOldest();
+        const statement = database.prepare(build());
+        statements.set(key, { statement, used: ++tick });
+        size++;
+        return statement;
+      };
+    },
+  };
+}
+
 export function createTableApi(
   database: Database,
   key: string,
   def: TableDef,
   schema: Record<string, TableDef>,
+  cache: StatementCache = createStatementCache(database),
 ): TableApi {
   const columns = def.columns;
   const tableId = quoteIdentifier(def.name);
-  const statements = new Map<string, Statement>();
+  const statement = cache.forTable();
   // Only the kinds that change on read; a table without them hands bun's rows back as they are.
   const readMapped = Object.keys(columns).filter(
     (name) => columns[name]?.kind === "boolean" || columns[name]?.kind === "json",
@@ -216,14 +279,6 @@ export function createTableApi(
 
   function label(method: string): string {
     return `db.${key}.${method}()`;
-  }
-
-  function statement(shape: string, build: () => string): Statement {
-    const cached = statements.get(shape);
-    if (cached !== undefined) return cached;
-    const prepared = database.prepare(build());
-    statements.set(shape, prepared);
-    return prepared;
   }
 
   function columnOf(method: string, name: string): ColumnDef {
@@ -262,8 +317,16 @@ export function createTableApi(
     switch (column.kind) {
       case "boolean":
         return typeof value === "boolean" ? (value ? 1 : 0) : value;
-      case "json":
-        return JSON.stringify(value);
+      case "json": {
+        // JSON.stringify drops functions, symbols and undefined, which would store NULL silently.
+        const text = JSON.stringify(value) as string | undefined;
+        if (text === undefined) {
+          throw new Error(
+            `${label(method)}: ${quotedPair(def.name, name)} takes a JSON value, got a ${typeof value}`,
+          );
+        }
+        return text;
+      }
       case "timestamp":
         return toTimestamp(method, name, value);
       default:
@@ -282,10 +345,10 @@ export function createTableApi(
     );
   }
 
-  function whereShape(method: string, where: Loose | undefined): WhereShape {
+  function whereShape(method: string, where: Loose | null | undefined): WhereShape {
     const shape: WhereShape = { key: "", names: [], forms: [], params: [] };
-    if (where === undefined) return shape;
-    for (const name of Object.keys(where)) {
+    if (where === undefined || where === null) return shape;
+    for (const name of sortedKeys(where)) {
       const column = columnOf(method, name);
       const value = where[name];
       if (value === undefined) {
@@ -357,14 +420,24 @@ export function createTableApi(
     const detail = error.message.replace(/^[A-Z ]+constraint failed:?\s*/, "");
     if (constraint === "foreign key") return foreignKeyFailure(method, error, written);
     let column: string | null;
+    let where: string;
     if (constraint === "check") {
       column = columnInText(detail, written);
+      where = column === null ? `"${def.name}"` : quotedPair(def.name, column);
     } else {
-      const first = detail.split(",")[0]?.trim() ?? "";
-      const name = first.startsWith(`${def.name}.`) ? first.slice(def.name.length + 1) : first;
-      column = Object.hasOwn(columns, name) ? name : null;
+      // "t.a" for one column, "t.a, t.b" for a composite index: no single column is at fault.
+      const named = detail
+        .split(",")
+        .map((part) => part.trim())
+        .map((part) => (part.startsWith(`${def.name}.`) ? part.slice(def.name.length + 1) : part))
+        .filter((name) => name !== "");
+      const only = named.length === 1 ? (named[0] as string) : "";
+      column = Object.hasOwn(columns, only) ? only : null;
+      where =
+        named.length === 0
+          ? `"${def.name}"`
+          : named.map((name) => quotedPair(def.name, name)).join(", ");
     }
-    const where = column === null ? `"${def.name}"` : quotedPair(def.name, column);
     const reason =
       constraint === "not null"
         ? "cannot be null"
@@ -427,11 +500,12 @@ export function createTableApi(
   function collectWrites(
     method: string,
     row: Loose,
+    keyStart: string,
   ): { key: string; names: string[]; params: unknown[] } {
-    let key = "";
+    let key = keyStart;
     const names: string[] = [];
     const params: unknown[] = [];
-    for (const name of Object.keys(row)) {
+    for (const name of sortedKeys(row)) {
       const value = row[name];
       if (value === undefined) continue;
       const column = columnOf(method, name);
@@ -444,8 +518,8 @@ export function createTableApi(
   }
 
   function insertOne(method: string, row: Loose): Loose {
-    const { key, names, params } = collectWrites(method, row);
-    const prepared = statement(`insert\u0000${key}`, () =>
+    const { key, names, params } = collectWrites(method, row, "insert\u0000");
+    const prepared = statement(key, () =>
       names.length === 0
         ? `INSERT INTO ${tableId} DEFAULT VALUES RETURNING *`
         : `INSERT INTO ${tableId} (${names.map(quoteIdentifier).join(", ")}) ` +
@@ -458,9 +532,18 @@ export function createTableApi(
     }
   }
 
+  // Paging often comes from request input; -1 or null would otherwise mean the whole table.
+  function pageNumber(method: string, option: "limit" | "offset", value: unknown): number {
+    if (typeof value === "number" && Number.isSafeInteger(value) && value >= 0) return value;
+    throw new Error(
+      `${label(method)}: ${option} must be a non-negative integer, got ${String(value)}` +
+        (typeof value === "string" ? " (a string)" : ""),
+    );
+  }
+
   function selectRows(
     method: string,
-    where: Loose | undefined,
+    where: Loose | null | undefined,
     options: FindOptions<Loose> | undefined,
   ): Loose[] {
     const shape = whereShape(method, where);
@@ -478,10 +561,14 @@ export function createTableApi(
     }
     const params = shape.params;
     let page = "";
-    if (options?.limit !== undefined || options?.offset !== undefined) {
-      page = options.offset === undefined ? " LIMIT ?" : " LIMIT ? OFFSET ?";
-      params.push(options.limit ?? -1);
-      if (options.offset !== undefined) params.push(options.offset);
+    if (options?.limit !== undefined) {
+      page = " LIMIT ?";
+      params.push(pageNumber(method, "limit", options.limit));
+    }
+    if (options?.offset !== undefined) {
+      // SQLite takes OFFSET only after a LIMIT; -1 is its "no limit", never a caller's value.
+      page = page === "" ? " LIMIT -1 OFFSET ?" : " LIMIT ? OFFSET ?";
+      params.push(pageNumber(method, "offset", options.offset));
     }
     const prepared = statement(`select\u0000${shape.key}\u0000${orderKey}\u0000${page}`, () => {
       const order = Object.entries(orderBy ?? {})
@@ -498,7 +585,7 @@ export function createTableApi(
   }
 
   function updateRows(method: string, where: Loose | undefined, patch: Loose): Loose[] {
-    const { key, names, params } = collectWrites(method, patch);
+    const { key, names, params } = collectWrites(method, patch, "");
     const touched = onUpdateNow.filter((name) => !names.includes(name));
     if (names.length === 0 && touched.length === 0) {
       throw new Error(`${label(method)}: the patch is empty, so there is nothing to update`);
@@ -553,7 +640,7 @@ export function createTableApi(
       return database.transaction(() => rows.map((row) => insertOne("insertMany", row as Loose)))();
     },
     find(where, options) {
-      return selectRows("find", where as Loose | undefined, options as FindOptions<Loose>);
+      return selectRows("find", where as Loose | null | undefined, options as FindOptions<Loose>);
     },
     findOne(where, options) {
       const rows = selectRows("findOne", where as Loose, { orderBy: options?.orderBy, limit: 1 });
@@ -572,7 +659,7 @@ export function createTableApi(
       return deleteRows("deleteAll", undefined);
     },
     count(where) {
-      const shape = whereShape("count", where as Loose | undefined);
+      const shape = whereShape("count", where as Loose | null | undefined);
       const prepared = statement(`count\u0000${shape.key}`, () => {
         return `SELECT count(*) AS n FROM ${tableId}${whereSQL(shape)}`;
       });

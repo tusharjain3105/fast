@@ -4,6 +4,7 @@ import { NOW_SQL } from "./server/db-ddl";
 import {
   type ColumnsOf,
   createSqlRunner,
+  createStatementCache,
   createTableApi,
   type SqlRunner,
   type TableApi,
@@ -267,13 +268,15 @@ export function createDb<TSchema extends Record<string, TableDef> = Record<never
     _config: config,
     sql: createSqlRunner(instrumented),
   };
+  // Shared by every table, so the bound is per db.
+  const statements = createStatementCache(instrumented);
   for (const [key, def] of Object.entries(schema)) {
     if (RESERVED_KEYS.has(key)) {
       throw new Error(
         `createDb(): the schema key "${key}" is taken by db.${key}; give that table another key`,
       );
     }
-    db[key] = createTableApi(instrumented, key, def, schema);
+    db[key] = createTableApi(instrumented, key, def, schema, statements);
   }
   return db as unknown as Db<TSchema>;
 }

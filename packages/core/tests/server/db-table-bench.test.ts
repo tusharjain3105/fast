@@ -62,24 +62,25 @@ describe("db.<table>: overhead over the raw statement", () => {
       plain.exec(createTableSQL(todos));
       const target = handle === "raw Database" ? plain : db._db;
 
+      // The statements the API prepares: columns are sorted, so owner before title, done before owner.
       const insertRaw = target.prepare(
-        'INSERT INTO "todos" ("title", "owner") VALUES (?, ?) RETURNING *',
+        'INSERT INTO "todos" ("owner", "title") VALUES (?, ?) RETURNING *',
       );
       const insertRatio = report(
         `insert vs ${handle}`,
         compare(
-          (i) => insertRaw.get(`t${i}`, `o${i % 10}`),
+          (i) => insertRaw.get(`o${i % 10}`, `t${i}`),
           (i) => db.todos.insert({ title: `t${i}`, owner: `o${i % 10}` }),
         ),
       );
 
       const findRaw = target.prepare(
-        'SELECT * FROM "todos" WHERE "owner" = ? AND "done" = ? ORDER BY "id" DESC LIMIT ?',
+        'SELECT * FROM "todos" WHERE "done" = ? AND "owner" = ? ORDER BY "id" DESC LIMIT ?',
       );
       const findRatio = report(
         `find vs ${handle}`,
         compare(
-          (i) => findRaw.all(`o${i % 10}`, 0, 20),
+          (i) => findRaw.all(0, `o${i % 10}`, 20),
           (i) =>
             db.todos.find(
               { owner: `o${i % 10}`, done: false },

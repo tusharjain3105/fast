@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
 import { column, createDb, isDbError, sql, table } from "../../src/server";
 import { createTableSQL } from "../../src/server/db-ddl";
+import { STATEMENT_CACHE_LIMIT } from "../../src/server/db-table";
 import {
   createTraceBuffer,
   disableTracing,
@@ -533,5 +534,150 @@ describe("createDb(): schema keys", () => {
   it("a schema key that collides with the db's own members is refused", () => {
     const sqlTable = table("sql", { id: column.integer().primaryKey() });
     expect(() => createDb({ url: ":memory:", schema: { sql: sqlTable } })).toThrow(/"sql"/);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 2 review: paging input, the statement cache, composite unique, null where, JSON values
+// ---------------------------------------------------------------------------
+
+describe("db.<table>.find(): limit and offset are checked", () => {
+  let db: TestDb;
+  beforeEach(() => {
+    db = makeDb();
+    db.postTags.insertMany([{ tag: "a" }, { tag: "b" }, { tag: "c" }]);
+  });
+  afterEach(() => db._db.close());
+
+  it("a non-negative safe integer is taken; 0 returns nothing", () => {
+    expect(db.postTags.find({}, { limit: 0 })).toEqual([]);
+    expect(db.postTags.find({}, { limit: 2, offset: 0 })).toHaveLength(2);
+  });
+
+  for (const [name, value] of [
+    ["-1", -1],
+    ["a float", 1.5],
+    ["NaN", Number.NaN],
+    ["a string", "2"],
+    ["null", null],
+    ["Infinity", Number.POSITIVE_INFINITY],
+  ] as const) {
+    it(`limit or offset of ${name}: refused, naming the option`, () => {
+      expect(() => db.postTags.find({}, { limit: value as number })).toThrow(
+        /limit must be a non-negative integer/,
+      );
+      expect(() => db.postTags.find({}, { offset: value as number })).toThrow(
+        /offset must be a non-negative integer/,
+      );
+    });
+  }
+});
+
+describe("db.<table>: the statement cache", () => {
+  function spyPrepare(db: TestDb): { prepared: string[]; live: () => number } {
+    const prepared: string[] = [];
+    let finalized = 0;
+    const original = db._db.prepare.bind(db._db);
+    db._db.prepare = ((text: string) => {
+      prepared.push(text);
+      const statement = original(text);
+      const finalize = statement.finalize.bind(statement);
+      statement.finalize = () => {
+        finalized++;
+        finalize();
+      };
+      return statement;
+    }) as typeof db._db.prepare;
+    return { prepared, live: () => prepared.length - finalized };
+  }
+
+  it("permuted key orders share one statement for where, insert and update", () => {
+    const db = makeDb();
+    const { prepared } = spyPrepare(db);
+    db.postTags.insert({ tag: "a", rank: 1 });
+    db.postTags.insert({ rank: 2, tag: "b" });
+    expect(db.postTags.find({ tag: "a", rank: 1 })).toHaveLength(1);
+    expect(db.postTags.find({ rank: 2, tag: "b" })).toHaveLength(1);
+    db.postTags.update({ tag: "a", rank: 1 }, { tag: "c", rank: 3 });
+    expect(db.postTags.update({ rank: 3, tag: "c" }, { rank: 4, tag: "d" })[0]?.tag).toBe("d");
+    expect(prepared).toHaveLength(3);
+    db._db.close();
+  });
+
+  it("never holds more than its bound, finalizing what it evicts", () => {
+    const wide = table("wide", {
+      c0: column.integer(),
+      c1: column.integer(),
+      c2: column.integer(),
+      c3: column.integer(),
+      c4: column.integer(),
+      c5: column.integer(),
+      c6: column.integer(),
+      c7: column.integer(),
+      c8: column.integer(),
+      c9: column.integer(),
+    });
+    const db = createDb({ url: ":memory:", schema: { wide } });
+    db._db.exec(createTableSQL(wide));
+    const { prepared, live } = spyPrepare(db as unknown as TestDb);
+    const names = Object.keys(wide.columns);
+    let peak = 0;
+    for (let shape = 1; shape <= STATEMENT_CACHE_LIMIT + 50; shape++) {
+      const orderBy: Record<string, "asc"> = {};
+      names.forEach((name, bit) => {
+        if ((shape >> bit) & 1) orderBy[name] = "asc";
+      });
+      db.wide.find({}, { orderBy });
+      peak = Math.max(peak, live());
+    }
+    expect(prepared).toHaveLength(STATEMENT_CACHE_LIMIT + 50);
+    expect(peak).toBe(STATEMENT_CACHE_LIMIT);
+    db._db.close();
+  });
+});
+
+describe("db.<table>: composite unique", () => {
+  it("a unique index over several columns: column is null and the message names them all", () => {
+    const pairs = table("pairs", { a: column.text(), b: column.text() });
+    const db = createDb({ url: ":memory:", schema: { pairs } });
+    db._db.exec('CREATE TABLE "pairs" ("a" TEXT, "b" TEXT, UNIQUE ("a", "b"))');
+    db.pairs.insert({ a: "x", b: "y" });
+    let caught: unknown;
+    try {
+      db.pairs.insert({ a: "x", b: "y" });
+    } catch (error) {
+      caught = error;
+    }
+    expect(isDbError(caught)).toBe(true);
+    const failure = caught as { message: string; column: string | null; constraint: string };
+    expect(failure.column).toBeNull();
+    expect(failure.constraint).toBe("unique");
+    expect(failure.message).toContain('"pairs"."a", "pairs"."b"');
+    db._db.close();
+  });
+});
+
+describe("db.<table>: null where and unstorable JSON", () => {
+  let db: TestDb;
+  beforeEach(() => {
+    db = makeDb();
+  });
+  afterEach(() => db._db.close());
+
+  it("find(null) and count(null): every row, like no where", () => {
+    db.postTags.insert({ tag: "a" });
+    expect(db.postTags.find(null)).toHaveLength(1);
+    expect(db.postTags.count(null)).toBe(1);
+  });
+
+  it("a JSON value JSON.stringify drops (a function or symbol) is refused, naming the column", () => {
+    const authorId = seedUser(db);
+    expect(() =>
+      db.posts.insert({ authorId, title: "t", meta: (() => 1) as unknown as { tags: string[] } }),
+    ).toThrow(/"posts"\."meta".*JSON/);
+    expect(() =>
+      db.posts.insert({ authorId, title: "t", meta: Symbol("x") as unknown as { tags: string[] } }),
+    ).toThrow(/"posts"\."meta".*JSON/);
+    expect(db.posts.count()).toBe(0);
   });
 });
