@@ -649,6 +649,7 @@ async function verify(mode: string, combo: Combo, port: number, home: string): P
       built.code === 0,
       built.code === 0 ? "" : (built.output.trim().split("\n").at(-1) ?? ""),
     );
+    if (built.code === 0) checkRouteTable(app, combo, built.output);
     // PRD-127: the scaffold's placeholders are named until the developer replaces them.
     if (combo.seo && combo.starter === undefined) {
       record(
@@ -674,6 +675,42 @@ async function verify(mode: string, combo: Combo, port: number, home: string): P
       console.log(`  kept ${appDir}`);
     }
   }
+}
+
+/** The modes `fast build`'s route table gives, by route. */
+function routeModes(output: string): Map<string, string> {
+  const modes = new Map<string, string>();
+  for (const line of output.split("\n")) {
+    const row = /^ {2}(\/\S*)\s+(static|ssr|isr|ppr)\s/.exec(line);
+    if (row?.[1] !== undefined && row[2] !== undefined) modes.set(row[1], row[2]);
+  }
+  return modes;
+}
+
+/** PRD-160: the build prints a route table, and each scaffold's pages resolve as expected. */
+function checkRouteTable(app: string, combo: Combo, output: string): void {
+  const modes = routeModes(output);
+  console.log(
+    output
+      .split("\n")
+      .filter((line) => /^ {2}(Route\s|\/)/.test(line))
+      .map((line) => `        ${line.trim()}`)
+      .join("\n"),
+  );
+  record(app, "build prints the route table", modes.size > 0);
+  // The templates' Home and About read nothing and load nothing; every other page
+  // (login, admin, todos, the blog's) loads data. A starter's pages all load data.
+  const expectedStatic = new Set(combo.starter === undefined ? ["/", "/about"] : []);
+  const wrong = [...modes]
+    .filter(([route, mode]) => (mode === "static") !== expectedStatic.has(route))
+    .map(([route, mode]) => `${route} ${mode}`);
+  const missing = [...expectedStatic].filter((route) => !modes.has(route));
+  record(
+    app,
+    "pages resolve to their expected modes",
+    modes.size > 0 && wrong.length === 0 && missing.length === 0,
+    [...wrong, ...missing.map((route) => `${route} missing`)].join(", "),
+  );
 }
 
 /** PRD-130: the deployment files are there exactly when asked for, and, with --docker, work. */

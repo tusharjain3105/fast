@@ -1,6 +1,6 @@
 # ISR, PPR and static
 
-Three ways to avoid rendering a page on every request, chosen by what the page file exports.
+Three ways to avoid rendering a page on every request, chosen by what the page file exports. A page that exports no `renderMode` is resolved for you: static when it reads nothing from the request and loads no data, SSR otherwise. See [static by default](static-by-default.mdx).
 
 ## API
 
@@ -8,17 +8,18 @@ A page picks its mode with exports read by `fast dev`, `fast build` and `fast st
 
 ```ts
 // routes/<page>.tsx
-export const renderMode: "ssr" | "static" | "isr" | "ppr";  // default "ssr"
+export const renderMode: "ssr" | "static" | "isr" | "ppr";  // default: resolved, static or ssr
 export const revalidate: number;      // isr only, seconds; default 60; 0 = never cached
                                       // the header caps it at a year: Infinity is s-maxage=31536000
 export function params(): Array<Record<string, string>> | Promise<Array<Record<string, string>>>;
-                                      // static only: the paths `fast build` pre-renders
+                                      // static or undeclared: the paths `fast build` pre-renders
 export const pprPatchDelay: number;   // ppr only, milliseconds before the holes are patched; default 0
 export const hydrate: boolean;        // any mode; default true; false sends the page with no client script
 ```
 
 | `renderMode` | Renders | Cache key | Served from cache |
 |---|---|---|---|
+| None declared | As `"static"` when [resolved](static-by-default.mdx) static, otherwise as `"ssr"` | As the resolved mode | As the resolved mode |
 | `"ssr"` | Every request | None | Never |
 | `"static"` | Once per path: at `fast build` for each `params()` path, otherwise on the first request | The path. The query string is ignored: the loader gets `query: {}` and a `url` without its search part | Until the server restarts (or, in `fast dev`, until a route file changes) |
 | `"isr"` | On the first request, then in the background once the copy is older than `revalidate` | The path plus the query string, parameters sorted | Within `revalidate` seconds, then stale while the new copy renders |
@@ -153,6 +154,8 @@ export default function Doc({ slug }: { slug: string }): Node {
 }
 ```
 
+Without the `renderMode` line the page is still pre-rendered for each path when it reads nothing from the request and loads no data; declaring `"static"` pre-renders it even with a `loader`, which then runs once per path at build, and documents the choice.
+
 A PPR page, with the per-request part marked:
 
 ```tsx
@@ -218,7 +221,7 @@ The caveats:
 
 | | Fast | Next.js | Astro | TanStack Start |
 |---|---|---|---|---|
-| Choosing a mode | `export const renderMode` | `export const dynamic`, `revalidate`, and what the page reads | The default is static; `export const prerender = false` per page | Per-route prerender config |
+| Choosing a mode | Resolved per page (static when it needs nothing from the request), or `export const renderMode` | `export const dynamic`, `revalidate`, and what the page reads | The default is static; `export const prerender = false` per page | Per-route prerender config |
 | Static paths | `export function params()` | `generateStaticParams` | `getStaticPaths` | Prerender config, link crawling |
 | ISR | `export const revalidate`, TTL only | `export const revalidate`, plus on-demand `revalidatePath` and `revalidateTag` | Not built in. Adapter or CDN caching | Not built in |
 | PPR | `<Dynamic>`, holes inlined in the same response | `<Suspense>` marks the holes, which stream in | Server islands, fetched after the page | Not built in |

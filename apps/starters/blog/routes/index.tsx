@@ -1,4 +1,4 @@
-import { compute, For, query, Show } from "@fast/core";
+import { compute, For, query, routes, Show } from "@fast/core";
 
 import { articleListChanged } from "../lib/article-list";
 
@@ -45,7 +45,7 @@ export default function Home() {
       <Show when={compute(() => articles.value.length === 0 && !articlesQuery.loading.value)}>
         <p className="text-muted-foreground" data-testid="empty">
           No articles yet.{" "}
-          <a href="/new" className="underline">
+          <a href={routes.new.index} className="underline">
             Write the first one →
           </a>
         </p>
@@ -57,7 +57,7 @@ export default function Home() {
             (
               <a
                 key={a.slug}
-                href={`/articles/${a.slug}`}
+                href={routes.articles.slug.index({ slug: a.slug })}
                 data-testid="article-link"
                 className="block rounded-card border border-border bg-card p-6 transition hover:border-ring"
               >

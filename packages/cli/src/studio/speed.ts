@@ -1,26 +1,37 @@
 // Studio's Speed view (PRD-81 task 4): how fast each page renders in this dev
 // server, what render mode it uses and why, and whether a faster mode is safe.
+// PRD-160: an undeclared page shows the mode Fast resolved and the reason. Only under
+// render.default "ssr", where nothing is resolved, does an undeclared page get a line.
 //
 // Numbers come from the trace buffer, so they are dev timings: compile time is
 // taken out, but the server is still the dev server. Suggestions come from
 // detectRenderMode() on the page source with route handlers stripped (PRD-38),
 // and are only made when nothing on the page could need a per-request render.
 
-import { dirname, resolve as resolvePath } from "node:path";
-
 import type { RenderMode } from "../../../core/src/router/routes";
 import type { SpanKind, Trace } from "../../../core/src/server/trace";
 import { detectRenderMode } from "../../../core/src/ssr/auto-detect";
+import type { FrozenRead } from "../frozen-values";
+import {
+  modeSource,
+  renderModeLabel,
+  type RenderModeResolution,
+  RESOLVING,
+} from "../resolved-render-mode";
+import { LOADS_DATA, type StripServerExports } from "../source-loads";
 
-export type StripServerExports = (filename: string, source: string) => { code: string };
+export { localImportSources } from "../source-loads";
+export type { StripServerExports } from "../source-loads";
 
 export interface SpeedPage {
   path: string;
   /** Project-relative. */
   file: string;
   renderMode: RenderMode;
-  /** False when the page has no renderMode export and defaults to ssr. */
+  /** False when the page has no renderMode export: Fast resolves it (PRD-160). */
   declared: boolean;
+  /** The page's resolution as the dev server serves it (cachedRenderMode). */
+  resolution?: RenderModeResolution;
   hasGuard: boolean;
   source: string;
   /** Every _layout.tsx around the page, outermost first; each renders in the same pass. */
@@ -41,7 +52,15 @@ export interface SpeedRow {
   path: string;
   file: string;
   renderMode: RenderMode;
+  /** declared, auto, or resolving (served ssr until the first resolution lands). */
+  source: "declared" | "auto" | "resolving";
+  /** "static (auto)", "ssr (declared)", "resolving". */
+  label: string;
   reason: string;
+  /** Where auto's blocking read or load is, as an app-relative file:line. */
+  at: string | null;
+  /** A static page's clock and random reads, frozen at build (PRD-160 FR4). */
+  frozen: FrozenRead[] | null;
   samples: number;
   serverP50: number;
   serverP75: number;
@@ -60,8 +79,8 @@ export interface SpeedReport {
 const MODE_ORDER: readonly RenderMode[] = ["static", "isr", "ppr", "ssr"];
 
 // detectRenderMode() reads reactivity, not data. A page that loads data or calls
-// the server can still need a fresh render on every request.
-const LOADS_DATA = /\bquery\s*\(|\brpc\b|\.server["']|\bFast\.server\b|\bfetch\s*\(/;
+// the server can still need a fresh render on every request: LOADS_DATA, shared
+// with the render-mode resolver (PRD-160).
 
 const WHY: Partial<Record<RenderMode, string>> = {
   static:
@@ -100,47 +119,6 @@ export function suggestRenderMode(
   const why = WHY[detected];
   if (why === undefined) return null;
   return { mode: detected, why, line: `export const renderMode = "${detected}";` };
-}
-
-// A relative value import (`import x from "./y"`, `export ... from "./y"`,
-// `import("./y")`). Type-only imports carry no code and are skipped.
-const LOCAL_IMPORT =
-  /(?:^|\n)\s*(?:import|export)\s+(?!type\b)[^"';]*?\bfrom\s*["'](\.{1,2}\/[^"']+)["']|\bimport\(\s*["'](\.{1,2}\/[^"']+)["']\s*\)|(?:^|\n)\s*import\s*["'](\.{1,2}\/[^"']+)["']/g;
-
-const EXTENSIONS = ["", ".ts", ".tsx", "/index.ts", "/index.tsx"];
-
-/**
- * The source of every local module `entryFile` imports, transitively, each once,
- * up to `maxDepth` levels. `read` returns a file's text, or null when there is none.
- */
-export function localImportSources(
-  entryFile: string,
-  entrySource: string,
-  read: (absolutePath: string) => string | null,
-  maxDepth = 4,
-): string[] {
-  const seen = new Set<string>([entryFile]);
-  const out: string[] = [];
-  const visit = (file: string, source: string, depth: number): void => {
-    if (depth >= maxDepth) return;
-    for (const match of source.matchAll(LOCAL_IMPORT)) {
-      const specifier = match[1] ?? match[2] ?? match[3];
-      if (specifier === undefined) continue;
-      const base = resolvePath(dirname(file), specifier);
-      for (const ext of EXTENSIONS) {
-        const candidate = base + ext;
-        if (seen.has(candidate)) break;
-        const text = read(candidate);
-        if (text === null) continue;
-        seen.add(candidate);
-        out.push(text);
-        visit(candidate, text, depth + 1);
-        break;
-      }
-    }
-  };
-  visit(entryFile, entrySource, 0);
-  return out;
 }
 
 function matchesPattern(pattern: string, pathname: string): boolean {
@@ -191,19 +169,46 @@ function averageBreakdown(traces: readonly Trace[]): SpeedBreakdown {
   return avg;
 }
 
-function reasonFor(page: SpeedPage): string {
+function resolutionOf(page: SpeedPage): RenderModeResolution {
+  if (page.resolution !== undefined) return page.resolution;
   return page.declared
-    ? `Exports renderMode = "${page.renderMode}".`
-    : "No renderMode export, so it defaults to ssr.";
+    ? { mode: page.renderMode, source: "declared" }
+    : { mode: page.renderMode, source: "auto", reason: RESOLVING };
+}
+
+function sentence(text: string): string {
+  return /[.!?]$/.test(text) ? text : `${text}.`;
+}
+
+function reasonFor(page: SpeedPage, resolution: RenderModeResolution): string {
+  if (page.declared || resolution.source === "declared") {
+    return `Exports renderMode = "${resolution.mode}".`;
+  }
+  if (Object.is(resolution.reason, RESOLVING)) {
+    return "Resolving: served ssr until Fast knows its mode.";
+  }
+  if (resolution.reason !== undefined) return `Auto: ${sentence(resolution.reason)}`;
+  return resolution.mode === "static"
+    ? "Auto: nothing on this page reads the request or loads data, so it is built once."
+    : `Auto: ${resolution.mode}.`;
+}
+
+export interface SpeedOptions {
+  /** fast.config.ts render.default. Only "ssr" leaves undeclared pages a line to paste. */
+  renderDefault?: "auto" | "ssr";
 }
 
 export function buildSpeedReport(
   pages: readonly SpeedPage[],
   traces: readonly Trace[],
   strip: StripServerExports,
+  options: SpeedOptions = {},
 ): SpeedReport {
+  // Under "auto" Fast resolves each undeclared page itself; a declared mode is the developer's.
+  const suggests = Object.is(options.renderDefault, "ssr");
   const modes: Record<RenderMode, number> = { static: 0, isr: 0, ppr: 0, ssr: 0 };
   const rows = pages.map((page): SpeedRow => {
+    const resolution = resolutionOf(page);
     modes[page.renderMode] += 1;
     const mine = traces.filter(
       (t) => t.kind === "page" && t.status < 500 && matchesPattern(page.path, t.path),
@@ -214,13 +219,17 @@ export function buildSpeedReport(
       path: page.path,
       file: page.file,
       renderMode: page.renderMode,
-      reason: reasonFor(page),
+      source: page.declared ? "declared" : modeSource(resolution),
+      label: renderModeLabel(page.declared ? { ...resolution, source: "declared" } : resolution),
+      reason: reasonFor(page, resolution),
+      at: page.declared ? null : (resolution.at ?? null),
+      frozen: resolution.frozen ?? null,
       samples: mine.length,
       serverP50: percentile(server, 50),
       serverP75: percentile(server, 75),
       htmlBytes: typeof latest?.attrs.htmlBytes === "number" ? latest.attrs.htmlBytes : null,
       breakdown: averageBreakdown(mine),
-      suggestion: suggestRenderMode(page, strip),
+      suggestion: suggests && !page.declared ? suggestRenderMode(page, strip) : null,
     };
   });
   return { pages: rows, modes };

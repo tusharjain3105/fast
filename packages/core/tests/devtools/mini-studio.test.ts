@@ -341,3 +341,80 @@ describe("startMiniStudio(): header and frames", () => {
     expect(window.top).toBe(window);
   });
 });
+
+// ---------------------------------------------------------------------------
+// PRD-160 task 3: the resolved mode, auto or declared, and why
+// ---------------------------------------------------------------------------
+
+describe("startMiniStudio(): resolved render modes", () => {
+  const SPEED_ROW = {
+    path: "/mini",
+    renderMode: "ssr",
+    source: "auto",
+    label: "ssr (auto)",
+    reason: 'Auto: reads cookie "theme".',
+    at: "routes/mini/index.tsx:3",
+    frozen: null,
+    serverP50: 4,
+    samples: 2,
+    suggestion: null,
+  };
+
+  async function openSpeed(): Promise<void> {
+    button(/open fast mini studio/i).click();
+    await settle();
+    button(/^speed$/i).click();
+    await settle();
+  }
+
+  function withSpeed(row: Record<string, unknown>): void {
+    const base = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      if (String(input).endsWith("/api/speed")) return Response.json({ pages: [row] });
+      return base(input);
+    }) as typeof fetch;
+  }
+
+  it("the pill says static (auto), ssr (declared) or resolving", async () => {
+    stop = startMiniStudio({ mount: "/__studio" });
+    _publishLocal([{ ...PAGE, mode: "static", modeSource: "auto" }]);
+    await settle();
+    expect(text()).toContain("static (auto)");
+    _publishLocal([{ ...PAGE, mode: "ssr", modeSource: "declared" }]);
+    await settle();
+    expect(text()).toContain("ssr (declared)");
+    _publishLocal([{ ...PAGE, mode: "ssr", modeSource: "resolving" }]);
+    await settle();
+    expect(text()).toContain("resolving");
+    expect(text()).not.toContain("ssr (");
+  });
+
+  it("the Speed tab names the resolved mode with the reason and file:line, nothing to paste", async () => {
+    withSpeed(SPEED_ROW);
+    stop = startMiniStudio({ mount: "/__studio" });
+    _publishLocal([{ ...PAGE, mode: "ssr", modeSource: "auto" }]);
+    await settle();
+    await openSpeed();
+    expect(text()).toContain("ssr (auto)");
+    expect(text()).toContain('Auto: reads cookie "theme".');
+    expect(text()).toContain("routes/mini/index.tsx:3");
+    expect(shadow().querySelector(".mode.suggested")).toBeNull();
+  });
+
+  it("the Speed tab warns about a frozen value", async () => {
+    withSpeed({
+      ...SPEED_ROW,
+      renderMode: "static",
+      label: "static (auto)",
+      reason: "Auto: nothing on this page reads the request or loads data, so it is built once.",
+      at: null,
+      frozen: [{ what: "Date.now()", at: "routes/mini/index.tsx:5" }],
+    });
+    stop = startMiniStudio({ mount: "/__studio" });
+    _publishLocal([{ ...PAGE, mode: "static", modeSource: "auto" }]);
+    await settle();
+    await openSpeed();
+    expect(text()).toContain("static (auto)");
+    expect(text()).toContain("Date.now() (routes/mini/index.tsx:5) frozen at build");
+  });
+});

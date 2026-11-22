@@ -11,6 +11,7 @@
 // swap cannot vouch for still reloads, which is where every change started.
 
 import { _PER_REQUEST_MARK } from "../../core/src/ssr/inline-sources";
+import { DEV_ROUTES_HOOK } from "./routes-object-delivery";
 
 /**
  * Files an editor writes beside the one you saved.
@@ -338,6 +339,13 @@ export function clientScript(hmrPath: string): string {
       var data = String(e.data);
       if (data.indexOf('notice:') === 0) { console.warn('[fast] ' + data.slice(7)); return; }
       if (data.indexOf('css:') === 0) { swapCss(data.slice(4)); return; }
+      // A route file was added, renamed or removed: the routes object takes the new map
+      // (PRD-161). A page that never loaded it has no installer, and nothing to update.
+      if (data.indexOf('routes:') === 0) {
+        var installRoutes = window[${JSON.stringify(DEV_ROUTES_HOOK)}];
+        if (typeof installRoutes === 'function') installRoutes(JSON.parse(data.slice(7)));
+        return;
+      }
       if (data.indexOf('update:') === 0) {
         var rest = data.slice(7);
         var afterVersion = rest.indexOf(':');

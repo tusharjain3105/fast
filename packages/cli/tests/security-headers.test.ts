@@ -25,10 +25,12 @@ const COMMON = [
 
 const PAGES: Record<string, string> = {
   "routes/_layout.tsx": `export default function Layout({ children }) { return <div style={{ padding: "1rem" }}>{children}</div>; }\n`,
+  // Declared: live and plain stand for ssr pages; a pure page is static by default.
   "routes/live.tsx":
     `import { state } from "@fast/core";\n` +
+    `export const renderMode = "ssr";\n` +
     `export default function Live() { const n = state(0); return <button onClick={() => n.value++}>{n.value}</button>; }\n`,
-  "routes/plain.tsx": `export default function Plain() { return <main><p>plain</p></main>; }\n`,
+  "routes/plain.tsx": `export const renderMode = "ssr";\nexport default function Plain() { return <main><p>plain</p></main>; }\n`,
   "routes/spa.tsx":
     `export const renderMode = "client";\n` +
     `export default function Spa() { return <main><p>spa</p></main>; }\n`,
@@ -694,7 +696,7 @@ function writeScriptApp(name: string): string {
     config: `export default { security: { csp: { scriptSrc: ["https://cdn.example.com"] } } };\n`,
   });
   const modes: Record<string, string> = {
-    "s-ssr": "",
+    "s-ssr": `export const renderMode = "ssr";\n`,
     "s-static": `export const renderMode = "static";\n`,
     "s-isr": `export const renderMode = "isr";\nexport const revalidate = 60;\n`,
     "s-ppr": `export const renderMode = "ppr";\n`,

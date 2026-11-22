@@ -7,7 +7,9 @@ import { rmSync } from "node:fs";
 import { type AppServer, buildApp, serveApp, writeApp } from "./helpers/app-server";
 
 const PAGE = {
-  "routes/index.tsx": "export default function Home() { return <h1>home</h1>; }\n",
+  // Declared: the meta tag below names a mode that does not wait on dev's resolution (PRD-160).
+  "routes/index.tsx":
+    'export const renderMode = "ssr";\nexport default function Home() { return <h1>home</h1>; }\n',
   "routes/loaded.tsx":
     "export function loader() { return { n: 1 }; }\n" +
     "export default function Loaded(props: { data: { n: number } }) { return <p>{props.data.n}</p>; }\n",
@@ -84,7 +86,7 @@ const ACTION = {
   id: 1,
   at: 1,
   ms: 3,
-  event: { type: "click", tag: "button", src: "routes/index.tsx:1", component: null },
+  event: { type: "click", tag: "button", src: "routes/index.tsx:2", component: null },
   calls: [],
   writes: [{ id: "state#1", name: "count", component: null, old: 0, new: 1, at: 1 }],
   patches: { count: 1, nodes: [] },
@@ -101,7 +103,7 @@ describe("fast dev: the fast-trace meta tag", () => {
     const id = res.headers.get("X-Fast-Trace");
     expect(id).not.toBeNull();
     expect(html).toContain(
-      `<meta name="fast-trace" content="${id}" data-route="/" data-mode="ssr">`,
+      `<meta name="fast-trace" content="${id}" data-route="/" data-mode="ssr" data-mode-source="declared">`,
     );
   });
 
@@ -181,7 +183,7 @@ describe("fast dev: the live hub", () => {
 
   it("delivers Studio's highlight and select to the tab", async () => {
     const { socket, received } = await openTab("tab-hl0001");
-    const target = { src: "routes/index.tsx:1" };
+    const target = { src: "routes/index.tsx:2" };
     const res = await fetch(`${origin()}/__studio/api/live/highlight`, {
       method: "POST",
       headers: { "content-type": "application/json" },

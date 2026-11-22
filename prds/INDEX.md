@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**117 of 141 PRDs complete**, 474 of 538 tasks ticked.
+**119 of 143 PRDs complete**, 481 of 545 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -49,7 +49,7 @@ its own commits and solution note saying the old number.
 | 159 | [security-patches](./prd-159-security-patches/) | Autopatch: security fixes reach running apps without a redeploy | In progress (4/5) |
 | 162 | [typed-database](./prd-162-typed-database/) | The schema says what a column is, and every row comes back typed | Not started |
 
-## Complete (117)
+## Complete (119)
 
 | # | PRD | Title | Tasks | Solution note |
 |---|-----|-------|-------|---------------|
@@ -170,6 +170,8 @@ its own commits and solution note saying the old number.
 | 151 | [flow-studio-cli](./prd-151-flow-studio-cli/) | Every flow and run is visible and fixable from Studio and the terminal | 4 | yes |
 | 152 | [compile-binary](./prd-152-compile-binary/) | `fast build --compile` makes a binary that starts, and runs from anywhere | 3 | yes |
 | 154 | [studio-workbench](./prd-154-studio-workbench/) | Fast Studio is where you build the app, not only where you inspect it | 5 | yes |
+| 160 | [static-by-default](./prd-160-static-by-default/) | A page that does not need the request is static, without saying so | 4 | yes |
+| 161 | [routes-object](./prd-161-routes-object/) | Every route is a typed value: `routes.about` is `"/about"` | 3 | yes |
 
 ## Planned, with no folder yet
 

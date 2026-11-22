@@ -512,6 +512,8 @@ describe("fast start - a server-rendered page through Bun's router", () => {
 
   beforeAll(async () => {
     pages = await startApp("start-ssr-pages", {
+      // Every page here stands for an ssr page: none is resolved static.
+      "fast.config.ts": `export default { render: { default: "ssr" } };\n`,
       "routes/_layout.tsx": `export default function Layout({ children }) { return <div class="shell">{children}</div>; }\n`,
       "routes/plain.tsx": `export default function Plain() { return <p>plain</p>; }\n`,
       "routes/reactive.tsx":

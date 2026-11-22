@@ -10,6 +10,8 @@
 
 import type { Database, Statement } from "bun:sqlite";
 
+import { _noteRenderRead, _renderReadProbeActive } from "../ssr/read-probe";
+
 const SQL_HOOK = Symbol.for("fast.trace.sql");
 
 type SqlHook = (sql: string, durationMs: number, rows?: number) => void;
@@ -17,6 +19,16 @@ type SqlHook = (sql: string, durationMs: number, rows?: number) => void;
 const STATEMENT_RUNNERS = new Set(["all", "get", "run", "values", "iterate"]);
 const DATABASE_RUNNERS = new Set(["run", "exec"]);
 const STATEMENT_FACTORIES = new Set(["query", "prepare"]);
+
+// A render that reads the database is not static (PRD-160): the SQL names the read.
+function noteDbRead(sql: string): void {
+  if (!_renderReadProbeActive()) return;
+  const oneLine = sql.replace(/\s+/g, " ").trim();
+  _noteRenderRead(
+    "load",
+    `db query "${oneLine.length > 60 ? `${oneLine.slice(0, 57)}...` : oneLine}"`,
+  );
+}
 
 function currentHook(): SqlHook | undefined {
   return (globalThis as Record<symbol, unknown>)[SQL_HOOK] as SqlHook | undefined;
@@ -46,6 +58,7 @@ function instrumentStatement(statement: Statement, sql: string): Statement {
       const method = value as (...args: unknown[]) => unknown;
       if (typeof key !== "string" || !STATEMENT_RUNNERS.has(key)) return method.bind(target);
       return (...args: unknown[]): unknown => {
+        noteDbRead(sql);
         const hook = currentHook();
         if (hook === undefined) return method.apply(target, args);
         return timed(hook, sql, () => method.apply(target, args));
@@ -62,11 +75,14 @@ export function instrumentSqlite(db: Database): Database {
       const method = value as (...args: unknown[]) => unknown;
 
       if (STATEMENT_FACTORIES.has(key)) {
-        return (sql: string, ...rest: unknown[]): unknown =>
-          instrumentStatement(method.call(target, sql, ...rest) as Statement, sql);
+        return (sql: string, ...rest: unknown[]): unknown => {
+          noteDbRead(sql);
+          return instrumentStatement(method.call(target, sql, ...rest) as Statement, sql);
+        };
       }
       if (DATABASE_RUNNERS.has(key)) {
         return (sql: string, ...rest: unknown[]): unknown => {
+          noteDbRead(sql);
           const hook = currentHook();
           if (hook === undefined) return method.call(target, sql, ...rest);
           return timed(hook, sql, () => method.call(target, sql, ...rest));

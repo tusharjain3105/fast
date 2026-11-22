@@ -31,3 +31,16 @@ export function isGroupSegment(segment: string): boolean {
 export function hasGroupSegment(path: string): boolean {
   return path.split("/").some(isGroupSegment);
 }
+
+/**
+ * A file or folder name's key in the `routes` object (PRD-161): camelCase over every run of
+ * characters that are not letters or digits, so `contact-me`, `contact_me` and `contact.me` all
+ * give `contactMe` and `[...path]` gives `path`. The rest of the name keeps its case, and a
+ * leading digit stays (`404-help` gives `404Help`). Empty when nothing is left to key by.
+ */
+export function routeKeySegment(segment: string): string {
+  const words = segment.split(/[^\p{L}\p{N}]+/u).filter((word) => word !== "");
+  return words
+    .map((word, index) => (index === 0 ? word : word.charAt(0).toUpperCase() + word.slice(1)))
+    .join("");
+}

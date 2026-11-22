@@ -18,7 +18,8 @@ import type { Release } from "./releases";
 export const TEMPLATES_DIR = join(import.meta.dir, "templates");
 
 export interface NavLink {
-  href: string;
+  /** The link's `routes` expression, such as `routes.todos.index`: the layout imports `routes`. */
+  route: string;
   label: string;
 }
 
@@ -40,8 +41,8 @@ export function overlayFiles(overlay: string, templatesDir: string = TEMPLATES_D
 
 export function navLinks(o: { useDb: boolean; useAuth: boolean }): NavLink[] {
   const links: NavLink[] = [];
-  if (o.useDb) links.push({ href: "/todos", label: "Todos" });
-  if (o.useAuth) links.push({ href: "/admin", label: "Admin" });
+  if (o.useDb) links.push({ route: "routes.todos.index", label: "Todos" });
+  if (o.useAuth) links.push({ route: "routes.admin.index", label: "Admin" });
   return links;
 }
 
@@ -64,7 +65,7 @@ export function withNavLinks(
     ? "className={navLinkClass}"
     : 'style={{ color: "#38bdf8", textDecoration: "none" }}';
   const markup = links
-    .map((l) => `${indent}<a href="${l.href}" ${style}>\n${indent}  ${l.label}\n${indent}</a>\n`)
+    .map((l) => `${indent}<a href={${l.route}} ${style}>\n${indent}  ${l.label}\n${indent}</a>\n`)
     .join("");
   return layout.replace(marker, markup);
 }

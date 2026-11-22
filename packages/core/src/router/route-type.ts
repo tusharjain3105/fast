@@ -196,9 +196,10 @@ export interface Route<P extends RoutePath | undefined = undefined> {
 
   /**
    * How and when the page is rendered: per request (`ssr`), once per path (`static`),
-   * cached and refreshed (`isr`), or a cached shell with dynamic holes (`ppr`).
+   * cached and refreshed (`isr`), or a cached shell with dynamic holes (`ppr`). An
+   * undeclared page is resolved by `fast build` and `fast dev`.
    *
-   * Default: `"ssr"`
+   * Default: resolved: `"static"` when the page needs nothing from the request, `"ssr"` otherwise
    *
    * @example export const renderMode = "isr";
    */
@@ -244,7 +245,8 @@ export interface Route<P extends RoutePath | undefined = undefined> {
   hydrate?: boolean;
 
   /**
-   * Static pages: the param sets `fast build` pre-renders, one page each.
+   * Static and undeclared pages: the param sets `fast build` resolves and pre-renders, one
+   * page each. Without it, an undeclared page with params is ssr.
    *
    * Default: none, one render of the bare path
    *

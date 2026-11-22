@@ -296,3 +296,26 @@ describe("fast build: output layout", () => {
     expect(entryBuilt()).toBe(true);
   }, 120_000);
 });
+
+// ---------------------------------------------------------------------------
+// PRD-160 task 1: strict render tracking (request-reads.ts: the strict recorders, the
+// fetch wrapper, the probe installer) decides render modes on the server only. The
+// browser keeps the probe's call sites, each a null check, and nothing else of it.
+// ---------------------------------------------------------------------------
+describe("no strict render tracking in client output", () => {
+  const serverOnly: { what: string; pattern: RegExp }[] = [
+    { what: "the tracked run timeout", pattern: /FAST_TRACKED_RUN_TIMEOUT/ },
+    { what: "the timeout message", pattern: /tracked run did not settle/ },
+    { what: "the strict request.url read", pattern: /["']request\.url["']/ },
+    { what: "the cookie read records", pattern: /cookie write "/ },
+  ];
+
+  for (const { what, pattern } of serverOnly) {
+    it(`contains no ${what}`, () => {
+      const hits = clientSource
+        .filter(({ code }) => pattern.test(code))
+        .map(({ file }) => file.slice(DIST.length + 1));
+      expect(hits).toEqual([]);
+    });
+  }
+});

@@ -582,13 +582,16 @@ for (const command of ["dev", "start"] as const) {
 // PM decision: a malformed layout titleTemplate is caught at startup
 // ---------------------------------------------------------------------------
 
+// Declared ssr: these pages pin what fast start does with the layout at request time.
 const PAGE_UNDER_LAYOUT: Record<string, string> = {
   "routes/index.tsx": `export const title = "Home";
+export const renderMode = "ssr";
 
 export default function Home() { return <p>home</p>; }
 `,
   "routes/nav.tsx": `export const title = "Nav";
 export const navigation = "server";
+export const renderMode = "ssr";
 
 export default function Nav() { return <p>nav</p>; }
 `,

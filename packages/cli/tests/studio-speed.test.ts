@@ -162,12 +162,12 @@ import { state } from "@fast/core";`,
     );
   });
 
-  it("stops at the depth limit and ignores files it cannot read", () => {
+  it("follows a chain of any depth, stops at a loop and ignores files it cannot read", () => {
     expect(localImportSources("/app/x.tsx", `import a from "./missing";`, read)).toEqual([]);
     const chain: Record<string, string> = {};
-    for (let i = 0; i < 10; i++) chain[`/c/${i}.ts`] = `import x from "./${i + 1}";`;
-    const deep = localImportSources("/c/0.ts", chain["/c/0.ts"] ?? "", (p) => chain[p] ?? null, 3);
-    expect(deep).toHaveLength(3);
+    for (let i = 0; i < 10; i++) chain[`/c/${i}.ts`] = `import x from "./${(i + 1) % 10}";`;
+    const deep = localImportSources("/c/0.ts", chain["/c/0.ts"] ?? "", (p) => chain[p] ?? null);
+    expect(deep).toHaveLength(9);
   });
 });
 
@@ -216,7 +216,8 @@ describe("buildSpeedReport(): per page", () => {
       stripServerExports,
     );
     expect(report.pages[0]?.reason).toBe('Exports renderMode = "ssr".');
-    expect(report.pages[1]?.reason).toBe("No renderMode export, so it defaults to ssr.");
+    // PRD-160: with no resolution in yet, an undeclared page is served ssr while it resolves.
+    expect(report.pages[1]?.reason).toBe("Resolving: served ssr until Fast knows its mode.");
   });
 
   it("counts pages per mode", () => {
@@ -226,5 +227,111 @@ describe("buildSpeedReport(): per page", () => {
       stripServerExports,
     );
     expect(report.modes).toEqual({ static: 1, isr: 0, ppr: 0, ssr: 2 });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-160 task 3: the resolved mode replaces the suggestion for undeclared pages
+// ---------------------------------------------------------------------------
+describe("buildSpeedReport(): resolved modes", () => {
+  it("auto static: the label, why, and no line to paste", () => {
+    const [row] = buildSpeedReport(
+      [
+        page({
+          renderMode: "static",
+          declared: false,
+          resolution: {
+            mode: "static",
+            source: "auto",
+            frozen: [{ what: "Date.now()", at: "routes/about/page.tsx:2" }],
+          },
+        }),
+      ],
+      [],
+      stripServerExports,
+    ).pages;
+    expect(row).toMatchObject({
+      renderMode: "static",
+      source: "auto",
+      label: "static (auto)",
+      reason: "Auto: nothing on this page reads the request or loads data, so it is built once.",
+      at: null,
+      frozen: [{ what: "Date.now()", at: "routes/about/page.tsx:2" }],
+      suggestion: null,
+    });
+  });
+
+  it("auto ssr: the blocking read with its file:line", () => {
+    const [row] = buildSpeedReport(
+      [
+        page({
+          declared: false,
+          resolution: {
+            mode: "ssr",
+            source: "auto",
+            reason: 'reads cookie "theme"',
+            at: "routes/about/page.tsx:3",
+          },
+        }),
+      ],
+      [],
+      stripServerExports,
+    ).pages;
+    expect(row).toMatchObject({
+      label: "ssr (auto)",
+      reason: 'Auto: reads cookie "theme".',
+      at: "routes/about/page.tsx:3",
+      suggestion: null,
+    });
+  });
+
+  it("resolving: says so; declared: declared, never suggested", () => {
+    const report = buildSpeedReport(
+      [
+        page({ declared: false, resolution: { mode: "ssr", source: "auto", reason: "resolving" } }),
+        page({ path: "/d", resolution: { mode: "ssr", source: "declared" } }),
+      ],
+      [],
+      stripServerExports,
+    );
+    expect(report.pages[0]).toMatchObject({ source: "resolving", label: "resolving" });
+    expect(report.pages[1]).toMatchObject({ source: "declared", label: "ssr (declared)" });
+    expect(report.pages[1]?.suggestion).toBeNull();
+  });
+});
+
+describe("buildSpeedReport(): suggestions only under render.default ssr", () => {
+  const OFF = { mode: "ssr", source: "auto", reason: 'render.default "ssr"' } as const;
+
+  it('render.default "ssr": an undeclared page that reads nothing gets the static line', () => {
+    const report = buildSpeedReport(
+      [
+        page({ declared: false, resolution: OFF }),
+        page({ path: "/q", declared: false, source: QUERY_PAGE, resolution: OFF }),
+        page({ path: "/d", resolution: { mode: "ssr", source: "declared" } }),
+      ],
+      [],
+      stripServerExports,
+      { renderDefault: "ssr" },
+    );
+    expect(report.pages[0]?.suggestion).toMatchObject({
+      mode: "static",
+      line: 'export const renderMode = "static";',
+    });
+    // Loads data: nothing is safe. Declared: the developer chose.
+    expect(report.pages[1]?.suggestion).toBeNull();
+    expect(report.pages[2]?.suggestion).toBeNull();
+  });
+
+  it('render.default "auto" (the default): no suggestion for any page', () => {
+    const report = buildSpeedReport(
+      [
+        page({ declared: false, resolution: { mode: "ssr", source: "auto", reason: "x" } }),
+        page({ path: "/d", resolution: { mode: "ssr", source: "declared" } }),
+      ],
+      [],
+      stripServerExports,
+    );
+    expect(report.pages.map((row) => row.suggestion)).toEqual([null, null]);
   });
 });

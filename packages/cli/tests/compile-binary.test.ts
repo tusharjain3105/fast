@@ -42,6 +42,8 @@ beforeAll(() => {
   writeFileSync(
     join(app, "routes", "index.tsx"),
     `import { state } from "@fast/core";\n` +
+      // Declared: the binary's ssr page beside the static one.
+      `export const renderMode = "ssr";\n` +
       `export default function Home() {\n` +
       `  const n = state(41);\n` +
       `  return <p id="n">{n.value + 1}</p>;\n` +

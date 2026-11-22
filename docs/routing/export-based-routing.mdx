@@ -64,6 +64,8 @@ So `tsc`, `bun run check` and the editor all resolve it once it has been written
 
 For code outside a route file, such as a shared helper, `Ctx<"/users/[id]">` and `LoaderArgs<"/users/[id]">` from `@fast/core` take the route's key and accept only keys in the map. Plain `Ctx`, or no annotation at all, keeps working.
 
+`RoutePath` from `@fast/core` is the union of those keys (`"/" | "/users/[id]" | ...`), any string before the map is written. It types a pattern, not a URL with its params filled in. To link to a route, use [`routes`](linking-with-routes.mdx): `routes.users.id({ id })` builds `/users/<id>` from the same map, and its static values are assignable to `RoutePath`.
+
 ### Route exports
 
 Every export Fast reads from a route file. `P` is the route's key in the map.
@@ -82,11 +84,11 @@ Every export Fast reads from a route file. `P` is the route's key in the map.
 | `loader` | `(args: LoaderArgs<P>) => data or Response` | none, the page gets no data | Loads the page's data on the server, for a full load and each client navigation. Needs a default export in the same file. |
 | `path` | string literal, `"/u/[id]"` | the file path | Serves the file at another URL. |
 | `navigation` | `"server"` string literal | client rendering | `server`: a client navigation fetches a server-rendered partial instead. |
-| `renderMode` | `"ssr"`, `"static"`, `"isr"` or `"ppr"` | `"ssr"` | How and when the page is rendered and cached. |
+| `renderMode` | `"ssr"`, `"static"`, `"isr"` or `"ppr"` | resolved: `"static"` when the page needs nothing from the request, `"ssr"` otherwise | How and when the page is rendered and cached. A declared mode always wins. |
 | `revalidate` | number, seconds | `60` | ISR: how long a cached page is served before it is rendered again in the background. 0 never caches. |
 | `pprPatchDelay` | number, milliseconds | `0` | PPR: the delay before the dynamic holes are patched in. |
 | `hydrate` | boolean | `true`, the page boots the client and hydrates | `false`: the page is sent with no client script, so nothing in it is interactive. |
-| `params` | `() => Params[]` or a Promise of one | none, one render of the bare path | Static pages: the param sets `fast build` pre-renders. |
+| `params` | `() => Params[]` or a Promise of one | none, one render of the bare path | Static and undeclared pages: the param sets `fast build` resolves and pre-renders. Without it, an undeclared page with params is ssr. |
 | `title` | string, or `(params, { data }) => string` | the nearest layout `title`, then the config `title`, then `"Fast App"` | The document title, in the served HTML on every load and set on every client navigation. A function gets the loader result as `data`. |
 | `titleTemplate` | string with exactly one `%s` | none, titles are not wrapped | Read from a `_layout`: wraps the title of every page beneath it, inner layouts first, then the config `titleTemplate`. |
 | `description` | string, or `(params, { data }) => string` | the nearest layout `description`, then `seo.description` | With a `seo` block: the meta and Open Graph description, in the served HTML and on client navigation. Read from a `_layout` too. |
@@ -94,6 +96,8 @@ Every export Fast reads from a route file. `P` is the route's key in the map.
 | `sitemap` | `false` | listed, for a static path or each `params()` set | `false`: the page is left out of the generated `sitemap.xml`. |
 | `csrf` | `false` | checked, a form or untyped request needs the visitor's token | `false`: this route's handlers take unsafe requests without a CSRF token, for a webhook whose sender has none. |
 | `guard` | `GuardFn` | none | Deprecated: Studio shows it, but file routes never run it. Use a `_middleware.ts`. |
+
+A page that exports no `renderMode` is resolved by `fast build` and `fast dev`, and the route table `fast build` prints says which mode each page got and why: see [static by default](../rendering/static-by-default.mdx).
 
 A module-level `query()` export is read too, under any name: the server awaits it before rendering and hands its result to the browser. It runs once per request, under `fast dev` and `fast start` alike, with that request's `url`. See [server and shared state](../reactivity/server-and-shared-state.mdx). Any other export is the file's own helper.
 

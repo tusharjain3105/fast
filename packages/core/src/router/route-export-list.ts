@@ -76,8 +76,9 @@ export const ROUTE_EXPORTS = [
     name: "renderMode",
     kind: "config",
     type: '`"ssr"`, `"static"`, `"isr"` or `"ppr"`',
-    defaultValue: '`"ssr"`',
-    summary: "How and when the page is rendered and cached.",
+    defaultValue:
+      'resolved: `"static"` when the page needs nothing from the request, `"ssr"` otherwise',
+    summary: "How and when the page is rendered and cached. A declared mode always wins.",
   },
   {
     name: "revalidate",
@@ -107,7 +108,9 @@ export const ROUTE_EXPORTS = [
     kind: "config",
     type: "`() => Params[]` or a Promise of one",
     defaultValue: "none, one render of the bare path",
-    summary: "Static pages: the param sets `fast build` pre-renders.",
+    summary:
+      "Static and undeclared pages: the param sets `fast build` resolves and pre-renders. " +
+      "Without it, an undeclared page with params is ssr.",
   },
   {
     name: "title",

@@ -82,7 +82,7 @@ Read tools describe the live app. None of them runs the app's code in Studio's p
 
 | Tool | Input | Returns |
 |---|---|---|
-| `list_routes` | none | Every page, API handler, socket, layout and middleware: `path` in `[id]` syntax, router `pattern`, `kind`, `renderMode`, `params`, `methods`, `file` |
+| `list_routes` | none | Every page, API handler, socket, layout and middleware: `path` in `[id]` syntax, router `pattern`, `kind`, `renderMode` (the resolved mode for a page that declares none), `renderModeDeclared`, `renderModeSource` (`declared`, `auto` or `resolving`), `renderModeLabel`, `renderModeReason` and `renderModeAt` for pages, `params`, `methods`, `file` |
 | `read_schema` | none | The entities in `db/index.ts`, read from source: table and fields (type, primary key, not null, unique, default), and the migration files |
 | `read_config` | none | The resolved `fast.config.ts` with secret-looking values (`secret`, `password`, `token`, `apiKey`, ...) redacted, and where |
 | `last_error` | none | The dev server's most recent error with `file`, `line` and `column` in the app, and the output around it |

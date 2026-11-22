@@ -184,6 +184,18 @@ export interface FastSsrConfig {
   templates?: boolean;
 }
 
+/** How pages that declare no `renderMode` are rendered (PRD-160). */
+export interface FastRenderConfig {
+  /**
+   * `"auto"`: `fast build` and `fast dev` make a page static when it reads nothing from the
+   * request and loads no data, ssr otherwise. `"ssr"` renders every such page per request. A page's own
+   * `export const renderMode` always wins.
+   *
+   * Default: "auto"
+   */
+  default?: "auto" | "ssr";
+}
+
 /** `fast dev` warnings and notices. */
 export interface FastDevConfig {
   /**
@@ -215,6 +227,13 @@ export interface FastRoutesConfig {
    * Default: true
    */
   ariaCurrent?: boolean;
+  /**
+   * Generate the `routes` object (`routes.about` is `"/about"`) and its type from the route
+   * scan. `false` generates neither, and reading `routes` throws an error naming this switch.
+   *
+   * Default: true
+   */
+  typedObject?: boolean;
 }
 
 /** Fast Studio, as an object. */
@@ -805,6 +824,12 @@ export interface FastConfig<P extends FastPreferencesConfig = FastPreferencesCon
    * Default: each field's default
    */
   ssr?: FastSsrConfig;
+  /**
+   * How pages that declare no `renderMode` are rendered.
+   *
+   * Default: each field's default
+   */
+  render?: FastRenderConfig;
   /**
    * `fast dev` warnings and notices.
    *

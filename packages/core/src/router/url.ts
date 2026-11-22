@@ -6,6 +6,7 @@ import { _serverWritable, devWarnOnce } from "../reactivity/server-writes";
 import { type State, state } from "../reactivity/state";
 import { store } from "../reactivity/store";
 import type { RouteUrl } from "../server/context";
+import { _noteRenderRead } from "../ssr/read-probe";
 import {
   _armHashScroll,
   _cancelHashScroll,
@@ -170,7 +171,10 @@ export function createUrlStore(
   // Define the public facade mixing state and readonly computeds
   const publicStore: UrlStore = {
     get href() {
-      return scopedUrl(isSingleton)?.href ?? stateStore.href;
+      const scoped = scopedUrl(isSingleton);
+      if (scoped === null) return stateStore.href;
+      _noteRenderRead("request", "url.href");
+      return scoped.href;
     },
     set href(val: string) {
       // Direct mutation triggers synchronous navigation without guards
@@ -198,11 +202,13 @@ export function createUrlStore(
     get query() {
       const scoped = scopedUrl(isSingleton);
       if (scoped === null) return queryNode.value;
+      _noteRenderRead("request", "url.query");
       return Object.fromEntries(new URL(scoped.href, "http://localhost").searchParams.entries());
     },
     get params() {
       const scoped = scopedUrl(isSingleton);
       if (scoped === null) return paramsNode.value;
+      _noteRenderRead("request", "url.params");
       return paramsFor(scoped.pattern, new URL(scoped.href, "http://localhost").pathname);
     },
   };

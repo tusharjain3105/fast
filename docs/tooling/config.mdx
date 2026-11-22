@@ -35,12 +35,15 @@ Every key Fast reads:
 | `server.health` | string | none, no health route | A path such as "/healthz" answering 200, or 503 once shutting down, ahead of middleware. |
 | `ssr` | object | each field's default | Server rendering. |
 | `ssr.templates` | boolean | true | Compile server markup to string templates. `FAST_SSR_TEMPLATES` overrides it. |
+| `render` | object | each field's default | How pages that declare no `renderMode` are rendered. |
+| `render.default` | string | "auto" | `"auto"`: `fast build` and `fast dev` make a page static when it reads nothing from the request and loads no data, ssr otherwise. `"ssr"` renders every such page per request. |
 | `dev` | object | each field's default | `fast dev` warnings and notices. |
 | `dev.warnSharedState` | boolean | true | Warn when server code writes state every visitor would share. |
 | `dev.fastUpdateNotice` | boolean | true | Say when Fast's own server code changed under a running `fast dev`. |
 | `routes` | object | each field's default | Route file checks and link marking. |
 | `routes.warnUnknownExports` | boolean | true | Warn when a route file exports a near miss of a route export, such as `renderMod`. |
 | `routes.ariaCurrent` | boolean | true | Give the link to the current page `aria-current="page"`. `false` turns it off. |
+| `routes.typedObject` | boolean | true | Generate the `routes` object and its type from the route scan. `false` turns it off. |
 | `studio` | boolean or object | true, in fast dev only | Fast Studio in `fast dev`. `false` turns it off. |
 | `studio.path` | string | "/__studio" | Where `fast dev` mounts Studio. |
 | `studio.mini` | boolean | true | The mini studio overlay on dev pages. `false` keeps Studio and drops the overlay. |
@@ -217,10 +220,12 @@ server.constantState                        true                                
 server.constantRoutes                       true                                                         default
 server.compression                          true                                                         default
 ssr.templates                               true                                                         default
+render.default                              "auto"                                                       default
 dev.warnSharedState                         true                                                         default
 dev.fastUpdateNotice                        true                                                         default
 routes.warnUnknownExports                   true                                                         default
 routes.ariaCurrent                          true                                                         default
+routes.typedObject                          true                                                         default
 studio.path                                 "/__studio"                                                  default
 studio.mini                                 true                                                         default
 flows.pin                                   true                                                         default

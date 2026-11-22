@@ -126,10 +126,15 @@ PRD order:
 1. Cache bug fixes: the loader runs before the cache check, `revalidate = 0` becomes 60, the
    query string is missing from the key, ISR headers are dropped, the docs are out of sync.
 2. PRD-103.
-3. Request reads as tracked reads.
+3. Request reads as tracked reads: PRD-160 (static by default, done 2026-11-22) uses PRD-105's tracker to resolve
+   every undeclared page to static or SSR.
 4. Data cache and revalidation.
 5. Dynamic values, `ssr()` and `csr()`.
-6. Static components.
+6. Static components: static pages are PRD-160; static components that ship no JS remain their own PRD.
+
+### PRD-161: typed routes object (done 2026-11-22)
+
+`import { routes } from "@fast/core"`: `routes.about` is `"/about"`, `routes.blogs.slug({ slug })` builds a checked URL. Depends on PRD-74 and PRD-88 (both done). Builds after PRD-160 task 2, since both touch the route scan in `packages/cli/src/index.ts`.
 
 ### PRD-162: special columns and a typed table API (2026-11-22)
 

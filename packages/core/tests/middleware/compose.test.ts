@@ -4,7 +4,9 @@
 import { describe, expect, it } from "bun:test";
 
 import { compose } from "../../src/middleware/compose";
+import { cors } from "../../src/middleware/cors";
 import { MiddlewareError } from "../../src/middleware/errors";
+import { isPureMiddleware } from "../../src/middleware/pure";
 import { runChain } from "../../src/middleware/run";
 import type { Middleware, MiddlewareContext } from "../../src/middleware/types";
 
@@ -202,5 +204,24 @@ describe("compose(): synchronous throws", () => {
       process.off("unhandledRejection", listener);
     }
     expect(unhandled).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-160 task 1 review: pure middleware does not hold a page to ssr
+// ---------------------------------------------------------------------------
+describe("isPureMiddleware(): Fast's pure factories", () => {
+  it("cors() is pure", () => {
+    expect(isPureMiddleware(cors({ origin: "*" }))).toBe(true);
+  });
+
+  it("compose() of pure middleware is pure", () => {
+    expect(isPureMiddleware(compose(cors({ origin: "*" })))).toBe(true);
+  });
+
+  it("compose() with any unmarked middleware is not", () => {
+    const own: Middleware = (_ctx, next) => next();
+    expect(isPureMiddleware(compose(cors({ origin: "*" }), own))).toBe(false);
+    expect(isPureMiddleware(own)).toBe(false);
   });
 });

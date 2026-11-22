@@ -203,7 +203,8 @@ beforeAll(async () => {
   );
   writeFileSync(
     join(app, "routes", "index.tsx"),
-    'export default function Home() {\n  return <p id="hi">hello</p>;\n}\n',
+    // Declared ssr: a patch that breaks rendering must fail the health check's render.
+    'export const renderMode = "ssr";\nexport default function Home() {\n  return <p id="hi">hello</p>;\n}\n',
   );
   writeFileSync(
     join(app, "routes", "about", "index.tsx"),
