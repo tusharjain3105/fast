@@ -370,6 +370,42 @@ describe("compileSSRTemplates() - dynamic parts", () => {
     expect(html).toContain("<!--fast:c0-->");
   });
 
+  it("writes innerHTML verbatim as the element's content, as the runtime does", async () => {
+    const { html, ssrCode } = await expectSameRender(`
+      import { state, trustedHtml } from "@fast/core";
+      const post = '<h2>Title</h2><p>One &amp; <em>two</em></p>';
+      export default function Page() {
+        const body = state("<p>live</p>");
+        return (
+          <main>
+            <article class="prose" innerHTML={trustedHtml(post)} title={"t"} />
+            <div innerHTML={trustedHtml(body.value)}></div>
+            <section><aside innerHTML={trustedHtml("<i>x</i>")} /><p>after</p></section>
+          </main>
+        );
+      }
+    `);
+    expect(ssrCode).toContain("__fastSsrEl(");
+    expect(ssrCode).not.toContain("innerHTML=");
+    expect(html).toContain(
+      '<article class="prose" data-fast-html title="t"><h2>Title</h2><p>One &amp; <em>two</em></p></article>',
+    );
+    expect(html).toMatch(/<div data-fast-html data-fast-ev="e\d+"><p>live<\/p><\/div>/);
+    expect(html).toContain("<aside data-fast-html><i>x</i></aside><p>after</p>");
+  });
+
+  it("leaves innerHTML with children, or as a string literal, to the runtime, which refuses it", () => {
+    const code = transform(
+      "refused.tsx",
+      `export default function Page() {
+        return <main><div innerHTML="<b>raw</b>" /><p innerHTML={html}>child</p></main>;
+      }`,
+      { ssr: true },
+    ).code;
+    expect(code).toContain('innerHTML="<b>raw</b>"');
+    expect(code).toContain("<p innerHTML={html}>child</p>");
+  });
+
   it("evaluates reactive children once, in source order", async () => {
     const { html } = await expectSameRender(`
       import { compute, state } from "@fast/core";

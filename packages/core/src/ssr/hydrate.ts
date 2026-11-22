@@ -39,6 +39,7 @@ import {
   registerVisible,
   SYNTHETIC_EVENTS,
 } from "../dom/synthetic-events";
+import { _insideTrustedHtml, TRUSTED_HTML_ATTRIBUTE } from "../dom/trusted-html";
 import {
   buildInCleanupScope,
   type CleanupScope,
@@ -111,8 +112,11 @@ export function hydrate(
   scopes: Record<string, CleanupScope | null> = {},
 ): void {
   const marked = root.querySelectorAll("[data-fast-hydratable]");
+  const hasTrustedHtml = root.querySelector(`[${TRUSTED_HTML_ATTRIBUTE}]`) !== null;
 
   for (const el of Array.from(marked)) {
+    // innerHTML content is the app's markup, never Fast's, whatever it looks like.
+    if (hasTrustedHtml && _insideTrustedHtml(el)) continue;
     const children = Array.from(el.childNodes);
     const markers: { id: string; start: ChildNode; end?: ChildNode }[] = [];
 
@@ -266,9 +270,12 @@ type HydrationBindingsOf = ReturnType<typeof _getEventHandlerMap>[string];
 // cN — reset and re-allocated per render) never collide with the rest of the page.
 function attachCollectedBindings(root: ParentNode): void {
   const eventMap = _getEventHandlerMap();
+  const hasTrustedHtml = root.querySelector(`[${TRUSTED_HTML_ATTRIBUTE}]`) !== null;
   for (const [id, bindings] of Object.entries(eventMap)) {
     const selector = `[data-fast-ev="${id}"]`;
-    const el = root.querySelector(selector);
+    const el = hasTrustedHtml
+      ? findOutsideTrustedHtml(root, selector)
+      : root.querySelector(selector);
     if (!el) {
       // Hydration mismatch (structural): the client expected an interactive
       // element the server DOM doesn't contain. Warn in dev and skip.
@@ -286,6 +293,14 @@ function attachCollectedBindings(root: ParentNode): void {
 
   // Phase 3: Wire reactive text subscriptions.
   hydrate(root, _getHydrationRegistry(), _getHydrationScopes());
+}
+
+// The first match that is not inside innerHTML content, which may carry the same marker.
+function findOutsideTrustedHtml(root: ParentNode, selector: string): Element | null {
+  const first = root.querySelector(selector);
+  if (first === null || !_insideTrustedHtml(first)) return first;
+  for (const el of root.querySelectorAll(selector)) if (!_insideTrustedHtml(el)) return el;
+  return null;
 }
 
 function attachBindings(el: Element, bindings: HydrationBindingsOf): void {

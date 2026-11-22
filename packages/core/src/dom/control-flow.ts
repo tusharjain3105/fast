@@ -31,6 +31,7 @@ import {
 import { IGNORED_WRITES_KEY } from "../reactivity/server-writes";
 import { fireMountLifecycles, fireUnmountLifecycles } from "./events";
 import { _freshNode, _getNodeKey, escapeHtml, flattenReactive, Fragment, SafeHtml } from "./h";
+import { _hydrationCommentWalker } from "./trusted-html";
 
 // A flow handle installs the step focus code (PRD-150 U15), so a page without a flow
 // does not ship it.
@@ -190,7 +191,7 @@ function findCfMarkers(type: string, id: string): CfAnchors | null {
   const open = `${type}:${id}`;
   const close = `/${type}:${id}`;
   // A partial's template content belongs to the template's own document.
-  const walker = (root.ownerDocument ?? document).createTreeWalker(root, NodeFilter.SHOW_COMMENT);
+  const walker = _hydrationCommentWalker(root);
 
   let start: Comment | null = null;
   let node = walker.nextNode();
@@ -1178,7 +1179,7 @@ function findBoundaryMarkers(id: string): BoundaryMarkers | null {
   const open = `${BOUNDARY_TYPE}:${id}`;
   const failedOpen = `${open}:err:`;
   const close = `/${BOUNDARY_TYPE}:${id}:`;
-  const walker = (root.ownerDocument ?? document).createTreeWalker(root, NodeFilter.SHOW_COMMENT);
+  const walker = _hydrationCommentWalker(root);
 
   let start: Comment | null = null;
   let fallbackCounters: IdCounters | null = null;

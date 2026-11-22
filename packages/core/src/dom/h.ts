@@ -43,6 +43,12 @@ import {
   registerVisible,
   SYNTHETIC_EVENTS,
 } from "./synthetic-events";
+import {
+  _checkInnerHtml,
+  _hasRenderedChildren,
+  _trustedHtmlText,
+  TRUSTED_HTML_ATTRIBUTE,
+} from "./trusted-html";
 
 // ---------------------------------------------------------------------------
 // SPA link interceptor hook — registered by layout-outlet.ts on module load.
@@ -534,10 +540,21 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
   let needsMarker = false;
   let boundContent: string | undefined;
   let boundSelected: string[] | undefined;
+  let innerHtml: string | undefined;
   if (props) {
     for (const key of Object.keys(props)) {
       if (key === "children") continue;
       const value = props[key];
+      if (key === "innerHTML") {
+        if (value === null || value === undefined) continue;
+        if (!_checkInnerHtml(tag, _hasRenderedChildren(children), VOID_TAGS.has(tag))) continue;
+        const reactive = isReactive(value);
+        innerHtml = _trustedHtmlText(reactive ? deepResolveReactive(value).value : value, tag);
+        attrStr += ` ${TRUSTED_HTML_ATTRIBUTE}`;
+        // Hydration binds a reactive value to the element it finds by this marker.
+        if (reactive) needsMarker = true;
+        continue;
+      }
       // boundProp is null for every key but bind:value and bind:checked.
       const binding = key.startsWith("bind:") ? boundProp(tag, key, value) : null;
       if (binding !== null) {
@@ -579,9 +596,9 @@ function _hSSR(tag: Tag, props: Props, children: Child[]): string {
   if (tag === "script") attrStr += scriptTrustAttribute(props);
 
   // Build child HTML string.
-  let childHtml = "";
+  let childHtml = innerHtml ?? "";
   let hasReactive = false;
-  for (let i = 0; i < children.length; i++) {
+  for (let i = 0; innerHtml === undefined && i < children.length; i++) {
     childHtml += ssrChild(children[i]);
     if (_ssrFlag) hasReactive = true;
   }
@@ -631,12 +648,23 @@ export function _hSSRTemplate(template: SSRTemplate, values: unknown[]): Node {
   const attrCount = names.length;
   let attrStr = open[0] as string;
   let needsMarker = false;
+  let innerHtml: string | undefined;
   for (let i = 0; i < attrCount; i++) {
-    attrStr += ssrAttribute(names[i] as string, values[i]);
-    if (_ssrFlag) needsMarker = true;
+    const name = names[i] as string;
+    if (name === "innerHTML") {
+      innerHtml = templateInnerHtml(template, values, values[i]);
+      if (innerHtml !== undefined) attrStr += ` ${TRUSTED_HTML_ATTRIBUTE}`;
+      if (innerHtml !== undefined && isReactive(values[i])) needsMarker = true;
+    } else {
+      attrStr += ssrAttribute(name, values[i]);
+      if (_ssrFlag) needsMarker = true;
+    }
     attrStr += open[i + 1] as string;
   }
   if (needsMarker) attrStr += ` data-fast-ev="${_nextEventId()}"`;
+  if (innerHtml !== undefined) {
+    return new SafeHtml(attrStr + ">" + innerHtml + template.close) as unknown as Node;
+  }
 
   let childHtml = kids[0] as string;
   let hasReactive = false;
@@ -647,6 +675,22 @@ export function _hSSRTemplate(template: SSRTemplate, values: unknown[]): Node {
   }
   if (hasReactive) attrStr += ' data-fast-hydratable="true"';
   return new SafeHtml(attrStr + ">" + childHtml + template.close) as unknown as Node;
+}
+
+// The compiler compiles innerHTML only on an element with no children, but a
+// template is checked as h() checks the element, so both render the same.
+function templateInnerHtml(
+  template: SSRTemplate,
+  values: unknown[],
+  value: unknown,
+): string | undefined {
+  if (value === null || value === undefined) return undefined;
+  const tag = (template.open[0] as string).slice(1);
+  const { kids } = template;
+  const hasChildren =
+    kids.join("") !== "" || _hasRenderedChildren(values.slice(template.names.length));
+  if (!_checkInnerHtml(tag, hasChildren, VOID_TAGS.has(tag))) return undefined;
+  return _trustedHtmlText(isReactive(value) ? deepResolveReactive(value).value : value, tag);
 }
 
 // The compiler's per-element renderers (ssr-templates.ts) concatenate an
@@ -798,10 +842,20 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
     const eventBindings: { eventType: string; handler: EventListener }[] = [];
     const propBindings: { propName: string; value: ReactiveChild }[] = [];
     const binders: ((el: Element) => void)[] = [];
+    let ownsContent = false;
     if (props) {
       for (const [key, value] of Object.entries(props)) {
         if (key === "children" || key === "key") continue;
         if (refusedName(key)) continue;
+        if (key === "innerHTML") {
+          if (value === null || value === undefined) continue;
+          if (!_checkInnerHtml(tag, _hasRenderedChildren(children), VOID_TAGS.has(tag))) continue;
+          ownsContent = true;
+          // The server's content is adopted as it is: a static value has nothing to bind.
+          if (isReactive(value)) binders.push((el) => _bindInnerHtml(el, tag, value, true));
+          else _trustedHtmlText(value, tag);
+          continue;
+        }
         if (key === "activeClass" && tag === "a") {
           binders.push((el) => _setActiveClass(el, value));
           continue;
@@ -828,8 +882,9 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
       _nextEventId(eventBindings, propBindings, binders, cleanup);
     }
 
-    // Process children to advance ID counters and collect nested handlers.
-    const flat = (children as unknown[]).flat(Infinity) as Child[];
+    // Process children to advance ID counters and collect nested handlers. The
+    // server rendered none beside innerHTML, so they number nothing.
+    const flat = ownsContent ? [] : ((children as unknown[]).flat(Infinity) as Child[]);
     for (const child of flat) {
       if (child === null || child === undefined || child === false) continue;
       if (isReactive(child)) {
@@ -878,12 +933,21 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
   let _anchorPrefetch = false;
   // Bound after children exist: a <select> cannot select options it has not got yet.
   const pendingBindings: BoundProp[] = [];
+  let ownsContent = false;
 
   if (props) {
     for (const [key, value] of Object.entries(props)) {
       if (key === "children") continue;
       // As the server does: a name setAttribute would throw on is left out.
       if (refusedName(key)) continue;
+      if (key === "innerHTML") {
+        if (value === null || value === undefined) continue;
+        if (!_checkInnerHtml(tag, _hasRenderedChildren(children), VOID_TAGS.has(tag))) continue;
+        ownsContent = true;
+        el.setAttribute(TRUSTED_HTML_ATTRIBUTE, "");
+        _bindInnerHtml(el, tag, value, false);
+        continue;
+      }
       if (key === "key") {
         // Framework-level keyed-list identity (<For>) — never a DOM attribute.
         // Must be handled before the reactive-prop branch: the compiler wraps
@@ -1070,13 +1134,38 @@ export function h(tag: Tag, props: Props, ...children: Child[]): Node {
     }
   }
 
-  for (const child of (children as unknown[]).flat(Infinity) as Child[]) {
+  for (const child of ownsContent ? [] : ((children as unknown[]).flat(Infinity) as Child[])) {
     appendChildNode(el, child);
   }
 
   for (const { attribute, box } of pendingBindings) bindControl(el, attribute, box, props);
 
   return el;
+}
+
+/**
+ * Gives `el` the content of an innerHTML value, or, when `adopt` is set, keeps
+ * the server's. A reactive value replaces it on change, one write per new
+ * string, through onBeforeRender and onRender. Internal.
+ */
+export function _bindInnerHtml(el: Element, tag: string, value: unknown, adopt: boolean): void {
+  if (!isReactive(value)) {
+    if (!adopt) el.innerHTML = _trustedHtmlText(value, tag);
+    return;
+  }
+  const source = flattenReactive(value);
+  const current = (): string => _trustedHtmlText(deepResolveReactive(source).value, tag);
+  // Adopting never writes, so the server's nodes keep their identity; reading
+  // still refuses a plain string in dev.
+  let written = current();
+  if (!adopt) el.innerHTML = written;
+  function apply(): void {
+    const html = current();
+    if (Object.is(html, written)) return;
+    written = html;
+    el.innerHTML = html;
+  }
+  onScopeDispose(source.subscribe(makeGuardedUpdate(el, apply)));
 }
 
 // A reactive value rendered as one text node: neither markup nor nothing.

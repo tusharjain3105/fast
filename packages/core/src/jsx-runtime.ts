@@ -17,6 +17,7 @@ import {
   SafeHtml,
   type SSRTemplate,
 } from "./dom/h";
+import type { TrustedHtml } from "./dom/trusted-html";
 import { _ssrStringMode } from "./reactivity/env";
 
 export { Fragment };
@@ -385,6 +386,12 @@ declare global {
       >;
       translate?: MaybeReactive<"yes" | "no">;
       popover?: MaybeReactive<"auto" | "manual" | "">;
+      /**
+       * The element's content as HTML, written verbatim on the server and adopted
+       * as it is by hydration. Takes a TrustedHtml from trustedHtml(), never a plain
+       * string, and replaces children: an element with innerHTML has none.
+       */
+      innerHTML?: MaybeReactive<TrustedHtml>;
       // data-* is always the app's: Fast reads none of them (PRD-133). A boolean or a
       // number renders as its text; null and undefined leave the attribute out.
       [key: `data-${string}`]: MaybeReactive<string | number | boolean | null | undefined>;
@@ -820,7 +827,7 @@ declare global {
     // ---------------------------------------------------------------------------
     // IntrinsicElements — maps JSX tag names to their attribute interfaces.
     // ---------------------------------------------------------------------------
-    interface IntrinsicElements {
+    interface HTMLIntrinsicElements {
       // Content sectioning
       address: HTMLAttributes<HTMLElementTagNameMap["address"]>;
       article: HTMLAttributes<HTMLElementTagNameMap["article"]>;
@@ -946,7 +953,9 @@ declare global {
       // Root
       body: HTMLAttributes<HTMLElementTagNameMap["body"]>;
       html: HTMLAttributes<HTMLElementTagNameMap["html"]>;
-      // SVG
+    }
+
+    interface SVGIntrinsicElements {
       svg: SVGAttributes<SVGElementTagNameMap["svg"]>;
       animate: SVGAttributes<SVGElementTagNameMap["animate"]>;
       animateMotion: SVGAttributes<SVGElementTagNameMap["animateMotion"]>;
@@ -997,6 +1006,19 @@ declare global {
       tspan: SVGAttributes<SVGElementTagNameMap["tspan"]>;
       use: SVGAttributes<SVGElementTagNameMap["use"]>;
       view: SVGAttributes<SVGElementTagNameMap["view"]>;
+    }
+
+    // innerHTML replaces an element's content, so an HTML element takes it or
+    // children, never both.
+    type InnerHtmlOrChildren<P> =
+      | (P & { innerHTML?: undefined })
+      | (P & { innerHTML: MaybeReactive<TrustedHtml>; children?: never });
+
+    type HTMLElementProps = {
+      [K in keyof HTMLIntrinsicElements]: InnerHtmlOrChildren<HTMLIntrinsicElements[K]>;
+    };
+
+    interface IntrinsicElements extends HTMLElementProps, SVGIntrinsicElements {
       // Fallback for custom elements and any tag not listed above. The element
       // type is wide enough that every listed tag, SVG included, still fits it.
       [tag: string]: HTMLAttributes<HTMLElement | SVGElement>;

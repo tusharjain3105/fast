@@ -13,7 +13,8 @@
 // The output must be byte-identical to the runtime renderer's. Anything this
 // pass cannot prove it renders the same way is left as JSX for the runtime:
 // components, fragments, spreads, `key`, `children` and namespaced attributes
-// (bind:), duplicate attributes, children of a void element, and attribute
+// (bind:), duplicate attributes, children of a void element, innerHTML with
+// children, on a void element or as a string literal, and attribute
 // strings with an entity, a backslash or a line break. JSX text with an entity,
 // a tab, a carriage return or non-ASCII characters stays JSX too, as a fragment
 // value, so Bun's own JSX rules decode it.
@@ -214,6 +215,9 @@ function planElement(node: AstNode, source: string): ElementPlan | null {
       if (isStringLiteral(expr)) staticValue = expr.value as string;
     }
 
+    // innerHTML is never an attribute. A literal one is a plain string, which the
+    // runtime refuses, so it stays JSX for the runtime to say so.
+    if (name === "innerHTML" && staticValue !== null) return null;
     if (staticValue !== null) {
       open[open.length - 1] += staticAttribute(name, staticValue);
       shapeAttrs.push(`[${JSON.stringify(name)},${JSON.stringify(staticValue)}]`);
@@ -288,6 +292,8 @@ function planElement(node: AstNode, source: string): ElementPlan | null {
     return null;
   }
   if (isVoid && childCount > 0) return null;
+  // innerHTML with children, or on a void element, is the runtime's to refuse.
+  if (seen.has("innerHTML") && (isVoid || childCount > 0)) return null;
 
   const close = isVoid ? "" : `</${tag}>`;
   const isStatic = holes.length === 0;
@@ -308,7 +314,7 @@ function planElement(node: AstNode, source: string): ElementPlan | null {
 // An attribute name ssrAttribute renders as ` name="value"` for any value that
 // is not an object or a function: no rename, no client-only drop, no handler.
 function isPlainAttributeName(name: string): boolean {
-  return name !== "className" && name !== "style" && !name.startsWith("on");
+  return name !== "className" && name !== "style" && name !== "innerHTML" && !name.startsWith("on");
 }
 
 /**

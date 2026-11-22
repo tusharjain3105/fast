@@ -32,6 +32,7 @@ describe("@fast/core: public exports", () => {
     "Dynamic",
     "Outlet",
     "Fast",
+    "trustedHtml",
   ] as const;
 
   for (const name of REQUIRED) {

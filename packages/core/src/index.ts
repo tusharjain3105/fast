@@ -92,6 +92,7 @@ export {
   registerVisible,
   SYNTHETIC_EVENTS,
 } from "./dom/synthetic-events";
+export { trustedHtml, type TrustedHtml } from "./dom/trusted-html";
 export type { LazyDescriptor } from "./lazy";
 export { lazy } from "./lazy";
 export { batch } from "./reactivity/batch";
