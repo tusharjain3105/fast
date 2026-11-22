@@ -2,6 +2,7 @@
 // output (pages, route handlers, socket exports) into a flat, UI-friendly list.
 
 import type { HttpMethod, RenderMode } from "../../../core/src/router/routes";
+import { cachedRenderMode } from "../resolved-render-mode";
 
 export type RouteKind = "page" | "api" | "ws";
 
@@ -75,7 +76,7 @@ export function collectRoutes(input: RouteCollectionInput): StudioRoute[] {
       kind: "page",
       paramNames: paramNamesFromPath(page.path),
       filePath: page.filePath,
-      renderMode: meta?.renderMode ?? "ssr",
+      renderMode: cachedRenderMode(page.filePath, meta?.renderMode).mode,
       renderModeDeclared: meta?.renderMode !== undefined,
       hasGuard: meta?.hasGuard ?? false,
       serverNav: meta?.navigation === "server",

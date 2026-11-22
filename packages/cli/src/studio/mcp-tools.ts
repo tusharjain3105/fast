@@ -9,6 +9,7 @@ import { dirname, join, relative, sep } from "node:path";
 import { findMiddlewareFiles } from "../../../core/src/middleware/scan";
 import { createRouteIndex } from "../../../core/src/router/scanner";
 import { isGroupSegment } from "../../../core/src/router/segments";
+import { cachedRenderMode } from "../resolved-render-mode";
 import { readAppStatus } from "./app-state";
 import { createBuildTools } from "./build-tools";
 import type { DevError } from "./last-error";
@@ -110,7 +111,7 @@ function listRoutes(root: string): Record<string, unknown> {
         routes.push({
           ...base,
           kind: "page",
-          renderMode: declared ?? "ssr",
+          renderMode: cachedRenderMode(entry.filePath, declared).mode,
           renderModeDeclared: declared !== undefined,
           methods: [],
           file: rel(entry.filePath),

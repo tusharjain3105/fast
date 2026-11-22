@@ -105,6 +105,7 @@ import { HMR_REGISTRY_STUB, isHmrRegistryModule } from "./hmr-stub";
 import { ImportGraph, projectImports } from "./import-graph";
 import { readLatestRelease, shouldCheckForUpdate, updateNotice } from "./releases";
 import { resolveSourceFile } from "./resolve-source";
+import { cachedRenderMode } from "./resolved-render-mode";
 import { loaderReply, navPartialReply, runLoader } from "./route-loader";
 import { routeRegistrations } from "./route-registrations";
 import {
@@ -1818,7 +1819,10 @@ startMiniStudio(${JSON.stringify({ mount: studioCfg.mountPath })});</script>`
               return {
                 path: r.path,
                 file: relative(projectPath, r.filePath),
-                renderMode: r.renderMode ?? "ssr",
+                renderMode: cachedRenderMode(
+                  r.filePath,
+                  r.renderModeDeclared === true ? r.renderMode : undefined,
+                ).mode,
                 declared: r.renderModeDeclared ?? false,
                 hasGuard: r.hasGuard ?? false,
                 source,
@@ -6801,7 +6805,8 @@ export const flowLinkPage = ${flowLinkEntry};
       for (const [i, r] of routes.entries()) {
         try {
           const mod = await import(r.filePath);
-          if ((mod.renderMode ?? "ssr") !== "static") continue;
+          // Until the build resolves pages (PRD-160 task 2), an undeclared page stays ssr here.
+          if (cachedRenderMode(r.filePath, mod.renderMode).mode !== "static") continue;
           if (typeof mod.default !== "function") continue;
           const layoutModules: Record<string, unknown>[] = await Promise.all(
             (layoutChains[i] ?? []).map(async (file) => await import(file)),
