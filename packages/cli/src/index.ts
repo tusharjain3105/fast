@@ -309,6 +309,17 @@ async function processCSS(filePath: string, projectRoot: string): Promise<string
   }
 }
 
+// The dev page's import map entries for @fast/core: one URL per module, so every importer,
+// a prebundled npm package included, shares one instance.
+const DEV_CORE_IMPORTS: Record<string, string> = {
+  "@fast/core": "/@fast/core/index.ts",
+  "@fast/core/client": "/@fast/core/client.ts",
+  "@fast/core/studio-bridge": "/@fast/core/studio-bridge.ts",
+  "@fast/core/server": "/@fast/core/server.ts",
+  "@fast/core/jsx-runtime": "/@fast/core/jsx-runtime.ts",
+  "@fast/core/jsx-dev-runtime": "/@fast/core/jsx-dev-runtime.ts",
+};
+
 // --- Shared Plugins for Bun.build ---
 
 const monorepoStubPlugin: import("bun").BunPlugin = {
@@ -3723,13 +3734,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
           if (isDev && hydratePage) {
             importMap = {
               imports: {
-                // Framework internals
-                "@fast/core": "/@fast/core/index.ts",
-                "@fast/core/client": "/@fast/core/client.ts",
-                "@fast/core/studio-bridge": "/@fast/core/studio-bridge.ts",
-                "@fast/core/server": "/@fast/core/server.ts",
-                "@fast/core/jsx-runtime": "/@fast/core/jsx-runtime.ts",
-                "@fast/core/jsx-dev-runtime": "/@fast/core/jsx-dev-runtime.ts",
+                ...DEV_CORE_IMPORTS,
 
                 // Node sub stubs
                 "node:async_hooks": "/@fast/core/stubs/async-hooks.ts",
@@ -4406,7 +4411,11 @@ export default undefined;
                 target: "browser",
                 format: "esm",
                 define: clientDefine("development"),
-                plugins: [monorepoStubPlugin, _nodeStubPlugin],
+                plugins: [
+                  routesDelivery.prebundleCoreExternalPlugin(Object.keys(DEV_CORE_IMPORTS)),
+                  monorepoStubPlugin,
+                  _nodeStubPlugin,
+                ],
               });
 
               if (build.success && build.outputs.length > 0) {
@@ -6797,6 +6806,8 @@ export const flowLinkPage = ${flowLinkEntry};
       format: "esm",
       splitting: true,
       minify: true,
+      // Read by the routes map report: did routes-object.ts survive tree-shaking.
+      metafile: true,
       // Dev-only code reads process.env.NODE_ENV: a constant here, so it is dropped.
       define: clientDefine("production"),
       // Every output is content-hashed, so each can be served immutable: a stable name
@@ -6841,14 +6852,8 @@ export const flowLinkPage = ${flowLinkEntry};
       process.exit(1);
     } else {
       console.log(kleur.green(`✅ Build complete in ${duration}ms! Assets saved to ${outDir}\n`));
-      const clientTexts = await Promise.all(
-        buildResult.outputs.filter((o) => o.path.endsWith(".js")).map((o) => o.text()),
-      );
-      console.log(
-        kleur.dim(
-          routesDelivery.routesMapReport(routesMap, routesDelivery.routesShipped(clientTexts)),
-        ),
-      );
+      const shipped = routesDelivery.routesShipped(buildResult.metafile);
+      console.log(kleur.dim(routesDelivery.routesMapReport(routesMap, shipped)));
 
       console.log(kleur.bold("Pages compiled:"));
       for (const r of routes) {

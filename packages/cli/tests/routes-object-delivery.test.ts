@@ -20,6 +20,8 @@ import {
   devRoutesObjectSource,
   injectRoutesData,
   isRoutesObjectModule,
+  prebundleCoreExternalPlugin,
+  routesInstallSource,
   routesMapReport,
   routesRuntimeData,
   routesShipped,
@@ -134,6 +136,30 @@ describe("routes-object.ts: the map written into the module", () => {
     expect(injectRoutesData(source, { cost: "/$&" })).toContain('"/$&"');
   });
 
+  it("a URL with a quote, a backslash or U+2028 stays valid JS and reads back as written", async () => {
+    const data = { quote: '/say"hi', slash: "/back\\slash", line: "/one\u2028two\u2029three" };
+    const dir = app({});
+    const module = join(dir, "routes-object.ts");
+    writeFileSync(module, devRoutesObjectSource(source, data));
+    // Bun.Transpiler parses as the dev server's browser transpile does.
+    expect(() =>
+      new Bun.Transpiler({ loader: "ts" }).transformSync(readFileSync(module, "utf8")),
+    ).not.toThrow();
+    const injected = (await import(module)) as { routes: Record<string, string> };
+    expect(injected.routes.quote).toBe('/say"hi');
+    expect(injected.routes.slash).toBe("/back\\slash");
+    expect(injected.routes.line).toBe("/one\u2028two\u2029three");
+    // Raw line separators are kept out of the source, for tools that predate ES2019.
+    expect(readFileSync(module, "utf8")).not.toMatch(/[\u2028\u2029]/);
+
+    const install = join(dir, "routes-install.ts");
+    writeFileSync(install, routesInstallSource({ ...data, later: '/la"te\u2028r' }, module));
+    expect(readFileSync(install, "utf8")).not.toMatch(/[\u2028\u2029]/);
+    await import(install);
+    expect(injected.routes.later).toBe('/la"te\u2028r');
+    expect(injected.routes.line).toBe("/one\u2028two\u2029three");
+  });
+
   it("refuses a source with no slot, rather than ship an empty routes object", () => {
     expect(() => injectRoutesData("export const routes = {};", {})).toThrow(/slot/);
   });
@@ -155,10 +181,17 @@ describe("routesMapReport(): the build's line", () => {
     expect(routesMapReport(false, true)).toBe("Routes map: off (routes.typedObject: false)");
   });
 
-  it("finds the routes object by its off message, which only that code holds", () => {
-    const source = readFileSync(ROUTES_OBJECT, "utf8");
-    expect(routesShipped([source])).toBe(true);
-    expect(routesShipped(["console.log(1)"])).toBe(false);
+  it("reads the build's metafile: shipped only when routes-object.ts put bytes in an output", () => {
+    const kept = { "node_modules/@fast/core/src/router/routes-object.ts": { bytesInOutput: 900 } };
+    const dropped = { "node_modules/@fast/core/src/router/routes-object.ts": { bytesInOutput: 0 } };
+    const page = { "routes/index.tsx": { bytesInOutput: 40 } };
+    expect(routesShipped({ outputs: { "a.js": { inputs: { ...page, ...kept } } } })).toBe(true);
+    expect(routesShipped({ outputs: { "a.js": { inputs: { ...page, ...dropped } } } })).toBe(false);
+    expect(routesShipped({ outputs: { "a.js": { inputs: page } } })).toBe(false);
+    // An app's own file at a look-alike path is not core's.
+    const own = { "src/router/routes-object.ts": { bytesInOutput: 900 } };
+    expect(routesShipped({ outputs: { "a.js": { inputs: own } } })).toBe(false);
+    expect(routesShipped(undefined)).toBe(false);
   });
 });
 
@@ -246,6 +279,15 @@ const NAV_PAGE = [
   "",
 ].join("\n");
 
+// Holds the routes object's own error texts, as an app quoting them could, without importing it.
+const LOOKALIKE_PAGE = [
+  "export default function Home() {",
+  '  const note = "routes: { typedObject: false } in fast.config.ts; the routes map is not loaded";',
+  '  return <a href="/zebra-crossing" title={note}>zebra</a>;',
+  "}",
+  "",
+].join("\n");
+
 const PLAIN_PAGE = [
   "export default function Home() {",
   '  return <a href="/zebra-crossing">zebra</a>;',
@@ -256,19 +298,26 @@ const PLAIN_PAGE = [
 describe("fast build: the routes map in the client bundle", () => {
   let plain = { dir: "", stdout: "", js: "" };
   let nav = { dir: "", stdout: "", js: "" };
+  let lookalike = { dir: "", stdout: "", js: "" };
 
   beforeAll(() => {
     // quiet-lane.tsx is in the map but no page names its key, so only the map can ship it.
     const routeFiles = { "routes/zebra-crossing.tsx": PAGE, "routes/quiet-lane.tsx": PAGE };
     plain = buildApp({ "routes/index.tsx": PLAIN_PAGE, ...routeFiles });
     nav = buildApp({ "routes/index.tsx": NAV_PAGE, ...routeFiles });
-  }, 240_000);
+    lookalike = buildApp({ "routes/index.tsx": LOOKALIKE_PAGE, ...routeFiles });
+  }, 360_000);
 
   it("an app that never imports routes ships no map", () => {
     expect(plain.js).toContain("/zebra-crossing");
     expect(plain.js).not.toContain("quietLane");
-    expect(routesShipped([plain.js])).toBe(false);
     expect(plain.stdout).toContain("Routes map: 73 B, not shipped");
+  });
+
+  it("an app quoting the routes object's messages is not taken for one that ships it", () => {
+    expect(lookalike.js).toContain("typedObject: false");
+    expect(lookalike.js).not.toContain("quietLane");
+    expect(lookalike.stdout).toContain("Routes map: 73 B, not shipped");
   });
 
   it("an app that imports routes ships the map and reports its size", () => {
@@ -290,4 +339,95 @@ describe("fast build: the routes map in the client bundle", () => {
     const html = readFileSync(join(nav.dir, ".fast", "dist", "static", "index.html"), "utf8");
     expect(html).toContain('href="/zebra-crossing"');
   });
+});
+
+// ---------------------------------------------------------------------------
+// Task 3: a package prebundled in fast dev reads the page's routes
+// ---------------------------------------------------------------------------
+
+const LINKS_PACKAGE = {
+  "node_modules/route-links/package.json": JSON.stringify({
+    name: "route-links",
+    type: "module",
+    main: "index.js",
+  }),
+  "node_modules/route-links/index.js": [
+    'import { routes } from "@fast/core";',
+    "export function aboutHref() {",
+    "  return routes.about;",
+    "}",
+    "",
+  ].join("\n"),
+};
+
+describe("prebundleCoreExternalPlugin(): the dev npm prebundle", () => {
+  it("leaves @fast/core and its mapped entries as imports, so the page's copy answers", async () => {
+    const dir = app(LINKS_PACKAGE);
+    const build = await Bun.build({
+      entrypoints: [join(dir, "node_modules", "route-links", "index.js")],
+      target: "browser",
+      format: "esm",
+      plugins: [prebundleCoreExternalPlugin(["@fast/core", "@fast/core/client"])],
+    });
+    expect(build.success).toBe(true);
+    const [output] = build.outputs;
+    if (output === undefined) throw new Error("the prebundle wrote no output");
+    const js = await output.text();
+    expect(js).toMatch(/from\s*"@fast\/core"/);
+    expect(js).not.toContain("fast:routes-data");
+    expect(js).not.toContain("routes map is not loaded");
+  });
+
+  it("fast dev serves the package with @fast/core left to the import map", async () => {
+    const dir = app(
+      {
+        "package.json": JSON.stringify({
+          name: "routes-prebundle",
+          type: "module",
+          dependencies: { "route-links": "*" },
+        }),
+        "tsconfig.json": JSON.stringify({
+          compilerOptions: { jsx: "react-jsx", jsxImportSource: "@fast/core" },
+        }),
+        "routes/index.tsx": PAGE,
+        "routes/about.tsx": PAGE,
+        ...LINKS_PACKAGE,
+      },
+      "fast-routes-prebundle-",
+    );
+    mkdirSync(join(dir, "node_modules", "@fast"), { recursive: true });
+    for (const pkg of ["core", "compiler"]) {
+      symlinkSync(join(REPO, "packages", pkg), join(dir, "node_modules", "@fast", pkg));
+    }
+    const proc = Bun.spawn(["bun", CLI, "dev", "--port", "0"], {
+      cwd: dir,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    let out = "";
+    const decoder = new TextDecoder();
+    const reading = (async (): Promise<void> => {
+      for await (const chunk of proc.stdout) out += decoder.decode(chunk);
+    })();
+    try {
+      const deadline = Date.now() + 30_000;
+      let origin: string | undefined;
+      while (origin === undefined && Date.now() < deadline) {
+        origin = /Server active at (http:\/\/localhost:\d+)/.exec(out)?.[1];
+        if (origin === undefined) await Bun.sleep(25);
+      }
+      if (origin === undefined) throw new Error(`fast dev did not come up:\n${out}`);
+      const page = await (await fetch(`${origin}/`)).text();
+      expect(page).toContain('"route-links": "/@npm/route-links"');
+      expect(page).toContain('"@fast/core": "/@fast/core/index.ts"');
+      const js = await (await fetch(`${origin}/@npm/route-links`)).text();
+      expect(js).toContain("aboutHref");
+      expect(js).toMatch(/from\s*"@fast\/core"/);
+      expect(js).not.toContain("routes map is not loaded");
+    } finally {
+      proc.kill();
+      await proc.exited;
+      await reading;
+    }
+  }, 60_000);
 });

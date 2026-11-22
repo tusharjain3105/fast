@@ -35,11 +35,19 @@ export function isRoutesObjectModule(path: string): boolean {
   return /[/\\]core[/\\]src[/\\]router[/\\]routes-object\.ts$/.test(path);
 }
 
+// JSON is valid JS since ES2019, but a raw U+2028 or U+2029 in a string still breaks older
+// parsers and tools, so both are escaped.
+function jsLiteral(data: unknown): string {
+  return JSON.stringify(data)
+    .replace(/\u2028/g, "\\u2028")
+    .replace(/\u2029/g, "\\u2029");
+}
+
 /** routes-object.ts's source with the app's map in place of its empty slot. */
 export function injectRoutesData(source: string, data: _RoutesData | false | null): string {
   // A refactor that moved the slot would ship a routes object that throws on every read.
   if (!DATA_SLOT.test(source)) throw new Error("routes-object.ts has no fast:routes-data slot");
-  return source.replace(DATA_SLOT, () => `= ${JSON.stringify(data)};`);
+  return source.replace(DATA_SLOT, () => `= ${jsLiteral(data)};`);
 }
 
 /** Where dev's routes-object.ts leaves its installer for the HMR client's `routes:` message. */
@@ -76,18 +84,45 @@ export function routesObjectPlugin(data: _RoutesData | false): BunPlugin {
 export function routesInstallSource(data: _RoutesData | false, coreSpecifier: string): string {
   return [
     `import { _installRoutes } from ${JSON.stringify(coreSpecifier)};`,
-    `_installRoutes(${JSON.stringify(data)});`,
+    `_installRoutes(${jsLiteral(data)});`,
     "",
   ].join("\n");
 }
 
-// Only the code that builds `routes` holds this text, so a client output with it carries the
-// map; one without it dropped both.
-const SHIPPED_MARK = "typedObject: false";
+/** The part of Bun.build's metafile the report reads. */
+export interface ClientMetafile {
+  outputs: Record<string, { inputs: Record<string, { bytesInOutput: number }> }>;
+}
 
-/** True when one of the client build's outputs kept the routes object, and the map with it. */
-export function routesShipped(outputs: readonly string[]): boolean {
-  return outputs.some((text) => text.includes(SHIPPED_MARK));
+/**
+ * True when the client build kept the routes object, and the map with it: core's
+ * routes-object.ts put bytes in an output. Asking the bundler, not searching the output's text,
+ * so an app that quotes the object's messages is not mistaken for one that ships it.
+ */
+export function routesShipped(metafile: ClientMetafile | undefined): boolean {
+  if (metafile === undefined) return false;
+  return Object.values(metafile.outputs).some((output) =>
+    Object.entries(output.inputs).some(
+      ([path, input]) => isRoutesObjectModule(`/${path}`) && input.bytesInOutput > 0,
+    ),
+  );
+}
+
+/**
+ * fast dev prebundles each npm package for the browser. Left alone, it bundles its own copy of
+ * @fast/core, whose `routes` has no map and whose state is not the page's. The entries the
+ * page's import map names stay imports, so the package shares the page's @fast/core.
+ */
+export function prebundleCoreExternalPlugin(specifiers: readonly string[]): BunPlugin {
+  const external = new Set(specifiers);
+  return {
+    name: "fast-prebundle-core-external",
+    setup(build) {
+      build.onResolve({ filter: /^@fast\/core(\/.*)?$/ }, (args) =>
+        external.has(args.path) ? { path: args.path, external: true } : undefined,
+      );
+    },
+  };
 }
 
 function formatBytes(bytes: number): string {
