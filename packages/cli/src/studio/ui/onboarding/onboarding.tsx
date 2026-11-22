@@ -509,11 +509,45 @@ function QuestionCard({ question }: { question: PlanDocQuestion }): Node {
   ) as Node;
 }
 
+type ThreadScroll = { top: number; atBottom: boolean } | null;
+
+function threadElement(): HTMLElement | null {
+  return document.querySelector<HTMLElement>(".ob-thread");
+}
+
+/** Where the thread is scrolled, read before a rebuild replaces its entries. */
+function threadScroll(): ThreadScroll {
+  const el = threadElement();
+  if (el === null) return null;
+  return { top: el.scrollTop, atBottom: el.scrollHeight - el.scrollTop - el.clientHeight < 24 };
+}
+
+/**
+ * Every plan update rebuilds the entries, which resets the scroll to the top. Put it back: follow
+ * new messages only when the user was already at the bottom (or on first show), else stay put.
+ */
+let pendingScroll: { before: ThreadScroll } | null = null;
+
+function restoreThreadScroll(before: ThreadScroll): void {
+  // A second rebuild before the restore (the socket and a reload both bring the plan) would read
+  // the scroll the first one reset, so the first reading stands until it is put back.
+  if (pendingScroll !== null) return;
+  pendingScroll = { before };
+  requestAnimationFrame(() => {
+    const saved = pendingScroll?.before ?? null;
+    pendingScroll = null;
+    const el = threadElement();
+    if (el === null) return;
+    el.scrollTop = saved === null || saved.atBottom ? el.scrollHeight : saved.top;
+  });
+}
+
 function Thread(): Node {
   return view(
-    () => planNow(),
-    (doc) => {
+    () => ({ doc: planNow(), scroll: threadScroll() }),
+    ({ doc, scroll }) => {
       if (doc === null) return null;
+      restoreThreadScroll(scroll);
       const nodes: Node[] = doc.thread.map((entry) => {
         if (entry.role === "user") return (<div className="ob-user">{entry.text}</div>) as Node;
         if (entry.role === "note") return (<p className="ob-note">{entry.text}</p>) as Node;

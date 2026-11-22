@@ -175,6 +175,53 @@ describe("h() - two way binding", () => {
 // Task 4: the control matrix
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// A bound control built inside a reactive branch: typing never rebuilds the branch
+// ---------------------------------------------------------------------------
+
+describe("h() - bind: does not subscribe the effect that builds the element", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
+
+  for (const [label, initial, typed] of [
+    ["bind:value on a textarea", "", "hello"],
+    ["bind:value on a number input", 1, "12"],
+  ] as const) {
+    it(`${label}: the branch builds once while the user types`, () => {
+      const box = state<unknown>(initial);
+      let builds = 0;
+      const branch = compute(() => {
+        builds++;
+        return label.includes("textarea")
+          ? h("textarea", { "bind:value": box })
+          : h("input", { type: "number", "bind:value": box });
+      });
+      const el = branch.value as HTMLInputElement;
+      const unsubscribe = branch.subscribe(() => {});
+      typeInto(el, typed);
+      expect(String(box.value)).toBe(typed);
+      expect(builds).toBe(1);
+      expect(branch.value).toBe(el);
+      unsubscribe();
+    });
+  }
+
+  it("bind:checked: toggling does not rebuild the branch", () => {
+    const on = state(false);
+    let builds = 0;
+    const branch = compute(() => {
+      builds++;
+      return h("input", { type: "checkbox", "bind:checked": on });
+    });
+    const el = branch.value as HTMLInputElement;
+    const unsubscribe = branch.subscribe(() => {});
+    toggle(el, true);
+    expect(on.value).toBe(true);
+    expect(builds).toBe(1);
+    unsubscribe();
+  });
+});
+
 describe("h() - control matrix", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));

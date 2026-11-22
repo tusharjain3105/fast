@@ -373,6 +373,82 @@ test.describe("Studio onboarding never sticks", () => {
   });
 });
 
+test.describe("Studio onboarding: the conversation keeps focus and scroll", () => {
+  let studio: Studio;
+  test.beforeAll(async () => {
+    studio = await startStudio(true);
+  });
+  test.afterAll(async () => {
+    await studio.stop();
+  });
+
+  test("typing keeps the reply box focused, and plan updates never move the thread", async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    const errors = collectErrors(page);
+    await page.setViewportSize({ width: 1440, height: 980 });
+    await page.goto(studio.url);
+    await page.getByRole("textbox", { name: "Describe your app" }).fill(COLLECTIBLES);
+    await page.getByRole("button", { name: "Start building" }).click();
+    const conversation = page.getByRole("region", { name: "Conversation" });
+    await expect(conversation.locator(".ob-question")).toHaveCount(1, { timeout: 60_000 });
+
+    // Each keystroke used to rebuild the conversation, so the box lost focus after one letter.
+    const box = page.getByRole("textbox", { name: "Reply to Claude" });
+    const typeAndCheck = async (text: string): Promise<void> => {
+      await box.click();
+      await box.evaluate((el) => ((el as HTMLElement & { marked?: boolean }).marked = true));
+      await page.keyboard.type(text);
+      const state = await box.evaluate((el) => ({
+        same: (el as HTMLElement & { marked?: boolean }).marked === true,
+        focused: document.activeElement === el,
+      }));
+      expect(state).toEqual({ same: true, focused: true });
+    };
+    await typeAndCheck("Grader above");
+    // While a later turn runs and plan updates arrive, too.
+    await conversation.locator(".ob-question").getByRole("button").first().click();
+    await expect(page.getByText(/Updating the blueprint/)).toBeVisible();
+    await typeAndCheck(" $500, please.");
+    await expect(box).toHaveValue("Grader above $500, please.");
+    await expect(page.getByText(/Updating the blueprint/)).toBeHidden({ timeout: 60_000 });
+    await box.fill("");
+
+    // A short window so the thread scrolls.
+    await page.setViewportSize({ width: 1440, height: 420 });
+    const thread = conversation.locator(".ob-thread");
+    const scroll = (): Promise<{ top: number; bottom: number }> =>
+      thread.evaluate((t) => ({ top: t.scrollTop, bottom: t.scrollHeight - t.clientHeight }));
+    expect((await scroll()).bottom).toBeGreaterThan(100);
+
+    // Mid-thread: an unrelated plan update (a rename) leaves it where it is.
+    const middle = Math.floor((await scroll()).bottom / 2);
+    await thread.evaluate((t, at) => (t.scrollTop = at), middle);
+    await page.evaluate(() =>
+      fetch("/api/plan/name", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "Renamed" }),
+      }),
+    );
+    await expect(page.getByRole("button", { name: "Renamed. Rename" })).toBeVisible();
+    expect((await scroll()).top).toBe(middle);
+
+    // At the bottom: a new message from Claude is followed.
+    await thread.evaluate((t) => (t.scrollTop = t.scrollHeight));
+    await box.fill("Add a watchlist");
+    await page.keyboard.press("Enter");
+    await expect(page.getByText(/Updating the blueprint/)).toBeHidden({ timeout: 60_000 });
+    await expect(conversation.getByText(/Done: lots above \$500/).last()).toBeVisible();
+    await expect.poll(async () => {
+      const now = await scroll();
+      return now.bottom - now.top;
+    }).toBeLessThan(2);
+    expect(errors).toEqual([]);
+  });
+});
+
 test.describe("Studio onboarding without Claude", () => {
   let studio: Studio;
   test.beforeAll(async () => {

@@ -243,7 +243,12 @@ export function bindControl(el: Element, key: string, box: WritableBox, props: B
   const touchable = isSettable(box, "touched");
 
   const reader = compute(() => box.value);
-  assertArrayForMultiple(kind, reader.value);
+  // Untracked: a bound control built inside a reactive branch must not make the branch depend on
+  // the signal, or every keystroke rebuilds the branch and the control loses focus.
+  assertArrayForMultiple(
+    kind,
+    withTracking(null, () => reader.value),
+  );
 
   function apply(v: unknown): void {
     switch (kind) {
@@ -310,7 +315,7 @@ export function bindControl(el: Element, key: string, box: WritableBox, props: B
     markTouched();
   }
 
-  apply(reader.value);
+  apply(withTracking(null, () => reader.value));
   // The box may outlive this element: unsubscribe when its part of the page goes (PRD-141).
   onScopeDispose(reader.subscribe(apply));
 
