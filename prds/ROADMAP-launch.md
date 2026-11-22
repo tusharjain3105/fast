@@ -132,6 +132,14 @@ PRD order:
 5. Dynamic values, `ssr()` and `csr()`.
 6. Static components: static pages are PRD-160; static components that ship no JS remain their own PRD.
 
+### PRD-163: insert trusted HTML (2026-11-22)
+
+`<article innerHTML={trustedHtml(html)} />` and a built-in `sanitizeHtml`, rendered on the server and adopted by hydration. Builds right after PRD-161, before PRD-162.
+
+### PRD-164: Markdown files as components and pages (2026-11-22)
+
+`import Post, { meta } from "./post.md"` and `routes/about.md` as a page, compiled with `Bun.markdown` at build. Builds after PRD-162; uses PRD-163's sanitizer for raw HTML in Markdown.
+
 ### Releases
 
 - v0.2.3 is approved in principle; the open choices are what to release (`main` as is after every

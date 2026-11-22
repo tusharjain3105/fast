@@ -1,0 +1,32 @@
+[
+  {
+    "category": "functional",
+    "description": "Compile .md imports with Bun.markdown at dev and build time into a Fast JSX component plus meta (frontmatter) and headings (with slug ids), code fences keeping their language class, raw HTML passed through sanitizeHtml, and an ambient type for *.md modules",
+    "steps": [
+      "Step 1: Write compiler tests: one fixture per Markdown feature to expected output, frontmatter, heading ids, sanitized raw HTML; a tsc test for the *.md module type",
+      "Step 2: Implement the compile step and the module type",
+      "Step 3: Wire it into the dev module server and the build, with nothing of the parser in client output"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Markdown pages and overrides: a .md file under routes/ is a page at its path with layouts, title and SEO from meta, static under PRD-160; components overrides; HMR for .md files with frontmatter errors in the dev overlay",
+    "steps": [
+      "Step 1: Write CLI tests for .md routes in the scan and route table, title and SEO, HMR; an e2e that a .md page and an imported .md component render on first paint, hydrate cleanly and honour an override",
+      "Step 2: Implement .md routes, overrides and HMR",
+      "Step 3: Add the dev overlay error for bad frontmatter"
+    ],
+    "passes": false
+  },
+  {
+    "category": "non-functional",
+    "description": "Docs and starter: a Markdown content page in docs, the blog starter's about page as .md, PRODUCT.md; every suite and verify:scaffold green",
+    "steps": [
+      "Step 1: Write the docs and convert the starter's about page",
+      "Step 2: Run bun run check, bun run test, the main, production and start Playwright configs, the blog e2e and verify:scaffold",
+      "Step 3: Record what running it found in the solution note"
+    ],
+    "passes": false
+  }
+]
