@@ -13,6 +13,24 @@ Then open **[http://localhost:3000/\_\_studio](http://localhost:3000/__studio)**
 > The `/__studio` path is reserved by the dev server and is served before your app's
 > routes, so it can never be shadowed by a page you create. In production it returns 404.
 
+## The mini studio in your pages
+
+You do not have to open Studio to see what a page did. Every page `fast dev` serves carries
+the **mini studio**: a pill in a corner with the route, render mode and server time. After a
+click it shows what ran ("N patches · T ms"); a failing server call opens a card with the
+error's `file:line`. Open the pill for Last action, Inspect (X-ray) and Speed.
+
+- **⌥F** (Alt F) hides or shows it in this browser, and is remembered.
+- **⌥X** (Alt X) turns X-ray on: hover a node for its component and `file:line`.
+- **Open in editor** uses `$FAST_EDITOR`, else `$EDITOR`, such as `FAST_EDITOR=zed`.
+  Without either it copies `file:line`.
+
+`fast studio` shows the same page live in its App area, with a component tree, an inspector
+and the last 10 seconds of events. See [Mini studio](../studio/overview.mdx#mini-studio) and
+[Live view](../studio/overview.mdx#live-view).
+
+None of it reaches a build: no overlay, no source tags, no `/__studio`.
+
 ## Views
 
 | View           | What it shows                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -73,6 +91,12 @@ export default { studio: false };
 
 // …or mount it at a custom path
 export default { studio: { path: "/__panel" } };
+
+// …or keep Studio and drop the mini studio from your pages
+export default { studio: { mini: false } };
 ```
+
+`studio: false` turns off Studio, the mini studio, the source tags and the browser bridge
+together.
 
 `bun fast studio` runs Studio as its own process instead, supervising the dev server and serving Fast's MCP server for Claude Code; see [fast studio](../tooling/studio.mdx).

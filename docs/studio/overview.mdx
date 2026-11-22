@@ -17,6 +17,87 @@ Open **http://localhost:3000/__studio**.
 See [Open Fast Studio](../getting-started/studio.mdx) in the Get Started section for a
 full walkthrough.
 
+Every dev page also carries the [mini studio](#mini-studio), a small overlay in the corner
+of your app, and `fast studio` shows the app live in its App area (see [Live view](#live-view)).
+
+## Mini studio
+
+With Studio on, `fast dev` adds the mini studio to every page it serves: a pill in a corner
+with the route, the render mode with its server time, and a dot when a hot update applied.
+It lives in a shadow root, so your CSS cannot reach it and its CSS cannot reach your page,
+and it adds nothing to your app's DOM outside its own host element. Drag the pill to any
+corner; the corner is remembered.
+
+It reacts to what you do:
+
+| When | It shows |
+|---|---|
+| After a click, input or submit | For 4 seconds, the action, a client, server and client bar, and "N patches · T ms". Click it for the chain. |
+| A hot update applied | Which file swapped and how many signals kept their value. |
+| A server function or route call fails with a 5xx, or gets no answer | A card that opens by itself with the status, message and `file:line`, with "See request" and "Open in editor". |
+| A hydration mismatch | The server and browser values side by side, with the node's `file:line`. |
+
+Open the pill for three tabs:
+
+- **Last action**: the causal chain (event, server function, SQL, signal writes, DOM
+  patches) with time offsets, and "Full timeline", which opens the request's trace.
+- **Inspect**: with X-ray on, hovering outlines a node with its component, data path and
+  last change; a click pins it and lists its `file:line` and the signals it reads, with
+  values. The click does not reach your app.
+- **Speed**: the page's render mode and why, server, paint, hydrate and JavaScript, and the
+  faster mode when there is one, with "See in Speed".
+
+Keys, on any dev page:
+
+| Key | Does |
+|---|---|
+| ⌥F (Alt F) | Hides or shows the mini studio in this browser, remembered |
+| ⌥X (Alt X) | Turns X-ray on or off |
+
+It follows the page's colour scheme, and it never appears inside `fast studio`'s app
+frame, which has the [Live view](#live-view) instead.
+
+### Source tags
+
+To map a node to its source, `fast dev` with Studio on adds two attributes to the HTML your
+components render: `data-fast-src="<file>:<line>"` on each element and `data-fast-c`
+(the component's id) on the first element of each component instance. Server rendering emits
+the same attributes, so hydration adopts them. `fast build` output never has them.
+
+### Open in editor
+
+"Open in editor" runs `$FAST_EDITOR`, or `$EDITOR` when that is unset, as the dev server
+sees it. The variable's words are the command and its first arguments, and `<path>:<line>`
+is added as one more argument, with no shell in between:
+
+```bash
+FAST_EDITOR=zed bun run dev          # zed /app/routes/index.tsx:12
+FAST_EDITOR="code -g" bun run dev    # code -g /app/routes/index.tsx:12
+```
+
+It opens only regular files inside the app, and only for a request from the app's own
+origin. With neither variable set, the button copies `file:line` instead.
+
+## Live view
+
+`fast studio` (see [fast studio](../tooling/studio.mdx)) draws its App area around the
+framed app:
+
+- **Live tree**: the layouts, the page and each component instance on the current route,
+  with the signals it reads and how many times it ran. Selecting one highlights it in the
+  app.
+- **The app**, in three modes: **X-ray** (hover outline and label), **Boundaries**
+  (dashed: rendered on the server only and never ships JavaScript, or hydrated) and **Off**.
+  A click or Alt-click selects an element with its `file:line` and component.
+- **Inspecting**: name, `file:line`, a summary, what it depends on (each signal with kind
+  and value), its data path from server to browser, its last patch, how many DOM nodes it
+  binds, and Open in editor.
+- **Last 10 seconds**: events on five lanes (input, signals, DOM, server, database), linked
+  cause to effect. Click one for its action and trace.
+
+The top bar shows how many app tabs are connected. The full signal graph stays in the
+**Signals** view at `/__studio`.
+
 ## Views
 
 | View | Purpose |

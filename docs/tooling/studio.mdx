@@ -363,9 +363,12 @@ fast studio
 # 🎨 Fast Studio: http://127.0.0.1:4700/?token=...
 ```
 
-Open the printed URL. The App area shows the running app with a route bar; hold Alt and click an
-element to select it (the card names its tag and the page's route file: component names and lines
-need PRD-85's dev tags). Ask Claude from the bar at the bottom; Cmd J (Ctrl J) or Bar / Side /
+Open the printed URL. The App area shows the running app live, with a route bar: the live tree of
+layouts, page and component instances on the left, the Inspecting panel on the right, and the last
+10 seconds of events below (see [Live view](../studio/overview.mdx#live-view)). X-ray, Boundaries
+and Off switch how the app is drawn; click or hold Alt and click an element to select it with its
+component and `file:line`. Open in editor asks the dev server to run `$FAST_EDITOR` or `$EDITOR`;
+the dev server runs in the sandbox, so an editor that cannot start inside it does not open. The app's pages carry no mini studio here: the App area replaces it. Ask Claude from the bar at the bottom; Cmd J (Ctrl J) or Bar / Side /
 Full switches between the bar, a sidebar and full screen with every thread, remembered per app.
 Inspect is Studio 2's request list and waterfall, with "Explain this trace". The Proof chip shows
 whether the shown page sent its security headers (CSP, `X-Content-Type-Options`,

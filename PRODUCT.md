@@ -759,6 +759,22 @@ bun fast dev
 | **Server Logs** | Structured request log, SSR errors, hydration mismatch warnings |
 | **Build Analyzer** | Bundle sizes, static/dynamic distribution, PPR boundary visualization |
 
+### The mini studio and the Live view (PRD-85)
+
+Every page `fast dev` serves with Studio on carries the **mini studio**, which replaces the old
+"Studio" launcher pill: an overlay in a shadow root with the route, render mode and server time,
+what the last click did (patches, time, the rpc, SQL and signal chain), hot updates, server error
+and hydration mismatch cards, X-ray inspect with `file:line`, and the page's Speed. ⌥F hides it per
+browser, ⌥X toggles X-ray, `studio: { mini: false }` drops it and keeps Studio. Open in editor runs
+`$FAST_EDITOR`, else `$EDITOR`. Dev pages map nodes to source through compiler tags
+(`data-fast-src`, `data-fast-c`) and report actions over a two-way bridge socket.
+
+`fast studio` shows the same app live in its App area: a live tree of component instances, X-ray
+and Boundaries over the framed app, an Inspecting panel and the last 10 seconds of events. The
+mini studio is not injected there. A build has none of it: no tags, no bridge, no overlay, no
+`/__studio`. With Studio on and X-ray off a click costs at most 1 ms more than with
+`studio: false`. See `docs/studio/overview.mdx`.
+
 ---
 
 ### Fast Studio as the development environment (PRD-154)

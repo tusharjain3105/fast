@@ -178,4 +178,59 @@ test.describe("dev tools are not shipped", () => {
       (await request.post("/__studio/api/open", { data: { file: "x", line: 1 } })).status(),
     ).toBe(404);
   });
+
+  // PRD-85 task 5: the bridge, its trace meta and its page headers are dev-only too.
+  test("no bridge, no fast-trace meta, and no Studio route answers", async ({ request }) => {
+    const html = await (await request.get("/")).text();
+    expect(html).not.toContain("__FAST_DEVTOOLS__");
+    expect(html).not.toContain("studio-bridge");
+    expect(html).not.toContain('name="fast-trace"');
+    for (const path of [
+      "/__studio/",
+      "/__studio/reactivity",
+      "/__studio/api/live",
+      "/__studio/live-events",
+      "/__studio/api/open",
+    ]) {
+      expect((await request.get(path)).status(), `${path} should not exist`).toBe(404);
+    }
+  });
+
+  test("pages, partials and loader data carry no route or render-mode header", async ({
+    request,
+  }) => {
+    for (const path of ["/", "/loader/1", "/__fast/nav/server-nav", "/__fast/data/loader/1"]) {
+      const res = await request.get(path);
+      expect(res.status(), `${path} should be served`).toBe(200);
+      const headers = res.headers();
+      expect(headers["x-fast-route"], path).toBeUndefined();
+      expect(headers["x-fast-render-mode"], path).toBeUndefined();
+      expect(headers["x-fast-trace"], path).toBeUndefined();
+    }
+  });
+
+  test("a session in the browser loads no bridge code and sees no dev header", async ({ page }) => {
+    const devHeaders: string[] = [];
+    const scripts: string[] = [];
+    page.on("response", async (res) => {
+      const headers = res.headers();
+      for (const name of ["x-fast-route", "x-fast-render-mode", "x-fast-trace"]) {
+        if (headers[name] !== undefined) devHeaders.push(`${name} on ${res.url()}`);
+      }
+      if (res.request().resourceType() === "script") scripts.push(await res.text());
+    });
+    await page.goto("/lazy", { waitUntil: "networkidle" });
+    await page.getByTestId("lazy-to-served").click();
+    await expect(page.getByTestId("server-nav-heading")).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    expect(devHeaders).toEqual([]);
+    expect(scripts.length).toBeGreaterThan(0);
+    for (const marker of [/__studio\/reactivity/, /fast:hydrated/, /__fast_tab/, /fast-trace/]) {
+      expect(
+        scripts.filter((code) => marker.test(code)),
+        String(marker),
+      ).toEqual([]);
+    }
+    expect(await page.evaluate(() => "__FAST_DEVTOOLS__" in window)).toBe(false);
+  });
 });
