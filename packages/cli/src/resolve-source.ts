@@ -1,5 +1,5 @@
-import { statSync } from "node:fs";
-import { join } from "node:path";
+import { realpathSync, statSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
 
 /**
  * Resolves a bare specifier to an actual source file.
@@ -52,4 +52,21 @@ export function resolveSourceFile(target: string): string {
   // Nothing exists here at all. Return the original so the bundler reports the
   // specifier the author actually wrote rather than a guess.
   return target;
+}
+
+/**
+ * The file a relative import in `importer` names, as Bun resolves it: `"."`,
+ * `".."`, `"./dir"` and `"./dir/"` reach the folder's index, `"./file"` gains its
+ * extension. The browser has none of these rules, so it has to be handed the file.
+ */
+export function resolveRelativeImport(specifier: string, importer: string): string {
+  const fromDir = dirname(importer);
+  try {
+    const found = Bun.resolveSync(specifier, fromDir);
+    // Bun answers with the real path (/private/tmp on macOS); keep the importer's
+    // spelling so a caller comparing it against the project path still matches.
+    return join(fromDir, relative(realpathSync(fromDir), found));
+  } catch {
+    return resolveSourceFile(resolve(fromDir, specifier));
+  }
 }
