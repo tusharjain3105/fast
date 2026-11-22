@@ -11,9 +11,11 @@
 // with the app file:line it came from when `root` is given.
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import { dirname } from "node:path";
 
 import { type FastServerContext, serverStorage } from "../server/context";
 import { _setRenderReadProbe, type RenderReadKind } from "./read-probe";
+import { TRACKED_FILL } from "./tracked-fill";
 
 /** One read: from the request, or a data load; `at` is the app-relative `file:line`. */
 export interface RequestRead {
@@ -29,6 +31,13 @@ export interface TrackOptions {
   root?: string;
 }
 
+export interface StrictRunOptions {
+  /** 10 s by default. */
+  timeoutMs?: number;
+  /** `fn` imports modules: record what their top-level code reads (see loadingRecorders). */
+  moduleLoads?: boolean;
+}
+
 export interface TrackedRequest {
   /** The fill's request: its headers, body and clones are tracked. */
   request: Request;
@@ -40,9 +49,10 @@ export interface TrackedRequest {
   records(): readonly RequestRead[];
   /**
    * Runs `fn` in the tracked context; under `strict`, also with url, data-load
-   * and fetch recording on until what `fn` returns settles.
+   * and fetch recording on until what `fn` returns settles, or until `timeoutMs`
+   * (10 s by default) passes, when the run rejects with a TrackedRunTimeout.
    */
-  run<T>(fn: () => T): T;
+  run<T>(fn: () => T, options?: StrictRunOptions): T;
   /** Ends the fill: a later read goes to `onLateRead` instead of `reads()`. */
   seal(onLateRead: (what: string) => void): void;
 }
@@ -82,34 +92,41 @@ const SAFE_REQUEST_KEYS = new Set<PropertyKey>([
 // `routeUrl`, `url` and `request` are answered from the fill's own request.
 const SAFE_CONTEXT_KEYS = new Set<PropertyKey>(["styles"]);
 
-// Answered by a tracked context only, so a render can tell a fill from a plain request.
-const TRACKED_FILL = Symbol("fast.trackedFill");
-
 /** Symbols and `then` are the language probing an object, not data being read. */
 function isDataRead(key: PropertyKey): boolean {
   return typeof key !== "symbol" && !Object.is(key, "then");
 }
 
-// Frames inside Fast itself are never where the app read something.
+// Fast's own packages where this copy of Fast is installed (the monorepo's packages/,
+// or node_modules/@fast/): their frames are never where the app read something. By
+// real path, so an app with its own packages/core/src folder is still app code.
+const FAST_PACKAGES = toSlashes(dirname(dirname(dirname(import.meta.dir))));
+const FAST_DIRS = ["core", "cli", "compiler"].map((name) => `${FAST_PACKAGES}/${name}/src/`);
+
+function toSlashes(path: string): string {
+  return path.replaceAll("\\", "/");
+}
+
 function isFrameworkFrame(file: string): boolean {
-  return (
-    file.includes("/node_modules/") ||
-    file.includes("/packages/core/src/") ||
-    file.includes("/packages/cli/src/")
-  );
+  return file.includes("/node_modules/") || FAST_DIRS.some((dir) => file.startsWith(dir));
 }
 
 /** The first stack frame under `root`, as `file:line` relative to it, or undefined. */
 export function _appLocation(stack: string | undefined, root: string): string | undefined {
-  const base = root.endsWith("/") ? root : `${root}/`;
+  const slashed = toSlashes(root);
+  const base = slashed.endsWith("/") ? slashed : `${slashed}/`;
   for (const line of (stack ?? "").split("\n").slice(1)) {
-    const match = /(?:^|[\s(@])((?:file:\/\/)?\/(?:(?!:\d+:\d+\)).)*):(\d+):(\d+)\)?\s*$/.exec(
-      line,
-    );
+    // A POSIX path or a drive-letter one, up to its last `:line:col`.
+    const match =
+      /(?:^|[\s(@])((?:file:\/\/\/?)?(?:[A-Za-z]:[\\/]|\/)(?:(?!:\d+:\d+\)).)*):(\d+):(\d+)\)?\s*$/.exec(
+        line,
+      );
     if (match === null) continue;
-    const file = match[1].replace(/^file:\/\//, "").replace(/\?.*$/, "");
+    const file = toSlashes(match[1].replace(/^file:\/\/\/?(?=[A-Za-z]:)|^file:\/\//, "")).replace(
+      /\?.*$/,
+      "",
+    );
     if (!file.startsWith(base) || isFrameworkFrame(file)) continue;
-    // Sliced by hand: client builds stub node:path, and this module reaches them.
     return `${file.slice(base.length)}:${match[2]}`;
   }
   return undefined;
@@ -124,8 +141,18 @@ let strictRuns = 0;
 let untrackedFetch: typeof fetch | null = null;
 let trackedFetch: typeof fetch | null = null;
 
+// Bun evaluates an imported module outside the importer's async context, so a run
+// that imports modules also takes every read outside any context while it lasts.
+// A concurrent request's read can land here too: that errs to ssr, never static.
+const loadingRecorders = new Set<Recorder>();
+
 function noteStrict(kind: RenderReadKind, what: string): void {
-  strictRecorders.getStore()?.(kind, what);
+  const recorder = strictRecorders.getStore();
+  if (recorder !== undefined) {
+    recorder(kind, what);
+    return;
+  }
+  for (const loading of loadingRecorders) loading(kind, what);
 }
 
 // The probe and the fetch wrapper exist only while a strict run is in flight, so
@@ -156,6 +183,20 @@ function endStrict(): void {
   trackedFetch = null;
 }
 
+const STRICT_TIMEOUT_MS = 10_000;
+const TIMEOUT_CODE = "FAST_TRACKED_RUN_TIMEOUT";
+
+function trackedRunTimeout(ms: number): Error {
+  const error = new Error(`the tracked run did not settle within ${ms} ms`);
+  (error as Error & { code: string }).code = TIMEOUT_CODE;
+  return error;
+}
+
+/** True for the error a strict run that outlived its timeout rejects with. */
+export function isTrackedRunTimeout(error: unknown): boolean {
+  return error instanceof Error && Object.is((error as { code?: unknown }).code, TIMEOUT_CODE);
+}
+
 // URL fields that carry more than the path a static page is built for.
 const URL_QUERY_KEYS = new Set<PropertyKey>([
   "search",
@@ -165,20 +206,7 @@ const URL_QUERY_KEYS = new Set<PropertyKey>([
   "toJSON",
 ]);
 
-/** True for the context of a cache fill that records request reads. */
-export function isTrackedFill(context: unknown): boolean {
-  if (typeof context !== "object" || context === null) return false;
-  return Object.is((context as Record<symbol, unknown>)[TRACKED_FILL], true);
-}
-
-/**
- * Marks a context derived from a tracked fill's (a render's own copy) as part of that
- * fill, so code reading the ambient scope inside the render still sees a fill.
- */
-export function _markTrackedFill<T extends object>(context: T): T {
-  Object.defineProperty(context, TRACKED_FILL, { value: true });
-  return context;
-}
+export { _markTrackedFill, isTrackedFill } from "./tracked-fill";
 
 /**
  * Wraps `request` (the fill's request: for a static page, one without its query)
@@ -367,19 +395,40 @@ export function trackRequestReads(
     context: trackedContext,
     reads: () => [...reads.values()].filter((r) => r.kind === "request").map((r) => r.what),
     records: () => [...reads.values()],
-    run<T>(fn: () => T): T {
+    run<T>(fn: () => T, runOptions: StrictRunOptions = {}): T {
       if (!strict) return inScope(fn);
       beginStrict();
+      if (runOptions.moduleLoads === true) loadingRecorders.add(recordAs);
+      // Once per run, whichever comes first: the result settling or the timeout.
+      let ended = false;
+      const end = (): void => {
+        if (ended) return;
+        ended = true;
+        loadingRecorders.delete(recordAs);
+        endStrict();
+      };
       let result: T;
       try {
         result = strictRecorders.run(recordAs, () => inScope(fn));
       } catch (failure) {
-        endStrict();
+        end();
         throw failure;
       }
-      if (result instanceof Promise) return result.finally(endStrict) as T;
-      endStrict();
-      return result;
+      if (!(result instanceof Promise)) {
+        end();
+        return result;
+      }
+      const timeoutMs = runOptions.timeoutMs ?? STRICT_TIMEOUT_MS;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          end();
+          reject(trackedRunTimeout(timeoutMs));
+        }, timeoutMs);
+      });
+      const settled = result.finally(end);
+      // A run that never settles still restores fetch and the probe at the timeout.
+      return Promise.race([settled, timeout]).finally(() => clearTimeout(timer)) as T;
     },
     seal(onLateRead) {
       onLate = onLateRead;

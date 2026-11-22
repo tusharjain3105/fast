@@ -82,7 +82,8 @@ type Getter<T> = (signal: AbortSignal) => Promise<T>;
 export function query<T>(getter: Getter<T>, options?: QueryOptions): QueryResult<T> {
   const ssrKey = options?.key;
   const madeOnServer = isSSR;
-  if (madeOnServer) _noteRenderRead("load", "query()");
+  // Noted wherever it is made: a module-level query() may be imported before isSSR is set.
+  _noteRenderRead("load", "query()");
   const shareable = ssrKey !== undefined && options?.share !== false;
   // Browser queries with a key share one entry (PRD-139); the rest pay no lookup.
   const sharedKey = !madeOnServer && shareable ? ssrKey : undefined;

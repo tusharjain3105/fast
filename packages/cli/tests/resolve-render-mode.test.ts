@@ -23,6 +23,7 @@ const imports = {
   query: `import { query } from "${CORE}/reactivity/query";`,
   rpc: `import { rpc } from "${CORE}/rpc/marker";`,
   createDb: `import { createDb } from "${CORE}/db";`,
+  Fast: `import { Fast } from "${CORE}/server/context";`,
 };
 
 function page(body: string, head = ""): string {
@@ -95,7 +96,7 @@ const FILES: Record<string, string> = {
   "db/index.ts": `${imports.createDb}\nexport default createDb({ url: ":memory:" });\n`,
   "routes/hidden.tsx": page(
     `  void getJson();\n  return h("p", null, "hidden");`,
-    `import { getJson } from "OUTSIDE/lib.ts";`,
+    `import { getJson } from "hidden-lib";`,
   ),
   "routes/guarded.tsx": page(
     `  return h("p", null, "guarded");`,
@@ -113,31 +114,94 @@ const FILES: Record<string, string> = {
 }
 `,
   "routes/admin/index.tsx": page(`  return h("p", null, "admin");`),
-  "routes/logged/_middleware.ts": `export default async function middleware(_ctx: unknown, next: () => Promise<Response>): Promise<Response> {
+  "routes/logged/_middleware.ts": `export const pure = true;
+export default async function middleware(_ctx: unknown, next: () => Promise<Response>): Promise<Response> {
   return next();
 }
 `,
   "routes/logged/index.tsx": page(`  return h("p", null, "logged");`),
+  "routes/counted/_middleware.ts": `export default async function middleware(_ctx: unknown, next: () => Promise<Response>): Promise<Response> {
+  (globalThis as Record<string, unknown>).__fastCounted = 1;
+  return next();
+}
+`,
+  "routes/counted/index.tsx": page(`  return h("p", null, "counted");`),
+  "routes/open/_middleware.ts": `import { cors } from "${CORE}/middleware/cors";
+export default cors({ origin: "*" });
+`,
+  "routes/open/index.tsx": page(`  return h("p", null, "open");`),
+  "routes/mixed/_middleware.ts": `import { compose } from "${CORE}/middleware/compose";
+import { cors } from "${CORE}/middleware/cors";
+export default compose(cors({ origin: "*" }), (_ctx, next) => next());
+`,
+  "routes/mixed/index.tsx": page(`  return h("p", null, "mixed");`),
+  "routes/pureload/_middleware.ts": `export const pure = true;
+export default async function middleware(_ctx: unknown, next: () => Promise<Response>): Promise<Response> {
+  await fetch("http://127.0.0.1:9/never").catch(() => null);
+  return next();
+}
+`,
+  "routes/pureload/index.tsx": page(`  return h("p", null, "pureload");`),
+  "tsconfig.json": JSON.stringify({ compilerOptions: { baseUrl: ".", paths: { "@/*": ["./*"] } } }),
+  "routes/alias.tsx": page(
+    `  return h("p", null, String(feed));`,
+    `import { feed } from "@/lib/feed";`,
+  ),
+  "lib/feed.ts": `export const feed = await fetch("http://127.0.0.1:9/never").catch(() => null);\n`,
+  "routes/deep.tsx": page(
+    `  void load;\n  return h("p", null, "deep");`,
+    `import { load } from "../lib/deep/a1";`,
+  ),
+  "lib/deep/a1.ts": `export { load } from "./a2";\n`,
+  "lib/deep/a2.ts": `export { load } from "./a3";\n`,
+  "lib/deep/a3.ts": `export { load } from "./a4";\n`,
+  "lib/deep/a4.ts": `export { load } from "./a5";\n`,
+  "lib/deep/a5.ts": `export function load(): Promise<unknown> {\n  return fetch("http://127.0.0.1:9/never");\n}\n`,
+  "routes/feed-store.tsx": page(
+    `  return h("p", null, String(posts.loading.value));`,
+    `import { posts } from "../lib/store";`,
+  ),
+  "lib/store.ts": `import * as core from "${CORE}/reactivity/query";
+export const posts = core["query"](async () => [1]);
+`,
+  "routes/sqlite.tsx": page(
+    `  return h("p", null, typeof Database);`,
+    `import { Database } from "bun:sqlite";`,
+  ),
+  "routes/toolkit.tsx": page(
+    `  return h("p", null, String(chunk([1, 2], 1).length));`,
+    `import { chunk } from "es-toolkit";`,
+  ),
+  // A package: the source check does not follow it, the tracked render still sees its fetch.
+  "node_modules/hidden-lib/package.json": JSON.stringify({
+    name: "hidden-lib",
+    type: "module",
+    main: "index.js",
+  }),
+  "node_modules/hidden-lib/index.js": `export function getJson() { return fetch("http://127.0.0.1:9/never").catch(() => null); }\n`,
+  "node_modules/es-toolkit/package.json": JSON.stringify({
+    name: "es-toolkit",
+    type: "module",
+    main: "index.js",
+  }),
+  "node_modules/es-toolkit/index.js": `export function chunk(list, size) { const out = []; for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size)); return out; }\n`,
+  "routes/locale.tsx": page(
+    `  const locale = Fast.server?.locale;\n  return h("p", null, String(locale));`,
+    imports.Fast,
+  ),
+  "routes/hang.tsx": page(`  return h("p", null, "hang");`, `await new Promise(() => undefined);`),
+  "routes/broken.tsx": page(`  throw new Error(\`cannot read \${import.meta.path}\`);`),
 };
 
-// A helper outside the app, as a package would be: the source check does not follow it.
-const OUTSIDE_LIB = `export function getJson(): Promise<unknown> {
-  return fetch("http://127.0.0.1:9/never").catch(() => null);
-}
-`;
-
 const ROOT = realpathSync(mkdtempSync(join(tmpdir(), "fast-resolve-")));
-const OUTSIDE = realpathSync(mkdtempSync(join(tmpdir(), "fast-resolve-lib-")));
-writeFileSync(join(OUTSIDE, "lib.ts"), OUTSIDE_LIB);
 for (const [file, body] of Object.entries(FILES)) {
   mkdirSync(dirname(join(ROOT, file)), { recursive: true });
-  writeFileSync(join(ROOT, file), body.replace("OUTSIDE", OUTSIDE));
+  writeFileSync(join(ROOT, file), body);
 }
 const ROUTES = join(ROOT, "routes");
 
 afterAll(() => {
   rmSync(ROOT, { recursive: true, force: true });
-  rmSync(OUTSIDE, { recursive: true, force: true });
 });
 
 function lineOf(file: string, needle: string): string {
@@ -162,9 +226,20 @@ describe("resolveRenderMode(): static", () => {
     });
   });
 
-  it("a middleware that reads nothing keeps its pages static", async () => {
+  it("a middleware exporting pure = true keeps its pages static", async () => {
     const resolved = await resolvePage("routes/logged/index.tsx", "/logged");
     expect(resolved.mode).toBe("static");
+  });
+
+  it("a cors() middleware keeps its pages static", async () => {
+    expect((await resolvePage("routes/open/index.tsx", "/open")).mode).toBe("static");
+  });
+
+  it("an es-toolkit import stays static", async () => {
+    expect(await resolvePage("routes/toolkit.tsx", "/toolkit")).toEqual({
+      mode: "static",
+      source: "auto",
+    });
   });
 });
 
@@ -213,10 +288,27 @@ describe("resolveRenderMode(): request reads give ssr", () => {
     expect(resolved.at).toBe(lineOf("routes/shop/_layout.tsx", "cookies.get"));
   });
 
-  it("a middleware that reads the request: ssr at the middleware's line", async () => {
+  it("an unmarked middleware: ssr, it runs per request", async () => {
     const resolved = await resolvePage("routes/admin/index.tsx", "/admin");
-    expect(resolved.reason).toBe('middleware reads cookie "sid"');
-    expect(resolved.at).toBe(lineOf("routes/admin/_middleware.ts", "cookies.get"));
+    expect(resolved.reason).toBe("middleware runs per request");
+    expect(resolved.at).toBe(lineOf("routes/admin/_middleware.ts", "export default"));
+  });
+
+  it("a middleware with a side effect is never run to resolve", async () => {
+    const resolved = await resolvePage("routes/counted/index.tsx", "/counted");
+    expect(resolved.reason).toBe("middleware runs per request");
+    expect((globalThis as Record<string, unknown>).__fastCounted).toBeUndefined();
+  });
+
+  it("compose() of cors() and an unmarked middleware: ssr", async () => {
+    const resolved = await resolvePage("routes/mixed/index.tsx", "/mixed");
+    expect(resolved.reason).toBe("middleware runs per request");
+  });
+
+  it("a pure middleware still goes through the load check", async () => {
+    const resolved = await resolvePage("routes/pureload/index.tsx", "/pureload");
+    expect(resolved.reason).toBe("loads data: fetch()");
+    expect(resolved.at).toBe(lineOf("routes/pureload/_middleware.ts", "fetch("));
   });
 
   it("a guard: ssr", async () => {
@@ -271,6 +363,59 @@ describe("resolveRenderMode(): data loads give ssr", () => {
     const resolved = await resolvePage("routes/hidden.tsx", "/hidden");
     expect(resolved.reason).toBe("loads data: fetch()");
     expect(resolved.at).toBe(lineOf("routes/hidden.tsx", "getJson()"));
+  });
+});
+
+describe("resolveRenderMode(): code the source check cannot read (task 1 review)", () => {
+  it("an alias import with a top-level load: followed through tsconfig paths", async () => {
+    const resolved = await resolvePage("routes/alias.tsx", "/alias");
+    expect(resolved.reason).toBe("loads data: fetch()");
+    expect(resolved.at).toBe(lineOf("lib/feed.ts", "fetch("));
+  });
+
+  it("a load five local imports deep: followed with no depth cap", async () => {
+    const resolved = await resolvePage("routes/deep.tsx", "/deep");
+    expect(resolved.reason).toBe("loads data: fetch()");
+    expect(resolved.at).toBe(lineOf("lib/deep/a5.ts", "fetch("));
+  });
+
+  it("a module-level query() in an imported store: recorded though imported before", async () => {
+    await import(join(ROOT, "lib/store.ts"));
+    const resolved = await resolvePage("routes/feed-store.tsx", "/feed-store");
+    expect(resolved.reason).toBe("loads data: query()");
+    expect(resolved.at).toBe(lineOf("lib/store.ts", 'core["query"]'));
+  });
+
+  it("a raw bun:sqlite import: ssr, naming the import", async () => {
+    const resolved = await resolvePage("routes/sqlite.tsx", "/sqlite");
+    expect(resolved.reason).toBe('loads data: import "bun:sqlite"');
+    expect(resolved.at).toBe(lineOf("routes/sqlite.tsx", "bun:sqlite"));
+  });
+
+  it("a Fast.server field read: ssr", async () => {
+    const resolved = await resolvePage("routes/locale.tsx", "/locale");
+    expect(resolved.mode).toBe("ssr");
+    expect(resolved.reason).toBe("loads data: Fast.server");
+    expect(resolved.at).toBe(lineOf("routes/locale.tsx", "Fast.server"));
+  });
+
+  it("a page that never settles: ssr after the timeout, fetch restored", async () => {
+    const original = globalThis.fetch;
+    const resolved = await resolveRenderMode({
+      root: ROOT,
+      routesDir: ROUTES,
+      pattern: "/hang",
+      pageFile: join(ROOT, "routes/hang.tsx"),
+      timeoutMs: 200,
+    });
+    expect(resolved).toEqual({ mode: "ssr", source: "auto", reason: "render timed out" });
+    expect(globalThis.fetch).toBe(original);
+  });
+
+  it("a failure reason holds no absolute path", async () => {
+    const resolved = await resolvePage("routes/broken.tsx", "/broken");
+    expect(resolved.reason).toBe("render failed: cannot read routes/broken.tsx");
+    expect(resolved.reason).not.toContain(ROOT);
   });
 });
 

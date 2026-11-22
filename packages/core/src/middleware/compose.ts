@@ -1,6 +1,7 @@
 // Several middleware as the one a _middleware.ts default-exports (PRD-107).
 
 import { MiddlewareError } from "./errors";
+import { _markPure, isPureMiddleware } from "./pure";
 import type { Middleware, MiddlewareContext, Next } from "./types";
 
 function dropped(index: number): Promise<Response> {
@@ -30,7 +31,10 @@ function calledTwice(index: number): Promise<Response> {
  * passes to its onError.
  */
 export function compose(...middlewares: Middleware[]): Middleware {
-  return function composed(ctx: MiddlewareContext, next: Next): Promise<Response> {
+  const composedMiddleware = function composed(
+    ctx: MiddlewareContext,
+    next: Next,
+  ): Promise<Response> {
     // Promises are passed through rather than awaited per layer: an await per layer
     // costs more than the middleware it wraps on a fast route.
     function dispatch(index: number): Promise<Response> {
@@ -71,4 +75,5 @@ export function compose(...middlewares: Middleware[]): Middleware {
       return Promise.reject(error);
     }
   };
+  return middlewares.every(isPureMiddleware) ? _markPure(composedMiddleware) : composedMiddleware;
 }

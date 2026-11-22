@@ -1,7 +1,10 @@
 // PRD-160: a strict tracked render records what a page reads from the request
 // beyond PRD-105's set (route params, the query, the url) and the data it loads,
 // each with the app-relative file:line it was read at.
-import { describe, expect, it } from "bun:test";
+import { afterAll, describe, expect, it } from "bun:test";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 import { createDb } from "../../src/db";
 import { h } from "../../src/dom/h";
@@ -12,7 +15,12 @@ import { Fast, type FastServerContext } from "../../src/server/context";
 import { createCookieAPIFromHeader } from "../../src/server/cookie";
 import { _noteRenderRead } from "../../src/ssr/read-probe";
 import { renderToString } from "../../src/ssr/render";
-import { type RequestRead, trackRequestReads } from "../../src/ssr/request-reads";
+import {
+  _appLocation,
+  isTrackedRunTimeout,
+  type RequestRead,
+  trackRequestReads,
+} from "../../src/ssr/request-reads";
 
 const ROOT = import.meta.dir;
 const AT = /^render-reads\.test\.ts:\d+$/;
@@ -178,5 +186,64 @@ describe("trackRequestReads(): data loads", () => {
     _noteRenderRead("load", "fetch()");
     expect(tracked.records()).toEqual([]);
     expect(globalThis.fetch).toBe(original);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 1 review: module loads, timeouts and where a read is placed
+// ---------------------------------------------------------------------------
+describe("trackRequestReads(): strict runs that import and that hang", () => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "fast-render-reads-")));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("a module imported in a strict run: its top-level load is recorded at its line", async () => {
+    const file = join(dir, "store.ts");
+    writeFileSync(
+      file,
+      `import { query } from "${join(import.meta.dir, "../../src/reactivity/query")}";\n` +
+        `export const posts = query(async () => [1]);\n`,
+    );
+    const req = new Request("http://localhost/page");
+    const tracked = trackRequestReads(req, context(req), undefined, { strict: true, root: dir });
+    await tracked.run(() => import(file), { moduleLoads: true });
+    expect(tracked.records()).toEqual([{ kind: "load", what: "query()", at: "store.ts:2" }]);
+  });
+
+  it("a run that never settles: rejects after the timeout and restores fetch", async () => {
+    const original = globalThis.fetch;
+    const req = new Request("http://localhost/page");
+    const tracked = trackRequestReads(req, context(req), undefined, { strict: true });
+    let seenInside: typeof fetch | null = null;
+    const failure = await tracked
+      .run(
+        () => {
+          seenInside = globalThis.fetch;
+          return new Promise<never>(() => undefined);
+        },
+        { timeoutMs: 50 },
+      )
+      .catch((error: unknown) => error);
+    expect(isTrackedRunTimeout(failure)).toBe(true);
+    expect(seenInside).not.toBe(original);
+    expect(globalThis.fetch).toBe(original);
+  });
+});
+
+describe("_appLocation(): the first app frame", () => {
+  it("an app's own packages/core/src folder is app code, not Fast", () => {
+    const stack = "Error\n    at Page (/work/app/packages/core/src/page.tsx:7:3)";
+    expect(_appLocation(stack, "/work/app")).toBe("packages/core/src/page.tsx:7");
+  });
+
+  it("Windows paths: separators normalised, relative to the root", () => {
+    const stack = "Error\n    at Page (C:\\work\\app\\routes\\a.tsx:4:1)";
+    expect(_appLocation(stack, "C:\\work\\app")).toBe("routes/a.tsx:4");
+  });
+
+  it("Fast's own frames are skipped wherever the app is", () => {
+    const fastFile = join(import.meta.dir, "../../src/ssr/render.ts");
+    const stack = `Error\n    at x (${fastFile}:1:1)\n    at Page (${ROOT}/page.tsx:3:1)`;
+    expect(_appLocation(stack, join(import.meta.dir, "../.."))).toBe("tests/ssr/page.tsx:3");
+    expect(_appLocation(stack, ROOT)).toBe("page.tsx:3");
   });
 });

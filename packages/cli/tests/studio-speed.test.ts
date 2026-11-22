@@ -162,12 +162,12 @@ import { state } from "@fast/core";`,
     );
   });
 
-  it("stops at the depth limit and ignores files it cannot read", () => {
+  it("follows a chain of any depth, stops at a loop and ignores files it cannot read", () => {
     expect(localImportSources("/app/x.tsx", `import a from "./missing";`, read)).toEqual([]);
     const chain: Record<string, string> = {};
-    for (let i = 0; i < 10; i++) chain[`/c/${i}.ts`] = `import x from "./${i + 1}";`;
-    const deep = localImportSources("/c/0.ts", chain["/c/0.ts"] ?? "", (p) => chain[p] ?? null, 3);
-    expect(deep).toHaveLength(3);
+    for (let i = 0; i < 10; i++) chain[`/c/${i}.ts`] = `import x from "./${(i + 1) % 10}";`;
+    const deep = localImportSources("/c/0.ts", chain["/c/0.ts"] ?? "", (p) => chain[p] ?? null);
+    expect(deep).toHaveLength(9);
   });
 });
 
