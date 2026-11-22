@@ -3,7 +3,7 @@
 // ssr ("resolving"); an edit to the page, a layout, middleware or an import it follows
 // forgets the result and resolves the page again.
 import { afterEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -28,9 +28,11 @@ function fakeResolver(answers: Record<string, Partial<PageResult>[]>) {
     pages: PageRequest[],
   ): Promise<PageResult[][]> => {
     calls.push({ options, pages });
+    // What the files said when the batch read them: an edit during the wait is not seen.
+    const seen = pages.map((page) => answers[page.file] ?? [{ mode: "static" }]);
     await gate;
-    return pages.map((page) =>
-      (answers[page.file] ?? [{ mode: "static" }]).map((answer) => ({
+    return pages.map((page, i) =>
+      (seen[i] ?? []).map((answer) => ({
         file: page.file,
         path: page.pattern,
         params: {},
@@ -227,6 +229,48 @@ describe("createDevRenderModes(): re-resolution", () => {
     expect(cachedRenderMode(about.file, undefined).mode).toBe("ssr");
   });
 
+  it("an imported file edited during the first batch: the result is dropped, the page ends ssr", async () => {
+    const about = devPage("about");
+    const nav = `${ROOT}/components/Nav.tsx`;
+    const answers: Record<string, Partial<PageResult>[]> = {
+      [about.file]: [{ mode: "static", deps: [about.file, nav] }],
+    };
+    const { modes, resolver } = setup([about], answers);
+    const release = resolver.hold();
+    modes.start();
+    await Bun.sleep(5);
+    // No deps are recorded yet: the edit still has to reach the batch in flight.
+    answers[about.file] = [
+      { mode: "ssr", reason: 'reads cookie "theme"', deps: [about.file, nav] },
+    ];
+    modes.changed(nav);
+    release();
+    await modes.idle();
+    expect(resolver.calls).toHaveLength(2);
+    expect(cachedRenderMode(about.file, undefined).mode).toBe("ssr");
+  });
+
+  it("an import the page gains in the edit, then edited while it re-resolves: ends ssr", async () => {
+    const about = devPage("about");
+    const nav = `${ROOT}/components/Nav.tsx`;
+    const answers: Record<string, Partial<PageResult>[]> = {};
+    const { modes, resolver } = setup([about], answers);
+    modes.start();
+    await modes.idle();
+    // The page now imports Nav; its recorded deps are still the old ones.
+    answers[about.file] = [{ mode: "static", deps: [about.file, nav] }];
+    const release = resolver.hold();
+    modes.changed(about.file);
+    await Bun.sleep(5);
+    answers[about.file] = [
+      { mode: "ssr", reason: 'reads cookie "theme"', deps: [about.file, nav] },
+    ];
+    modes.changed(nav);
+    release();
+    await modes.idle();
+    expect(cachedRenderMode(about.file, undefined).mode).toBe("ssr");
+  });
+
   it("a new page is resolved; a page that is gone is forgotten", async () => {
     const { modes, resolver, list } = setup([devPage("a")]);
     modes.start();
@@ -283,6 +327,12 @@ describe("createDevRenderModes(): frozen values and the record", () => {
       // Stamped with the dev server's pid: a record a killed server left behind is ignored.
       const record = JSON.parse(readFileSync(join(dir, "dev-render-modes.json"), "utf8"));
       expect(record.pid).toBe(process.pid);
+      // The process's own start time, so a reused pid is not mistaken for this server.
+      expect(Math.abs(record.startedAt - (Date.now() - process.uptime() * 1000))).toBeLessThan(
+        2000,
+      );
+      // Written to a temporary file and renamed: nothing else is left in the directory.
+      expect(readdirSync(dir)).toEqual(["dev-render-modes.json"]);
       expect(record.pages).toEqual({
         "routes/about.tsx": { mode: "static", source: "auto" },
         "routes/cookie.tsx": {

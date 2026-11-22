@@ -145,20 +145,26 @@ describe("list_routes(): resolved render modes (PRD-160)", () => {
         at: "routes/index.tsx:2",
       },
     };
-    // A record a dev server that is gone left behind is ignored.
-    const gone = Bun.spawnSync(["true"]).pid;
-    writeFileSync(
-      join(dir, ".fast", "dev-render-modes.json"),
-      JSON.stringify({ pid: gone, pages: devPages }),
-    );
-    routes = (await call(context(dir), "list_routes")).data.routes as Record<string, unknown>[];
-    expect(pageRow(routes, "/")).toMatchObject({ renderMode: "static" });
+    const startedAt = Math.round(Date.now() - process.uptime() * 1000);
+    const devRecord = (record: Record<string, unknown>): void =>
+      writeFileSync(join(dir, ".fast", "dev-render-modes.json"), JSON.stringify(record));
+    const listed = async (): Promise<Record<string, unknown>[]> =>
+      (await call(context(dir), "list_routes")).data.routes as Record<string, unknown>[];
+
+    // Left behind by a dev server that is gone: the build's record answers.
+    devRecord({ pid: Bun.spawnSync(["true"]).pid, startedAt, pages: devPages });
+    expect(pageRow(await listed(), "/")).toMatchObject({ renderMode: "static" });
+    // The pid is alive but is another process (a reused pid): its start time differs.
+    devRecord({ pid: process.pid, startedAt: startedAt - 60_000, pages: devPages });
+    expect(pageRow(await listed(), "/")).toMatchObject({ renderMode: "static" });
+    // No start time, or a record cut short: not trusted.
+    devRecord({ pid: process.pid, pages: devPages });
+    expect(pageRow(await listed(), "/")).toMatchObject({ renderMode: "static" });
+    writeFileSync(join(dir, ".fast", "dev-render-modes.json"), '{"pid": 1, "pages": {');
+    expect(pageRow(await listed(), "/")).toMatchObject({ renderMode: "static" });
 
     // A running dev server's record wins; a page it has not resolved yet is resolving.
-    writeFileSync(
-      join(dir, ".fast", "dev-render-modes.json"),
-      JSON.stringify({ pid: process.pid, pages: devPages }),
-    );
+    devRecord({ pid: process.pid, startedAt, pages: devPages });
     routes = (await call(context(dir), "list_routes")).data.routes as Record<string, unknown>[];
     expect(pageRow(routes, "/")).toMatchObject({
       renderMode: "ssr",

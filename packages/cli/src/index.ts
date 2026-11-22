@@ -1835,7 +1835,10 @@ startMiniStudio(${JSON.stringify({ mount: studioCfg.mountPath })});</script>`
               };
             }),
         );
-        return buildSpeedReport(pages, traces.entries(), stripServerExports);
+        const { readRenderDefault } = await import("./build-render-modes");
+        return buildSpeedReport(pages, traces.entries(), stripServerExports, {
+          renderDefault: readRenderDefault(fastConfig),
+        });
       };
       studioContext.getCatalog = async () => {
         const { buildCatalog } = await import("./studio/playground");

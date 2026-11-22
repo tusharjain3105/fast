@@ -2,7 +2,7 @@
 // table it prints, the record of resolved modes it writes beside the build for
 // `fast start`, and render.default, the switch that keeps ssr the default.
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 
 import type { RenderModeResolution } from "./resolved-render-mode";
@@ -149,37 +149,79 @@ export function renderModesRecord(
   return record;
 }
 
-/** Writes the dev server's record: its pid and each page it has resolved. */
+/** This process's start, in epoch ms, as the record stamps it. */
+export function processStartedAt(): number {
+  return Math.round(Date.now() - process.uptime() * 1000);
+}
+
+/**
+ * Writes the dev server's record: its pid, its start time and each page it has resolved.
+ * Through a temporary file and a rename, so a reader never sees half a record.
+ */
 export function writeDevRenderModes(
   dir: string,
   projectPath: string,
   resolved: ReadonlyMap<string, RecordedPage>,
 ): void {
-  const record = { pid: process.pid, pages: renderModesRecord(projectPath, resolved) };
-  writeFileSync(join(dir, DEV_RENDER_MODES_FILE), `${JSON.stringify(record, null, 2)}\n`);
+  const record = {
+    pid: process.pid,
+    startedAt: processStartedAt(),
+    pages: renderModesRecord(projectPath, resolved),
+  };
+  const file = join(dir, DEV_RENDER_MODES_FILE);
+  const temporary = `${file}.${process.pid}.tmp`;
+  writeFileSync(temporary, `${JSON.stringify(record, null, 2)}\n`);
+  renameSync(temporary, file);
 }
 
-/** The pages of a running dev server's record; null when there is none or its server is gone. */
+/**
+ * The pages of a running dev server's record. Null when there is none, it does not
+ * parse, or the process it names is gone or is not the one that wrote it (a reused pid
+ * started at another time): the caller then reads the build's record.
+ */
 export function readDevRenderModesRecord(dir: string): Map<string, RenderModeResolution> | null {
   const file = join(dir, DEV_RENDER_MODES_FILE);
   if (!existsSync(file)) return null;
-  let record: { pid?: unknown; pages?: unknown };
+  let record: { pid?: unknown; startedAt?: unknown; pages?: unknown };
   try {
     record = JSON.parse(readFileSync(file, "utf8")) as typeof record;
   } catch {
     return null;
   }
-  if (typeof record.pid !== "number" || !isRunning(record.pid)) return null;
+  if (typeof record.pid !== "number" || typeof record.startedAt !== "number") return null;
+  if (!isSameProcess(record.pid, record.startedAt)) return null;
   return recordPages(record.pages);
 }
 
-function isRunning(pid: number): boolean {
+// ps reports a start to the second; the record's comes from uptime, to the millisecond.
+const START_TOLERANCE_MS = 2000;
+
+function isSameProcess(pid: number, startedAt: number): boolean {
+  if (Object.is(pid, process.pid)) {
+    return Math.abs(processStartedAt() - startedAt) <= START_TOLERANCE_MS;
+  }
   try {
     process.kill(pid, 0);
-    return true;
   } catch (failure) {
-    // EPERM: alive, owned by someone else.
-    return (failure as { code?: string }).code === "EPERM";
+    // EPERM: alive, owned by someone else, so not a dev server this user started.
+    if ((failure as { code?: string }).code !== "EPERM") return false;
+  }
+  const started = startTimeOf(pid);
+  return started !== null && Math.abs(started - startedAt) <= START_TOLERANCE_MS;
+}
+
+/** A process's start time from ps, or null where ps cannot say (Windows, a gone pid). */
+function startTimeOf(pid: number): number | null {
+  try {
+    // In UTC and read as UTC: this process's own zone may differ from the one ps would use.
+    const result = Bun.spawnSync(["ps", "-o", "lstart=", "-p", String(pid)], {
+      env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
+    });
+    if (result.exitCode !== 0) return null;
+    const parsed = Date.parse(`${result.stdout.toString().trim()} UTC`);
+    return Number.isNaN(parsed) ? null : parsed;
+  } catch {
+    return null;
   }
 }
 

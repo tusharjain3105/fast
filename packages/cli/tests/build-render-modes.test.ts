@@ -6,8 +6,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
+  DEV_RENDER_MODES_FILE,
   formatRouteTable,
   loadRenderModes,
+  readDevRenderModesRecord,
   readRenderDefault,
   routeTableRows,
 } from "../src/build-render-modes";
@@ -214,6 +216,36 @@ describe("loadRenderModes(): the build's record, per page and per path", () => {
     } finally {
       forgetRenderMode();
       rmSync(dist, { recursive: true, force: true });
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-160 task 3 review: a dev record is trusted only from the process that wrote it
+// ---------------------------------------------------------------------------
+describe("readDevRenderModesRecord(): only a live writer's record", () => {
+  it("another live process: trusted when its start time matches, not when the pid was reused", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fast-dev-record-"));
+    const other = Bun.spawn(["sleep", "30"]);
+    try {
+      const startedAt = Date.now();
+      const pages = { "routes/a.tsx": { mode: "static", source: "auto" } };
+      const write = (stamp: number): void =>
+        writeFileSync(
+          join(dir, DEV_RENDER_MODES_FILE),
+          JSON.stringify({ pid: other.pid, startedAt: stamp, pages }),
+        );
+      write(startedAt);
+      expect(readDevRenderModesRecord(dir)?.get("routes/a.tsx")?.mode).toBe("static");
+      write(startedAt - 3_600_000);
+      expect(readDevRenderModesRecord(dir)).toBeNull();
+      other.kill();
+      await other.exited;
+      write(startedAt);
+      expect(readDevRenderModesRecord(dir)).toBeNull();
+    } finally {
+      other.kill();
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

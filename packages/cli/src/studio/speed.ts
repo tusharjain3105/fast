@@ -1,7 +1,7 @@
 // Studio's Speed view (PRD-81 task 4): how fast each page renders in this dev
 // server, what render mode it uses and why, and whether a faster mode is safe.
-// PRD-160: an undeclared page shows the mode Fast resolved and the reason; only a
-// declared page can get a suggestion.
+// PRD-160: an undeclared page shows the mode Fast resolved and the reason. Only under
+// render.default "ssr", where nothing is resolved, does an undeclared page get a line.
 //
 // Numbers come from the trace buffer, so they are dev timings: compile time is
 // taken out, but the server is still the dev server. Suggestions come from
@@ -193,11 +193,19 @@ function reasonFor(page: SpeedPage, resolution: RenderModeResolution): string {
     : `Auto: ${resolution.mode}.`;
 }
 
+export interface SpeedOptions {
+  /** fast.config.ts render.default. Only "ssr" leaves undeclared pages a line to paste. */
+  renderDefault?: "auto" | "ssr";
+}
+
 export function buildSpeedReport(
   pages: readonly SpeedPage[],
   traces: readonly Trace[],
   strip: StripServerExports,
+  options: SpeedOptions = {},
 ): SpeedReport {
+  // Under "auto" Fast resolves each undeclared page itself; a declared mode is the developer's.
+  const suggests = Object.is(options.renderDefault, "ssr");
   const modes: Record<RenderMode, number> = { static: 0, isr: 0, ppr: 0, ssr: 0 };
   const rows = pages.map((page): SpeedRow => {
     const resolution = resolutionOf(page);
@@ -221,8 +229,7 @@ export function buildSpeedReport(
       serverP75: percentile(server, 75),
       htmlBytes: typeof latest?.attrs.htmlBytes === "number" ? latest.attrs.htmlBytes : null,
       breakdown: averageBreakdown(mine),
-      // Fast resolves an undeclared page itself: there is no line to paste.
-      suggestion: page.declared ? suggestRenderMode(page, strip) : null,
+      suggestion: suggests && !page.declared ? suggestRenderMode(page, strip) : null,
     };
   });
   return { pages: rows, modes };

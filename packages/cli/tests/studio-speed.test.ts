@@ -285,7 +285,7 @@ describe("buildSpeedReport(): resolved modes", () => {
     });
   });
 
-  it("resolving: says so; declared: declared, and may still be suggested a faster mode", () => {
+  it("resolving: says so; declared: declared, never suggested", () => {
     const report = buildSpeedReport(
       [
         page({ declared: false, resolution: { mode: "ssr", source: "auto", reason: "resolving" } }),
@@ -296,6 +296,42 @@ describe("buildSpeedReport(): resolved modes", () => {
     );
     expect(report.pages[0]).toMatchObject({ source: "resolving", label: "resolving" });
     expect(report.pages[1]).toMatchObject({ source: "declared", label: "ssr (declared)" });
-    expect(report.pages[1]?.suggestion).toMatchObject({ mode: "static" });
+    expect(report.pages[1]?.suggestion).toBeNull();
+  });
+});
+
+describe("buildSpeedReport(): suggestions only under render.default ssr", () => {
+  const OFF = { mode: "ssr", source: "auto", reason: 'render.default "ssr"' } as const;
+
+  it('render.default "ssr": an undeclared page that reads nothing gets the static line', () => {
+    const report = buildSpeedReport(
+      [
+        page({ declared: false, resolution: OFF }),
+        page({ path: "/q", declared: false, source: QUERY_PAGE, resolution: OFF }),
+        page({ path: "/d", resolution: { mode: "ssr", source: "declared" } }),
+      ],
+      [],
+      stripServerExports,
+      { renderDefault: "ssr" },
+    );
+    expect(report.pages[0]?.suggestion).toMatchObject({
+      mode: "static",
+      line: 'export const renderMode = "static";',
+    });
+    // Loads data: nothing is safe. Declared: the developer chose.
+    expect(report.pages[1]?.suggestion).toBeNull();
+    expect(report.pages[2]?.suggestion).toBeNull();
+  });
+
+  it('render.default "auto" (the default): no suggestion for any page', () => {
+    const report = buildSpeedReport(
+      [
+        page({ declared: false, resolution: { mode: "ssr", source: "auto", reason: "x" } }),
+        page({ path: "/d", resolution: { mode: "ssr", source: "declared" } }),
+      ],
+      [],
+      stripServerExports,
+    );
+    expect(report.pages.map((row) => row.suggestion)).toEqual([null, null]);
   });
 });

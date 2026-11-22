@@ -261,9 +261,8 @@ describe("fast dev: each undeclared page in its resolved mode", () => {
     expect(byPath.get("/clock")?.frozen).toEqual([
       { what: "Date.now()", at: "routes/clock.tsx:2" },
     ]);
-    // A declared ssr page that could be static still gets the suggestion.
-    expect(byPath.get("/admin")).toMatchObject({ label: "ssr (declared)" });
-    expect(byPath.get("/admin")?.suggestion).not.toBeNull();
+    // Declared: the developer chose, so no suggestion either.
+    expect(byPath.get("/admin")).toMatchObject({ label: "ssr (declared)", suggestion: null });
   });
 
   it("a pure page: static (auto), rendered once and served from memory", async () => {
@@ -313,6 +312,46 @@ describe("fast dev: each undeclared page in its resolved mode", () => {
     expect(back.headers.get("x-fast-render-mode")).toBe("static");
     expect(back.headers.get("x-fast-render-mode-source")).toBe("auto");
   }, 60_000);
+});
+
+describe('fast dev, render.default "ssr": Speed suggests and Apply writes the line', () => {
+  let app: string;
+  let server: DevServer;
+
+  beforeAll(async () => {
+    app = makeApp("off");
+    writeFileSync(join(app, "fast.config.ts"), 'export default { render: { default: "ssr" } };\n');
+    server = await dev(app);
+  }, 60_000);
+
+  afterAll(async () => {
+    await server?.stop();
+  });
+
+  it("an undeclared page that reads nothing: the static line; a declared page: none", async () => {
+    const response = await server.get("/__studio/api/speed");
+    const rows = ((await response.json()) as { pages: SpeedRowLite[] }).pages;
+    const byPath = new Map(rows.map((row) => [row.path, row]));
+    expect(byPath.get("/")).toMatchObject({
+      renderMode: "ssr",
+      reason: 'Auto: render.default "ssr".',
+      suggestion: { mode: "static", line: 'export const renderMode = "static";' },
+    });
+    expect(byPath.get("/admin")?.suggestion).toBeNull();
+  });
+
+  it("Apply adds the line to the page", async () => {
+    const origin = new URL((await server.get("/")).url).origin;
+    const response = await fetch(`${origin}/__studio/api/speed/apply`, {
+      method: "POST",
+      headers: { "content-type": "application/json", origin },
+      body: JSON.stringify({ path: "/" }),
+    });
+    expect(await response.json()).toMatchObject({ file: "routes/index.tsx" });
+    expect(readFileSync(join(app, "routes", "index.tsx"), "utf8")).toContain(
+      'export const renderMode = "static";',
+    );
+  });
 });
 
 describe("fast build: the frozen-value warning", () => {

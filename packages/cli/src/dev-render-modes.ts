@@ -100,6 +100,9 @@ export function createDevRenderModes(options: DevRenderModesOptions): DevRenderM
   const versions = new Map<string, number>();
   const records = new Map<string, RecordedPage>();
   const warned = new Map<string, string>();
+  // The pages of the batch in flight: their recorded deps are missing (a first
+  // resolution) or old (an edit can add an import), so any change drops their result.
+  const inFlight = new Set<string>();
   let timer: ReturnType<typeof setTimeout> | null = null;
   let running: Promise<void> | null = null;
   let again = false;
@@ -175,6 +178,7 @@ export function createDevRenderModes(options: DevRenderModesOptions): DevRenderM
       const pages = pending();
       if (pages.length === 0 || stopped) break;
       const started = new Map(pages.map((page) => [page.file, versions.get(page.file) ?? 0]));
+      for (const page of pages) inFlight.add(page.file);
       const requests: PageRequest[] = pages.map((page) => ({
         file: page.file,
         pattern: page.pattern,
@@ -196,8 +200,10 @@ export function createDevRenderModes(options: DevRenderModesOptions): DevRenderM
         );
       } catch {
         // The pages stay ssr, resolving; the next change tries again.
+        inFlight.clear();
         break;
       }
+      inFlight.clear();
       if (stopped) break;
       const listed = new Set(options.pages().map((page) => page.file));
       for (const [i, page] of pages.entries()) {
@@ -258,7 +264,7 @@ export function createDevRenderModes(options: DevRenderModesOptions): DevRenderM
       }
       for (const page of options.pages()) {
         const depends = deps.get(page.file)?.has(file) === true || Object.is(page.file, file);
-        if (depends || fragile.has(page.file)) forget(page.file);
+        if (depends || fragile.has(page.file) || inFlight.has(page.file)) forget(page.file);
       }
       dropGone();
       writeRecord();
