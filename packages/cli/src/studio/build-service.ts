@@ -540,14 +540,19 @@ export function createBuildService(options: BuildServiceOptions): BuildService {
           .filter((f) => !["email", "name", "role"].includes(f.name))
           .map((f) => ({
             name: f.name.replace(/([A-Z])/g, "_$1").toLowerCase(),
-            type: f.type === "date" ? "text" : f.type,
+            type: f.type === "date" ? "timestamp" : f.type,
           }));
+        // The plan's roles are the fixed set the users table allows.
+        const role =
+          spec.roles.length > 0
+            ? { name: "role", type: "enum", values: spec.roles, required: true }
+            : { name: "role", type: "text", required: true };
         const result = await callTool("create_entity", {
           name: "user",
           fields: [
             { name: "email", type: "text", required: true, unique: true },
             { name: "name", type: "text" },
-            { name: "role", type: "text", required: true },
+            role,
             ...extra,
           ],
         });

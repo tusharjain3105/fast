@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterAll, describe, expect, it } from "bun:test";
 import {
   cpSync,
@@ -14,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { parseSync } from "../../compiler/src/oxc";
+import { NOW_SQL, UUID_SQL } from "../../core/src/server/db-ddl";
 import {
   deployFiles,
   overlayFiles,
@@ -25,7 +27,8 @@ import {
 import { provenanceFile } from "../src/studio/app-files";
 import { createMcpHandler } from "../src/studio/mcp";
 import { createStudioTools, type ToolContext } from "../src/studio/mcp-tools";
-import { CLI, serveApp, writeApp } from "./helpers/app-server";
+import { CLI, REPO, serveApp, writeApp } from "./helpers/app-server";
+import { fixtureDir, typecheck, writeFixture } from "./helpers/typecheck";
 
 const dirs: string[] = [];
 afterAll(() => {
@@ -534,7 +537,7 @@ describe("create_entity(): table, migration and server functions", () => {
       { path: "package.json", action: "edited" },
     ]);
     expect(read(dir, "db/migrations/0001_create_posts.sql")).toContain(
-      "CREATE TABLE IF NOT EXISTS posts",
+      'CREATE TABLE IF NOT EXISTS "posts"',
     );
     expect(read(dir, "server/posts.server.ts")).toContain("export const listPosts = rpc(");
     const pkg = JSON.parse(read(dir, "package.json")) as { scripts: Record<string, string> };
@@ -550,6 +553,8 @@ describe("create_entity(): table, migration and server functions", () => {
       "title",
       "views",
       "published",
+      "created_at",
+      "updated_at",
     ]);
   });
 
@@ -566,7 +571,8 @@ describe("create_entity(): table, migration and server functions", () => {
       { path: "server/categories.server.ts", action: "created" },
     ]);
     const entities = (await call(context(dir), "read_schema")).data.entities as { name: string }[];
-    expect(entities.map((entity) => entity.name)).toEqual(["todos", "categories"]);
+    // Source order: the new table is a const above createDb, the template's todos inline in it.
+    expect(entities.map((entity) => entity.name)).toEqual(["categories", "todos"]);
   });
 
   it("refuses an existing entity, a bad name and a reserved field", async () => {
@@ -582,6 +588,330 @@ describe("create_entity(): table, migration and server functions", () => {
       (await call(ctx, "create_entity", { name: "tag", fields: [{ name: "x", type: "date" }] }))
         .isError,
     ).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-162 task 3: uuid ids, the new column kinds and relations as references()
+// ---------------------------------------------------------------------------
+
+const USER_FIELDS = [
+  { name: "email", type: "text", required: true, unique: true },
+  { name: "name", type: "text" },
+  { name: "role", type: "enum", values: ["reader", "admin"], required: true },
+];
+
+const POST_FIELDS = [
+  { name: "title", type: "text", required: true },
+  { name: "author_id", type: "reference", entity: "user", required: true, onDelete: "cascade" },
+  { name: "editor_id", type: "reference", entity: "user" },
+  { name: "status", type: "enum", values: ["draft", "published"] },
+  { name: "featured", type: "boolean", required: true },
+  { name: "meta", type: "json" },
+  { name: "published_at", type: "timestamp" },
+  { name: "views", type: "integer" },
+];
+
+const USERS_DB = `import { join } from "node:path";
+
+// SQLite database via @fast/core/server's createDb. This is the shape Fast Studio's Database
+// panel and the \`fast db:*\` commands understand ({ _db, _config }).
+import { column, createDb, table } from "@fast/core/server";
+
+const users = table("users", {
+  id: column.uuid().primaryKey(),
+  email: column.text().notNull().unique(),
+  name: column.text(),
+  role: column.enum(["reader", "admin"]).notNull(),
+  created_at: column.timestamp().notNull().defaultNow(),
+  updated_at: column.timestamp().notNull().defaultNow().onUpdateNow(),
+});
+
+export default createDb({
+  url: join(import.meta.dir, "app.db"),
+  schema: {
+    users,
+  },
+});
+`;
+
+const POSTS_TABLE = `const posts = table("posts", {
+  id: column.uuid().primaryKey(),
+  title: column.text().notNull(),
+  author_id: column.uuid().notNull().references(users.id, { onDelete: "cascade" }),
+  editor_id: column.uuid().references(users.id, { onDelete: "restrict" }),
+  status: column.enum(["draft", "published"]),
+  featured: column.boolean().notNull(),
+  meta: column.json(),
+  published_at: column.timestamp(),
+  views: column.integer(),
+  created_at: column.timestamp().notNull().defaultNow(),
+  updated_at: column.timestamp().notNull().defaultNow().onUpdateNow(),
+});
+`;
+
+const NOW = `DEFAULT (${NOW_SQL})`;
+
+const POSTS_MIGRATION = `CREATE TABLE IF NOT EXISTS "posts" (
+  "id" TEXT PRIMARY KEY NOT NULL DEFAULT (${UUID_SQL}),
+  "title" TEXT NOT NULL,
+  "author_id" TEXT NOT NULL,
+  "editor_id" TEXT,
+  "status" TEXT CHECK ("status" IN ('draft', 'published')),
+  "featured" INTEGER NOT NULL CHECK ("featured" IN (0, 1)),
+  "meta" TEXT CHECK (json_valid("meta")),
+  "published_at" TEXT,
+  "views" INTEGER,
+  "created_at" TEXT NOT NULL ${NOW},
+  "updated_at" TEXT NOT NULL ${NOW},
+  FOREIGN KEY ("author_id") REFERENCES "users" ("id") ON DELETE CASCADE,
+  FOREIGN KEY ("editor_id") REFERENCES "users" ("id") ON DELETE RESTRICT
+);
+`;
+
+const POSTS_SERVER = `// Server functions for posts. The \`.server\` suffix keeps this file, and the SQLite
+// driver behind it, out of the browser bundle; rpc() makes an export callable from a component.
+// A function that takes arguments declares them as a schema, which the server checks first.
+import { type RowOf, rpc } from "@fast/core/server";
+import { z } from "zod";
+
+import db from "../db";
+
+export type Post = RowOf<typeof db.posts>;
+
+export const listPosts = rpc(async (): Promise<Post[]> => {
+  return db.posts.find(null, { orderBy: { created_at: "asc" } });
+});
+
+export const getPost = rpc(z.tuple([z.uuid()]), async (id): Promise<Post | null> => {
+  return db.posts.findOne({ id });
+});
+
+export const createPost = rpc(
+  z.tuple([
+    z.object({
+      title: z.string().trim().min(1).max(10000),
+      author_id: z.uuid(),
+      editor_id: z.uuid().nullable().optional(),
+      status: z.enum(["draft", "published"]).nullable().optional(),
+      featured: z.boolean(),
+      meta: z.json().nullable().optional(),
+      published_at: z.iso.datetime({ offset: true }).nullable().optional(),
+      views: z.number().int().nullable().optional(),
+    }),
+  ]),
+  async (input): Promise<Post> => {
+    return db.posts.insert(input);
+  },
+);
+`;
+
+/** A fresh app with users, then posts that reference them, both from create_entity. */
+async function blogApp(): Promise<string> {
+  const dir = baseApp("blog");
+  const ctx = context(dir);
+  const users = await call(ctx, "create_entity", { name: "user", fields: USER_FIELDS });
+  expect(users.text).not.toContain("refused");
+  expect(users.isError).toBe(false);
+  const posts = await call(ctx, "create_entity", { name: "post", fields: POST_FIELDS });
+  expect(posts.isError).toBe(false);
+  return dir;
+}
+
+function runCli(dir: string, args: string[]): { exitCode: number; output: string } {
+  const result = Bun.spawnSync(["bun", CLI, ...args], { cwd: dir });
+  return {
+    exitCode: result.exitCode,
+    output: `${result.stdout.toString()}${result.stderr.toString()}`,
+  };
+}
+
+describe("create_entity(): PRD-162 column kinds and references", () => {
+  it("writes uuid ids, the new kinds, timestamps and references, in declaration order", async () => {
+    const dir = await blogApp();
+    expect(read(dir, "db/index.ts")).toBe(
+      USERS_DB.replace(
+        "export default createDb",
+        `${POSTS_TABLE}\nexport default createDb`,
+      ).replace("    users,\n", "    users,\n    posts,\n"),
+    );
+    expect(read(dir, "db/migrations/0002_create_posts.sql")).toBe(POSTS_MIGRATION);
+    expect(read(dir, "db/migrations/0002_create_posts.down.sql")).toBe(
+      "DROP TABLE IF EXISTS posts;\n",
+    );
+    expect(read(dir, "server/posts.server.ts")).toBe(POSTS_SERVER);
+  });
+
+  it("read_schema reports the generated columns", async () => {
+    const dir = await blogApp();
+    const entities = (await call(context(dir), "read_schema")).data.entities as {
+      name: string;
+      fields: Record<string, unknown>[];
+    }[];
+    const posts = entities.find((entity) => entity.name === "posts");
+    expect(posts?.fields.find((field) => field.name === "id")).toMatchObject({
+      type: "uuid",
+      primaryKey: true,
+      notNull: true,
+      defaultUuid: true,
+    });
+    expect(posts?.fields.find((field) => field.name === "author_id")).toMatchObject({
+      type: "uuid",
+      notNull: true,
+      references: { table: "users", column: "id", onDelete: "cascade" },
+    });
+    expect(posts?.fields.find((field) => field.name === "updated_at")).toMatchObject({
+      type: "timestamp",
+      defaultNow: true,
+      onUpdateNow: true,
+    });
+  });
+
+  it("the generated db and server modules type-check", async () => {
+    const dir = await blogApp();
+    const fixture = fixtureDir("create-entity-types");
+    try {
+      writeFixture(fixture, {
+        "db/index.ts": read(dir, "db/index.ts"),
+        "server/users.server.ts": read(dir, "server/users.server.ts"),
+        "server/posts.server.ts": read(dir, "server/posts.server.ts"),
+      });
+      const tsconfigPath = join(fixture, "tsconfig.json");
+      const tsconfig = JSON.parse(readFileSync(tsconfigPath, "utf8")) as Record<string, unknown>;
+      writeFileSync(
+        tsconfigPath,
+        JSON.stringify({ ...tsconfig, include: ["db/**/*", "server/**/*"] }),
+      );
+      mkdirSync(join(fixture, "node_modules"), { recursive: true });
+      symlinkSync(
+        realpathSync(join(REPO, "packages", "core", "node_modules", "zod")),
+        join(fixture, "node_modules", "zod"),
+      );
+      const result = typecheck(fixture);
+      expect(result.output).toBe("");
+      expect(result.exitCode).toBe(0);
+    } finally {
+      rmSync(fixture, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  it("db:push creates both tables on a fresh SQLite file, the relation a real foreign key", async () => {
+    const dir = await blogApp();
+    const pushed = runCli(dir, ["db:push"]);
+    expect(pushed.output).not.toContain("Warning");
+    expect(pushed.exitCode).toBe(0);
+    const db = new Database(join(dir, "db", "app.db"));
+    try {
+      db.exec("PRAGMA foreign_keys = ON");
+      expect(db.query("PRAGMA foreign_key_list(posts)").all()).toEqual([
+        expect.objectContaining({
+          table: "users",
+          from: "editor_id",
+          to: "id",
+          on_delete: "RESTRICT",
+        }),
+        expect.objectContaining({
+          table: "users",
+          from: "author_id",
+          to: "id",
+          on_delete: "CASCADE",
+        }),
+      ]);
+      expect(() =>
+        db.run("INSERT INTO posts (title, author_id, featured) VALUES ('x', 'nobody', 0)"),
+      ).toThrow(/FOREIGN KEY/);
+      const user = db
+        .query("INSERT INTO users (email, role) VALUES ('a@b.c', 'admin') RETURNING id")
+        .get() as { id: string };
+      db.run("INSERT INTO posts (title, author_id, featured) VALUES ('x', ?, 1)", [user.id]);
+      db.run("DELETE FROM users");
+      expect(db.query("SELECT count(*) AS n FROM posts").get()).toEqual({ n: 0 });
+    } finally {
+      db.close();
+    }
+  }, 60_000);
+
+  it("the migrations create what the schema declares: db:push after db:migrate has nothing to do", async () => {
+    const dir = await blogApp();
+    const migrated = runCli(dir, ["db:migrate"]);
+    expect(migrated.exitCode).toBe(0);
+    const db = new Database(join(dir, "db", "app.db"));
+    const before = db.query("SELECT sql FROM sqlite_master ORDER BY name").all();
+    db.close();
+    const pushed = runCli(dir, ["db:push"]);
+    expect(pushed.output).not.toContain("Warning");
+    expect(pushed.exitCode).toBe(0);
+    const reopened = new Database(join(dir, "db", "app.db"));
+    expect(reopened.query("SELECT sql FROM sqlite_master ORDER BY name").all()).toEqual(before);
+    reopened.close();
+  }, 60_000);
+
+  it("in an app whose tables are inline: a const before createDb, the old table untouched", async () => {
+    const dir = baseApp("shop", ["db"]);
+    const before = read(dir, "db/index.ts");
+    const result = await call(context(dir), "create_entity", {
+      name: "orderItem",
+      fields: [{ name: "quantity", type: "integer", required: true }],
+    });
+    expect(result.isError).toBe(false);
+    const after = read(dir, "db/index.ts");
+    expect(after).toContain(
+      'const orderItems = table("order_items", {\n  id: column.uuid().primaryKey(),\n',
+    );
+    expect(after.indexOf("const orderItems")).toBeLessThan(
+      after.indexOf("export default createDb"),
+    );
+    expect(after).toContain("    order_items: orderItems,\n  },\n});\n");
+    // The todos table is byte for byte what it was.
+    const todos = before.slice(before.indexOf("    todos: table("), before.indexOf("    }),") + 8);
+    expect(after).toContain(todos);
+    expect(read(dir, "server/order_items.server.ts")).toContain("db.order_items.insert(input)");
+  });
+
+  it("refuses a reference it cannot declare, naming what to do", async () => {
+    const fresh = baseApp();
+    const missing = await call(context(fresh), "create_entity", {
+      name: "post",
+      fields: [{ name: "author_id", type: "reference", entity: "user" }],
+    });
+    expect(missing.isError).toBe(true);
+    expect(missing.text).toContain("create the user entity first");
+
+    const inline = baseApp("shop", ["db"]);
+    const result = await call(context(inline), "create_entity", {
+      name: "tag",
+      fields: [{ name: "todo_id", type: "reference", entity: "todo" }],
+    });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain("const todos = table(");
+    expect(existsSync(join(inline, "server", "tags.server.ts"))).toBe(false);
+
+    const dir = await blogApp();
+    const ctx = context(dir);
+    for (const [fields, message] of [
+      [[{ name: "post_id", type: "reference", entity: "comment" }], "itself"],
+      [
+        [
+          {
+            name: "user_id",
+            type: "reference",
+            entity: "user",
+            required: true,
+            onDelete: "set null",
+          },
+        ],
+        "set null",
+      ],
+      [[{ name: "user_id", type: "reference" }], "entity"],
+      [[{ name: "kind", type: "enum" }], "values"],
+      [[{ name: "kind", type: "enum", values: ["a", "a"] }], "twice"],
+      [[{ name: "kind", type: "text", values: ["a"] }], "values"],
+      [[{ name: "kind", type: "text", entity: "user" }], "entity"],
+    ] as const) {
+      const refused = await call(ctx, "create_entity", { name: "comment", fields });
+      expect({ fields, error: refused.isError }).toEqual({ fields, error: true });
+      expect(refused.text).toContain(message);
+    }
   });
 });
 

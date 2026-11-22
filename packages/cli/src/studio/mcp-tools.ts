@@ -429,7 +429,7 @@ export function createStudioTools(ctx: ToolContext): McpTool[] {
     {
       name: "read_schema",
       description:
-        "The app's data model from db/index.ts: each entity's table and fields (type, primary key, not null, unique, default), and the migration files. Read from source; the app is not run.",
+        "The app's data model from db/index.ts: each entity's table and fields (type: integer, text, real, blob, uuid, boolean, timestamp, json or enum; primary key, not null, unique; default as a literal, defaultSql, defaultNow or defaultUuid; onUpdateNow; an enum's values; json's type; references with table, column, onDelete and onUpdate; checks), and the migration files. Read from source; the app is not run.",
       inputSchema: NO_INPUT,
       run: async () => ({ ...readSchema(ctx.root) }),
     },

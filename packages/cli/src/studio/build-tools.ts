@@ -12,6 +12,21 @@ import type * as Generators from "../../../create-fast/generators";
 import type { Release } from "../../../create-fast/releases";
 import { applyChanges, type FileChange, readAppFile, type WrittenFile } from "./app-files";
 import { readAppStatus } from "./app-state";
+import {
+  camel,
+  type EntityNames,
+  FIELD_TYPES,
+  type FieldInput,
+  migrationSql,
+  ON_DELETE,
+  planColumns,
+  plural,
+  schemaEntry,
+  serverModuleSource,
+  snake,
+  tableDeclaration,
+  withTable,
+} from "./entity-source";
 import { type JsonSchema, type McpTool, refuse } from "./mcp";
 import type { ToolContext } from "./mcp-tools";
 import { DB_MODULE, listMigrations, parseSchemaSource } from "./read-schema";
@@ -399,76 +414,7 @@ async function addFlow(ctx: ToolContext, input: Record<string, unknown>): Promis
 // Entities
 // ---------------------------------------------------------------------------
 
-type FieldType = "text" | "integer" | "real" | "boolean";
-
-interface FieldInput {
-  name: string;
-  type: FieldType;
-  required?: boolean;
-  unique?: boolean;
-}
-
-function snake(name: string): string {
-  return name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
-}
-
-function plural(word: string): string {
-  if (/[^aeiou]y$/.test(word)) return `${word.slice(0, -1)}ies`;
-  if (/(s|x|z|ch|sh)$/.test(word)) return `${word}es`;
-  return `${word}s`;
-}
-
-function camel(snakeName: string): string {
-  return snakeName.replace(/_([a-z0-9])/g, (_, letter: string) => letter.toUpperCase());
-}
-
-const SQL_TYPES: Record<FieldType, string> = {
-  text: "TEXT",
-  integer: "INTEGER",
-  real: "REAL",
-  boolean: "INTEGER",
-};
-
-function columnBuilder(field: FieldInput): string {
-  const base = Object.is(field.type, "boolean") ? "integer" : field.type;
-  return (
-    `column.${base}()` +
-    (field.required === true ? ".notNull()" : "") +
-    (field.unique === true ? ".unique()" : "")
-  );
-}
-
-function tableSource(table: string, fields: FieldInput[], indent: string): string {
-  return [
-    `${indent}${table}: table(${JSON.stringify(table)}, {`,
-    `${indent}  id: column.integer().primaryKey().autoIncrement(),`,
-    ...fields.map((field) => `${indent}  ${field.name}: ${columnBuilder(field)},`),
-    `${indent}}),`,
-  ].join("\n");
-}
-
-function withTable(source: string, table: string, fields: FieldInput[]): string {
-  const parsed = parseSchemaSource(source);
-  const end = parsed.schemaObjectEnd;
-  if (end === null) throw refuse(`${DB_MODULE} has no schema: { ... } object to add the table to.`);
-  const before = source.slice(0, end);
-  const lineStart = before.lastIndexOf("\n") + 1;
-  const closingLine = before.slice(lineStart);
-  if (closingLine.trim() === "") {
-    let head = before.slice(0, lineStart).trimEnd();
-    if (!head.endsWith(",") && !head.endsWith("{")) head += ",";
-    return `${head}\n${tableSource(table, fields, `${closingLine}  `)}\n${source.slice(lineStart)}`;
-  }
-  if (parsed.schemaHasEntries) {
-    throw refuse(
-      `${DB_MODULE}'s schema object is on one line; add the table by hand or reformat it.`,
-    );
-  }
-  const indent = /^\s*/.exec(closingLine)?.[0] ?? "";
-  return `${before}\n${tableSource(table, fields, `${indent}    `)}\n${indent}  ${source.slice(end)}`;
-}
-
-function newDbModule(root: string, table: string, fields: FieldInput[]): string {
+function newDbModule(root: string, declaration: string, entry: string): string {
   const env = readAppFile(root, "env.ts");
   const useEnv = env !== null && env.includes("DATABASE_URL");
   return [
@@ -479,130 +425,15 @@ function newDbModule(root: string, table: string, fields: FieldInput[]): string 
     'import { column, createDb, table } from "@fast/core/server";',
     ...(useEnv ? ["", 'import { env } from "../env";'] : []),
     "",
+    declaration,
     "export default createDb({",
     useEnv
       ? '  url: env.DATABASE_URL ?? join(import.meta.dir, "app.db"),'
       : '  url: join(import.meta.dir, "app.db"),',
     "  schema: {",
-    tableSource(table, fields, "    "),
+    `    ${entry}`,
     "  },",
     "});",
-    "",
-  ].join("\n");
-}
-
-function migrationSql(table: string, fields: FieldInput[]): string {
-  const columns = [
-    "  id INTEGER PRIMARY KEY AUTOINCREMENT",
-    ...fields.map(
-      (field) =>
-        `  ${field.name} ${SQL_TYPES[field.type]}` +
-        (field.required === true ? " NOT NULL" : "") +
-        (field.unique === true ? " UNIQUE" : ""),
-    ),
-  ];
-  return `CREATE TABLE IF NOT EXISTS ${table} (\n${columns.join(",\n")}\n);\n`;
-}
-
-function tsType(field: FieldInput): string {
-  if (Object.is(field.type, "boolean")) return "boolean";
-  const base = Object.is(field.type, "text") ? "string" : "number";
-  return field.required === true ? base : `${base} | null`;
-}
-
-function zodType(field: FieldInput): string {
-  const required = field.required === true;
-  let schema: string;
-  if (Object.is(field.type, "text")) {
-    schema = `z.string().trim()${required ? ".min(1)" : ""}.max(10000)`;
-  } else if (Object.is(field.type, "integer")) {
-    schema = "z.number().int()";
-  } else if (Object.is(field.type, "real")) {
-    schema = "z.number()";
-  } else {
-    schema = "z.boolean()";
-  }
-  return required ? schema : `${schema}.nullable().optional()`;
-}
-
-function serverModuleSource(table: string, entity: string, fields: FieldInput[]): string {
-  const type = pascal(entity);
-  const plural = pascal(camel(table));
-  const columns = ["id", ...fields.map((field) => field.name)].join(", ");
-  const rowFields = fields.map((field) => {
-    const base = Object.is(field.type, "text") ? "string" : "number";
-    return `  ${field.name}: ${base} | null;`;
-  });
-  const mapped = fields.map((field) => {
-    if (Object.is(field.type, "boolean")) return `    ${field.name}: row.${field.name} === 1,`;
-    if (field.required === true) return `    ${field.name}: row.${field.name} as ${tsType(field)},`;
-    return `    ${field.name}: row.${field.name},`;
-  });
-  const insertValues = fields.map((field) => {
-    if (Object.is(field.type, "boolean")) {
-      return field.required === true
-        ? `input.${field.name} ? 1 : 0`
-        : `input.${field.name} === undefined || input.${field.name} === null ? null : input.${field.name} ? 1 : 0`;
-    }
-    return field.required === true ? `input.${field.name}` : `input.${field.name} ?? null`;
-  });
-  const insert =
-    fields.length === 0
-      ? [
-          `    const row = db._db`,
-          `      .query("INSERT INTO ${table} DEFAULT VALUES RETURNING ${columns}")`,
-          `      .get() as ${type}Row;`,
-        ]
-      : [
-          `    const row = db._db`,
-          "      .query(",
-          `        "INSERT INTO ${table} (${fields.map((field) => field.name).join(", ")}) VALUES (${fields.map(() => "?").join(", ")}) RETURNING ${columns}",`,
-          "      )",
-          `      .get(${insertValues.join(", ")}) as ${type}Row;`,
-        ];
-  return [
-    `// Server functions for ${table}. The \`.server\` suffix keeps this file, and the SQLite`,
-    "// driver behind it, out of the browser bundle; rpc() makes an export callable from a component.",
-    "// A function that takes arguments declares them as a schema, which the server checks first.",
-    'import { rpc } from "@fast/core/server";',
-    'import { z } from "zod";',
-    "",
-    'import db from "../db";',
-    "",
-    `export interface ${type} {`,
-    "  id: number;",
-    ...fields.map((field) => `  ${field.name}: ${tsType(field)};`),
-    "}",
-    "",
-    `interface ${type}Row {`,
-    "  id: number;",
-    ...rowFields,
-    "}",
-    "",
-    `function to${type}(row: ${type}Row): ${type} {`,
-    "  return {",
-    "    id: row.id,",
-    ...mapped,
-    "  };",
-    "}",
-    "",
-    `export const list${plural} = rpc(async (): Promise<${type}[]> => {`,
-    `  const rows = db._db.query("SELECT ${columns} FROM ${table} ORDER BY id").all() as ${type}Row[];`,
-    `  return rows.map(to${type});`,
-    "});",
-    "",
-    `export const get${type} = rpc(z.tuple([z.number().int()]), async (id): Promise<${type} | null> => {`,
-    `  const row = db._db.query("SELECT ${columns} FROM ${table} WHERE id = ?").get(id) as ${type}Row | null;`,
-    `  return row === null ? null : to${type}(row);`,
-    "});",
-    "",
-    `export const create${type} = rpc(`,
-    `  z.tuple([z.object({ ${fields.map((field) => `${field.name}: ${zodType(field)}`).join(", ")} })]),`,
-    `  async (${fields.length === 0 ? "_input" : "input"}): Promise<${type}> => {`,
-    ...insert,
-    `    return to${type}(row);`,
-    "  },",
-    ");",
     "",
   ].join("\n");
 }
@@ -614,9 +445,9 @@ async function createEntity(
   requireApp(ctx);
   const name = input.name as string;
   const fields = input.fields as FieldInput[];
-  const entity = camel(snake(name));
+  const singular = camel(snake(name));
   const table = plural(snake(name));
-  const named = entityNameProblem(pascal(entity)) ?? entityNameProblem(entity);
+  const named = entityNameProblem(pascal(singular)) ?? entityNameProblem(singular);
   if (named !== null) throw refuse(named);
   const seen = new Set<string>();
   for (const field of fields) {
@@ -627,26 +458,37 @@ async function createEntity(
     if (problem !== null) throw refuse(problem);
     seen.add(field.name);
   }
+  const entity: EntityNames = {
+    table,
+    binding: camel(table),
+    type: pascal(singular),
+    plural: pascal(camel(table)),
+  };
 
   const existing = readAppFile(ctx.root, DB_MODULE);
-  if (existing !== null) {
-    const taken = parseSchemaSource(existing).entities.some((e) => Object.is(e.table, table));
-    if (taken) throw refuse(`The table ${table} already exists in ${DB_MODULE}.`);
+  const schema = existing === null ? null : parseSchemaSource(existing);
+  if (schema?.entities.some((e) => Object.is(e.table, table))) {
+    throw refuse(`The table ${table} already exists in ${DB_MODULE}.`);
   }
+  const columns = planColumns(fields, entity, schema);
   const numbers = listMigrations(ctx.root).map((file) => Number(/\/(\d+)_/.exec(file)?.[1] ?? 0));
   const next = String(Math.max(0, ...numbers) + 1).padStart(4, "0");
   const migration = `db/migrations/${next}_create_${table}`;
 
   const changes: FileChange[] = [
-    existing === null
-      ? { kind: "create", path: DB_MODULE, content: newDbModule(ctx.root, table, fields) }
-      : { kind: "edit", path: DB_MODULE, content: withTable(existing, table, fields) },
-    { kind: "create", path: `${migration}.sql`, content: migrationSql(table, fields) },
+    existing === null || schema === null
+      ? {
+          kind: "create",
+          path: DB_MODULE,
+          content: newDbModule(ctx.root, tableDeclaration(entity, columns), schemaEntry(entity)),
+        }
+      : { kind: "edit", path: DB_MODULE, content: withTable(existing, schema, entity, columns) },
+    { kind: "create", path: `${migration}.sql`, content: migrationSql(entity, columns) },
     { kind: "create", path: `${migration}.down.sql`, content: `DROP TABLE IF EXISTS ${table};\n` },
     {
       kind: "create",
       path: `server/${table}.server.ts`,
-      content: serverModuleSource(table, entity, fields),
+      content: serverModuleSource(entity, columns),
     },
   ];
   const notes = [`Run bun run db:migrate (fast db:migrate) to create the ${table} table.`];
@@ -771,7 +613,7 @@ export function createBuildTools(ctx: ToolContext): McpTool[] {
     {
       name: "create_entity",
       description:
-        "Adds a data model: the table in db/index.ts (created if the app has no database), an up and down migration, and server/<table>.server.ts with list, get and create rpc() functions. An id primary key is added for you.",
+        "Adds a data model: the table in db/index.ts (created if the app has no database), an up and down migration, and server/<table>.server.ts with list, get and create rpc() functions over the typed table API (db.<table>). Every table gets a uuid id primary key and created_at and updated_at timestamps (updated_at set on every update). A reference field is a real foreign key to an existing entity's primary key, declared with .references(); create the referenced entity first.",
       inputSchema: {
         type: "object",
         properties: {
@@ -789,9 +631,34 @@ export function createBuildTools(ctx: ToolContext): McpTool[] {
               type: "object",
               properties: {
                 name: { type: "string", pattern: "^[a-z][a-z0-9_]*$", maxLength: 40 },
-                type: { type: "string", enum: ["text", "integer", "real", "boolean"] },
+                type: {
+                  type: "string",
+                  enum: [...FIELD_TYPES],
+                  description:
+                    "timestamp holds an ISO 8601 time; json any JSON value; enum one of values; reference another entity's id.",
+                },
                 required: { type: "boolean" },
                 unique: { type: "boolean" },
+                values: {
+                  type: "array",
+                  minItems: 1,
+                  maxItems: 50,
+                  items: { type: "string", pattern: "\\S", maxLength: 100 },
+                  description: "enum only: the fixed set of values.",
+                },
+                entity: {
+                  type: "string",
+                  pattern: "^[A-Za-z][A-Za-z0-9_]*$",
+                  maxLength: 40,
+                  description:
+                    'reference only: the entity referenced, as create_entity named it (e.g. "user").',
+                },
+                onDelete: {
+                  type: "string",
+                  enum: [...ON_DELETE],
+                  description:
+                    'reference only: what deleting the referenced row does. "cascade" for a child its parent owns (a post\'s comments), "set null" for an optional link; default "restrict", which refuses the delete.',
+                },
               },
               required: ["name", "type"],
               additionalProperties: false,

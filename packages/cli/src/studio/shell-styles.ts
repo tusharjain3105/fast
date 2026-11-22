@@ -366,7 +366,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   background-image: radial-gradient(var(--line) 1px, transparent 1px); background-size: 16px 16px; max-height: calc(100vh - 220px); }
 .graph-wrap canvas { display: block; cursor: pointer; }
 .db-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 14px; align-items: start; }
-.db-col { display: flex; gap: 8px; align-items: center; padding: 6px 14px; font-size: 12px; border-bottom: 1px solid var(--line); }
+.db-col { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 6px 14px; font-size: 12px; border-bottom: 1px solid var(--line); }
 .db-col:last-child { border-bottom: 0; }
 .db-col .name { font-family: "Geist Mono", monospace; flex: 1; }
 .check { display: flex; align-items: center; gap: 8px; font-size: 12px; }
