@@ -277,8 +277,8 @@ export const CONFIG_KEYS = [
     defaultValue: "auto",
     defaultText: '"auto"',
     summary:
-      '`"auto"`: `fast build` makes a page static when it reads nothing from the request and ' +
-      'loads no data, ssr otherwise. `"ssr"` renders every such page per request.',
+      '`"auto"`: `fast build` and `fast dev` make a page static when it reads nothing from the ' +
+      'request and loads no data, ssr otherwise. `"ssr"` renders every such page per request.',
   },
   {
     path: "dev",

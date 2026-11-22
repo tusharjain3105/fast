@@ -1,6 +1,6 @@
 # Rendering modes and hydration
 
-How a page becomes HTML on the server, and how the browser takes it over without rebuilding it.
+How a page becomes HTML on the server, and how the browser takes it over without rebuilding it. Whether that HTML is rendered per request or once at build is the page's render mode: a page that declares none is static when it needs nothing from the request and SSR otherwise (see [static by default](static-by-default.mdx)), and [ISR, PPR and static](isr-ppr-static.mdx) covers the modes a page can declare. Hydration works the same in every mode.
 
 ## API
 

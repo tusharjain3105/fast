@@ -187,8 +187,8 @@ export interface FastSsrConfig {
 /** How pages that declare no `renderMode` are rendered (PRD-160). */
 export interface FastRenderConfig {
   /**
-   * `"auto"`: `fast build` makes a page static when it reads nothing from the request and
-   * loads no data, ssr otherwise. `"ssr"` renders every such page per request. A page's own
+   * `"auto"`: `fast build` and `fast dev` make a page static when it reads nothing from the
+   * request and loads no data, ssr otherwise. `"ssr"` renders every such page per request. A page's own
    * `export const renderMode` always wins.
    *
    * Default: "auto"

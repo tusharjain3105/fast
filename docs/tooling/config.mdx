@@ -36,7 +36,7 @@ Every key Fast reads:
 | `ssr` | object | each field's default | Server rendering. |
 | `ssr.templates` | boolean | true | Compile server markup to string templates. `FAST_SSR_TEMPLATES` overrides it. |
 | `render` | object | each field's default | How pages that declare no `renderMode` are rendered. |
-| `render.default` | string | "auto" | `"auto"`: `fast build` makes a page static when it reads nothing from the request and loads no data, ssr otherwise. `"ssr"` renders every such page per request. |
+| `render.default` | string | "auto" | `"auto"`: `fast build` and `fast dev` make a page static when it reads nothing from the request and loads no data, ssr otherwise. `"ssr"` renders every such page per request. |
 | `dev` | object | each field's default | `fast dev` warnings and notices. |
 | `dev.warnSharedState` | boolean | true | Warn when server code writes state every visitor would share. |
 | `dev.fastUpdateNotice` | boolean | true | Say when Fast's own server code changed under a running `fast dev`. |
