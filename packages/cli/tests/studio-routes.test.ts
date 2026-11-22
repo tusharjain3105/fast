@@ -1,5 +1,6 @@
 import { describe, expect, it } from "bun:test";
 
+import { _rememberRenderMode, forgetRenderMode } from "../src/resolved-render-mode";
 import { collectRoutes, paramNamesFromPath } from "../src/studio/routes";
 
 // ---------------------------------------------------------------------------
@@ -85,5 +86,48 @@ describe("collectRoutes(): normalization", () => {
       wsRoutes: [{ path: "/chat", filePath: "/app/routes/chat.tsx" }],
     });
     expect(routes.find((r) => r.kind === "ws")?.wsConnections).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-160 task 3: the routes list names the resolved mode
+// ---------------------------------------------------------------------------
+describe("collectRoutes(): resolved modes", () => {
+  it("auto, declared and not yet resolved, each with its label and reason", () => {
+    _rememberRenderMode("/app/routes/cookie.tsx", {
+      mode: "ssr",
+      source: "auto",
+      reason: 'reads cookie "theme"',
+      at: "routes/cookie.tsx:3",
+    });
+    _rememberRenderMode("/app/routes/about.tsx", { mode: "static", source: "auto" });
+    try {
+      const routes = collectRoutes({
+        pages: [
+          { path: "/cookie", filePath: "/app/routes/cookie.tsx" },
+          { path: "/about", filePath: "/app/routes/about.tsx" },
+          { path: "/admin", filePath: "/app/routes/admin.tsx" },
+        ],
+        apiHandlers: [],
+        wsRoutes: [],
+        pageMeta: { "/app/routes/admin.tsx": { renderMode: "isr" } },
+      });
+      expect(routes[0]).toMatchObject({
+        renderMode: "ssr",
+        renderModeDeclared: false,
+        renderModeSource: "auto",
+        renderModeLabel: "ssr (auto)",
+        renderModeReason: 'reads cookie "theme"',
+        renderModeAt: "routes/cookie.tsx:3",
+      });
+      expect(routes[1]).toMatchObject({ renderMode: "static", renderModeLabel: "static (auto)" });
+      expect(routes[2]).toMatchObject({
+        renderMode: "isr",
+        renderModeSource: "declared",
+        renderModeLabel: "isr (declared)",
+      });
+    } finally {
+      forgetRenderMode();
+    }
   });
 });

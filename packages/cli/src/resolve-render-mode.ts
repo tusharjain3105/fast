@@ -47,11 +47,18 @@ export interface ResolveBatchOptions {
   prerender?: PrerenderSettings;
   /** The app's preferences (fast.config.ts), declared in the child as the server declares them. */
   preferences?: PreferenceSpec[];
+  /** Report each page's files (PageResult.deps): the dev server re-resolves when one changes. */
+  reportDeps?: boolean;
+  /**
+   * Keep each auto result for cachedRenderMode(). True by default; the dev server keeps
+   * them itself, so a result an edit made stale while it resolved is dropped.
+   */
+  remember?: boolean;
 }
 
 export interface ResolveRenderModeInput extends Omit<
   ResolveBatchOptions,
-  "compile" | "prerender" | "preferences"
+  "compile" | "prerender" | "preferences" | "reportDeps" | "remember"
 > {
   /** The route pattern, e.g. `/posts/:slug`. */
   pattern: string;
@@ -71,10 +78,12 @@ export interface ResolvedPath {
   resolution: RenderModeResolution;
 }
 
-function resolutionOf(result: PageResult): RenderModeResolution {
+/** A child's result as the resolution callers keep: mode, source, reason, at, frozen. */
+export function resolutionOf(result: PageResult): RenderModeResolution {
   const resolution: RenderModeResolution = { mode: result.mode, source: result.source };
   if (result.reason !== undefined) resolution.reason = result.reason;
   if (result.at !== undefined) resolution.at = result.at;
+  if (result.frozen !== undefined) resolution.frozen = result.frozen;
   return resolution;
 }
 
@@ -104,6 +113,7 @@ async function runChild(
       compile: options.compile,
       prerender: options.prerender,
       preferences: options.preferences,
+      reportDeps: options.reportDeps,
     }),
   );
   await child.stdin.end();
@@ -198,6 +208,7 @@ export async function resolveRenderModeBatch(
     }
     remaining = remaining.slice(outcome.at + 1);
   }
+  if (options.remember === false) return out;
   for (const [i, page] of pages.entries()) {
     const results = out[i] ?? [];
     if (page.params !== undefined || results.length === 0) continue;

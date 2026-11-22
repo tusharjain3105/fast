@@ -2,6 +2,7 @@
 // Studio route list and the MCP tools read it here and never render a page.
 
 import type { RenderMode } from "../../core/src/router/routes";
+import type { FrozenRead } from "./frozen-values";
 
 export interface RenderModeResolution {
   mode: RenderMode;
@@ -11,6 +12,8 @@ export interface RenderModeResolution {
   reason?: string;
   /** Where that read or load is, as an app-relative `file:line`, when known. */
   at?: string;
+  /** Static only: the clock and random reads its one render froze (FR4). */
+  frozen?: FrozenRead[];
 }
 
 const RENDER_MODES = new Set<unknown>(["ssr", "static", "isr", "ppr"]);
@@ -27,12 +30,34 @@ export function declaredRenderMode(exported: unknown): RenderModeResolution | nu
   return { mode: "ssr", source: "declared", reason: `unknown renderMode ${String(exported)}` };
 }
 
-// What the serving paths answer before anything resolved the page: today's default.
+/** The reason `fast dev` gives a page whose first resolution has not landed: served ssr meanwhile. */
+export const RESOLVING = "resolving";
+
 const NOT_RESOLVED: RenderModeResolution = {
   mode: "ssr",
   source: "auto",
   reason: "not resolved yet",
 };
+// What the serving paths answer before anything resolved the page: ssr, with the reason
+// the server sets (dev: resolving, or render.default "ssr").
+let unresolved: RenderModeResolution = NOT_RESOLVED;
+
+/** Sets the answer for an undeclared page with no resolution yet; no argument restores the default. */
+export function _setUnresolved(resolution?: RenderModeResolution): void {
+  unresolved = resolution ?? NOT_RESOLVED;
+}
+
+/** Where a page's mode came from: its export, auto, or still resolving (served ssr meanwhile). */
+export function modeSource(resolution: RenderModeResolution): "declared" | "auto" | "resolving" {
+  if (resolution.source === "declared") return "declared";
+  return Object.is(resolution.reason, RESOLVING) ? "resolving" : "auto";
+}
+
+/** How Studio, the mini studio and MCP name a mode: `static (auto)`, `ssr (declared)`, `resolving`. */
+export function renderModeLabel(resolution: RenderModeResolution): string {
+  const source = modeSource(resolution);
+  return source === "resolving" ? RESOLVING : `${resolution.mode} (${source})`;
+}
 
 // Keyed by page file. Filled by resolveRenderMode(); the dev server's watcher
 // forgets a page when it, a layout or an import changes.
@@ -77,5 +102,5 @@ export function cachedRenderMode(
   const declared = declaredRenderMode(exported);
   if (declared !== null) return declared;
   const forPath = path === undefined ? undefined : resolvedPaths.get(pageFile)?.get(path);
-  return forPath ?? resolved.get(pageFile) ?? { ...NOT_RESOLVED };
+  return forPath ?? resolved.get(pageFile) ?? { ...unresolved };
 }

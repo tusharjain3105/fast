@@ -30,6 +30,7 @@ import {
   type RequestRead,
   trackRequestReads,
 } from "../../core/src/ssr/request-reads";
+import { watchFrozenValues } from "./frozen-values";
 import { declaredRenderMode, type RenderModeResolution } from "./resolved-render-mode";
 import { fillPath } from "./seo-files";
 import {
@@ -70,6 +71,11 @@ export interface PageResult extends RenderModeResolution {
    * for it: `fast build` pre-renders the path from it instead of rendering again.
    */
   content?: string;
+  /**
+   * Every file the page's mode depends on, absolute: the page, its layouts, the
+   * middleware above it and their local imports. Reported when the parent asks (dev).
+   */
+  deps?: string[];
 }
 
 export interface EngineOptions {
@@ -82,6 +88,8 @@ export interface EngineOptions {
   keepContent?: boolean;
   /** The caller's inline mark, put in place of this process's own in reported markup. */
   inlineSlot?: string;
+  /** Report each page's files (PageResult.deps), so the dev server knows what to watch. */
+  reportDeps?: boolean;
 }
 
 function readFromDisk(file: string): string | null {
@@ -190,6 +198,14 @@ export function createEngine(options: EngineOptions): {
   }
 
   async function resolvePage(page: PageRequest): Promise<PageResult[]> {
+    const graph = new Set<string>();
+    const results = await resolveInGraph(page, graph);
+    if (options.reportDeps !== true) return results;
+    const deps = [...graph];
+    return results.map((result) => ({ ...result, deps }));
+  }
+
+  async function resolveInGraph(page: PageRequest, graph: Set<string>): Promise<PageResult[]> {
     const { file: pageFile, pattern } = page;
     const one = (resolution: RenderModeResolution, path = pattern, params: Params = {}) => [
       { file: pageFile, path, params, ...resolution },
@@ -199,7 +215,7 @@ export function createEngine(options: EngineOptions): {
       page.middlewareFiles ?? middlewareFilesFor(options.routesDir, pageFile, pattern, pattern);
     const entryFiles = [pageFile, ...layoutFiles, ...middlewareFiles];
     const sources = new Map(entryFiles.map((file) => [file, readFromDisk(file)]));
-    const graph = new Set(entryFiles);
+    for (const file of entryFiles) graph.add(file);
     for (const file of entryFiles) {
       for (const dependency of localImports(file, sources.get(file) ?? "", readFromDisk)) {
         graph.add(dependency.file);
@@ -397,6 +413,7 @@ export function createEngine(options: EngineOptions): {
     }
     const layouts = layoutModules.map((module) => module.default as Component);
     let content: string;
+    const frozen = watchFrozenValues(root);
     try {
       // As fast build pre-renders a static page, state included: this markup is its pre-render.
       content = await tracked.run(
@@ -414,10 +431,15 @@ export function createEngine(options: EngineOptions): {
       // A flow, a CSRF token or a render error: what the page needs cannot be built once.
       const at = failure instanceof Error ? _appLocation(failure.stack, root) : undefined;
       return { resolution: auto(`render failed: ${messageOf(failure, root)}`, at) };
+    } finally {
+      frozen.stop();
     }
     const read = blocking(tracked.records());
     if (read !== undefined) return { resolution: auto(reasonFor(read), read.at) };
-    return { resolution: { mode: "static", source: "auto" }, content };
+    const resolution: RenderModeResolution = { mode: "static", source: "auto" };
+    const frozenReads = frozen.reads();
+    if (frozenReads.length > 0) resolution.frozen = frozenReads;
+    return { resolution, content };
   }
 
   return { resolvePage };

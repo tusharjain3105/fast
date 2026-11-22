@@ -29,7 +29,8 @@ test.describe("dev server traces", () => {
     const res = await request.get("/");
     const trace = await traceFor(request, res.headers()[TRACE_HEADER]);
     expect(trace).toMatchObject({ kind: "page", status: 200, path: "/" });
-    expect(trace.attrs.renderMode).toBe("ssr");
+    // PRD-160: the mode the server served, auto-resolved or ssr while it resolves.
+    expect(trace.attrs.renderMode).toBe(res.headers()["x-fast-render-mode"]);
     expect(String(trace.attrs.file)).toContain("routes/index.tsx");
     expect(Number(trace.attrs.htmlBytes)).toBeGreaterThan(0);
     const kinds = trace.spans.map((s) => s.kind);

@@ -106,6 +106,75 @@ function provenance(dir: string): Record<string, { tool: string }> {
 // Read tools
 // ---------------------------------------------------------------------------
 
+describe("list_routes(): resolved render modes (PRD-160)", () => {
+  function pageRow(routes: Record<string, unknown>[], path: string): Record<string, unknown> {
+    return routes.find((route) => route.kind === "page" && route.path === path) ?? {};
+  }
+
+  it("reads what the dev server resolved, then the build's record", async () => {
+    const dir = baseApp("modes");
+    writeFileSync(
+      join(dir, "routes", "pure.tsx"),
+      "export default function A() { return <p>a</p>; }\n",
+    );
+    mkdirSync(join(dir, ".fast", "dist"), { recursive: true });
+    writeFileSync(
+      join(dir, ".fast", "dist", "render-modes.json"),
+      JSON.stringify({ "routes/index.tsx": { mode: "static", source: "auto" } }),
+    );
+    const first = await call(context(dir), "list_routes");
+    if (first.data.routes === undefined) throw new Error(first.text);
+    let routes = first.data.routes as Record<string, unknown>[];
+    expect(pageRow(routes, "/")).toMatchObject({
+      renderMode: "static",
+      renderModeDeclared: false,
+      renderModeSource: "auto",
+      renderModeLabel: "static (auto)",
+    });
+    expect(pageRow(routes, "/pure")).toMatchObject({
+      renderMode: "ssr",
+      renderModeSource: "auto",
+      renderModeReason: "not resolved yet",
+    });
+
+    const devPages = {
+      "routes/index.tsx": {
+        mode: "ssr",
+        source: "auto",
+        reason: 'reads cookie "theme"',
+        at: "routes/index.tsx:2",
+      },
+    };
+    // A record a dev server that is gone left behind is ignored.
+    const gone = Bun.spawnSync(["true"]).pid;
+    writeFileSync(
+      join(dir, ".fast", "dev-render-modes.json"),
+      JSON.stringify({ pid: gone, pages: devPages }),
+    );
+    routes = (await call(context(dir), "list_routes")).data.routes as Record<string, unknown>[];
+    expect(pageRow(routes, "/")).toMatchObject({ renderMode: "static" });
+
+    // A running dev server's record wins; a page it has not resolved yet is resolving.
+    writeFileSync(
+      join(dir, ".fast", "dev-render-modes.json"),
+      JSON.stringify({ pid: process.pid, pages: devPages }),
+    );
+    routes = (await call(context(dir), "list_routes")).data.routes as Record<string, unknown>[];
+    expect(pageRow(routes, "/")).toMatchObject({
+      renderMode: "ssr",
+      renderModeSource: "auto",
+      renderModeLabel: "ssr (auto)",
+      renderModeReason: 'reads cookie "theme"',
+      renderModeAt: "routes/index.tsx:2",
+    });
+    expect(pageRow(routes, "/pure")).toMatchObject({
+      renderMode: "ssr",
+      renderModeSource: "resolving",
+      renderModeLabel: "resolving",
+    });
+  });
+});
+
 describe("list_routes(): the route table", () => {
   it("pages, APIs, sockets, layouts and middleware with params, render mode and file", async () => {
     const dir = baseApp();
@@ -128,6 +197,8 @@ describe("list_routes(): the route table", () => {
       kind: "page",
       renderMode: "isr",
       renderModeDeclared: true,
+      renderModeSource: "declared",
+      renderModeLabel: "isr (declared)",
       params: ["id"],
       methods: [],
       file: "routes/users/[id]/index.tsx",

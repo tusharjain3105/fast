@@ -9,7 +9,19 @@ import { dirname, join, relative, sep } from "node:path";
 import { findMiddlewareFiles } from "../../../core/src/middleware/scan";
 import { createRouteIndex } from "../../../core/src/router/scanner";
 import { isGroupSegment } from "../../../core/src/router/segments";
-import { cachedRenderMode } from "../resolved-render-mode";
+import {
+  readDevRenderModesRecord,
+  readRenderModesRecord,
+  RENDER_MODES_FILE,
+} from "../build-render-modes";
+import {
+  cachedRenderMode,
+  declaredRenderMode,
+  modeSource,
+  renderModeLabel,
+  type RenderModeResolution,
+  RESOLVING,
+} from "../resolved-render-mode";
 import { readAppStatus } from "./app-state";
 import { createBuildTools } from "./build-tools";
 import type { DevError } from "./last-error";
@@ -72,6 +84,13 @@ interface ListedRoute {
   kind: "page" | "api" | "ws" | "layout" | "middleware";
   renderMode: string | null;
   renderModeDeclared: boolean;
+  /** Pages (PRD-160): declared, auto, or resolving while `fast dev` resolves it. */
+  renderModeSource?: "declared" | "auto" | "resolving";
+  /** "static (auto)", "ssr (declared)", "resolving". */
+  renderModeLabel?: string;
+  /** Why auto chose ssr, and where. */
+  renderModeReason?: string;
+  renderModeAt?: string;
   params: string[];
   methods: string[];
   file: string;
@@ -91,6 +110,21 @@ function defaultComponent(abs: string, relFile: string): string | null {
   }
 }
 
+function listedResolution(
+  file: string,
+  relFile: string,
+  declared: unknown,
+  devRecord: ReadonlyMap<string, RenderModeResolution> | null,
+  builtRecord: ReadonlyMap<string, RenderModeResolution> | null,
+): RenderModeResolution {
+  const fromExport = declaredRenderMode(declared);
+  if (fromExport !== null) return fromExport;
+  if (devRecord !== null) {
+    return devRecord.get(relFile) ?? { mode: "ssr", source: "auto", reason: RESOLVING };
+  }
+  return builtRecord?.get(relFile) ?? cachedRenderMode(file, declared);
+}
+
 function listRoutes(root: string): Record<string, unknown> {
   const app = readAppStatus(root);
   if (app.state !== "ready") return { app: app.state, routes: [] };
@@ -104,15 +138,31 @@ function listRoutes(root: string): Record<string, unknown> {
     const literalsByFile = new Map(
       index.files().map((file) => [file.filePath, file.exports.literals]),
     );
+    // PRD-160: a running dev server keeps its resolved modes in .fast, a build in .fast/dist.
+    const devRecord = readDevRenderModesRecord(join(root, ".fast"));
+    const builtRecord = readRenderModesRecord(join(root, ".fast", "dist", RENDER_MODES_FILE));
     for (const entry of entries) {
       const base = { path: entry.id, pattern: entry.path, params: paramNamesFromPath(entry.path) };
       if (entry.hasPage) {
         const declared = literalsByFile.get(entry.filePath)?.renderMode;
+        const resolution = listedResolution(
+          entry.filePath,
+          rel(entry.filePath),
+          declared,
+          devRecord,
+          builtRecord,
+        );
         routes.push({
           ...base,
           kind: "page",
-          renderMode: cachedRenderMode(entry.filePath, declared).mode,
+          renderMode: resolution.mode,
           renderModeDeclared: declared !== undefined,
+          renderModeSource: modeSource(resolution),
+          renderModeLabel: renderModeLabel(resolution),
+          ...(resolution.reason === undefined || resolution.source === "declared"
+            ? {}
+            : { renderModeReason: resolution.reason }),
+          ...(resolution.at === undefined ? {} : { renderModeAt: resolution.at }),
           methods: [],
           file: rel(entry.filePath),
           component: defaultComponent(entry.filePath, rel(entry.filePath)),

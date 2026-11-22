@@ -151,16 +151,22 @@ test.describe("Requests", () => {
 });
 
 test.describe("Speed", () => {
-  test("shows each page's render mode, why, and an honest faster mode", async ({ page }) => {
+  test("shows each page's resolved render mode and why, with no line to paste", async ({ page }) => {
     await page.goto("/__studio#/speed");
+    // PRD-160: an undeclared page is resolved by Fast, so it shows its mode, not a suggestion.
     const row = page.locator(".table-row", { hasText: "/binding/start" });
-    await expect(row).toContainText("could be static", { timeout: 10_000 });
+    await expect(row).toContainText("static (auto)", { timeout: 20_000 });
+    await expect(row).not.toContainText("could be");
     await row.click();
     const detail = page.getByRole("complementary", { name: "Page detail" });
-    await expect(detail).toContainText("No renderMode export, so it defaults to ssr.");
-    await expect(detail.locator("pre")).toHaveText('export const renderMode = "static";');
-    // /rpc calls the server, so no faster mode is offered for it.
-    await expect(page.locator(".table-row", { hasText: "/rpc" })).not.toContainText("could be");
+    await expect(detail).toContainText("nothing on this page reads the request or loads data");
+    await expect(detail.locator("pre")).toHaveCount(0);
+    // /rpc calls the server: ssr (auto), with the call and its file:line.
+    const rpc = page.locator(".table-row", { hasText: "/rpc" }).first();
+    await expect(rpc).toContainText("ssr (auto)");
+    await rpc.click();
+    await expect(detail).toContainText("Auto: loads data");
+    await expect(detail).toContainText(/routes\/rpc\/[^ ]*:\d+|server\/[^ ]*:\d+|lib\/[^ ]*:\d+/);
   });
 
   test("Measure requests pages and fills in their timings", async ({ page }) => {

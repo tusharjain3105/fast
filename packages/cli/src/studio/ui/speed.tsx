@@ -12,7 +12,13 @@ interface SpeedRow {
   path: string;
   file: string;
   renderMode: RenderMode;
+  /** PRD-160: declared, auto, or resolving. */
+  source?: "declared" | "auto" | "resolving";
+  /** "static (auto)", "ssr (declared)", "resolving". */
+  label?: string;
   reason: string;
+  at?: string | null;
+  frozen?: readonly { readonly what: string; readonly at: string }[] | null;
   samples: number;
   serverP50: number;
   serverP75: number;
@@ -211,7 +217,7 @@ function PageTable(): Node {
                     className={`chip ${TONE[r.renderMode]}`}
                     style="font-size: 12px; padding: 2px 8px"
                   >
-                    {r.renderMode}
+                    {r.label ?? r.renderMode}
                   </span>
                   <span className="muted" style="font-size: 11px">
                     {r.suggestion ? `could be ${r.suggestion.mode}` : ""}
@@ -457,7 +463,13 @@ function SuggestionCallout({ row }: { row: SpeedRow }): Node {
 }
 
 function PageDetail({ row }: { row: SpeedRow }): Node {
-  const reasons = [{ where: row.file.split("/").pop() ?? row.file, what: row.reason }];
+  const reasons = [{ where: row.at ?? row.file.split("/").pop() ?? row.file, what: row.reason }];
+  for (const read of row.frozen ?? []) {
+    reasons.push({
+      where: read.at,
+      what: `${read.what} is frozen at build. Declare renderMode = "ssr" for a per-request value.`,
+    });
+  }
   if (row.suggestion) reasons.push({ where: "analysis", what: row.suggestion.why });
   return (
     <aside className="aside" aria-label="Page detail">
@@ -472,7 +484,7 @@ function PageDetail({ row }: { row: SpeedRow }): Node {
       </div>
 
       <section className="section">
-        <span className="eyebrow">{`Why it renders as ${row.renderMode}`}</span>
+        <span className="eyebrow">{`Why it renders as ${row.label ?? row.renderMode}`}</span>
         {reasons.map(
           (r) =>
             (
@@ -495,6 +507,14 @@ function PageDetail({ row }: { row: SpeedRow }): Node {
           if (done !== null && done.path === row.path)
             return (<AppliedCallout done={done} />) as Node;
           if (row.suggestion !== null) return (<SuggestionCallout row={row} />) as Node;
+          if (row.source === "auto" || row.source === "resolving") {
+            return (
+              <section className="callout ok">
+                <CheckIcon />
+                <span>Fast picks this page's mode. Export renderMode to choose it yourself.</span>
+              </section>
+            ) as Node;
+          }
           return (
             <section className="callout ok">
               <CheckIcon />

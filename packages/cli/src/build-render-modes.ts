@@ -134,16 +134,72 @@ export function recordedPage(
   return page;
 }
 
+/** `fast dev`'s record in `.fast`, stamped with its pid, for Studio's MCP in another process. */
+export const DEV_RENDER_MODES_FILE = "dev-render-modes.json";
+
+/** Each page's auto resolution, keyed by its file relative to the project. */
+export function renderModesRecord(
+  projectPath: string,
+  resolved: ReadonlyMap<string, RecordedPage>,
+): Record<string, RecordedPage> {
+  const record: Record<string, RecordedPage> = {};
+  for (const [file, page] of resolved) {
+    record[relative(projectPath, file).split("\\").join("/")] = page;
+  }
+  return record;
+}
+
+/** Writes the dev server's record: its pid and each page it has resolved. */
+export function writeDevRenderModes(
+  dir: string,
+  projectPath: string,
+  resolved: ReadonlyMap<string, RecordedPage>,
+): void {
+  const record = { pid: process.pid, pages: renderModesRecord(projectPath, resolved) };
+  writeFileSync(join(dir, DEV_RENDER_MODES_FILE), `${JSON.stringify(record, null, 2)}\n`);
+}
+
+/** The pages of a running dev server's record; null when there is none or its server is gone. */
+export function readDevRenderModesRecord(dir: string): Map<string, RenderModeResolution> | null {
+  const file = join(dir, DEV_RENDER_MODES_FILE);
+  if (!existsSync(file)) return null;
+  let record: { pid?: unknown; pages?: unknown };
+  try {
+    record = JSON.parse(readFileSync(file, "utf8")) as typeof record;
+  } catch {
+    return null;
+  }
+  if (typeof record.pid !== "number" || !isRunning(record.pid)) return null;
+  return recordPages(record.pages);
+}
+
+function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (failure) {
+    // EPERM: alive, owned by someone else.
+    return (failure as { code?: string }).code === "EPERM";
+  }
+}
+
+function recordPages(record: unknown): Map<string, RenderModeResolution> | null {
+  if (record === null || typeof record !== "object") return null;
+  const out = new Map<string, RenderModeResolution>();
+  for (const [page, value] of Object.entries(record as Record<string, unknown>)) {
+    const entry = readResolution(value);
+    if (entry !== null) out.set(page, entry);
+  }
+  return out;
+}
+
 /** Writes each page's auto resolution, keyed by its file relative to the project. */
 export function writeRenderModes(
   outDir: string,
   projectPath: string,
   resolved: ReadonlyMap<string, RecordedPage>,
 ): void {
-  const record: Record<string, RecordedPage> = {};
-  for (const [file, page] of resolved) {
-    record[relative(projectPath, file).split("\\").join("/")] = page;
-  }
+  const record = renderModesRecord(projectPath, resolved);
   writeFileSync(join(outDir, RENDER_MODES_FILE), `${JSON.stringify(record, null, 2)}\n`);
 }
 
@@ -155,6 +211,22 @@ function readResolution(value: unknown): RenderModeResolution | null {
   if (typeof resolution.reason === "string") entry.reason = resolution.reason;
   if (typeof resolution.at === "string") entry.at = resolution.at;
   return entry;
+}
+
+/**
+ * A record (the build's, or the one `fast dev` keeps in `.fast`) by project-relative
+ * file, each page's own resolution, without touching cachedRenderMode(). Null when
+ * there is no readable record.
+ */
+export function readRenderModesRecord(file: string): Map<string, RenderModeResolution> | null {
+  if (!existsSync(file)) return null;
+  let record: unknown;
+  try {
+    record = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+  return recordPages(record);
 }
 
 /**

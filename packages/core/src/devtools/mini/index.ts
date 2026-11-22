@@ -22,6 +22,7 @@ import {
   formatMs,
   formatValue,
   type Mismatch,
+  modeLabel,
   MODES,
   modeWords,
   nearestCorner,
@@ -45,7 +46,13 @@ type Tab = "action" | "inspect" | "speed";
 interface SpeedRowLite {
   path: string;
   renderMode: string;
+  /** PRD-160: "static (auto)", "ssr (declared)", "resolving". */
+  label?: string;
   reason: string;
+  /** Where auto's blocking read or load is. */
+  at?: string | null;
+  /** A static page's clock and random reads, frozen at build. */
+  frozen?: { what: string; at: string }[] | null;
   serverP50: number;
   samples: number;
   suggestion: { mode: string; why: string } | null;
@@ -169,6 +176,7 @@ export function startMiniStudio(options: MiniStudioOptions): () => void {
   const meta = document.querySelector('meta[name="fast-trace"]');
   let route = meta?.getAttribute("data-route") ?? location.pathname;
   let mode = meta?.getAttribute("data-mode") ?? null;
+  let modeSource = meta?.getAttribute("data-mode-source") ?? null;
   let pageTraceId = meta?.getAttribute("content") ?? null;
   let documentTimings: PageMessage["timings"] | null = null;
   const traces = new Map<string, TraceLite>();
@@ -246,6 +254,7 @@ export function startMiniStudio(options: MiniStudioOptions): () => void {
     if (message.type === "page") {
       route = message.route ?? message.path;
       mode = message.mode ?? (message.navigation ? null : mode);
+      modeSource = message.modeSource ?? (message.navigation ? null : modeSource);
       pageTraceId = message.trace;
       fetchTrace(message.trace);
       if (!message.navigation) {
@@ -541,7 +550,7 @@ export function startMiniStudio(options: MiniStudioOptions): () => void {
   // ---- views ------------------------------------------------------------------------------
   function modeText(): string {
     const trace = pageTraceId === null ? undefined : traces.get(pageTraceId);
-    const parts = [mode ?? "dev"];
+    const parts = [modeLabel(mode, modeSource) ?? "dev"];
     if (trace !== undefined) parts.push(formatMs(trace.durationMs));
     return parts.join(" · ");
   }
@@ -943,7 +952,8 @@ export function startMiniStudio(options: MiniStudioOptions): () => void {
     return h(
       "div",
       { class: "body", part: "speed" },
-      h("span", { class: "card-title" }, modeWords(current)),
+      h("span", { class: "card-title" }, row?.label ?? modeLabel(current, modeSource) ?? "dev"),
+      h("p", { class: "empty" }, modeWords(current)),
       h(
         "p",
         { class: "empty" },
@@ -951,6 +961,15 @@ export function startMiniStudio(options: MiniStudioOptions): () => void {
           ? "Reading the Speed report…"
           : (row?.reason ?? "No Speed report for this route yet."),
       ),
+      row?.at == null ? null : h("p", { class: "empty mono" }, row.at),
+      row?.frozen == null || row.frozen.length === 0
+        ? null
+        : h(
+            "p",
+            { class: "empty" },
+            `${row.frozen.map((read) => `${read.what} (${read.at})`).join(", ")} frozen at build. ` +
+              'Declare renderMode = "ssr" for a per-request value.',
+          ),
       h(
         "div",
         { class: "grid-4" },

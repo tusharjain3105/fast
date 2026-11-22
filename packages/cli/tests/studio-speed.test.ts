@@ -216,7 +216,8 @@ describe("buildSpeedReport(): per page", () => {
       stripServerExports,
     );
     expect(report.pages[0]?.reason).toBe('Exports renderMode = "ssr".');
-    expect(report.pages[1]?.reason).toBe("No renderMode export, so it defaults to ssr.");
+    // PRD-160: with no resolution in yet, an undeclared page is served ssr while it resolves.
+    expect(report.pages[1]?.reason).toBe("Resolving: served ssr until Fast knows its mode.");
   });
 
   it("counts pages per mode", () => {
@@ -226,5 +227,75 @@ describe("buildSpeedReport(): per page", () => {
       stripServerExports,
     );
     expect(report.modes).toEqual({ static: 1, isr: 0, ppr: 0, ssr: 2 });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-160 task 3: the resolved mode replaces the suggestion for undeclared pages
+// ---------------------------------------------------------------------------
+describe("buildSpeedReport(): resolved modes", () => {
+  it("auto static: the label, why, and no line to paste", () => {
+    const [row] = buildSpeedReport(
+      [
+        page({
+          renderMode: "static",
+          declared: false,
+          resolution: {
+            mode: "static",
+            source: "auto",
+            frozen: [{ what: "Date.now()", at: "routes/about/page.tsx:2" }],
+          },
+        }),
+      ],
+      [],
+      stripServerExports,
+    ).pages;
+    expect(row).toMatchObject({
+      renderMode: "static",
+      source: "auto",
+      label: "static (auto)",
+      reason: "Auto: nothing on this page reads the request or loads data, so it is built once.",
+      at: null,
+      frozen: [{ what: "Date.now()", at: "routes/about/page.tsx:2" }],
+      suggestion: null,
+    });
+  });
+
+  it("auto ssr: the blocking read with its file:line", () => {
+    const [row] = buildSpeedReport(
+      [
+        page({
+          declared: false,
+          resolution: {
+            mode: "ssr",
+            source: "auto",
+            reason: 'reads cookie "theme"',
+            at: "routes/about/page.tsx:3",
+          },
+        }),
+      ],
+      [],
+      stripServerExports,
+    ).pages;
+    expect(row).toMatchObject({
+      label: "ssr (auto)",
+      reason: 'Auto: reads cookie "theme".',
+      at: "routes/about/page.tsx:3",
+      suggestion: null,
+    });
+  });
+
+  it("resolving: says so; declared: declared, and may still be suggested a faster mode", () => {
+    const report = buildSpeedReport(
+      [
+        page({ declared: false, resolution: { mode: "ssr", source: "auto", reason: "resolving" } }),
+        page({ path: "/d", resolution: { mode: "ssr", source: "declared" } }),
+      ],
+      [],
+      stripServerExports,
+    );
+    expect(report.pages[0]).toMatchObject({ source: "resolving", label: "resolving" });
+    expect(report.pages[1]).toMatchObject({ source: "declared", label: "ssr (declared)" });
+    expect(report.pages[1]?.suggestion).toMatchObject({ mode: "static" });
   });
 });

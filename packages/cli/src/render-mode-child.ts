@@ -34,6 +34,8 @@ export interface ChildRequest {
   prerender?: PrerenderSettings;
   /** The app's preferences, so a page reading one renders as the server would. */
   preferences?: PreferenceSpec[];
+  /** Report each page's files, for the dev server's watcher. */
+  reportDeps?: boolean;
 }
 
 export interface PrerenderSettings {
@@ -96,6 +98,7 @@ async function main(): Promise<void> {
     strip: stripServerExports,
     keepContent: request.prerender !== undefined,
     inlineSlot: request.prerender?.inlineSlot,
+    reportDeps: request.reportDeps === true,
   });
   const all: PageResult[] = [];
   for (const [index, page] of request.pages.entries()) {

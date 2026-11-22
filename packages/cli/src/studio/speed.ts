@@ -1,5 +1,7 @@
 // Studio's Speed view (PRD-81 task 4): how fast each page renders in this dev
 // server, what render mode it uses and why, and whether a faster mode is safe.
+// PRD-160: an undeclared page shows the mode Fast resolved and the reason; only a
+// declared page can get a suggestion.
 //
 // Numbers come from the trace buffer, so they are dev timings: compile time is
 // taken out, but the server is still the dev server. Suggestions come from
@@ -9,6 +11,13 @@
 import type { RenderMode } from "../../../core/src/router/routes";
 import type { SpanKind, Trace } from "../../../core/src/server/trace";
 import { detectRenderMode } from "../../../core/src/ssr/auto-detect";
+import type { FrozenRead } from "../frozen-values";
+import {
+  modeSource,
+  renderModeLabel,
+  type RenderModeResolution,
+  RESOLVING,
+} from "../resolved-render-mode";
 import { LOADS_DATA, type StripServerExports } from "../source-loads";
 
 export { localImportSources } from "../source-loads";
@@ -19,8 +28,10 @@ export interface SpeedPage {
   /** Project-relative. */
   file: string;
   renderMode: RenderMode;
-  /** False when the page has no renderMode export and defaults to ssr. */
+  /** False when the page has no renderMode export: Fast resolves it (PRD-160). */
   declared: boolean;
+  /** The page's resolution as the dev server serves it (cachedRenderMode). */
+  resolution?: RenderModeResolution;
   hasGuard: boolean;
   source: string;
   /** Every _layout.tsx around the page, outermost first; each renders in the same pass. */
@@ -41,7 +52,15 @@ export interface SpeedRow {
   path: string;
   file: string;
   renderMode: RenderMode;
+  /** declared, auto, or resolving (served ssr until the first resolution lands). */
+  source: "declared" | "auto" | "resolving";
+  /** "static (auto)", "ssr (declared)", "resolving". */
+  label: string;
   reason: string;
+  /** Where auto's blocking read or load is, as an app-relative file:line. */
+  at: string | null;
+  /** A static page's clock and random reads, frozen at build (PRD-160 FR4). */
+  frozen: FrozenRead[] | null;
   samples: number;
   serverP50: number;
   serverP75: number;
@@ -150,10 +169,28 @@ function averageBreakdown(traces: readonly Trace[]): SpeedBreakdown {
   return avg;
 }
 
-function reasonFor(page: SpeedPage): string {
+function resolutionOf(page: SpeedPage): RenderModeResolution {
+  if (page.resolution !== undefined) return page.resolution;
   return page.declared
-    ? `Exports renderMode = "${page.renderMode}".`
-    : "No renderMode export, so it defaults to ssr.";
+    ? { mode: page.renderMode, source: "declared" }
+    : { mode: page.renderMode, source: "auto", reason: RESOLVING };
+}
+
+function sentence(text: string): string {
+  return /[.!?]$/.test(text) ? text : `${text}.`;
+}
+
+function reasonFor(page: SpeedPage, resolution: RenderModeResolution): string {
+  if (page.declared || resolution.source === "declared") {
+    return `Exports renderMode = "${resolution.mode}".`;
+  }
+  if (Object.is(resolution.reason, RESOLVING)) {
+    return "Resolving: served ssr until Fast knows its mode.";
+  }
+  if (resolution.reason !== undefined) return `Auto: ${sentence(resolution.reason)}`;
+  return resolution.mode === "static"
+    ? "Auto: nothing on this page reads the request or loads data, so it is built once."
+    : `Auto: ${resolution.mode}.`;
 }
 
 export function buildSpeedReport(
@@ -163,6 +200,7 @@ export function buildSpeedReport(
 ): SpeedReport {
   const modes: Record<RenderMode, number> = { static: 0, isr: 0, ppr: 0, ssr: 0 };
   const rows = pages.map((page): SpeedRow => {
+    const resolution = resolutionOf(page);
     modes[page.renderMode] += 1;
     const mine = traces.filter(
       (t) => t.kind === "page" && t.status < 500 && matchesPattern(page.path, t.path),
@@ -173,13 +211,18 @@ export function buildSpeedReport(
       path: page.path,
       file: page.file,
       renderMode: page.renderMode,
-      reason: reasonFor(page),
+      source: page.declared ? "declared" : modeSource(resolution),
+      label: renderModeLabel(page.declared ? { ...resolution, source: "declared" } : resolution),
+      reason: reasonFor(page, resolution),
+      at: page.declared ? null : (resolution.at ?? null),
+      frozen: resolution.frozen ?? null,
       samples: mine.length,
       serverP50: percentile(server, 50),
       serverP75: percentile(server, 75),
       htmlBytes: typeof latest?.attrs.htmlBytes === "number" ? latest.attrs.htmlBytes : null,
       breakdown: averageBreakdown(mine),
-      suggestion: suggestRenderMode(page, strip),
+      // Fast resolves an undeclared page itself: there is no line to paste.
+      suggestion: page.declared ? suggestRenderMode(page, strip) : null,
     };
   });
   return { pages: rows, modes };
