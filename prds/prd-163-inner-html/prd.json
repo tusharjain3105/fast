@@ -7,7 +7,7 @@
       "Step 2: Implement the prop in h(), the compiler's static templates and hydration",
       "Step 3: Add an e2e on the fixture app: static and SSR pages show the HTML on first paint with no hydration warning, and a reactive value updates it"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
