@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**117 of 140 PRDs complete**, 474 of 535 tasks ticked.
+**117 of 141 PRDs complete**, 474 of 538 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (23)
+## Open (24)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -47,6 +47,7 @@ its own commits and solution note saying the old number.
 | 148 | [sanitize-html](./prd-148-sanitize-html/) | User-written HTML can be rendered safely with one allowlist-based call | Not started |
 | 153 | [server-speed-regression](./prd-153-server-speed-regression/) | Fast's server beats Elysia on every route again, and a check keeps it there | In progress (3/5) |
 | 159 | [security-patches](./prd-159-security-patches/) | Autopatch: security fixes reach running apps without a redeploy | In progress (4/5) |
+| 161 | [routes-object](./prd-161-routes-object/) | Every route is a typed value: `routes.about` is `"/about"` | Not started |
 
 ## Complete (117)
 

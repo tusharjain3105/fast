@@ -131,6 +131,10 @@ PRD order:
 5. Dynamic values, `ssr()` and `csr()`.
 6. Static components.
 
+### PRD-161: typed routes object (2026-11-22)
+
+`import { routes } from "@fast/core"`: `routes.about` is `"/about"`, `routes.blogs.slug({ slug })` builds a checked URL. Depends on PRD-74 and PRD-88 (both done). Builds after PRD-160 task 2, since both touch the route scan in `packages/cli/src/index.ts`.
+
 ### Releases
 
 - v0.2.3 is approved in principle; the open choices are what to release (`main` as is after every
