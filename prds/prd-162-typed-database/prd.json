@@ -17,7 +17,7 @@
       "Step 2: Implement the API on the instrumented _db with prepared statements cached per table and shape",
       "Step 3: Measure the overhead against raw statements and keep it within 10%"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
