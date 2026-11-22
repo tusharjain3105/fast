@@ -80,6 +80,37 @@ export interface ClaudePlan extends Blueprint {
 
 type Schema = Record<string, unknown>;
 
+/**
+ * Every limit the validator holds, in one place: the schema Claude receives states each one, so
+ * a plan does not exceed them, and a list that still does is trimmed rather than failing the turn.
+ */
+export const PLAN_LIMITS = {
+  surfaces: 4,
+  capabilities: 20,
+  entities: 30,
+  fields: 40,
+  relations: 20,
+  routes: 80,
+  flows: 20,
+  steps: 20,
+  questions: 7,
+  options: 5,
+  assumptions: 12,
+  appName: 60,
+  message: 2000,
+  name: 60,
+  path: 200,
+  purpose: 300,
+  question: 300,
+  why: 400,
+  label: 160,
+  assumption: 400,
+  step: 160,
+  id: 60,
+} as const;
+
+const L = PLAN_LIMITS;
+
 function closed(properties: Record<string, Schema>, description?: string): Schema {
   return {
     type: "object",
@@ -90,12 +121,12 @@ function closed(properties: Record<string, Schema>, description?: string): Schem
   };
 }
 
-function text(description: string): Schema {
-  return { type: "string", description };
+function text(description: string, maxLength: number): Schema {
+  return { type: "string", description, maxLength };
 }
 
-function array(items: Schema, description: string): Schema {
-  return { type: "array", description, items };
+function array(items: Schema, max: number, description: string): Schema {
+  return { type: "array", description: `${description} At most ${max}.`, items, maxItems: max };
 }
 
 const SURFACE_IDS = SURFACES.map((s) => s.id);
@@ -103,72 +134,102 @@ const CATEGORY_IDS = CATEGORIES.map((c) => c.id);
 const CAPABILITY_IDS = CAPABILITIES.map((c) => c.id);
 
 export const PLAN_JSON_SCHEMA = closed({
-  appName: text("A short, memorable product name for the app, one or two words."),
+  appName: text("A short, memorable product name for the app, one or two words.", L.appName),
   message: text(
     "To the user, 1 to 3 sentences: what you understood (first turn) or what you changed (later turns), and the assumptions that matter most. Plain text.",
+    L.message,
   ),
   surfaces: array(
     { type: "string", enum: SURFACE_IDS },
+    L.surfaces,
     "Every part the app has: public (pages anyone opens, SEO), app (signed in), admin, api (public API).",
   ),
   category: { type: "string", enum: CATEGORY_IDS, description: "The closest of the 14 kinds." },
   capabilities: array(
     { type: "string", enum: CAPABILITY_IDS },
+    L.capabilities,
     "Built-in capabilities the app needs.",
   ),
   entities: array(
     closed({
-      name: text("PascalCase singular, e.g. Listing."),
+      name: text("PascalCase singular, e.g. Listing.", L.name),
       fields: array(
         closed({
-          name: text("camelCase, e.g. startingPrice. No id or timestamps: those are automatic."),
+          name: text(
+            "camelCase, e.g. startingPrice. No id or timestamps: those are automatic.",
+            L.name,
+          ),
           type: { type: "string", enum: [...FIELD_TYPES] },
           required: { type: "boolean" },
         }),
+        L.fields,
         "The entity's own fields.",
       ),
       relations: array(
         closed({
           kind: { type: "string", enum: [...RELATION_KINDS] },
-          entity: text("Another entity's name from this plan."),
+          entity: text("Another entity's name from this plan.", L.name),
         }),
+        L.relations,
         "Relations to other entities in this plan.",
       ),
     }),
-    "The data the app keeps, 3 to 12 entities.",
+    L.entities,
+    "The data the app keeps, usually 3 to 12 entities.",
   ),
   routes: array(
     closed({
-      path: text("Starts with /. Params in brackets, e.g. /listings/[id]."),
+      path: text("Starts with /. Params in brackets, e.g. /listings/[id].", L.path),
       kind: { type: "string", enum: [...ROUTE_KINDS] },
       surface: { type: "string", enum: SURFACE_IDS, description: "One of the plan's surfaces." },
-      purpose: text("What the page or endpoint is for, a few words."),
+      purpose: text("What the page or endpoint is for, a few words.", L.purpose),
     }),
+    L.routes,
     "Pages and API routes, grouped by surface by Studio.",
   ),
   flows: array(
     closed({
-      name: text("e.g. List an item."),
-      purpose: text("One sentence."),
-      steps: array({ type: "string" }, "Steps in order, a few words each."),
+      name: text("e.g. List an item.", L.name),
+      purpose: text("One sentence.", L.purpose),
+      steps: array(
+        { type: "string", maxLength: L.step },
+        L.steps,
+        "Steps in order, a few words each.",
+      ),
     }),
+    L.flows,
     "Multi-step flows (checkout, onboarding, listing an item).",
   ),
   questions: array(
     closed({
-      id: text("kebab-case, stable across turns."),
-      question: text("A question whose answer changes the design."),
-      why: text("What it changes, one sentence."),
+      id: text("kebab-case, stable across turns.", L.id),
+      question: text("A question whose answer changes the design.", L.question),
+      why: text("What it changes, one sentence.", L.why),
       options: array(
-        closed({ id: text("kebab-case."), label: text("A short answer.") }),
-        "2 to 5 options.",
+        closed({ id: text("kebab-case.", L.id), label: text("A short answer.", L.label) }),
+        L.options,
+        "At least 2.",
       ),
-      recommended: text("The id of the recommended option."),
+      recommended: text("The id of the recommended option.", L.id),
     }),
+    L.questions,
     "Domain questions still open: 2 to 7 on the first turn, only the unanswered or new ones later.",
   ),
-  assumptions: array({ type: "string" }, "What you assumed and the user may want to change."),
+  assumptions: array(
+    { type: "string", maxLength: L.assumption },
+    L.assumptions,
+    `What you assumed and the user may want to change. When the plan has ${L.assumptions} already and you add one, drop or merge the least important.`,
+  ),
 }) as Schema & { type: "object"; required: string[]; additionalProperties: false };
+
+/** The limits in words, for the planning prompt. */
+export function planLimitsNote(): string {
+  return [
+    `Stay within the schema's limits: At most ${L.assumptions} assumptions (when adding one, drop or merge the least important),`,
+    `${L.questions} questions, ${L.options} options a question, ${L.entities} entities, ${L.fields} fields an entity,`,
+    `${L.routes} routes and ${L.flows} flows. Anything past a limit is dropped.`,
+  ].join(" ");
+}
 
 // ---------------------------------------------------------------------------
 // Validation: strict, with the path of every problem
@@ -176,18 +237,7 @@ export const PLAN_JSON_SCHEMA = closed({
 
 export type Validated<T> = { ok: true; value: T } | { ok: false; errors: string[] };
 
-const LIMITS = {
-  appName: 60,
-  message: 2000,
-  name: 60,
-  purpose: 300,
-  question: 300,
-  why: 400,
-  label: 160,
-  assumption: 400,
-  step: 160,
-  id: 60,
-};
+const LIMITS = PLAN_LIMITS;
 
 const PASCAL = /^[A-Z][A-Za-z0-9]*$/;
 const CAMEL = /^[a-z][A-Za-z0-9]*$/;
@@ -201,6 +251,11 @@ function isObject(value: unknown): value is Json {
 
 interface Walker {
   errors: string[];
+  /**
+   * Claude's plan: a list past its limit keeps its first items and overlong prose is cut, so one
+   * extra assumption cannot fail every later turn. Edits and the saved plan stay strict.
+   */
+  lenient?: boolean;
 }
 
 /** The object's fields by name, or null after reporting why it is not one. */
@@ -222,6 +277,7 @@ function fieldsOf(w: Walker, value: unknown, path: string, keys: readonly string
   return complete ? value : null;
 }
 
+/** A name, id or path: cutting one would make a different one, so overlong is an error. */
 function str(w: Walker, value: unknown, path: string, max: number, allowEmpty = false): string {
   if (typeof value !== "string") {
     w.errors.push(`${path}: expected text`);
@@ -233,12 +289,23 @@ function str(w: Walker, value: unknown, path: string, max: number, allowEmpty = 
   return trimmed;
 }
 
+/** Prose only people read: in Claude's plan an overlong one is cut, with an ellipsis. */
+function prose(w: Walker, value: unknown, path: string, max: number, allowEmpty = false): string {
+  if (w.lenient !== true || typeof value !== "string" || value.trim().length <= max) {
+    return str(w, value, path, max, allowEmpty);
+  }
+  return `${value
+    .trim()
+    .slice(0, max - 1)
+    .trimEnd()}…`;
+}
+
 function arr(w: Walker, value: unknown, path: string, max: number): unknown[] {
   if (!Array.isArray(value)) {
     w.errors.push(`${path}: expected a list`);
     return [];
   }
-  if (value.length > max) w.errors.push(`${path}: more than ${max}`);
+  if (value.length > max && w.lenient !== true) w.errors.push(`${path}: more than ${max}`);
   return value.slice(0, max);
 }
 
@@ -273,7 +340,7 @@ function entityAt(w: Walker, value: unknown, path: string): PlanEntity | null {
     const problem = entityNameProblem(name);
     if (problem !== null) w.errors.push(`${path}.name: ${problem}`);
   }
-  const fields = arr(w, o.fields, `${path}.fields`, 40).map((item, i): PlanField => {
+  const fields = arr(w, o.fields, `${path}.fields`, LIMITS.fields).map((item, i): PlanField => {
     const at = `${path}.fields[${i}]`;
     const f = fieldsOf(w, item, at, ["name", "type", "required"]);
     if (f === null) return { name: "", type: "text", required: false };
@@ -295,7 +362,7 @@ function entityAt(w: Walker, value: unknown, path: string): PlanEntity | null {
     fields.map((f) => f.name),
     (i) => `${path}.fields[${i}].name`,
   );
-  const relations = arr(w, o.relations, `${path}.relations`, 20).map((item, i) => {
+  const relations = arr(w, o.relations, `${path}.relations`, LIMITS.relations).map((item, i) => {
     const at = `${path}.relations[${i}]`;
     const r = fieldsOf(w, item, at, ["kind", "entity"]);
     if (r === null) return { kind: "belongs-to" as const, entity: "" };
@@ -328,7 +395,7 @@ function checkRelations(
 function routeAt(w: Walker, value: unknown, path: string, surfaces: readonly Surface[]): PlanRoute {
   const o = fieldsOf(w, value, path, ["path", "kind", "surface", "purpose"]);
   if (o === null) return { path: "", kind: "page", surface: "public", purpose: "" };
-  const routePath = str(w, o.path, `${path}.path`, 200);
+  const routePath = str(w, o.path, `${path}.path`, LIMITS.path);
   const parsed = routePath === "" ? null : parseRoutePath(routePath);
   if (typeof parsed === "string") {
     w.errors.push(`${path}.path: ${JSON.stringify(routePath)} is not a route path: ${parsed}`);
@@ -341,7 +408,7 @@ function routeAt(w: Walker, value: unknown, path: string, surfaces: readonly Sur
     path: routePath,
     kind: oneOf(w, o.kind, `${path}.kind`, ROUTE_KINDS, "page or api"),
     surface,
-    purpose: str(w, o.purpose, `${path}.purpose`, LIMITS.purpose),
+    purpose: prose(w, o.purpose, `${path}.purpose`, LIMITS.purpose),
   };
 }
 
@@ -350,9 +417,9 @@ function flowAt(w: Walker, value: unknown, path: string): PlanFlow {
   if (o === null) return { name: "", purpose: "", steps: [] };
   return {
     name: str(w, o.name, `${path}.name`, LIMITS.name),
-    purpose: str(w, o.purpose, `${path}.purpose`, LIMITS.purpose),
-    steps: arr(w, o.steps, `${path}.steps`, 20).map((step, i) =>
-      str(w, step, `${path}.steps[${i}]`, LIMITS.step),
+    purpose: prose(w, o.purpose, `${path}.purpose`, LIMITS.purpose),
+    steps: arr(w, o.steps, `${path}.steps`, LIMITS.steps).map((step, i) =>
+      prose(w, step, `${path}.steps[${i}]`, LIMITS.step),
     ),
   };
 }
@@ -363,9 +430,16 @@ function questionAt(w: Walker, value: unknown, path: string): PlanQuestion {
   const id = str(w, o.id, `${path}.id`, LIMITS.id);
   if (id !== "" && !KEBAB.test(id))
     w.errors.push(`${path}.id: ${JSON.stringify(id)} is not kebab-case`);
-  const rawOptions = arr(w, o.options, `${path}.options`, 5);
+  const rawOptions = arr(w, o.options, `${path}.options`, LIMITS.options);
+  // Trimmed past the limit: the recommended option takes the last place kept.
+  if (w.lenient === true && Array.isArray(o.options) && o.options.length > LIMITS.options) {
+    const recommended = o.options.find(
+      (option, i) => i >= LIMITS.options && isObject(option) && Object.is(option.id, o.recommended),
+    );
+    if (recommended !== undefined) rawOptions[LIMITS.options - 1] = recommended;
+  }
   if (Array.isArray(o.options) && o.options.length < 2) {
-    w.errors.push(`${path}.options: expected 2 to 5, got ${o.options.length}`);
+    w.errors.push(`${path}.options: expected 2 to ${LIMITS.options}, got ${o.options.length}`);
   }
   const options = rawOptions.map((item, i) => {
     const at = `${path}.options[${i}]`;
@@ -373,7 +447,7 @@ function questionAt(w: Walker, value: unknown, path: string): PlanQuestion {
     if (option === null) return { id: "", label: "" };
     return {
       id: str(w, option.id, `${at}.id`, LIMITS.id),
-      label: str(w, option.label, `${at}.label`, LIMITS.label),
+      label: prose(w, option.label, `${at}.label`, LIMITS.label),
     };
   });
   unique(
@@ -387,8 +461,8 @@ function questionAt(w: Walker, value: unknown, path: string): PlanQuestion {
   }
   return {
     id,
-    question: str(w, o.question, `${path}.question`, LIMITS.question),
-    why: str(w, o.why, `${path}.why`, LIMITS.why, true),
+    question: prose(w, o.question, `${path}.question`, LIMITS.question),
+    why: prose(w, o.why, `${path}.why`, LIMITS.why, true),
     options,
     recommended,
   };
@@ -407,6 +481,11 @@ export interface PlanValidationOptions {
    * re-describe returns only what is new (PRD-154 step 5).
    */
   knownEntities?: readonly string[];
+  /**
+   * Claude's live answer only: a list past its limit is trimmed and overlong prose cut, instead
+   * of failing the turn. Anything read back from a file stays strict.
+   */
+  lenient?: boolean;
 }
 
 const PLAN_KEYS = PLAN_JSON_SCHEMA.required;
@@ -416,17 +495,17 @@ export function validatePlan(
   options: PlanValidationOptions = {},
 ): { ok: true; plan: ClaudePlan } | { ok: false; errors: string[] } {
   if (!isObject(value)) return { ok: false, errors: ["plan: expected an object"] };
-  const w: Walker = { errors: [] };
+  const w: Walker = { errors: [], lenient: options.lenient === true };
   const o = fieldsOf(w, value, "", PLAN_KEYS);
   if (o === null) return { ok: false, errors: w.errors };
 
   const surfaces = dedupe(
-    arr(w, o.surfaces, "surfaces", 4).map((s, i) =>
+    arr(w, o.surfaces, "surfaces", LIMITS.surfaces).map((s, i) =>
       oneOf(w, s, `surfaces[${i}]`, SURFACE_IDS, "a surface"),
     ),
   );
   if (Array.isArray(o.surfaces) && o.surfaces.length === 0) w.errors.push("surfaces: empty");
-  const rawEntities = arr(w, o.entities, "entities", 30);
+  const rawEntities = arr(w, o.entities, "entities", LIMITS.entities);
   const parsed = rawEntities.map((e, i) => entityAt(w, e, `entities[${i}]`));
   const entities = parsed.filter((e): e is PlanEntity => e !== null);
   unique(
@@ -439,10 +518,21 @@ export function validatePlan(
     ...rawEntities.map((e) => (isObject(e) && typeof e.name === "string" ? e.name.trim() : "")),
     ...(options.knownEntities ?? []),
   ];
+  // A relation to an entity trimmed past the limit goes with it.
+  const dropped = new Set(
+    (Array.isArray(o.entities) ? o.entities.slice(LIMITS.entities) : []).map((e) =>
+      isObject(e) && typeof e.name === "string" ? e.name.trim() : "",
+    ),
+  );
+  for (const entity of entities) {
+    entity.relations = entity.relations.filter(
+      (r) => names.includes(r.entity) || !dropped.has(r.entity),
+    );
+  }
   parsed.forEach((entity, i) => {
     if (entity !== null) checkRelations(w, [entity], names, `entities[${i}]`, false);
   });
-  const routes = arr(w, o.routes, "routes", 80).map((r, i) =>
+  const routes = arr(w, o.routes, "routes", LIMITS.routes).map((r, i) =>
     routeAt(w, r, `routes[${i}]`, surfaces),
   );
   unique(
@@ -450,16 +540,18 @@ export function validatePlan(
     routes.map((r) => r.path),
     (i) => `routes[${i}].path`,
   );
-  const flows = arr(w, o.flows, "flows", 20).map((f, i) => flowAt(w, f, `flows[${i}]`));
+  const flows = arr(w, o.flows, "flows", LIMITS.flows).map((f, i) => flowAt(w, f, `flows[${i}]`));
   unique(
     w,
     flows.map((f) => f.name),
     (i) => `flows[${i}].name`,
   );
   const min = options.minQuestions ?? 2;
-  const max = options.maxQuestions ?? 7;
-  if (Array.isArray(o.questions) && (o.questions.length < min || o.questions.length > max)) {
-    w.errors.push(`questions: expected ${min} to ${max}, got ${o.questions.length}`);
+  const max = options.maxQuestions ?? LIMITS.questions;
+  // Too few is a plan with nothing to ask; too many keeps the first ones when lenient.
+  const count = Array.isArray(o.questions) ? o.questions.length : 0;
+  if (Array.isArray(o.questions) && (count < min || (count > max && !w.lenient))) {
+    w.errors.push(`questions: expected ${min} to ${max}, got ${count}`);
   }
   const questions = arr(w, o.questions, "questions", Number.MAX_SAFE_INTEGER)
     .slice(0, max)
@@ -470,12 +562,12 @@ export function validatePlan(
     (i) => `questions[${i}].id`,
   );
   const plan: ClaudePlan = {
-    appName: str(w, o.appName, "appName", LIMITS.appName),
-    message: str(w, o.message, "message", LIMITS.message),
+    appName: prose(w, o.appName, "appName", LIMITS.appName),
+    message: prose(w, o.message, "message", LIMITS.message),
     surfaces,
     category: oneOf(w, o.category, "category", CATEGORY_IDS, "one of the 14 categories"),
     capabilities: dedupe(
-      arr(w, o.capabilities, "capabilities", 20).map((c, i) =>
+      arr(w, o.capabilities, "capabilities", LIMITS.capabilities).map((c, i) =>
         oneOf(w, c, `capabilities[${i}]`, CAPABILITY_IDS, "a capability"),
       ),
     ),
@@ -483,8 +575,8 @@ export function validatePlan(
     routes,
     flows,
     questions,
-    assumptions: arr(w, o.assumptions, "assumptions", 12).map((a, i) =>
-      str(w, a, `assumptions[${i}]`, LIMITS.assumption),
+    assumptions: arr(w, o.assumptions, "assumptions", LIMITS.assumptions).map((a, i) =>
+      prose(w, a, `assumptions[${i}]`, LIMITS.assumption),
     ),
   };
   return w.errors.length === 0 ? { ok: true, plan } : { ok: false, errors: w.errors };
@@ -627,6 +719,12 @@ export function planIssues(doc: PlanDoc): string[] {
 // A saved plan, checked as strictly as Claude's: plan.json is a file anything can edit
 // ---------------------------------------------------------------------------
 
+/**
+ * What a saved plan may hold. The service keeps within these (questions stop being added, a full
+ * queue refuses more), since a plan past them would not load and onboarding would start fresh.
+ */
+export const DOC_LIMITS = { questions: 40, pending: 100 } as const;
+
 const STATUSES: readonly PlanStatus[] = ["start", "planning", "planned", "manual", "handoff"];
 const ROLES: readonly ThreadEntry["role"][] = ["user", "claude", "note"];
 const ATTACHMENT_ID = /^[0-9a-f]{16}$/;
@@ -671,8 +769,8 @@ export function validatePlanDoc(value: unknown): PlanDoc | null {
   if (v.appName !== null && !isText(v.appName, LIMITS.appName)) return null;
   if (typeof v.appNameEdited !== "boolean" || typeof v.working !== "boolean") return null;
   if (!answersOk(v.answers) || !answersOk(v.prefill)) return null;
-  if (!isTextList(v.assumptions, 12, LIMITS.assumption)) return null;
-  if (!isTextList(v.pending, 100, 4_000)) return null;
+  if (!isTextList(v.assumptions, LIMITS.assumptions, LIMITS.assumption)) return null;
+  if (!isTextList(v.pending, DOC_LIMITS.pending, 4_000)) return null;
   if (v.note !== null && !isText(v.note, 2_000)) return null;
   if (
     !Array.isArray(v.attachments) ||
@@ -713,7 +811,7 @@ export function validatePlanDoc(value: unknown): PlanDoc | null {
     const h = v.handoff;
     if (!isObject(h) || !isText(h.at, 40) || !isText(h.message, 2_000)) return null;
   }
-  if (!Array.isArray(v.questions) || v.questions.length > 20) return null;
+  if (!Array.isArray(v.questions) || v.questions.length > DOC_LIMITS.questions) return null;
   for (const raw of v.questions) {
     if (!isObject(raw)) return null;
     const { answer, ...question } = raw;

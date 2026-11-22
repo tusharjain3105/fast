@@ -175,6 +175,206 @@ describe("h() - two way binding", () => {
 // Task 4: the control matrix
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// A bound control built inside a reactive branch: typing never rebuilds the branch
+// ---------------------------------------------------------------------------
+
+describe("h() - bind: does not subscribe the effect that builds the element", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
+
+  for (const [label, initial, typed] of [
+    ["bind:value on a textarea", "", "hello"],
+    ["bind:value on a number input", 1, "12"],
+  ] as const) {
+    it(`${label}: the branch builds once while the user types`, () => {
+      const box = state<unknown>(initial);
+      let builds = 0;
+      const branch = compute(() => {
+        builds++;
+        return label.includes("textarea")
+          ? h("textarea", { "bind:value": box })
+          : h("input", { type: "number", "bind:value": box });
+      });
+      const el = branch.value as HTMLInputElement;
+      const unsubscribe = branch.subscribe(() => {});
+      typeInto(el, typed);
+      expect(String(box.value)).toBe(typed);
+      expect(builds).toBe(1);
+      expect(branch.value).toBe(el);
+      unsubscribe();
+    });
+  }
+
+  it("bind:checked: toggling does not rebuild the branch", () => {
+    const on = state(false);
+    let builds = 0;
+    const branch = compute(() => {
+      builds++;
+      return h("input", { type: "checkbox", "bind:checked": on });
+    });
+    const el = branch.value as HTMLInputElement;
+    const unsubscribe = branch.subscribe(() => {});
+    toggle(el, true);
+    expect(on.value).toBe(true);
+    expect(builds).toBe(1);
+    unsubscribe();
+  });
+});
+
+// Every bind source and every control kind, built inside a compute branch: the branch never
+// depends on the bound signal, and the element still follows writes to it.
+describe("h() - bind: reads nothing tracked at bind time, for every source and control", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
+
+  type Source = { box: unknown; write(v: unknown): void };
+  const sources: [string, (initial: unknown) => Source][] = [
+    [
+      "a state() box",
+      (initial) => {
+        const box = state<unknown>(initial);
+        return { box, write: (v) => (box.value = v) };
+      },
+    ],
+    [
+      "an imported bare identifier (_bindSource over a state)",
+      (initial) => {
+        const box = state<unknown>(initial);
+        return {
+          box: _bindSource("app.tsx:1:1", "value", () => box),
+          write: (v) => (box.value = v),
+        };
+      },
+    ],
+    [
+      "a store member (_bindSource wrapper)",
+      (initial) => {
+        const s = store({ v: initial as unknown });
+        return {
+          box: _bindSource(
+            "app.tsx:1:1",
+            "value",
+            () => s.v,
+            (v) => {
+              s.v = v;
+            },
+            () => s,
+          ),
+          write: (v) => {
+            s.v = v;
+          },
+        };
+      },
+    ],
+    [
+      "a form() field",
+      (initial) => {
+        const f = form({ fields: { v: { value: initial as string } } });
+        const field = f.v as unknown as { value: unknown };
+        return { box: field, write: (v) => (field.value = v) };
+      },
+    ],
+  ];
+
+  type Control = {
+    initial: unknown;
+    next: unknown;
+    make(box: unknown): Node;
+    shows(el: Element): unknown;
+    expected: unknown;
+  };
+  const options = (): Node[] => [
+    h("option", { value: "a" }, "A") as Node,
+    h("option", { value: "b" }, "B") as Node,
+  ];
+  const controls: [string, Control][] = [
+    [
+      "text input",
+      {
+        initial: "a",
+        next: "z",
+        make: (box) => h("input", { "bind:value": box }),
+        shows: (el) => (el as HTMLInputElement).value,
+        expected: "z",
+      },
+    ],
+    [
+      "textarea",
+      {
+        initial: "a",
+        next: "z",
+        make: (box) => h("textarea", { "bind:value": box }),
+        shows: (el) => (el as HTMLTextAreaElement).value,
+        expected: "z",
+      },
+    ],
+    [
+      "checkbox",
+      {
+        initial: false,
+        next: true,
+        make: (box) => h("input", { type: "checkbox", "bind:checked": box }),
+        shows: (el) => (el as HTMLInputElement).checked,
+        expected: true,
+      },
+    ],
+    [
+      "radio",
+      {
+        initial: "a",
+        next: "b",
+        make: (box) => h("input", { type: "radio", value: "b", "bind:checked": box }),
+        shows: (el) => (el as HTMLInputElement).checked,
+        expected: true,
+      },
+    ],
+    [
+      "select",
+      {
+        initial: "a",
+        next: "b",
+        make: (box) => h("select", { "bind:value": box }, ...options()),
+        shows: (el) => (el as HTMLSelectElement).value,
+        expected: "b",
+      },
+    ],
+    [
+      "select multiple",
+      {
+        initial: ["a"],
+        next: ["a", "b"],
+        make: (box) => h("select", { multiple: true, "bind:value": box }, ...options()),
+        shows: (el) =>
+          Array.from((el as HTMLSelectElement).options)
+            .filter((o) => o.selected)
+            .map((o) => o.value),
+        expected: ["a", "b"],
+      },
+    ],
+  ];
+
+  for (const [sourceLabel, makeSource] of sources) {
+    for (const [controlLabel, control] of controls) {
+      it(`${sourceLabel}, ${controlLabel}: builds once, and follows writes to the signal`, () => {
+        const source = makeSource(control.initial);
+        let builds = 0;
+        const branch = compute(() => {
+          builds++;
+          return control.make(source.box);
+        });
+        const el = branch.value as Element;
+        const unsubscribe = branch.subscribe(() => {});
+        source.write(control.next);
+        expect(builds).toBe(1);
+        expect(branch.value).toBe(el);
+        expect(control.shows(el)).toEqual(control.expected);
+        unsubscribe();
+      });
+    }
+  }
+});
+
 describe("h() - control matrix", () => {
   beforeEach(() => _setSSR(false));
   afterEach(() => _setSSR(true));

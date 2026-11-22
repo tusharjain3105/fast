@@ -8,6 +8,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -45,22 +46,26 @@ function emptyFolder(): string {
   return root;
 }
 
-function pathWith(fake: boolean): string {
+function pathWith(fake: boolean, env: Record<string, string> = {}): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "fast-fake-bin-")));
   cleanup.push(dir);
   if (fake) {
     const bin = join(dir, "claude");
     // A planning turn takes a moment, so the working states are visible.
-    writeFileSync(
-      bin,
-      `#!/bin/sh\nexport FAKE_CLAUDE_DELAY_MS=600\nexec "${BUN}" "${FAKE}" "$@"\n`,
-    );
+    const exports = Object.entries({ FAKE_CLAUDE_DELAY_MS: "600", ...env })
+      .map(([key, value]) => `export ${key}='${value}'\n`)
+      .join("");
+    writeFileSync(bin, `#!/bin/sh\n${exports}exec "${BUN}" "${FAKE}" "$@"\n`);
     chmodSync(bin, 0o755);
   }
   return [dir, dirname(BUN), "/usr/bin", "/bin"].join(":");
 }
 
-async function startStudio(fakeClaude: boolean, root = emptyFolder()): Promise<Studio> {
+async function startStudio(
+  fakeClaude: boolean,
+  root = emptyFolder(),
+  claudeEnv: Record<string, string> = {},
+): Promise<Studio> {
   // No local Fast release here, so Build it stops before it writes anything: this spec is about
   // the plan; tests/e2e/studio-build.spec.ts builds one.
   const home = realpathSync(mkdtempSync(join(tmpdir(), "fast-onboarding-home-")));
@@ -69,7 +74,7 @@ async function startStudio(fakeClaude: boolean, root = emptyFolder()): Promise<S
     cwd: root,
     env: {
       ...process.env,
-      PATH: pathWith(fakeClaude),
+      PATH: pathWith(fakeClaude, claudeEnv),
       FAST_HOME: home,
       FORCE_COLOR: "0",
       FAST_NO_OPEN: "1",
@@ -275,6 +280,171 @@ test.describe("Studio onboarding with Claude", () => {
     await expect(blueprint).toBeVisible();
     await noSidewaysScroll(page);
     await shot(page, "conversation-390");
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("Studio onboarding never sticks", () => {
+  let studio: Studio;
+  test.beforeAll(async () => {
+    // A plan already at 12 assumptions, and a later turn that keeps them and adds a 13th: the
+    // live session that stuck. The later turn is slow, so its pending answers can be counted.
+    const plans = join(REPO, "packages", "cli", "tests", "fixtures", "claude-plan");
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "fast-onboarding-plans-")));
+    cleanup.push(dir);
+    const withAssumptions = (file: string, count: number): string => {
+      const result = JSON.parse(readFileSync(join(plans, file), "utf8")) as {
+        structured_output: { assumptions: string[] };
+      };
+      result.structured_output.assumptions = Array.from(
+        { length: count },
+        (_, i) => `Assumed ${i + 1}`,
+      );
+      const out = join(dir, file);
+      writeFileSync(out, JSON.stringify(result));
+      return out;
+    };
+    studio = await startStudio(true, emptyFolder(), {
+      FAKE_CLAUDE_DELAY_MS: "2500",
+      FAKE_CLAUDE_PLAN: withAssumptions("collectibles.json", 12),
+      FAKE_CLAUDE_PLAN_UPDATE: withAssumptions("collectibles-update.json", 13),
+    });
+  });
+  test.afterAll(async () => {
+    await studio.stop();
+  });
+
+  test("an option clicked rapidly is one answer, and a 13th assumption still updates the plan", async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    const errors = collectErrors(page);
+    const answers: string[] = [];
+    page.on("request", (r) => {
+      if (r.method() === "POST" && r.url().endsWith("/api/plan/answer")) answers.push(r.url());
+    });
+    await page.setViewportSize({ width: 1440, height: 980 });
+    await page.goto(studio.url);
+    await page.getByRole("textbox", { name: "Describe your app" }).fill(COLLECTIBLES);
+    await page.getByRole("button", { name: "Start building" }).click();
+    const conversation = page.getByRole("region", { name: "Conversation" });
+    const first = conversation.getByRole("group", { name: "How should auctions run?" });
+    await expect(first).toBeVisible({ timeout: 60_000 });
+
+    // Three rapid clicks: the button is disabled from the first, so one request goes out.
+    await first.getByRole("button", { name: /Timed lots/ }).click({ clickCount: 3 });
+    await expect(page.getByText(/Updating the blueprint with your answer/)).toBeVisible();
+    expect(answers).toHaveLength(1);
+    // The same answer sent again (a second tab, a retried request) changes nothing.
+    await page.evaluate(async () => {
+      const body = JSON.stringify({ question: "auction-format", option: "timed-lots" });
+      const send = (): Promise<Response> =>
+        fetch("/api/plan/answer", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body,
+        });
+      await Promise.all([send(), send()]);
+    });
+    const label = "Timed lots, each with its own end time";
+    await expect(conversation.locator(".ob-user").filter({ hasText: label })).toHaveCount(1);
+    const during = await page.evaluate(async () => {
+      const res = await fetch("/api/plan");
+      return ((await res.json()) as { plan: { pending: string[]; working: boolean } }).plan;
+    });
+    expect(during.working).toBe(true);
+    expect(during.pending).toHaveLength(1);
+
+    // The later turn returns 13 assumptions: trimmed to 12, the plan still updates.
+    const blueprint = page.getByRole("region", { name: "Live blueprint" });
+    await expect(
+      blueprint.getByRole("button", { name: "Authentication, new. Edit", exact: true }),
+    ).toBeVisible({ timeout: 60_000 });
+    await expect(conversation.getByText(/Done: lots above \$500/)).toBeVisible();
+    await expect(conversation.getByText(/could not update the plan/)).toHaveCount(0);
+    await expect(blueprint.getByText("12 assumptions by Claude")).toBeVisible();
+    const after = await page.evaluate(async () => {
+      const res = await fetch("/api/plan");
+      return ((await res.json()) as { plan: { pending: string[]; assumptions: string[] } }).plan;
+    });
+    expect(after.pending).toEqual([]);
+    expect(after.assumptions).toHaveLength(12);
+    expect(errors).toEqual([]);
+  });
+});
+
+test.describe("Studio onboarding: the conversation keeps focus and scroll", () => {
+  let studio: Studio;
+  test.beforeAll(async () => {
+    studio = await startStudio(true);
+  });
+  test.afterAll(async () => {
+    await studio.stop();
+  });
+
+  test("typing keeps the reply box focused, and plan updates never move the thread", async ({
+    page,
+  }) => {
+    test.setTimeout(180_000);
+    const errors = collectErrors(page);
+    await page.setViewportSize({ width: 1440, height: 980 });
+    await page.goto(studio.url);
+    await page.getByRole("textbox", { name: "Describe your app" }).fill(COLLECTIBLES);
+    await page.getByRole("button", { name: "Start building" }).click();
+    const conversation = page.getByRole("region", { name: "Conversation" });
+    await expect(conversation.locator(".ob-question")).toHaveCount(1, { timeout: 60_000 });
+
+    // Each keystroke used to rebuild the conversation, so the box lost focus after one letter.
+    const box = page.getByRole("textbox", { name: "Reply to Claude" });
+    const typeAndCheck = async (text: string): Promise<void> => {
+      await box.click();
+      await box.evaluate((el) => ((el as HTMLElement & { marked?: boolean }).marked = true));
+      await page.keyboard.type(text);
+      const state = await box.evaluate((el) => ({
+        same: (el as HTMLElement & { marked?: boolean }).marked === true,
+        focused: document.activeElement === el,
+      }));
+      expect(state).toEqual({ same: true, focused: true });
+    };
+    await typeAndCheck("Grader above");
+    // While a later turn runs and plan updates arrive, too.
+    await conversation.locator(".ob-question").getByRole("button").first().click();
+    await expect(page.getByText(/Updating the blueprint/)).toBeVisible();
+    await typeAndCheck(" $500, please.");
+    await expect(box).toHaveValue("Grader above $500, please.");
+    await expect(page.getByText(/Updating the blueprint/)).toBeHidden({ timeout: 60_000 });
+    await box.fill("");
+
+    // A short window so the thread scrolls.
+    await page.setViewportSize({ width: 1440, height: 420 });
+    const thread = conversation.locator(".ob-thread");
+    const scroll = (): Promise<{ top: number; bottom: number }> =>
+      thread.evaluate((t) => ({ top: t.scrollTop, bottom: t.scrollHeight - t.clientHeight }));
+    expect((await scroll()).bottom).toBeGreaterThan(100);
+
+    // Mid-thread: an unrelated plan update (a rename) leaves it where it is.
+    const middle = Math.floor((await scroll()).bottom / 2);
+    await thread.evaluate((t, at) => (t.scrollTop = at), middle);
+    await page.evaluate(() =>
+      fetch("/api/plan/name", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "Renamed" }),
+      }),
+    );
+    await expect(page.getByRole("button", { name: "Renamed. Rename" })).toBeVisible();
+    expect((await scroll()).top).toBe(middle);
+
+    // At the bottom: a new message from Claude is followed.
+    await thread.evaluate((t) => (t.scrollTop = t.scrollHeight));
+    await box.fill("Add a watchlist");
+    await page.keyboard.press("Enter");
+    await expect(page.getByText(/Updating the blueprint/)).toBeHidden({ timeout: 60_000 });
+    await expect(conversation.getByText(/Done: lots above \$500/).last()).toBeVisible();
+    await expect.poll(async () => {
+      const now = await scroll();
+      return now.bottom - now.top;
+    }).toBeLessThan(2);
     expect(errors).toEqual([]);
   });
 });

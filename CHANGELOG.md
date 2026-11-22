@@ -8,6 +8,8 @@ in a collapsed Commits list. `bun run release` turns the Unreleased section into
 
 ## Unreleased
 
+## v0.3.0 (2026-11-20)
+
 ### Security
 
 - **Shields from Fast's signed advisory feed (PRD-159).** `fast start` and `fast dev` refuse
@@ -16,6 +18,115 @@ in a collapsed Commits list. `bun run release` turns the Unreleased section into
   and caches it in `.fast/cache/advisories.json`. Turn it off with `security.autoPatch: false` or
   `FAST_ADVISORY_FEED=off`. No production key is pinned yet, so no feed is trusted or fetched until
   the feed goes live. See `docs/security/patches.mdx`.
+
+<details><summary>Commits</summary>
+
+- Merge pull request #63 from tusharjain3105/feat/prd-153-targeted
+- bench(server): list elysia-batteries before elysia-secure-batteries (PRD-153)
+- docs(prds): PRD-153 targeted fixes: results, equal-security ledger, task 3 passes
+- bench(server): Elysia with equal security, security conformance, three rows (PRD-153)
+- bench(server): like-for-like row and a CPU-per-request guard (PRD-153)
+- perf(cli): a pattern route reads its pathname without parsing the URL (PRD-153)
+- perf(cli): pages under middleware take the compiled page path (PRD-153)
+- docs(prds): PRD-153 re-planned around the ledger's measured costs
+- Merge pull request #62 from tusharjain3105/feat/prd-153-ledger
+- docs(prds): PRD-153 cost ledger: stop for the compiled pipeline as planned
+- bench(server): ledger groups, JSON body prototype and the profile pass (PRD-153)
+- bench(server): PRD-153 cost ledger harness, CPU per request with per-stage ablations
+- docs(prds): PRD-153 re-planned as a compiled route pipeline, cost ledger first
+- Merge pull request #61 from tusharjain3105/feat/prd-153-round2
+- docs(prds): PRD-153 round 2 solution note, PRD-68 points to it
+- perf(cli): a handler under middleware is answered from Bun's match, inside the chain (PRD-153)
+- perf(cli): a bodied request CSRF and the cap pass is answered in one closure (PRD-153)
+- perf(core): middleware dispatch hands promises on instead of awaiting per layer (PRD-153)
+- perf(cli): a pattern route's handler is answered from Bun's match, not the whole table (PRD-153)
+- Merge pull request #60 from tusharjain3105/fix/bench-conformance
+- fix(bench): read Fast's chunk hashes as zeros in server conformance, report exclusions
+- Merge pull request #59 from tusharjain3105/feat/prd-154-entry
+- docs(prds): PRD-154 Enter defaults to Studio, confirmed by the user
+- fix(cli): every workbench area leaves room for the floating Claude bar (PRD-154 step 5 review)
+- docs(prds): PRD-154 step 5 done, solution note
+- docs: Studio entry from bun create fast, Project settings, and Studio in PRODUCT.md (PRD-154 step 5)
+- feat(cli): Project settings in the workbench (PRD-154 step 5)
+- feat(cli): Project settings re-describe, and Studio's base gets onboarding (PRD-154 step 5)
+- feat(create-fast): ask Build in Studio or in the terminal (PRD-154 step 5)
+- Merge pull request #58 from tusharjain3105/feat/prd-159-patch-cli
+- docs: fast patch reference, drift, and the going-live checklist (PRD-159 task 5, not done)
+- feat(studio): show advisory and patch drift lines in Studio's status (PRD-159 FR5)
+- feat(cli): fast patch lists advisories and moves @fast/* to the fix (PRD-159 FR5)
+- Merge pull request #57 from tusharjain3105/feat/prd-159-shields
+- docs: shield review fixes, fast dev reads the feed (CHANGELOG), PRD-159 solution note
+- fix(cli): shield stage review fixes (PRD-159 FR4)
+- fix(core): shield review fixes in matching (PRD-159 FR4)
+- test(e2e-prod): a critical shield from a test-key-signed feed; docs and PRD-159 task 4 done
+- feat(cli): shields at the request boundary of fast start and fast dev (PRD-159 FR4)
+- feat(core): shield matching from the verified feed (PRD-159 FR4)
+- Merge pull request #56 from tusharjain3105/feat/prd-159-swap
+- fix(cli): verified in-memory overlay, confirmed loads, health for load balancers (PRD-159 FR3)
+- fix(cli): patch store review fixes (PRD-159 FR3)
+- docs: security patches page, deploy kit patches volume, PRD-159 task 3 done
+- feat(cli): fast start supervises workers and swaps in patches with no downtime (PRD-159 FR3)
+- feat(cli): download, check and unpack patch releases (PRD-159 FR3)
+- feat(core): patch selection, loader updates and the test key hook (PRD-159 FR3)
+- Merge pull request #55 from tusharjain3105/feat/prd-159-autopatch
+- docs(prds): PRD-159 review fixes in the solution note
+- fix(cli): one @fast/core per server, sign-in stub on the binary, exact boot shim match (PRD-159)
+- fix(core): advisory feed review fixes (PRD-159)
+- docs(prds): PRD-159 autoPatch critical default documented, hardening and PM answers in the solution note
+- fix(create-fast): @fast/cli is a dependency, so a production install starts the server bundle (PRD-159)
+- fix(core): harden the advisory feed per security review (PRD-159)
+- docs(prds): PRD-159 tasks 1 and 2 done, solution note
+- feat(cli): fast start checks the advisory feed in the background (PRD-159)
+- feat(config): security.autoPatch typed and validated (PRD-159 FR5)
+- feat(core): signed advisory feed verifier, loader and signing script (PRD-159 FR2)
+- feat(cli): fast build keeps @fast/* out of the server bundle (PRD-159 FR1)
+- Merge pull request #54 from tusharjain3105/prd/159-review
+- docs(prds): PRD-159 takes the plan security review's hardening
+- Merge pull request #53 from tusharjain3105/feat/prd-154-build
+- docs(prds): PRD-154 step 4 done, solution note
+- feat(cli): Studio's dev server runs in a sandbox (PRD-154 review)
+- fix(cli): a build's dev sign-in works only in the dev server Studio starts
+- fix(cli): a build's sign-in is dev-only and production refuses it (PRD-154 review, MEDIUM)
+- fix(cli): Studio turns may not edit CLAUDE.md, .gitignore or the dev server's state (PRD-154 review)
+- fix(core): a pinned flow version runs only the code stored for it (PRD-154 review, MEDIUM)
+- fix(cli): checkpoints and the build screen keep .env values out (PRD-154 review, MEDIUM/LOW)
+- fix(cli): the build diff reads paths literally and never through a link (PRD-154 review, LOW)
+- fix(cli): Studio's checks after a build turn run in a sandbox (PRD-154 review, HIGH)
+- fix(cli): Studio keeps its state outside the app (PRD-154 review, HIGH)
+- feat(cli): Studio hides the app's .env values in what it shows and keeps (PRD-154 step 4 review)
+- fix(cli): sandboxed commands in a Studio turn may read .env (PRD-154 step 4 review)
+- chore: ignore test-results-keep/
+- fix(cli): Studio runs the app's own fast dev (PRD-154 step 4 review)
+- fix(cli): the client bundle audit never stats a file it skips
+- fix(cli): Studio turns can build and migrate the app (PRD-154 step 4 review)
+- docs: Studio's Build it, Viewing as and History (PRD-154 step 4)
+- feat(cli): the build screen, Viewing as and History in the workbench (PRD-154 step 4)
+- feat(cli): Build it builds the plan on a branch with Claude, then checks it itself (PRD-154 step 4)
+- feat(cli): dev-only role sign-in for Studio's app frame (PRD-154 step 4)
+- feat(cli): build branches, keep, discard, undo, rewind and preview in git (PRD-154 step 4)
+- feat(cli): share create-fast's blank scaffold as a function (PRD-154 step 4)
+- Merge pull request #52 from tusharjain3105/prd/159-autopatch
+- docs(prds): PRD-159 becomes autopatch, with the user's feed and key decisions
+- Merge pull request #51 from tusharjain3105/prd/159-deploy-table
+- docs(prds): PRD-159 says what layer 0 saves per deployment kind
+- Merge pull request #50 from tusharjain3105/prd/159-security-patches
+- docs(prds): PRD-159 security fixes reach running apps without a redeploy
+- Merge pull request #49 from tusharjain3105/feat/prd-154-onboarding
+- docs(prds): PRD-154 step 3 done, solution note
+- fix(cli): hold attachments to their type's limit and never write through a link (PRD-154 review 6)
+- fix(cli): Stop during the first planning turn returns to the prompt (PRD-154 review 5)
+- fix(cli): revalidate the saved onboarding plan on load (PRD-154 review 4)
+- fix(cli): refuse blueprint edits while Claude updates the plan (PRD-154 review 3)
+- fix(cli): drop a planning turn's outcome once its plan was reset (PRD-154 review 2)
+- fix(cli): refuse plan names and paths the build tools could not write (PRD-154 review 1)
+- docs: fast studio onboarding
+- feat(cli): AI-native onboarding in fast studio
+- feat(cli): onboarding service with a persisted, resumable plan
+- feat(cli): read-only describe-first planning turn
+- feat(cli): onboarding question graph and plan schema
+- Merge pull request #48 from tusharjain3105/chore/release-0.2.3
+
+</details>
 
 ## v0.2.3 (2026-11-08)
 

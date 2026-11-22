@@ -69,6 +69,23 @@ export async function act<T extends object>(
   }
 }
 
+/** The choice being sent: its card shows it chosen and takes no other click until Studio answers. */
+export const answering = state<{ question: string; choice: string } | null>(null);
+
+export async function answerQuestion(
+  question: string,
+  choice: { option: string } | { later: true },
+): Promise<void> {
+  if (answering.value !== null) return;
+  answering.value = { question, choice: "option" in choice ? choice.option : "later" };
+  try {
+    // Held until the new plan is in, so the answered card never takes a click again.
+    if ((await act("answer", { question, ...choice })) !== null) await loadPlan();
+  } finally {
+    answering.value = null;
+  }
+}
+
 export async function startPlanning(): Promise<void> {
   if (busy.value) return;
   busy.value = true;

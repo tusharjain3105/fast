@@ -38,6 +38,7 @@ import {
   type Proposal,
   routeKey,
   settingsFile,
+  validateSettings,
 } from "../src/studio/settings";
 import { writeStateFile } from "../src/studio/state-dir";
 import {
@@ -377,6 +378,20 @@ describe("settings: re-describe with the planner", () => {
     await settings.settled();
     expect(settings.view().status).toBe("idle");
     expect(settings.view().error).toContain("not signed in");
+  });
+
+  it("a saved proposal over a plan limit is refused on load, not trimmed", async () => {
+    const h = await harness();
+    expect(await h.settings.propose("We now also want comments on todos.")).toEqual({ ok: true });
+    await h.settings.settled();
+    const saved = JSON.parse(readFileSync(settingsFile(h.root), "utf8")) as {
+      proposal: { plan: { assumptions: string[] } };
+    };
+    expect(validateSettings(saved)).not.toBeNull();
+    saved.proposal.plan.assumptions = Array.from({ length: 13 }, (_, i) => `Assumed ${i + 1}`);
+    expect(validateSettings(saved)).toBeNull();
+    writeStateFile(settingsFile(h.root), JSON.stringify(saved));
+    expect(loadSettings(h.root).proposal).toBeNull();
   });
 
   it("a settings file that is not valid reads as empty; one saved mid-turn reads back idle", async () => {
