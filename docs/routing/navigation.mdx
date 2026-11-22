@@ -128,6 +128,8 @@ now; write `activeClass="cls"`. `fast dev` prints one hint when it sees a `data-
 
 Writing `url.href` navigates too, which is occasionally handier than calling `navigate`.
 
+To link to another page of the app by a typed value rather than a string, use [`routes`](linking-with-routes.mdx): `<a href={routes.about}>` and `navigate(routes.blogs.slug({ slug }))`.
+
 To change only the query string (a search box, a page number, a filter), use [`searchParam()`](search-params.mdx) rather than `navigate()`: it writes the URL without a navigation or a loader call, types the value, and debounces typing.
 
 Guards, typically in the route config:

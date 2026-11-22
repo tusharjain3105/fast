@@ -1,4 +1,4 @@
-import { state } from "@fast/core";
+import { routes, state } from "@fast/core";
 
 // Home page. The component runs once; only the text nodes that read `count` and
 // `name` update. `bind:value={name}` binds the input both ways: typing writes the signal.
@@ -57,7 +57,7 @@ export default function Page() {
         }}
       />
 
-      <a href="/about" style={{ color: "#38bdf8" }}>
+      <a href={routes.about.index} style={{ color: "#38bdf8" }}>
         Go to About →
       </a>
     </main>

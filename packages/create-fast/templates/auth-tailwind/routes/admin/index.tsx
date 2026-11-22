@@ -1,3 +1,4 @@
+import { routes } from "@fast/core";
 import { CSRF_FIELD, csrfToken } from "@fast/core/server";
 
 import { Button } from "../_ui/button";
@@ -23,7 +24,7 @@ export default function Admin({ data }: PageProps<typeof loader>) {
       <CardTitle>Admin</CardTitle>
       <CardBody>
         <p className="mb-4 text-sm">Only a logged-in caller gets this far.</p>
-        <form method="post" action="/logout">
+        <form method="post" action={routes.logout}>
           <input type="hidden" name={CSRF_FIELD} value={data.csrf} />
           <Button type="submit" variant="outline">
             Log out

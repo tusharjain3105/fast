@@ -335,6 +335,22 @@ Only `index` adds no URL segment. Any other filename, `page` and `route` include
 
 `routes/` is the default; `fast.config.ts` `routesDir` names another directory (`routesDir: "pages"` keeps an older app as it was). A `_`-prefixed file or folder is not a route; a URL starting with `_` is served by `export const path = "/_health"` in a normally named file. Paths starting with `/__` are reserved for Fast's dev tools.
 
+### Links as typed values: `routes` (PRD-161)
+```tsx
+import { routes } from "@fast/core";
+
+<a href={routes.about}>About</a>                        // "/about"       (routes/about.tsx)
+<a href={routes.blogs.index}>Blog</a>                   // "/blogs"       (routes/blogs/index.tsx)
+<a href={routes.blogs.slug({ slug })}>Post</a>          // "/blogs/<slug>" (routes/blogs/[slug].tsx), encoded
+routes.blogs.slug({ slug }, { query: { ref: "nav" }, hash: "comments" });
+```
+Keys come from the file path, one camelCase level per file or folder (`contact-me.tsx` is
+`routes.contactMe`); groups and `_` files add nothing; a file beside a same-named folder is its
+`index`; `export const path` sets the value, not the key. Generated from the same scan as `RouteMap`
+into `.fast/routes.d.ts`, so a renamed page is a `tsc` error at every link. Two files with one key
+refuse naming both. An app that never imports `routes` ships no map; `routes.typedObject: false`
+turns it off. See `docs/routing/linking-with-routes.mdx`.
+
 ### Native `<a>` tag — enhanced by compiler
 ```tsx
 <a href="/dashboard" prefetch priority="high" activeClass="active">

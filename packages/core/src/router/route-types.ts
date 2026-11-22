@@ -24,7 +24,10 @@ export type ParamsOf<P extends string> = string extends P
     ? Record<string, never>
     : Flatten<CollectParams<P>>;
 
-/** Mapped route ids once `.fast/routes.d.ts` exists; any string before that. */
+/**
+ * Mapped route ids once `.fast/routes.d.ts` exists; any string before that. A pattern, not a URL:
+ * to link to a route, build it with `routes` (docs/routing/linking-with-routes.mdx).
+ */
 export type RoutePath = [keyof RouteMap] extends [never] ? string : Extract<keyof RouteMap, string>;
 
 type ParamsFor<P> = P extends string ? ParamsOf<P> : Record<string, string | string[]>;

@@ -1,6 +1,6 @@
 // Root layout: mounts once and wraps every page. Imports the Tailwind stylesheet.
 import "./global.css";
-import { type LayoutProps, Show, state } from "@fast/core";
+import { type LayoutProps, routes, Show, state } from "@fast/core";
 
 // The server marks the current page's link aria-current="page", and the browser moves the mark
 // as you navigate, so the aria-[current=page] classes highlight where you are.
@@ -31,29 +31,29 @@ export default function RootLayout({ children }: LayoutProps) {
       headers: { "content-type": "application/json" },
       body: "{}",
     }).catch(() => undefined);
-    window.location.href = "/";
+    window.location.href = routes.index;
   }
 
   return (
     <div className="min-h-screen bg-background text-foreground" onMount={() => void loadUser()}>
       <nav className="flex items-center gap-4 border-b border-border px-6 py-3 text-sm">
-        <a href="/" className="font-semibold" data-testid="nav-home">
+        <a href={routes.index} className="font-semibold" data-testid="nav-home">
           ⚡ Fast Blog
         </a>
         <div className="ml-auto flex items-center gap-4">
           <Show
             when={email.value !== null}
             fallback={
-              <a href="/login" className={navLinkClass} data-testid="nav-login">
+              <a href={routes.login.index} className={navLinkClass} data-testid="nav-login">
                 Sign in
               </a>
             }
           >
             <span className="flex items-center gap-4" data-testid="nav-authed">
-              <a href="/new" className={navLinkClass} data-testid="nav-new">
+              <a href={routes.new.index} className={navLinkClass} data-testid="nav-new">
                 Write
               </a>
-              <a href="/drafts" className={navLinkClass} data-testid="nav-drafts">
+              <a href={routes.drafts.index} className={navLinkClass} data-testid="nav-drafts">
                 Drafts
               </a>
               <span className="text-muted-foreground" data-testid="nav-user">
