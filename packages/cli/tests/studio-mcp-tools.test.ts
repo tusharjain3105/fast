@@ -261,6 +261,11 @@ describe("list_routes(): the route table", () => {
 describe("read_schema(): entities from db/index.ts", () => {
   it("reads table() and column builders without running the app", async () => {
     const dir = baseApp("shop", ["db"]);
+    // The pre-PRD-162 todos schema, written here so the template can move on without this test.
+    writeFileSync(
+      join(dir, "db", "index.ts"),
+      'import { column, createDb, table } from "@fast/core/server";\n\nexport default createDb({\n  url: "app.db",\n  schema: {\n    todos: table("todos", {\n      id: column.integer().primaryKey().autoIncrement(),\n      title: column.text().notNull(),\n      done: column.integer(),\n    }),\n  },\n});\n',
+    );
     const { data } = await call(context(dir), "read_schema");
     expect(data).toEqual({
       source: "db/index.ts",
@@ -912,6 +917,74 @@ describe("create_entity(): PRD-162 column kinds and references", () => {
       expect({ fields, error: refused.isError }).toEqual({ fields, error: true });
       expect(refused.text).toContain(message);
     }
+  });
+
+  // Review follow-ups, task 3.
+  function dbApp(source: string): string {
+    const dir = baseApp("review");
+    mkdirSync(join(dir, "db"), { recursive: true });
+    writeFileSync(join(dir, "db", "index.ts"), source);
+    return dir;
+  }
+
+  it("refuses a table whose key, name or binding an existing entry already uses", async () => {
+    const head = 'import { column, createDb, table } from "@fast/core/server";\n\n';
+    for (const [source, name] of [
+      // An aliased key: tags already names legacy_tags.
+      [
+        `${head}const legacy = table("legacy_tags", { id: column.integer().primaryKey() });\n\nexport default createDb({\n  url: "a.db",\n  schema: {\n    tags: legacy,\n  },\n});\n`,
+        "tag",
+      ],
+      // The binding orderItems is taken by another table.
+      [
+        `${head}const orderItems = table("lines", { id: column.integer().primaryKey() });\n\nexport default createDb({\n  url: "a.db",\n  schema: {\n    lines: orderItems,\n  },\n});\n`,
+        "orderItem",
+      ],
+      // A key that is not a table the reader understands still takes the name.
+      [
+        `${head}import { posts as imported } from "./other";\n\nexport default createDb({\n  url: "a.db",\n  schema: {\n    posts: imported,\n  },\n});\n`,
+        "post",
+      ],
+    ] as const) {
+      const dir = dbApp(source);
+      const result = await call(context(dir), "create_entity", { name, fields: [] });
+      expect({ name, error: result.isError }).toEqual({ name, error: true });
+      expect(result.text).toContain("already");
+      expect(read(dir, "db/index.ts")).toBe(source);
+    }
+  });
+
+  it("adds the comma before a trailing comment on the last schema entry", async () => {
+    const dir = dbApp(
+      'import { column, createDb, table } from "@fast/core/server";\n\nexport default createDb({\n  url: "a.db",\n  schema: {\n    posts: table("posts", { id: column.integer().primaryKey() }) // last\n  },\n});\n',
+    );
+    const result = await call(context(dir), "create_entity", { name: "tag", fields: [] });
+    expect(result.isError).toBe(false);
+    const source = read(dir, "db/index.ts");
+    expect(source).toContain(
+      '    posts: table("posts", { id: column.integer().primaryKey() }), // last\n    tags,\n  },\n',
+    );
+    expect(parseSync("db/index.ts", source, { sourceType: "module", lang: "ts" }).errors).toEqual(
+      [],
+    );
+  });
+
+  it("refuses to reference a primary key whose name is not an identifier", async () => {
+    const dir = dbApp(
+      'import { column, createDb, table } from "@fast/core/server";\n\nconst users = table("users", { "user-id": column.uuid().primaryKey() });\n\nexport default createDb({\n  url: "a.db",\n  schema: {\n    users,\n  },\n});\n',
+    );
+    const result = await call(context(dir), "create_entity", {
+      name: "post",
+      fields: [{ name: "author_id", type: "reference", entity: "user" }],
+    });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain('"user-id"');
+    expect(result.text).toContain("identifier");
+  });
+
+  it("the description says updated_at is set by db.<table>.update", async () => {
+    const tool = createStudioTools(context(emptyDir())).find((t) => t.name === "create_entity");
+    expect(tool?.description).toContain("on every update through db.<table>.update");
   });
 });
 

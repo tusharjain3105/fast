@@ -129,6 +129,13 @@ function referenceTarget(
         "primary key to reference.",
     );
   }
+  // `.references(users.id)` needs the key as a property name the generated code can write.
+  if (!/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(key.name)) {
+    throw refuse(
+      `${field.name} references ${found.table}, whose primary key ${JSON.stringify(key.name)} is ` +
+        "not a JavaScript identifier; rename it (e.g. id) to reference it from a new table.",
+    );
+  }
   return {
     table: found.table,
     binding: declaration.binding,
@@ -317,21 +324,28 @@ export function withTable(
       `${DB_MODULE} already declares ${entity.binding}; rename it to add the ${entity.table} table.`,
     );
   }
-  const before = source.slice(0, end);
+  // The comma goes right after the last entry, so a trailing `// comment` cannot swallow it.
+  let edited = source;
+  let objectEnd = end;
+  const lastEnd = schema.lastEntryEnd;
+  if (lastEnd !== null && !source.slice(lastEnd).trimStart().startsWith(",")) {
+    edited = `${source.slice(0, lastEnd)},${source.slice(lastEnd)}`;
+    objectEnd += 1;
+  }
+  const before = edited.slice(0, objectEnd);
   const lineStart = before.lastIndexOf("\n") + 1;
   const closingLine = before.slice(lineStart);
   let withEntry: string;
   if (closingLine.trim() === "") {
-    let head = before.slice(0, lineStart).trimEnd();
-    if (!head.endsWith(",") && !head.endsWith("{")) head += ",";
-    withEntry = `${head}\n${closingLine}  ${schemaEntry(entity)}\n${source.slice(lineStart)}`;
+    const head = before.slice(0, lineStart).trimEnd();
+    withEntry = `${head}\n${closingLine}  ${schemaEntry(entity)}\n${edited.slice(lineStart)}`;
   } else if (schema.schemaHasEntries) {
     throw refuse(
       `${DB_MODULE}'s schema object is on one line; add the table by hand or reformat it.`,
     );
   } else {
     const indent = /^\s*/.exec(closingLine)?.[0] ?? "";
-    withEntry = `${before}\n${indent}    ${schemaEntry(entity)}\n${indent}  ${source.slice(end)}`;
+    withEntry = `${before}\n${indent}    ${schemaEntry(entity)}\n${indent}  ${edited.slice(objectEnd)}`;
   }
   // The declaration goes before the createDb statement, which the entry was added after.
   return (

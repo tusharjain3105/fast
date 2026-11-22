@@ -64,6 +64,10 @@ export interface SchemaSource {
   schemaObjectEnd: number | null;
   /** True when that object holds at least one property. */
   schemaHasEntries: boolean;
+  /** Every key of that object, a table the reader understands or not. */
+  schemaKeys: string[];
+  /** The end of its last property, before any comma or comment; null when it is empty. */
+  lastEntryEnd: number | null;
   declarations: SchemaDeclaration[];
   /** The start of the top-level statement holding the schema object; null when there is none. */
   createDbStatementStart: number | null;
@@ -346,6 +350,8 @@ export function parseSchemaSource(source: string): SchemaSource {
   const schemaKeys = new Map<string, string>();
   let schemaObjectEnd: number | null = null;
   let schemaHasEntries = false;
+  const allSchemaKeys: string[] = [];
+  let lastEntryEnd: number | null = null;
   let createDbStatementStart: number | null = null;
   function walk(node: Node, key: string | null, statement: Node): void {
     if (node.type === "Property" && isNode(node.value)) {
@@ -355,8 +361,12 @@ export function parseSchemaSource(source: string): SchemaSource {
         createDbStatementStart = statement.start;
         const properties = (node.value.properties as unknown[]) ?? [];
         schemaHasEntries = properties.length > 0;
+        const last = properties.at(-1);
+        lastEntryEnd = isNode(last) ? last.end : null;
         for (const property of properties) {
           if (!isNode(property) || property.type !== "Property") continue;
+          const anyKey = keyName(property.key);
+          if (anyKey !== null) allSchemaKeys.push(anyKey);
           const value = unwrap(property.value);
           const propertyKey = keyName(property.key);
           if (isNode(value) && value.type === "Identifier" && propertyKey !== null) {
@@ -388,6 +398,8 @@ export function parseSchemaSource(source: string): SchemaSource {
     entities,
     schemaObjectEnd,
     schemaHasEntries,
+    schemaKeys: allSchemaKeys,
+    lastEntryEnd,
     declarations,
     createDbStatementStart,
     topLevelNames,

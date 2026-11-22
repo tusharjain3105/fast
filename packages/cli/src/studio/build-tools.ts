@@ -467,8 +467,24 @@ async function createEntity(
 
   const existing = readAppFile(ctx.root, DB_MODULE);
   const schema = existing === null ? null : parseSchemaSource(existing);
-  if (schema?.entities.some((e) => Object.is(e.table, table))) {
-    throw refuse(`The table ${table} already exists in ${DB_MODULE}.`);
+  if (schema !== null) {
+    // The new table's key, table name and const must each be free, or the schema object would
+    // get a duplicate key and the new table would silently replace an existing one.
+    const taken = new Set([
+      ...schema.schemaKeys,
+      ...schema.entities.flatMap((e) => [e.name, e.table]),
+    ]);
+    const clash = [table, entity.binding].find((name) => taken.has(name));
+    if (clash !== undefined) {
+      throw refuse(
+        `${DB_MODULE}'s schema already uses ${clash}; choose another entity name for the ${table} table.`,
+      );
+    }
+    if (schema.topLevelNames.includes(entity.binding)) {
+      throw refuse(
+        `${DB_MODULE} already declares ${entity.binding}; choose another entity name for the ${table} table.`,
+      );
+    }
   }
   const columns = planColumns(fields, entity, schema);
   const numbers = listMigrations(ctx.root).map((file) => Number(/\/(\d+)_/.exec(file)?.[1] ?? 0));
@@ -613,7 +629,7 @@ export function createBuildTools(ctx: ToolContext): McpTool[] {
     {
       name: "create_entity",
       description:
-        "Adds a data model: the table in db/index.ts (created if the app has no database), an up and down migration, and server/<table>.server.ts with list, get and create rpc() functions over the typed table API (db.<table>). Every table gets a uuid id primary key and created_at and updated_at timestamps (updated_at set on every update). A reference field is a real foreign key to an existing entity's primary key, declared with .references(); create the referenced entity first.",
+        "Adds a data model: the table in db/index.ts (created if the app has no database), an up and down migration, and server/<table>.server.ts with list, get and create rpc() functions over the typed table API (db.<table>). Every table gets a uuid id primary key and created_at and updated_at timestamps (updated_at set on every update through db.<table>.update). A reference field is a real foreign key to an existing entity's primary key, declared with .references(); create the referenced entity first.",
       inputSchema: {
         type: "object",
         properties: {
