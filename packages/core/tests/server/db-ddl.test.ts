@@ -181,6 +181,23 @@ describe("sql``: expression defaults and checks", () => {
     expect(sql`a = ${"it's"} AND ${sql`b IS NULL`}`.text).toBe(`a = 'it''s' AND b IS NULL`);
   });
 
+  it("values: null, booleans, bigint, Date, numbers and strings", () => {
+    const at = new Date(0);
+    expect(sql`${null}, ${true}, ${false}, ${12n}, ${at}, ${-1.5}, ${"a'b"}`.text).toBe(
+      `NULL, 1, 0, 12, '1970-01-01T00:00:00.000Z', -1.5, 'a''b'`,
+    );
+  });
+
+  it("values: refuses NaN, Infinity, undefined, functions, symbols, objects and arrays", () => {
+    expect(() => sql`${Number.NaN}`).toThrow(/finite/);
+    expect(() => sql`${Number.POSITIVE_INFINITY}`).toThrow(/finite/);
+    expect(() => sql`${undefined}`).toThrow(/undefined/);
+    expect(() => sql`${() => 1}`).toThrow(/function/);
+    expect(() => sql`${Symbol("x")}`).toThrow(/symbol/);
+    expect(() => sql`${{ a: 1 }}`).toThrow(/JSON.stringify/);
+    expect(() => sql`${[1, 2]}`).toThrow(/JSON.stringify/);
+  });
+
   it("check() refuses a plain string", () => {
     // @ts-expect-error - check() takes an sql`` fragment
     expect(() => column.text().check("x > 0")).toThrow(/sql`/);
@@ -272,6 +289,18 @@ describe("createTableSQL(): The shape example", () => {
 });
 
 describe("createDb(): foreign keys are enforced", () => {
+  it("refuses an insert of a dangling reference on its connection", () => {
+    const db = createDb({ url: ":memory:" });
+    db._db.exec('CREATE TABLE "users" ("id" TEXT PRIMARY KEY NOT NULL)');
+    db._db.exec(
+      'CREATE TABLE "posts" ("authorId" TEXT, FOREIGN KEY ("authorId") REFERENCES "users" ("id"))',
+    );
+    expect(() => db._db.run("INSERT INTO posts (authorId) VALUES ('nobody')")).toThrow(
+      /FOREIGN KEY constraint failed/,
+    );
+    db._db.close();
+  });
+
   it("turns PRAGMA foreign_keys on for its connection", () => {
     const db = createDb({ url: ":memory:" });
     expect(db._db.query("PRAGMA foreign_keys").get()).toEqual({ foreign_keys: 1 });
