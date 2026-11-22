@@ -131,6 +131,10 @@ PRD order:
 5. Dynamic values, `ssr()` and `csr()`.
 6. Static components.
 
+### PRD-162: special columns and a typed table API (2026-11-22)
+
+`column.uuid()`, `boolean()`, `timestamp().defaultNow()`, `json<T>()`, `enum([...])`, `.references()`, and `db.<table>.insert/find/update/delete/count` typed from the schema. Takes over PRD-54's typed-rows task. Builds after PRD-160 and PRD-161.
+
 ### Releases
 
 - v0.2.3 is approved in principle; the open choices are what to release (`main` as is after every

@@ -21,16 +21,6 @@
   },
   {
     "category": "functional",
-    "description": "Typed rows from the table() schema",
-    "steps": [
-      "Step 1: Write type tests: a row read through the schema helpers has each column's type, nullable columns include null",
-      "Step 2: Implement the row type inference in @fast/core/server",
-      "Step 3: Use it in the db template's server/todos.server.ts and run tsc"
-    ],
-    "passes": false
-  },
-  {
-    "category": "functional",
     "description": "Docs and the website describe one layer and what each db command actually does",
     "steps": [
       "Step 1: Add a verify:scaffold step that runs the add-a-column walkthrough (db:new, SQL, db:migrate, insert, read back) in repo and release modes",

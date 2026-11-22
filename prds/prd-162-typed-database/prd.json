@@ -1,0 +1,42 @@
+[
+  {
+    "category": "functional",
+    "description": "Columns and constraints: column.uuid, boolean, timestamp, json and enum, and the modifiers defaultNow, onUpdateNow, references, sql expression defaults and check, emitted on CREATE TABLE and by db:push for new columns; db:push refuses a new foreign key or changed constraint on an existing table with a migration message",
+    "steps": [
+      "Step 1: Write core tests for the SQL of every type and modifier, db:push on a new table and a new column, and the refusal for a foreign key on an existing table; tsc type tests that existing schemas are unchanged",
+      "Step 2: Implement the builders and SQL generation, keeping literal .default() as today",
+      "Step 3: Implement the db:push additions and refusal message"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "The typed table API: db.<table>.insert, insertMany, find, findOne, update, delete and count with object where clauses, orderBy, limit and offset, value mapping both ways, onUpdateNow, constraint errors naming table and column, db.sql tagged templates, and RowOf and InsertOf inferred from the schema",
+    "steps": [
+      "Step 1: Write core tests for every operation, the where forms, value mapping, onUpdateNow, constraint errors and parameterisation, and tsc tests for inferred rows and inserts and their errors",
+      "Step 2: Implement the API on the instrumented _db with prepared statements cached per table and shape",
+      "Step 3: Measure the overhead against raw statements and keep it within 10%"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Studio and MCP: the Database panel, read-schema and MCP read tools show the new types, defaults, enums and references; create_entity generates uuid ids, the new types and relations as references()",
+    "steps": [
+      "Step 1: Write CLI tests for read-schema on a schema using every new type, the panel's data, and create_entity output",
+      "Step 2: Implement the reader and panel changes",
+      "Step 3: Update create_entity and the other build tools that write tables"
+    ],
+    "passes": false
+  },
+  {
+    "category": "non-functional",
+    "description": "Docs and migration: docs/data/database.mdx, PRODUCT.md, the create-fast db template and the blog starter use the new columns and the table API; PRD-54's typed-rows task points here; every suite and verify:scaffold green",
+    "steps": [
+      "Step 1: Update the docs, PRODUCT.md, the db template and the blog starter",
+      "Step 2: Run bun run check, bun run test, the main, production and start Playwright configs and verify:scaffold",
+      "Step 3: Record the benchmark and anything apps had to change in the solution note"
+    ],
+    "passes": false
+  }
+]
