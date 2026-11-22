@@ -17,7 +17,7 @@
       "Step 2: Wire the resolver into fast build and the static pre-render path without rendering a page twice",
       "Step 3: Add render.default to the typed config and its docs row"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
