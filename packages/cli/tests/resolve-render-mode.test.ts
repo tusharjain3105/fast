@@ -11,6 +11,7 @@ import {
   cachedRenderMode,
   type RenderModeResolution,
   resolveRenderMode,
+  resolveRenderModeBatch,
   resolveRenderModes,
 } from "../src/resolve-render-mode";
 
@@ -190,6 +191,19 @@ export const posts = core["query"](async () => [1]);
     imports.Fast,
   ),
   "routes/hang.tsx": page(`  return h("p", null, "hang");`, `await new Promise(() => undefined);`),
+  "lib/counter.ts": `const scope = globalThis as Record<string, unknown>;
+scope.__fastResolveCount = Number(scope.__fastResolveCount ?? 0) + 1;
+export const count = 1;
+`,
+  "routes/counted-page.tsx": page(
+    `  return h("p", null, String(count));`,
+    `import { count } from "../lib/counter";`,
+  ),
+  "routes/guides/[slug].tsx": page(
+    `  return h("p", null, props.params.slug + String(count));`,
+    `import { count } from "../../lib/counter";\nexport function params() { return [{ slug: "a" }, { slug: "b" }]; }`,
+  ),
+  "routes/spin.tsx": page(`  while (Date.now() > 0) {}\n  return h("p", null, "never");`),
   "routes/broken.tsx": page(`  throw new Error(\`cannot read \${import.meta.path}\`);`),
 };
 
@@ -380,7 +394,6 @@ describe("resolveRenderMode(): code the source check cannot read (task 1 review)
   });
 
   it("a module-level query() in an imported store: recorded though imported before", async () => {
-    await import(join(ROOT, "lib/store.ts"));
     const resolved = await resolvePage("routes/feed-store.tsx", "/feed-store");
     expect(resolved.reason).toBe("loads data: query()");
     expect(resolved.at).toBe(lineOf("lib/store.ts", 'core["query"]'));
@@ -416,6 +429,41 @@ describe("resolveRenderMode(): code the source check cannot read (task 1 review)
     const resolved = await resolvePage("routes/broken.tsx", "/broken");
     expect(resolved.reason).toBe("render failed: cannot read routes/broken.tsx");
     expect(resolved.reason).not.toContain(ROOT);
+  });
+});
+
+describe("resolveRenderMode(): a subprocess does the work", () => {
+  it("an app module's top-level code never runs in the caller's process", async () => {
+    expect((await resolvePage("routes/counted-page.tsx", "/counted-page")).mode).toBe("static");
+    expect((globalThis as Record<string, unknown>).__fastResolveCount).toBeUndefined();
+  });
+
+  it("two params() paths: resolved without running app modules in the caller", async () => {
+    const paths = await resolveRenderModes({
+      root: ROOT,
+      routesDir: ROUTES,
+      pattern: "/guides/:slug",
+      pageFile: join(ROOT, "routes/guides/[slug].tsx"),
+    });
+    expect(paths.map((p) => [p.path, p.resolution.mode])).toEqual([
+      ["/guides/a", "static"],
+      ["/guides/b", "static"],
+    ]);
+    expect((globalThis as Record<string, unknown>).__fastResolveCount).toBeUndefined();
+  });
+
+  it("a synchronous infinite loop: ssr after the limit, and the next page still resolves", async () => {
+    const started = Date.now();
+    const [spin, about] = await resolveRenderModeBatch(
+      { root: ROOT, routesDir: ROUTES, timeoutMs: 1000 },
+      [
+        { file: join(ROOT, "routes/spin.tsx"), pattern: "/spin" },
+        { file: join(ROOT, "routes/about.tsx"), pattern: "/about" },
+      ],
+    );
+    expect(spin?.[0]).toMatchObject({ mode: "ssr", reason: "render timed out", path: "/spin" });
+    expect(about?.[0]).toMatchObject({ mode: "static", path: "/about" });
+    expect(Date.now() - started).toBeLessThan(10_000);
   });
 });
 
