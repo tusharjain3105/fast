@@ -241,6 +241,51 @@ export async function runEnter(context: EnterContext): Promise<void> {
   );
 }
 
+const warnedFailKeys = new Set<string>();
+
+/** Test seam: forgets which fail() keys were warned about. */
+export function _resetFailKeyWarnings(): void {
+  warnedFailKeys.clear();
+}
+
+// The object fields a schema declares, read from Zod's `shape` or Valibot's `entries`;
+// null when the schema does not say (Standard Schema has no field list).
+function declaredFields(schema: unknown): readonly string[] | null {
+  if (typeof schema !== "object" || Object.is(schema, null)) return null;
+  const { shape, entries } = schema as { shape?: unknown; entries?: unknown };
+  const fields = shape ?? entries;
+  if (typeof fields !== "object" || Object.is(fields, null)) return null;
+  return Object.keys(fields as object);
+}
+
+/**
+ * Dev only: a `fail()` key that is not one of the event's input fields never reaches
+ * `run.errors.<field>` on the page, so say so once per flow, event and key.
+ */
+function warnUnknownFailKeys(
+  flow: CompiledFlow,
+  state: string,
+  event: string,
+  errors: unknown,
+): void {
+  if (Object.is(Bun.env.NODE_ENV, "production")) return;
+  if (typeof errors !== "object" || Object.is(errors, null)) return;
+  const spec = flow.states[state]?.on[event] ?? flow.on[event];
+  const fields = declaredFields(spec?.input);
+  if (Object.is(fields, null)) return;
+  const known = fields as readonly string[];
+  for (const key of Object.keys(errors as object)) {
+    const seen = `${flow.name}\u0000${event}\u0000${key}`;
+    if (known.includes(key) || warnedFailKeys.has(seen)) continue;
+    warnedFailKeys.add(seen);
+    console.warn(
+      `[flows] flow "${flow.name}", event "${event}": fail() error "${key}" is not a field ` +
+        `of the event's input (${known.join(", ")}), so run.errors never shows it. ` +
+        `Key it by an input field.`,
+    );
+  }
+}
+
 function isDecision(value: unknown): value is StepDecision {
   if (typeof value !== "object" || value === null) return false;
   const kind = (value as { kind?: unknown }).kind;
@@ -267,7 +312,10 @@ export async function runHandler(
       }
       return { kind: "to", state, patch };
     },
-    fail: (errors, patch) => ({ kind: "fail", errors, patch }),
+    fail: (errors, patch) => {
+      warnUnknownFailKeys(flow, context.state, event, errors);
+      return { kind: "fail", errors: errors as Readonly<Record<string, string>>, patch };
+    },
     ignore: () => ({ kind: "ignore" }),
   };
   const decision: unknown = await (

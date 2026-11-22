@@ -68,6 +68,46 @@ describe("flow(): types", () => {
     ).toThrow();
   });
 
+  it("fail() keys come from the event's input fields; patches from the flow's data", () => {
+    const keyed = flow("keyed", {
+      data: objectSchema<{ email?: string; attempts: number }>({ defaults: { attempts: 0 } }),
+      initial: "welcome",
+      states: {
+        welcome: {
+          on: {
+            submit: {
+              input: objectSchema<{ email: string; password: string }>({ required: ["email"] }),
+              handle: ({ input, to, fail }) => {
+                if (input.password.length === 0) return fail({ password: "Required" });
+                if (input.email.length === 0) {
+                  // @ts-expect-error: message is not a field of submit's input
+                  return fail({ message: "User does not exist" });
+                }
+                if (input.email.length === 1) {
+                  // @ts-expect-error: attempts is a number in the data
+                  return fail({ email: "Taken" }, { attempts: "1" });
+                }
+                if (input.email.length === 2) {
+                  // @ts-expect-error: nope is not a data field
+                  return fail({ email: "Taken" }, { nope: 1 });
+                }
+                if (input.email.length === 3) {
+                  // @ts-expect-error: email is a string in the data
+                  return to("done", { email: 1 });
+                }
+                return fail({ email: "Taken" }, { email: input.email, attempts: 1 });
+              },
+            },
+            // No input schema: any key, as before.
+            loose: { handle: ({ fail }) => fail({ anything: "goes" }) },
+          },
+        },
+        done: { final: true },
+      },
+    });
+    expect(keyed.initial).toBe("welcome");
+  });
+
   it("a flow with one state and inline handlers infers its state names", () => {
     const single = flow("single", {
       initial: "only",
@@ -332,7 +372,7 @@ describe("flow.use(): the handle's types", () => {
       const email: string | null = run.view.email;
       const pending: boolean = run.pending;
       const slow: boolean = run.slow;
-      const error: "offline" | "unauthorized" | "refused" | null = run.error;
+      const error: "offline" | "unauthorized" | "refused" | "server-error" | null = run.error;
       const notice: string | null = run.notice;
       const left: number = run.cooldown("resend");
       const timeLeft: number | null = run.timeLeft;

@@ -19,6 +19,7 @@ import { checkStandard } from "../socket/standard-schema";
 import { checkJson, parseJsonBody } from "../validation/body-guard";
 import { type ValidationIssue, validationProblem } from "../validation/error";
 import { defaultFlowEngine, type FlowEngine } from "./engine";
+import { failedStepOf, type FlowStepWhere, isFinalStepError, isFlowError } from "./errors";
 import {
   isNativeFormPost,
   nativeAnswer,
@@ -357,16 +358,29 @@ async function answerEvent(
       return await apply(definition as AnyFlow, event, body, context, url, options);
     } catch (error) {
       if (isHttpError(error)) return problem(error.status, error.message);
+      const step = failedStepOf(error);
+      const where = Object.is(step, null)
+        ? describe
+        : `${describe} in state "${(step as FlowStepWhere).state}"`;
+      // The handle resends a 500 unless it is told the resend would fail the same way.
+      const final = isFinalStepError(error, !hideErrors) ? { retry: false } : {};
       if (hideErrors) {
         const requestId = newRequestId();
-        options.onError?.(describe, error, requestId);
-        return problem(500, GENERIC_ERROR_MESSAGE, undefined, { requestId });
+        options.onError?.(where, error, requestId);
+        return problem(500, GENERIC_ERROR_MESSAGE, undefined, { requestId, ...final });
       }
-      options.onError?.(describe, error);
+      options.onError?.(where, error);
       return problem(
         500,
         GENERIC_ERROR_MESSAGE,
         error instanceof Error ? error.message : undefined,
+        {
+          ...final,
+          ...(isFlowError(error) ? { code: error.code } : {}),
+          flow: name,
+          event,
+          ...(Object.is(step, null) ? {} : { state: (step as FlowStepWhere).state }),
+        },
       );
     }
   };
