@@ -35,7 +35,7 @@ export default function Trip({ data }: PageProps<typeof loader>): Node {
       <h1 className="font-display text-3xl font-bold">Your trip</h1>
       <ol className="grid gap-3">
         <For each={legs}>
-          {(leg: TripLegSummary) => (
+          {(leg) => (
             <li key={`${leg.pnr}-${leg.status}`} data-testid="trip-leg">
               <Card className="grid gap-1 p-4">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">

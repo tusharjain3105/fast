@@ -95,7 +95,7 @@ function Batch(props: {
         <p className="text-sm text-muted">{props.empty}</p>
       </Show>
       <For each={compute(() => batch.data.value ?? [])}>
-        {(option: PlannedOption) => <ItineraryCard key={option.id} option={option} />}
+        {(option) => <ItineraryCard key={option.id} option={option} />}
       </For>
     </section>
   ) as Node;

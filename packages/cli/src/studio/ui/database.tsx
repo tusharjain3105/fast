@@ -14,7 +14,7 @@ interface SchemaColumn {
 }
 interface SchemaTable {
   name: string;
-  columns: SchemaColumn[];
+  columns: readonly SchemaColumn[];
   rowCount: number;
 }
 interface FkEdge {
@@ -119,7 +119,7 @@ export function DatabaseView(): Node {
           <div className="db-grid">
             <section className="section">
               <span className="eyebrow">Schema</span>
-              <For each={tables}>{(t: SchemaTable) => tableCard(t)}</For>
+              <For each={tables}>{(t) => tableCard(t)}</For>
               <Show when={compute(() => fkEdges.value.length > 0)}>
                 <div className="card">
                   <div className="card-head">

@@ -1,3 +1,5 @@
+import type { DeepReadonly } from "@fast/core";
+
 import { encodeLegs } from "../../server/domain/planner/trip-link";
 import type { Risk } from "../../server/domain/planner/types";
 import type { PlannedOption } from "../../server/planner.server";
@@ -40,7 +42,7 @@ function tone(kind: string): string {
   return "text-wl";
 }
 
-function bookingLink(option: PlannedOption): string {
+function bookingLink(option: DeepReadonly<PlannedOption>): string {
   const first = option.legs[0];
   if (option.kind === "direct" && first !== undefined) {
     const query = new URLSearchParams({
@@ -60,7 +62,7 @@ function bookingLink(option: PlannedOption): string {
   return `/trip/book?${query.toString()}`;
 }
 
-export function ItineraryCard({ option }: { option: PlannedOption }): Node {
+export function ItineraryCard({ option }: { option: DeepReadonly<PlannedOption> }): Node {
   return (
     <article
       data-testid="itinerary"

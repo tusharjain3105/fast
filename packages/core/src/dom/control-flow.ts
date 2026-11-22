@@ -1,3 +1,5 @@
+// JSX.Children, the type of a row, is declared by the JSX runtime.
+import type {} from "../jsx-runtime";
 import {
   buildInCleanupScope,
   type CleanupScope,
@@ -27,7 +29,7 @@ import {
 } from "../reactivity/owner";
 import { IGNORED_WRITES_KEY } from "../reactivity/server-writes";
 import { fireMountLifecycles, fireUnmountLifecycles } from "./events";
-import { _freshNode, _getNodeKey, escapeHtml, flattenReactive, SafeHtml } from "./h";
+import { _freshNode, _getNodeKey, escapeHtml, flattenReactive, Fragment, SafeHtml } from "./h";
 
 // A flow handle installs the step focus code (PRD-150 U15), so a page without a flow
 // does not ship it.
@@ -417,9 +419,21 @@ export function Show({ when: rawWhen, fallback, children, __loc, __expr }: ShowP
 export interface ForProps<T> {
   // Read-only, so a state() array (typed ReadonlyArray, PRD-123) is accepted.
   each: Reactive<readonly T[]> | readonly T[];
-  // children is the render function; h() passes it through as a Child.
-  // oxlint-disable-next-line typescript/no-explicit-any -- children is the render function; h() passes it through as a Child.
-  children: ((item: T, index: number) => Node) | any;
+  // NoInfer: T comes from each alone, which is what types the render function's item.
+  children: (item: NoInfer<T>, index: number) => JSX.Children;
+}
+
+// A row that is not a node (text, a number, an array, nothing) renders as a
+// fragment of it would, so it still has nodes to key, move and remove.
+function rowNode(rendered: JSX.Children): Node {
+  let value = rendered;
+  while (typeof value === "function") value = value();
+  if (value instanceof SafeHtml) return value as unknown as Node;
+  if (!_ssrStringMode && value instanceof Node) return value;
+  const children = ([value] as unknown[]).flat(Infinity) as Parameters<
+    typeof Fragment
+  >[0]["children"];
+  return Fragment({ children });
 }
 
 // Normalise an item key to a string so server-adopted keys compare equal to
@@ -538,7 +552,7 @@ export function For<T>({ each: rawEach, children: renderFn }: ForProps<T>): Node
     let html = "";
     for (let i = 0; i < items.length; i++) {
       const counters = _getIdCounters();
-      const rendered = renderFn(items[i], i);
+      const rendered = rowNode(renderFn(items[i] as T, i));
       const rawKey = _getNodeKey(rendered);
       const key = rawKey === null || rawKey === undefined ? null : nodeKeyString(rawKey, i);
       html += rowBoundaryHtml(counters, key) + serializeChild(rendered);
@@ -584,7 +598,7 @@ export function For<T>({ each: rawEach, children: renderFn }: ForProps<T>): Node
       cleanup: createCleanupScope(parentCleanup),
     };
     const rendered = buildInCleanupScope(scope.cleanup, () =>
-      buildInScope(scope.owner, () => renderFn(item, index)),
+      buildInScope(scope.owner, () => rowNode(renderFn(item, index))),
     );
     return { rendered, scope };
   }

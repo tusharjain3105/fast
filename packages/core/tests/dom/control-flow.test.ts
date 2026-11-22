@@ -238,6 +238,47 @@ describe("For: keyed list rendering", () => {
 });
 
 // ---------------------------------------------------------------------------
+// For rows typed as JSX.Children: a row need not be a node
+// ---------------------------------------------------------------------------
+describe("For: rows that are not nodes", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
+
+  it("text rows: render as text and follow the array", () => {
+    const labels = state(["Home", "Docs"]);
+    const container = mount(For({ each: labels, children: (label) => label }));
+    expect(container.textContent).toBe("HomeDocs");
+
+    // Unkeyed rows are keyed by index, so the list grows and shrinks at its end.
+    labels.value = ["Home", "Docs", "Blog"];
+    expect(container.textContent).toBe("HomeDocsBlog");
+    labels.value = ["Home"];
+    expect(container.textContent).toBe("Home");
+  });
+
+  it("numbers, arrays, thunks and nothing: render as a fragment of them would", () => {
+    const container = mount(
+      For({
+        each: [1, 2, 3, 4],
+        children: (n, index) =>
+          n === 1 ? n * 10 : n === 2 ? [h("b", null, "x"), index] : n === 3 ? () => "t" : null,
+      }),
+    );
+    expect(container.innerHTML).toContain("10<b>x</b>1t");
+  });
+
+  it("SSR: text rows are escaped between the row boundaries", async () => {
+    const { renderToString } = await import("../../src/ssr/render");
+    const html = await renderToString(() =>
+      h("ul", null, For({ each: ["<a>", "b"], children: (label) => label })),
+    );
+    expect(html).toContain("&lt;a&gt;");
+    expect(html).not.toContain("<a>");
+    expect(html).toMatch(/<!--r:[\d.]+-->b<!--r:/);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Task 3: Switch / Match — reactive case matching
 // ---------------------------------------------------------------------------
 describe("Switch: reactive case matching", () => {
