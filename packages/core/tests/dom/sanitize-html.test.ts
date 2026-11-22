@@ -465,6 +465,151 @@ describe("sanitizeHtml(): options", () => {
 });
 
 // ---------------------------------------------------------------------------
+// Task 2 review: ids, idPrefix and widening bypasses
+// ---------------------------------------------------------------------------
+
+describe("sanitizeHtml(): ids", () => {
+  it("idPrefix: prefixes every kept id and rewrites same-document links to match", () => {
+    const input =
+      '<h2 id="intro">x</h2><a href="#intro">a</a><a href="/page#intro">b</a><a href="#">c</a>';
+    expect(clean(input, { idPrefix: "user-" })).toBe(
+      '<h2 id="user-intro">x</h2><a href="#user-intro">a</a><a href="/page#intro">b</a><a href="#">c</a>',
+    );
+  });
+
+  it("idPrefix: an entity-encoded hash link is rewritten too", () => {
+    expect(clean('<a href="&#35;intro">a</a>', { idPrefix: "u-" })).toBe(
+      '<a href="#u-intro">a</a>',
+    );
+  });
+
+  it("idPrefix: a reserved id stays dropped, a clobbering name becomes harmless", () => {
+    expect(clean('<p id="fast-state">x</p><p id="cookie">y</p>', { idPrefix: "u-" })).toBe(
+      '<p id="u-fast-state">x</p><p id="u-cookie">y</p>',
+    );
+  });
+
+  it('ids: "drop" removes every id', () => {
+    expect(clean('<h2 id="intro" class="c">x</h2>', { ids: "drop" })).toBe('<h2 class="c">x</h2>');
+  });
+
+  it('ids: "keep" is the default', () => {
+    expect(clean('<h2 id="intro">x</h2>', { ids: "keep" })).toBe('<h2 id="intro">x</h2>');
+  });
+
+  const REFUSED_IDS: [string, SanitizeHtmlOptions][] = [
+    ["a prefix that makes every id Fast's", { idPrefix: "fast-" }],
+    ["a dunder prefix", { idPrefix: "__" }],
+    ["a prefix with markup", { idPrefix: 'x"><script' }],
+    ["an empty prefix", { idPrefix: "" }],
+    ["an unknown ids mode", { ids: "rewrite" as "keep" }],
+    ["a prefix with ids dropped", { ids: "drop", idPrefix: "u-" }],
+  ];
+
+  for (const [name, options] of REFUSED_IDS) {
+    it(`refuses ${name}`, () => {
+      expect(() => sanitizeHtml("<p>x</p>", options)).toThrow(/sanitizeHtml/);
+    });
+  }
+});
+
+describe("sanitizeHtml(): widening cannot reach a script URL", () => {
+  const BYPASSES: [string, string, SanitizeHtmlOptions, string][] = [
+    [
+      "lowsrc",
+      '<img lowsrc="javascript:alert(1)">',
+      { allowAttributes: { img: ["lowsrc"] } },
+      "<img>",
+    ],
+    [
+      "dynsrc",
+      '<img dynsrc="javascript:alert(1)">',
+      { allowAttributes: { img: ["dynsrc"] } },
+      "<img>",
+    ],
+    [
+      "ping",
+      '<a ping="javascript:alert(1)">x</a>',
+      { allowAttributes: { a: ["ping"] } },
+      "<a>x</a>",
+    ],
+    ["usemap", '<img usemap="javascript:x">', { allowAttributes: { img: ["usemap"] } }, "<img>"],
+    ["cite", '<q cite="javascript:x">q</q>', { allowAttributes: { q: ["cite"] } }, "<q>q</q>"],
+    [
+      "poster",
+      '<video poster="javascript:x">v</video>',
+      { allowElements: ["video"], allowAttributes: { video: ["poster"] } },
+      "<video>v</video>",
+    ],
+    [
+      "background",
+      '<p background="javascript:x">p</p>',
+      { allowAttributes: { "*": ["background"] } },
+      "<p>p</p>",
+    ],
+    [
+      "itemtype",
+      '<div itemtype="javascript:x">d</div>',
+      { allowAttributes: { div: ["itemtype"] } },
+      "<div>d</div>",
+    ],
+    [
+      "manifest",
+      '<p manifest="javascript:x">p</p>',
+      { allowAttributes: { p: ["manifest"] } },
+      "<p>p</p>",
+    ],
+    [
+      "longdesc",
+      '<img longdesc="javascript:x">',
+      { allowAttributes: { img: ["longdesc"] } },
+      "<img>",
+    ],
+    [
+      "xlink:href",
+      '<p xlink:href="javascript:x">p</p>',
+      { allowAttributes: { p: ["xlink:href"] } },
+      "<p>p</p>",
+    ],
+    [
+      "href anywhere",
+      '<span href="javascript:x">s</span>',
+      { allowAttributes: { span: ["href"] } },
+      "<span>s</span>",
+    ],
+  ];
+
+  for (const [name, input, options, expected] of BYPASSES) {
+    it(`${name}: the javascript: URL is dropped`, () => {
+      expect(clean(input, options)).toBe(expected);
+    });
+  }
+
+  it("a widened URL attribute keeps a safe URL", () => {
+    expect(clean('<img lowsrc="/a.png">', { allowAttributes: { img: ["lowsrc"] } })).toBe(
+      '<img lowsrc="/a.png">',
+    );
+  });
+
+  for (const name of [
+    "data-dynamic-id",
+    "data-dynamic-ready",
+    "data-portal",
+    "data-portal-target",
+    "data-key",
+    "data-fast",
+    "data-fastx",
+    "DATA-FAST-EV",
+  ]) {
+    it(`refuses ${name}`, () => {
+      expect(() => sanitizeHtml("<p>x</p>", { allowAttributes: { "*": [name] } })).toThrow(
+        /sanitizeHtml/,
+      );
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------
 // Task 2: a 100 kB post
 // ---------------------------------------------------------------------------
 

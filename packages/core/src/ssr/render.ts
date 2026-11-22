@@ -313,6 +313,20 @@ function isThenable(value: unknown): value is PromiseLike<unknown> {
 // middleware: what JSON.stringify would write for an empty object.
 const EMPTY_STATE_SCRIPT = `<script id="fast-state" type="application/json">{}</script>`;
 
+// A render writes its state script last, and its JSON escapes "<", so only a script
+// that ends the output is Fast's; one earlier came from innerHTML content (PRD-163).
+const TRAILING_STATE_SCRIPT = /<script id="fast-state" type="application\/json">([^<]*)<\/script>$/;
+
+/**
+ * Splits renderToString output into the markup and the JSON of Fast's own state
+ * script, never a forged one inside innerHTML content. Internal.
+ */
+export function _splitStateScript(html: string): { markup: string; stateJson: string | null } {
+  const match = TRAILING_STATE_SCRIPT.exec(html);
+  if (match === null) return { markup: html, stateJson: null };
+  return { markup: html.slice(0, match.index), stateJson: match[1] as string };
+}
+
 function hasOwnKeys(record: Record<string, unknown> | undefined): boolean {
   if (record === undefined) return false;
   for (const _ in record) return true;

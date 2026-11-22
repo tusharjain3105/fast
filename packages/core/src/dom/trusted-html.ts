@@ -75,6 +75,22 @@ function inertMarkers(html: string): string {
   return html.includes("<!--") ? html.replace(MARKER_COMMENT, "<!-- ") : html;
 }
 
+// Elements whose content a browser reads as raw text, runs as code or keeps
+// inert: innerHTML on them is never what the developer meant.
+const NO_INNER_HTML = new Set([
+  "script",
+  "style",
+  "textarea",
+  "title",
+  "xmp",
+  "iframe",
+  "noembed",
+  "noframes",
+  "noscript",
+  "plaintext",
+  "template",
+]);
+
 /**
  * The checks on an element given innerHTML. In dev, children, a void element or
  * a bind: prop throw. In production innerHTML wins over children, while a void
@@ -87,6 +103,15 @@ export function _checkInnerHtml(
   isVoid: boolean,
   hasBinding = false,
 ): boolean {
+  if (NO_INNER_HTML.has(tag)) {
+    if (isDev()) {
+      throw new Error(
+        `[fast] <${tag}> cannot take innerHTML: its content is raw text, code or inert, ` +
+          "never inserted HTML.",
+      );
+    }
+    return false;
+  }
   if (isVoid) {
     if (isDev()) throw new Error(`[fast] <${tag}> is a void element and cannot take innerHTML.`);
     return false;
@@ -172,6 +197,27 @@ export function _queryOutsideTrustedHtml(root: ParentNode, selector: string): El
   }
   for (const el of root.querySelectorAll(selector)) if (!_insideTrustedHtml(el)) return el;
   return null;
+}
+
+/**
+ * The element with Fast's own id `id` (fast-step-announcer, __fast-mini-studio),
+ * never one inside innerHTML content: content that forged the id comes first in
+ * the document, so getElementById would return it.
+ */
+export function _fastElementById(id: string): Element | null {
+  if (typeof document === "undefined") return null;
+  return _queryOutsideTrustedHtml(document, `[id="${id}"]`);
+}
+
+/**
+ * Fast's own JSON data script `id` (fast-state, fast-flow-state): a
+ * `<script type="application/json">`, never an element of another tag that
+ * borrowed the id and never one inside innerHTML content.
+ */
+export function _fastDataScript(id: string): HTMLScriptElement | null {
+  if (typeof document === "undefined") return null;
+  const selector = `script[id="${id}"][type="application/json"]`;
+  return _queryOutsideTrustedHtml(document, selector) as HTMLScriptElement | null;
 }
 
 /** root.querySelectorAll(selector), leaving out matches inside innerHTML content. */

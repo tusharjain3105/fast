@@ -34,6 +34,28 @@ function refused(html: TrustedHtml, body: string): unknown[] {
     <li innerHTML={html}>
       <b>child</b>
     </li>,
+    // @ts-expect-error - a script's content is code, never inserted HTML
+    <script innerHTML={html} />,
+    // @ts-expect-error - raw text
+    <style innerHTML={html} />,
+    // @ts-expect-error - raw text
+    <textarea innerHTML={html} />,
+    // @ts-expect-error - raw text
+    <title innerHTML={html} />,
+    // @ts-expect-error - raw text
+    <iframe innerHTML={html} />,
+    // @ts-expect-error - raw text
+    <noscript innerHTML={html} />,
+    // @ts-expect-error - inert template content
+    <template innerHTML={html} />,
+    // @ts-expect-error - raw text
+    <xmp innerHTML={html} />,
+    // @ts-expect-error - raw text
+    <noembed innerHTML={html} />,
+    // @ts-expect-error - raw text
+    <noframes innerHTML={html} />,
+    // @ts-expect-error - raw text
+    <plaintext innerHTML={html} />,
   ];
 }
 

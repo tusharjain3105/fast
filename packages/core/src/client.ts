@@ -47,6 +47,7 @@ export { hydrate, hydrateApp } from "./ssr/hydrate";
 
 import { fireMountLifecycles, fireUnmountLifecycles } from "./dom/events";
 import { _hardNavigate } from "./dom/layout-outlet";
+import { _fastDataScript } from "./dom/trusted-html";
 import {
   buildInCleanupScope,
   type CleanupScope,
@@ -173,7 +174,7 @@ function isSamePageHash(resolved: URL, href: string): boolean {
  */
 export function bootstrap(Page: ClientComponent, container?: Element): "hydrate" | "mount" {
   initRouter();
-  if (typeof document !== "undefined" && document.getElementById("fast-state")) {
+  if (typeof document !== "undefined" && _fastDataScript("fast-state") !== null) {
     hydrateApp(Page);
     return "hydrate";
   }

@@ -1014,11 +1014,23 @@ declare global {
       | (P & { innerHTML?: undefined })
       | (P & { innerHTML: MaybeReactive<TrustedHtml>; children?: never });
 
+    // Raw text, code or inert content: innerHTML is never what these mean (PRD-163).
+    type NoInnerHtmlTag =
+      "script" | "style" | "textarea" | "title" | "iframe" | "noscript" | "template";
+    type NoInnerHtml<P> = P & { innerHTML?: never };
+
     type HTMLElementProps = {
-      [K in keyof HTMLIntrinsicElements]: InnerHtmlOrChildren<HTMLIntrinsicElements[K]>;
+      [K in keyof HTMLIntrinsicElements]: K extends NoInnerHtmlTag
+        ? NoInnerHtml<HTMLIntrinsicElements[K]>
+        : InnerHtmlOrChildren<HTMLIntrinsicElements[K]>;
     };
 
     interface IntrinsicElements extends HTMLElementProps, SVGIntrinsicElements {
+      // Obsolete raw-text elements, listed only so they refuse innerHTML.
+      xmp: NoInnerHtml<HTMLAttributes<HTMLElement>>;
+      noembed: NoInnerHtml<HTMLAttributes<HTMLElement>>;
+      noframes: NoInnerHtml<HTMLAttributes<HTMLElement>>;
+      plaintext: NoInnerHtml<HTMLAttributes<HTMLElement>>;
       // Fallback for custom elements and any tag not listed above. The element
       // type is wide enough that every listed tag, SVG included, still fits it.
       [tag: string]: HTMLAttributes<HTMLElement | SVGElement>;

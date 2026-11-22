@@ -3,6 +3,7 @@
 // use() returns a reactive handle over what the server rendered: hydration adopts the
 // real step, and events go to the endpoint (handle.ts).
 
+import { _fastDataScript } from "../dom/trusted-html";
 import { _readBootState, _readHydrationValue } from "../reactivity/env";
 import { _browserFlowHandle, type FlowHandle, type FlowScreen } from "./handle";
 import { type FlowPage, flowPayloadKey } from "./payload-key";
@@ -13,7 +14,7 @@ export const FLOW_STATE_SCRIPT_ID = "fast-flow-state";
 let holeState: Record<string, unknown> | null = null;
 
 function parseHoleState(): Record<string, unknown> | null {
-  const text = document.getElementById(FLOW_STATE_SCRIPT_ID)?.textContent;
+  const text = _fastDataScript(FLOW_STATE_SCRIPT_ID)?.textContent;
   if (!text) return null;
   try {
     return JSON.parse(text) as Record<string, unknown>;

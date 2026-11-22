@@ -350,9 +350,10 @@ describe("innerHTML: hydration cost", () => {
 // ---------------------------------------------------------------------------
 
 describe("innerHTML: bindings and JSON", () => {
-  it("dev: a bound <textarea> with innerHTML is refused", () => {
-    const text = state("bound");
-    expect(() => h("textarea", { "bind:value": text, innerHTML: trustedHtml("x") })).toThrow(
+  // A <select>: a <textarea> refuses innerHTML before its binding is looked at.
+  it("dev: a bound <select> with innerHTML is refused", () => {
+    const choice = state("a");
+    expect(() => h("select", { "bind:value": choice, innerHTML: trustedHtml("x") })).toThrow(
       /bind:/,
     );
   });

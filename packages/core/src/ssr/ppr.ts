@@ -19,7 +19,7 @@ import {
   DYNAMIC_READY_ATTRIBUTE,
 } from "../dom/dynamic";
 import { _queryAllOutsideTrustedHtml } from "../dom/trusted-html";
-import { renderToString } from "./render";
+import { _splitStateScript, renderToString } from "./render";
 
 // ---------------------------------------------------------------------------
 // renderPPRShell — produce the static shell HTML (fallbacks in Dynamic holes).
@@ -80,9 +80,7 @@ export async function _renderPPRHolesAndState(
     holes.set(match[1], match[2]);
     match = pattern.exec(fullHtml);
   }
-  const stateJson = /<script id="fast-state" type="application\/json">([\s\S]*?)<\/script>/.exec(
-    fullHtml,
-  )?.[1];
+  const { stateJson } = _splitStateScript(fullHtml);
   const state = !stateJson ? {} : (JSON.parse(stateJson) as Record<string, unknown>);
   return { holes, state };
 }

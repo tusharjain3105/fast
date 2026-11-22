@@ -211,6 +211,49 @@ describe("h(): innerHTML refusals", () => {
     expect(() => h("img", { innerHTML: trustedHtml(POST) })).toThrow(/void/);
   });
 
+  const RAW_TEXT = [
+    "script",
+    "style",
+    "textarea",
+    "title",
+    "xmp",
+    "iframe",
+    "noembed",
+    "noframes",
+    "noscript",
+    "plaintext",
+    "template",
+  ];
+
+  it("dev: a raw-text or dangerous element cannot take innerHTML, client and server", () => {
+    for (const tag of RAW_TEXT) {
+      expect(() => h(tag, { innerHTML: trustedHtml("<b>x</b>") })).toThrow(/cannot take innerHTML/);
+      _setSSRStringMode(true);
+      try {
+        expect(() => h(tag, { innerHTML: trustedHtml("<b>x</b>") })).toThrow(
+          /cannot take innerHTML/,
+        );
+      } finally {
+        _setSSRStringMode(false);
+      }
+    }
+  });
+
+  it("production: a raw-text or dangerous element ignores innerHTML", () => {
+    withProduction(() => {
+      for (const tag of RAW_TEXT) {
+        const el = h(tag, { innerHTML: trustedHtml("<b>x</b>") }) as HTMLElement;
+        expect(el.innerHTML).toBe("");
+        _setSSRStringMode(true);
+        try {
+          expect(String(h(tag, { innerHTML: trustedHtml("<b>x</b>") }))).toBe(`<${tag}></${tag}>`);
+        } finally {
+          _setSSRStringMode(false);
+        }
+      }
+    });
+  });
+
   it("production: a plain string inserts nothing and does not throw", () => {
     withProduction(() => {
       const el = h("div", { innerHTML: POST }) as HTMLElement;

@@ -483,6 +483,156 @@ export const CORPUS: CorpusCase[] = [
     expected: "&lt;\u017fcript&gt;alert(1)",
   },
 
+  // Fast's own ids and DOM clobbering: the element stays, the id goes
+  {
+    name: "forged fast-state div",
+    input: '<div id="fast-state">{"x":1}</div>',
+    expected: '<div>{"x":1}</div>',
+  },
+  {
+    name: "forged fast-state script",
+    input: '<script id="fast-state" type="application/json">{"x":1}</script>ok',
+    expected: "ok",
+  },
+  { name: "forged fast-flow-state", input: '<p id="fast-flow-state">x</p>', expected: "<p>x</p>" },
+  {
+    name: "forged step announcer",
+    input: '<p id="fast-step-announcer">x</p>',
+    expected: "<p>x</p>",
+  },
+  {
+    name: "forged mini studio host",
+    input: '<p id="__fast-mini-studio">x</p>',
+    expected: "<p>x</p>",
+  },
+  { name: "uppercase Fast id", input: '<p id="FAST-STATE">x</p>', expected: "<p>x</p>" },
+  { name: "padded Fast id", input: '<p id=" fast-state ">x</p>', expected: "<p>x</p>" },
+  { name: "root id", input: '<p id="root">x</p>', expected: "<p>x</p>" },
+  { name: "app id", input: '<p id="App">x</p>', expected: "<p>x</p>" },
+  { name: "dunder id", input: '<p id="__x">x</p>', expected: "<p>x</p>" },
+  ...[
+    "location",
+    "cookie",
+    "domain",
+    "document",
+    "defaultView",
+    "body",
+    "head",
+    "forms",
+    "images",
+    "links",
+    "scripts",
+    "attributes",
+    "children",
+    "parentNode",
+    "ownerDocument",
+    "innerHTML",
+    "getElementById",
+    "querySelector",
+    "createElement",
+    "write",
+    "constructor",
+    "prototype",
+    "toString",
+    "valueOf",
+    "hasOwnProperty",
+    "__proto__",
+    "COOKIE",
+  ].map((id): CorpusCase => ({
+    name: `clobbering id ${id}`,
+    input: `<img id="${id}" src="/a.png">`,
+    expected: '<img src="/a.png">',
+  })),
+  { name: "ordinary id kept", input: '<h2 id="intro">x</h2>', expected: '<h2 id="intro">x</h2>' },
+  {
+    name: "id that only contains fast",
+    input: '<h2 id="breakfast-menu">x</h2>',
+    expected: '<h2 id="breakfast-menu">x</h2>',
+  },
+
+  // DOMPurify-history mutation XSS shapes
+  {
+    name: "math mtext mglyph style comment",
+    input:
+      '<math><mtext><table><mglyph><style><!--</style><img title="--&gt;&lt;img src=1 onerror=alert(1)&gt;">',
+    expected: "",
+  },
+  {
+    name: "svg end p style anchor",
+    input: '<svg></p><style><a id="</style><img src=1 onerror=alert(1)>">',
+    expected: "",
+  },
+  {
+    name: "svg desc foreignObject",
+    input: "<svg><desc><foreignObject><img src=x onerror=alert(1)></foreignObject></desc></svg>ok",
+    expected: "ok",
+  },
+  {
+    name: "math annotation-xml",
+    input:
+      '<math><annotation-xml encoding="text/html"><img src=x onerror=alert(1)></annotation-xml></math>ok',
+    expected: "ok",
+  },
+  {
+    name: "select template style",
+    input: "<select><template><style><img src=x onerror=alert(1)></style></template></select>ok",
+    expected: "ok",
+  },
+  {
+    name: "noscript style end tag",
+    input: "<noscript><style></noscript><img src=x onerror=alert(1)>",
+    expected: '<img src="x">',
+  },
+  {
+    name: "form nesting with math",
+    input: "<form><math><mtext></form><form><mglyph><style></math><img src onerror=alert(1)>",
+    expected: "",
+  },
+  {
+    name: "script double escape",
+    input: "<script><!--<script></script>alert(1)</script>ok",
+    expected: "alert(1)ok",
+  },
+
+  // Legacy elements
+  { name: "image element", input: "<image src=x onerror=alert(1)>ok", expected: "ok" },
+  { name: "isindex", input: "<isindex action=javascript:alert(1) type=image>ok", expected: "ok" },
+  { name: "marquee", input: "<marquee onstart=alert(1)>m</marquee>", expected: "m" },
+  { name: "bgsound", input: "<bgsound src=javascript:alert(1)>ok", expected: "ok" },
+  { name: "portal", input: '<portal src="https://evil.test">p</portal>', expected: "p" },
+  { name: "keygen", input: "<keygen autofocus onfocus=alert(1)>ok", expected: "ok" },
+  { name: "listing", input: "<listing>\nx<b>y</b></listing>", expected: "x<b>y</b>" },
+
+  // OWASP filter evasions
+  {
+    name: "UTF-7",
+    input: "+ADw-script+AD4-alert(1)+ADw-/script+AD4-",
+    expected: "+ADw-script+AD4-alert(1)+ADw-/script+AD4-",
+  },
+  {
+    name: "double-encoded angle brackets",
+    input: "&amp;lt;script&amp;gt;alert(1)&amp;lt;/script&amp;gt;",
+    expected: "&amp;lt;script&amp;gt;alert(1)&amp;lt;/script&amp;gt;",
+  },
+  { name: "percent-encoded markup", input: "%3Cscript%3E", expected: "%3Cscript%3E" },
+  { name: "backtick quoting", input: "<img src=`javascript:alert(1)`>", expected: "<img>" },
+  {
+    name: "backtick quoting in a title",
+    input: "<p title=`x`onclick=alert(1)>x</p>",
+    expected: '<p title="`x`onclick=alert(1)">x</p>',
+  },
+  {
+    name: "SMIL set and animate",
+    input:
+      '<svg><set attributeName="onmouseover" to="alert(1)"/><animate attributeName="href" values="javascript:alert(1)"/></svg>ok',
+    expected: "ok",
+  },
+  {
+    name: "SMIL set outside svg",
+    input: "<set attributeName=href to=javascript:alert(1)>x",
+    expected: "x",
+  },
+
   // pre keeps its leading newline round trip
   {
     name: "pre with two leading newlines",

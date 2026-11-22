@@ -24,6 +24,13 @@ export interface SanitizeHtmlOptions {
   allowUrlSchemes?: readonly string[];
   /** The longest input accepted, in UTF-16 code units. Longer input throws. Default 1,000,000. */
   maxLength?: number;
+  /**
+   * Prefixes every kept `id`, and every same-document `href="#x"` to match, so
+   * content ids can never collide with the page's own.
+   */
+  idPrefix?: string;
+  /** `"keep"` (the default) keeps ids that pass the reserved-name filter; `"drop"` drops every id. */
+  ids?: "keep" | "drop";
 }
 
 const DEFAULT_MAX_LENGTH = 1_000_000;
@@ -112,11 +119,35 @@ const DEFINITION_ITEMS = new Set(["dd", "dt"]);
 const NO_BOUNDARIES = new Set<string>();
 const P_BOUNDARIES = new Set(["table", "td", "th", "caption", "button", "object", "template"]);
 
+// Every attribute a browser reads as a URL, so widening the allowlist can never let
+// a javascript: URL through one of them.
 const URL_ATTRIBUTES = new Set(
-  words("href src cite poster background longdesc data action ping xlink:href"),
+  words(
+    "href src lowsrc dynsrc manifest codebase usemap profile archive classid itemtype ping " +
+      "background poster longdesc cite action formaction data xlink:href",
+  ),
 );
 const SRCSET_ATTRIBUTES = new Set(["srcset", "imagesrcset"]);
 const REFUSED_SCHEMES = new Set(["javascript", "vbscript"]);
+
+// Ids content may not take: the ids Fast's own elements use (fast-state,
+// fast-flow-state, fast-step-announcer, __fast-mini-studio, root, app), and names
+// an element id would shadow on window, document or Object.prototype (DOM
+// clobbering). Compared lower-cased.
+const RESERVED_IDS = new Set(
+  words(
+    "root app location cookie domain document defaultview body head forms images links " +
+      "scripts attributes children parentnode ownerdocument innerhtml getelementbyid " +
+      "queryselector createelement write constructor prototype tostring valueof hasownproperty",
+  ),
+);
+
+function reservedId(id: string): boolean {
+  const lower = asciiLower(id.trim());
+  return (
+    lower === "" || RESERVED_IDS.has(lower) || lower.startsWith("fast-") || lower.startsWith("__")
+  );
+}
 
 // ---------------------------------------------------------------------------
 // Configuration
@@ -127,6 +158,8 @@ type Config = {
   attributes: Map<string, Set<string>>;
   schemes: Set<string>;
   maxLength: number;
+  idPrefix: string;
+  dropIds: boolean;
 };
 
 function refuse(message: string): never {
@@ -146,7 +179,11 @@ function refusedAttribute(name: string): boolean {
     name === "srcdoc" ||
     name === "formaction" ||
     name.startsWith("xmlns") ||
-    name.startsWith("data-fast-")
+    // Fast's own data attributes: content must never forge them.
+    name.startsWith("data-fast") ||
+    name.startsWith("data-dynamic-") ||
+    name.startsWith("data-portal") ||
+    name === "data-key"
   );
 }
 
@@ -164,7 +201,8 @@ function attributeName(name: string): string {
   }
   if (refusedAttribute(lower)) {
     refuse(
-      `the ${lower} attribute can never be allowed (on*, style, srcdoc, formaction, xmlns, data-fast-*).`,
+      `the ${lower} attribute can never be allowed (on*, style, srcdoc, formaction, xmlns*, ` +
+        "data-fast*, data-dynamic-*, data-portal*, data-key).",
     );
   }
   return lower;
@@ -196,7 +234,19 @@ function buildConfig(options: SanitizeHtmlOptions): Config {
   if (!Number.isInteger(maxLength) || maxLength < 0) {
     refuse(`maxLength must be a whole number of characters, got ${maxLength}.`);
   }
-  return { elements, attributes, schemes, maxLength };
+  const ids = options.ids ?? "keep";
+  if (ids !== "keep" && ids !== "drop") refuse(`ids must be "keep" or "drop", got ${String(ids)}.`);
+  const idPrefix = options.idPrefix ?? "";
+  if (options.idPrefix !== undefined) {
+    if (ids === "drop") refuse('idPrefix has nothing to prefix when ids is "drop".');
+    if (!/^[A-Za-z0-9_-]+$/.test(idPrefix)) {
+      refuse(`idPrefix must be letters, digits, _ or -, got ${JSON.stringify(idPrefix)}.`);
+    }
+    if (reservedId(`${idPrefix}x`)) {
+      refuse(`idPrefix ${JSON.stringify(idPrefix)} makes every id a reserved one.`);
+    }
+  }
+  return { elements, attributes, schemes, maxLength, idPrefix, dropIds: ids === "drop" };
 }
 
 const DEFAULT_CONFIG = buildConfig({});
@@ -584,12 +634,20 @@ function sanitize(source: string, config: Config): string {
     for (const [name, raw] of attributes) {
       if (!allowsAttribute(config, tag, name)) continue;
       let value = decodeEntities(raw, true);
-      if (SRCSET_ATTRIBUTES.has(name)) {
+      if (name === "id") {
+        if (config.dropIds) continue;
+        value = config.idPrefix + value;
+        if (reservedId(value)) continue;
+      } else if (SRCSET_ATTRIBUTES.has(name)) {
         const cleaned = cleanSrcset(value, config.schemes);
         if (cleaned === null) continue;
         value = cleaned;
-      } else if (URL_ATTRIBUTES.has(name) && !safeUrl(value, config.schemes)) {
-        continue;
+      } else if (URL_ATTRIBUTES.has(name)) {
+        if (!safeUrl(value, config.schemes)) continue;
+        // A same-document link follows its target's prefixed id.
+        if (name === "href" && config.idPrefix !== "" && value.length > 1 && value[0] === "#") {
+          value = `#${config.idPrefix}${value.slice(1)}`;
+        }
       }
       if (name === "rel") rel = kept.length;
       if (name === "target") hasTarget = true;
@@ -825,8 +883,11 @@ function sanitize(source: string, config: Config): string {
  * unknown elements are unwrapped. The result is balanced, escaped, identical on
  * the server and in the browser, and ready for the `innerHTML` prop.
  *
- * Input longer than `maxLength` (default 1,000,000 characters) throws a
- * RangeError; content nested deeper than 256 elements is dropped.
+ * An `id` Fast uses itself (`fast-*`, `__*`, `root`, `app`) or one that would
+ * shadow a window, document or Object.prototype name is dropped; `idPrefix`
+ * namespaces the rest. Input longer than `maxLength` (default 1,000,000
+ * characters) throws a RangeError; content nested deeper than 256 elements is
+ * dropped.
  */
 export function sanitizeHtml(input: string, options?: SanitizeHtmlOptions): TrustedHtml {
   if (typeof input !== "string") {

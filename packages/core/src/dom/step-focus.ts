@@ -3,6 +3,8 @@
 // asks for it as it adopts the new state; the <Switch> (or run.Screen) that swaps in the
 // new step's content claims the request in the same flush and moves focus there.
 
+import { _fastElementById } from "./trusted-html";
+
 const REGION_ID = "fast-step-announcer";
 const HEADINGS = "h1, h2, h3, h4, h5, h6";
 
@@ -72,8 +74,8 @@ function focusHeading(heading: HTMLElement, request: StepRequest): void {
 }
 
 function region(): HTMLElement {
-  const existing = document.getElementById(REGION_ID);
-  if (existing) return existing;
+  const existing = _fastElementById(REGION_ID);
+  if (existing) return existing as HTMLElement;
   const created = document.createElement("div");
   created.id = REGION_ID;
   created.setAttribute("aria-live", "polite");

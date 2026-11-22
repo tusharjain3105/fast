@@ -42,6 +42,7 @@ import {
 import {
   _beginTrustedHtmlPass,
   _endTrustedHtmlPass,
+  _fastDataScript,
   _queryAllOutsideTrustedHtml,
   _queryOutsideTrustedHtml,
 } from "../dom/trusted-html";
@@ -443,7 +444,8 @@ export function hydrateApp(Page: FastComponent): void {
   const root = document.getElementById("root") || document.body;
 
   // Phase 0: Parse SSR state for hydration
-  const stateEl = document.getElementById("fast-state");
+  // Never a fast-state forged inside innerHTML content, which comes first in the document.
+  const stateEl = _fastDataScript("fast-state");
   _beginPersistedHydration({});
   if (stateEl) {
     try {

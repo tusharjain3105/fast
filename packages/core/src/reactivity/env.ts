@@ -1,3 +1,4 @@
+import { _fastDataScript } from "../dom/trusted-html";
 import type { CleanupScope } from "./cleanup";
 
 // Runtime environment flag. True when running on the server (no DOM).
@@ -153,7 +154,7 @@ export function _readBootState(key: string): unknown {
   if (_bootState === null) {
     _bootState = {};
     if (typeof document !== "undefined") {
-      const el = document.getElementById("fast-state");
+      const el = _fastDataScript("fast-state");
       const text = el?.textContent;
       if (text) {
         try {

@@ -8,6 +8,7 @@
 // false, and never when `fast studio` frames the app. Plain DOM rather than Fast components,
 // so its own signals and patches never show up in the app's graph or actions.
 
+import { _fastElementById } from "../../dom/trusted-html";
 import type { GraphNode } from "../graph";
 import type { ActionMessage, ErrorMessage, HmrMessage, PageMessage, TabMessage } from "../live";
 import { claimServerRejection, localGraph, subscribeLocal } from "../local-tap";
@@ -155,7 +156,7 @@ export function startMiniStudio(options: MiniStudioOptions): () => void {
   if (typeof window === "undefined" || typeof document === "undefined") return () => {};
   // Never inside a frame: `fast studio`'s app frame, Studio's own, or anything else's.
   if (window.top !== window.self) return () => {};
-  if (document.getElementById(HOST_ID) !== null) return () => {};
+  if (_fastElementById(HOST_ID) !== null) return () => {};
 
   const mount = options.mount.replace(/\/$/, "");
   const flashMs = options.flashMs ?? FLASH_MS;

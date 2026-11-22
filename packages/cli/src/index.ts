@@ -972,7 +972,8 @@ export default function Page() {
     const { _renderOutletSSR } = await import("../../core/src/dom/layout-outlet");
     const { _scriptTrustMarks } = await import("../../core/src/dom/h");
     const { _pageResultSSR } = await import("../../core/src/dom/page-result");
-    const { _renderPageInScope, renderToString } = await import("../../core/src/ssr/render");
+    const { _renderPageInScope, _splitStateScript, renderToString } =
+      await import("../../core/src/ssr/render");
     const {
       apiResponse,
       bunRoutePattern,
@@ -3529,22 +3530,19 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
                 { styles: navStyles, state: navQueryState },
               );
 
-              // Split the appended <script id="fast-state"> from the markup.
+              // Split the appended <script id="fast-state"> from the markup: only the
+              // trailing one is Fast's, never one inside innerHTML content.
               let navState: Record<string, unknown> = {};
-              const stateMatch = full.match(
-                /<script id="fast-state" type="application\/json">([\s\S]*?)<\/script>/,
-              );
-              if (stateMatch) {
+              const { markup, stateJson } = _splitStateScript(full);
+              if (stateJson !== null) {
                 try {
-                  navState = JSON.parse(stateMatch[1]);
+                  navState = JSON.parse(stateJson);
                 } catch {
                   navState = {};
                 }
               }
               // Inserted as inert HTML, so its scripts never run and it needs no nonce.
-              const partialHtml = _unmarkInline(
-                full.replace(/<script id="fast-state"[\s\S]*?<\/script>/, ""),
-              );
+              const partialHtml = _unmarkInline(markup);
 
               const navLayouts = await loadLayoutModules();
               const navData = navLoad.kind === "data" ? navLoad.data : undefined;
@@ -3953,7 +3951,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
         const { h } = await import("../../core/src/dom/h");
         const Component = module.default as (props: unknown) => Node;
         const html = await renderToString(() => h(Component as never, props as never) as Node);
-        return html.replace(/<script id="fast-state"[\s\S]*?<\/script>/, "");
+        return _splitStateScript(html).markup;
       };
     }
 
