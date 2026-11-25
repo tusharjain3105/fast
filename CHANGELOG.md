@@ -8,6 +8,78 @@ in a collapsed Commits list. `bun run release` turns the Unreleased section into
 
 ## Unreleased
 
+## v0.4.0 (2026-11-25)
+
+<details><summary>Commits</summary>
+
+- fix(create-fast): keep answers that arrive before their question is drawn
+- Merge branch 'main' into feat/prd-164-markdown
+- docs(prds): PRD-164 done, tasks 2 and 3 pass
+- docs: Markdown content, and the blog starter's about page as .md (PRD-164 task 3)
+- fix(compiler,cli): PRD-164 task 2 review follow-ups
+- docs(prds): PRD-164 task 1 passes, solution note
+- feat(cli,core,compiler): Markdown pages, overrides and HMR (PRD-164 task 2)
+- feat(compiler,cli,core): compile .md imports to Fast JSX (PRD-164 task 1)
+- Merge branch 'main' into fix/show-when-types
+- fix(core): Show and Match take any when, judged by truthiness; a getter is read
+- Merge branch 'main' into feat/prd-163-inner-html
+- docs(prds): PRD-163 done, task 3 passes
+- docs: inserting HTML with innerHTML and sanitizeHtml (PRD-163 task 3)
+- fix(core,cli): innerHTML security re-review follow-ups (PRD-163)
+- Merge branch 'main' into feat/prd-162-typed-database
+- docs(prds): PRD-162 done, tasks 3 and 4 pass
+- fix(cli): PRD-162 task 3 review: name clashes, trailing comments, wrapping chips
+- docs: typed database docs, db template and blog on the table API (PRD-162 task 4)
+- feat(cli): Studio and MCP read and write PRD-162 columns (PRD-162 task 3)
+- docs(prds): PRD-162 task 2 passes, solution note
+- fix(core): PRD-162 task 2 review: paging input, bounded statement cache, composite unique
+- feat(core): typed table API, db.sql and inferred row types (PRD-162 task 2)
+- docs(prds): PRD-163 task 2 passes, solution note
+- fix(core,cli): sanitizeHtml security review follow-ups (PRD-163 task 2)
+- docs(prds): PRD-162 task 1 passes, solution note
+- fix(core,cli): PRD-162 task 1 review: CHECK matching, sql values, one transaction
+- fix(flows): final step errors are not resent; flows added under fast dev start the runner
+- feat(core,cli): uuid, boolean, timestamp, json and enum columns with constraints (PRD-162 task 1)
+- feat(core): sanitizeHtml, an allowlist HTML sanitizer (PRD-163 task 2)
+- Merge branch 'main' into feat/prd-162-typed-database
+- docs(prds): PRD-163 task 1 passes, solution note
+- fix(core): innerHTML review follow-ups (PRD-163 task 1)
+- feat(core,compiler): the innerHTML prop with trustedHtml (PRD-163 task 1)
+- Merge branch 'main' into feat/prd-163-inner-html
+- docs(prds): PRD-161 done, task 3 passes
+- docs: linking with routes, templates and the blog starter use routes (PRD-161 task 3)
+- fix(cli): routes map delivery review follow-ups (PRD-161 task 3)
+- docs(prds): PRD-163 insert trusted HTML, PRD-164 Markdown components
+- docs(prds): PRD-161 task 2 passes, solution note
+- feat(core,cli): the routes object at runtime in dev, build and start (PRD-161 task 2)
+- docs(prds): PRD-161 task 1 passes, sibling-folder decision, solution note
+- feat(core,cli): a file beside its folder is the folder's index in routes (PRD-161 task 1)
+- feat(core,cli): routes object keys, collisions and generated type (PRD-161 task 1)
+- Merge branch 'main' into feat/prd-161-routes-object
+- Merge branch 'main' into feat/prd-160-static-by-default
+- docs(prds): PRD-160 done, task 4 passes
+- docs: static by default, the rendering docs and templates (PRD-160 task 4)
+- docs(prds): PRD-160 task 3 passes, solution note
+- fix(cli): PRD-160 task 3 review (in-flight edits, suggestions under render.default ssr, trusted dev record)
+- docs(prds): PRD-160 task 2 passes, preference decision, solution note
+- feat(cli): fast dev serves each page in its resolved mode, frozen-value warnings (PRD-160 task 3)
+- docs(prds): PRD-162 special columns and a typed table API
+- fix(cli): directory imports resolve in the browser
+- fix(cli): PRD-160 task 2 review (route-table tests, preference reads, per-path modes)
+- feat(cli): fast build resolves undeclared pages and pre-renders the static ones (PRD-160 task 2)
+- docs(prds): PRD-161 typed routes object
+- docs(prds): PRD-160 task 1 passes, solution note
+- fix(cli): resolve render modes in a short-lived subprocess
+- docs(prds): PRD-160 task 1 review decisions (middleware never run, imports tracked)
+- fix(cli,core): resolve render modes without running middleware, tracking imports
+- feat(cli): resolveRenderMode decides static or ssr for undeclared pages
+- feat(core): strict request-read tracking records url reads and data loads
+- docs(prds): PRD-160 static by default, resolved from tracked reads
+- fix(core): a For row that returns a function stays reactive
+- fix(core): For types each item from each
+
+</details>
+
 ## v0.3.1 (2026-11-22)
 
 <details><summary>Commits</summary>
