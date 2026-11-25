@@ -4,7 +4,7 @@ useDom();
 
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 
-import { compute, conditional, For, h, Match, Show, state, Switch } from "@fast/core";
+import { compute, conditional, For, h, Match, Show, state, store, Switch } from "@fast/core";
 
 import { _setSSR, isHydrating } from "../../src/reactivity/env";
 import { hydrateApp } from "../../src/ssr/hydrate";
@@ -326,4 +326,57 @@ describe("<For> hydration adoption", () => {
     expect(document.querySelector('[data-testid="item-1"]')).toBeNull();
     expect(document.querySelector('[data-testid="item-2"]')).toBe(bob);
   });
+});
+
+// when={errors.email}: a store string, judged by truthiness. The compiler wraps the
+// expression in compute(); written as a getter it reaches Show as the function.
+describe("<Show when={errors.email}> hydration", () => {
+  type Errors = { email: string | undefined };
+  let errors: Errors;
+
+  function page(form: "compute" | "getter", initial: string | undefined): () => Node {
+    return function Page(): Node {
+      const e = store<Errors>({ email: initial });
+      if (isHydrating) errors = e;
+      return h(
+        "form",
+        null,
+        Show({
+          when: form === "compute" ? compute(() => e.email) : () => e.email,
+          fallback: () => h("p", { "data-testid": "ok" }, "ok") as Node,
+          children: () => h("p", { "data-testid": "error" }, e.email ?? "") as Node,
+        }) as Node,
+      ) as Node;
+    };
+  }
+
+  for (const form of ["compute", "getter"] as const) {
+    it(`${form}: an empty error renders the fallback, then a message shows the branch`, async () => {
+      await ssrThenHydrate(page(form, ""));
+      expect(document.querySelector('[data-testid="ok"]')).not.toBeNull();
+      expect(document.querySelector('[data-testid="error"]')).toBeNull();
+
+      errors.email = "Enter an email";
+      await flush();
+      expect(document.querySelector('[data-testid="ok"]')).toBeNull();
+      expect(document.querySelector('[data-testid="error"]')?.textContent).toBe("Enter an email");
+
+      errors.email = undefined;
+      await flush();
+      expect(document.querySelector('[data-testid="error"]')).toBeNull();
+      expect(document.querySelector('[data-testid="ok"]')).not.toBeNull();
+    });
+
+    it(`${form}: a server-rendered error is adopted, and clearing it shows the fallback`, async () => {
+      await ssrThenHydrate(page(form, "Taken"));
+      const adopted = document.querySelector('[data-testid="error"]');
+      expect(adopted?.textContent).toBe("Taken");
+      expect(document.querySelector('[data-testid="ok"]')).toBeNull();
+
+      errors.email = "";
+      await flush();
+      expect(document.querySelector('[data-testid="error"]')).toBeNull();
+      expect(document.querySelector('[data-testid="ok"]')).not.toBeNull();
+    });
+  }
 });

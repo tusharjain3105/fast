@@ -989,3 +989,126 @@ describe("Switch without on in production", () => {
     expect(container.textContent).toBe("");
   });
 });
+
+// ---------------------------------------------------------------------------
+// when takes any value, judged by truthiness; a getter is read as one
+// ---------------------------------------------------------------------------
+describe("Show when: truthiness and getters", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => {
+    _setSSR(true);
+    document.body.innerHTML = "";
+  });
+
+  function shown(when: unknown): string {
+    return mount(
+      Show({
+        when,
+        fallback: () => h("i", null, "no") as Node,
+        children: () => h("b", null, "yes") as Node,
+      }),
+    ).textContent as string;
+  }
+
+  it("plain values: a non-empty string shows, 0, empty string, null and undefined do not", () => {
+    expect(shown("bad email")).toBe("yes");
+    expect(shown(1)).toBe("yes");
+    expect(shown(0)).toBe("no");
+    expect(shown("")).toBe("no");
+    expect(shown(null)).toBe("no");
+    expect(shown(undefined)).toBe("no");
+  });
+
+  it("a reactive string toggles the branch by truthiness", () => {
+    const email = state<string | undefined>(undefined);
+    const container = mount(
+      Show({
+        when: email,
+        fallback: () => h("i", null, "ok") as Node,
+        children: () => h("b", null, "error") as Node,
+      }),
+    );
+    expect(container.textContent).toBe("ok");
+    email.value = "Enter an email";
+    expect(container.textContent).toBe("error");
+    email.value = "";
+    expect(container.textContent).toBe("ok");
+  });
+
+  it("a getter is called, not taken as an always-truthy function", () => {
+    expect(shown(() => false)).toBe("no");
+    expect(shown(() => "")).toBe("no");
+    expect(shown(() => 0)).toBe("no");
+    expect(shown(() => "bad email")).toBe("yes");
+  });
+
+  it("a getter is tracked: the branch follows the signals it reads", () => {
+    const email = state<string | undefined>(undefined);
+    const container = mount(
+      Show({
+        when: () => email.value,
+        fallback: () => h("i", null, "ok") as Node,
+        children: () => h("b", null, "error") as Node,
+      }),
+    );
+    expect(container.textContent).toBe("ok");
+    email.value = "Enter an email";
+    expect(container.textContent).toBe("error");
+    email.value = undefined;
+    expect(container.textContent).toBe("ok");
+  });
+
+  it("a getter that returns a signal is read through it", () => {
+    const open = state(false);
+    const container = mount(
+      Show({ when: () => open, children: () => h("b", null, "yes") as Node }),
+    );
+    expect(container.textContent).toBe("");
+    open.value = true;
+    expect(container.textContent).toBe("yes");
+  });
+
+  it("SSR mode: a getter's value picks the branch", async () => {
+    const { renderToString } = await import("../../src/ssr/render");
+    _setSSR(true);
+    const html = await renderToString(() =>
+      h(
+        "div",
+        null,
+        Show({ when: () => "", children: () => h("b", null, "on") as Node }),
+        Show({ when: () => "x", children: () => h("u", null, "on") as Node }),
+      ),
+    );
+    expect(html).not.toContain("<b>");
+    expect(html).toContain("<u>on</u>");
+    _setSSR(false);
+  });
+});
+
+describe("Match when: truthiness and getters", () => {
+  beforeEach(() => _setSSR(false));
+  afterEach(() => _setSSR(true));
+
+  it("falsy values do not match, and a getter is called and tracked", () => {
+    const status = state("idle");
+    const container = mount(
+      Switch({
+        children: [
+          Match({ when: 0, children: () => h("p", null, "zero") as Node }),
+          Match({ when: "", children: () => h("p", null, "empty") as Node }),
+          Match({ when: null, children: () => h("p", null, "null") as Node }),
+          Match({
+            when: () => status.value === "busy",
+            children: () => h("p", null, "busy") as Node,
+          }),
+          Match({ when: "fallthrough", children: () => h("p", null, "rest") as Node }),
+        ],
+      }),
+    );
+    expect(container.textContent).toBe("rest");
+    status.value = "busy";
+    expect(container.textContent).toBe("busy");
+    status.value = "idle";
+    expect(container.textContent).toBe("rest");
+  });
+});
