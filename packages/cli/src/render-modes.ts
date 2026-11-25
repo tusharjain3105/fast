@@ -25,6 +25,7 @@
 // Imported statically: an import() per render costs a resolve and a promise on
 // every request. The CLI's other core imports already use the same relative path.
 import { DYNAMIC_PATCHED_EVENT, DYNAMIC_READY_ATTRIBUTE } from "../../core/src/dom/dynamic";
+import { TRUSTED_HTML_ATTRIBUTE } from "../../core/src/dom/trusted-html";
 import type { PageSeo } from "../../core/src/router/seo";
 import {
   _attachInlineSources,
@@ -417,8 +418,10 @@ export function readCacheConfig(cache: unknown, defaultMaxEntries: number): Cach
 // to a visible skeleton animation in dev. Zero means instant (production-like).
 // ---------------------------------------------------------------------------
 // Each patched hole is marked ready and the page told, so a hydrated page
-// hydrates the hole in place (PRD-103). The holes are rendered per request, so
-// the script is too: `mark` gives it the response's nonce, not a hash.
+// hydrates the hole in place (PRD-103). A hole inside innerHTML content is the
+// app's markup, not Fast's, so it is skipped as ppr.ts skips it (PRD-163). The
+// holes are rendered per request, so the script is too: `mark` gives it the
+// response's nonce, not a hash.
 function buildPatchScript(holes: Record<string, string>, patchDelay: number, mark: string): string {
   // Holes are rendered HTML; escaping "<" keeps a "</script>" in one inside the JSON.
   const holesJson = JSON.stringify(holes).replace(/</g, "\\u003c");
@@ -426,6 +429,8 @@ function buildPatchScript(holes: Record<string, string>, patchDelay: number, mar
 if(!root)return;
 var els=root.querySelectorAll("[data-dynamic-id]");
 for(var i=0;i<els.length;i++){
+  var p=els[i].parentElement;
+  if(p&&p.closest(${JSON.stringify(`[${TRUSTED_HTML_ATTRIBUTE}]`)}))continue;
   var id=els[i].getAttribute("data-dynamic-id");
   if(id&&h[id]!==undefined){els[i].innerHTML=h[id];els[i].setAttribute(${JSON.stringify(DYNAMIC_READY_ATTRIBUTE)},"");}
 }

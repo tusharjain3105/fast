@@ -11,6 +11,7 @@ import { describe, expect, it } from "bun:test";
 import { _PER_REQUEST_MARK } from "../../core/src/ssr/inline-sources";
 import {
   clientScript,
+  cssImportModule,
   encode,
   mergePending,
   planChange,
@@ -577,5 +578,57 @@ describe("planProjectChange", () => {
     expect(
       planProjectChange("styles/unused.css", noGraph, "1", [], { browser: false, server: false }),
     ).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-163: the CSS import module adopts only a real style element
+// ---------------------------------------------------------------------------
+
+type FakeElement = { tagName: string; id: string; textContent: string; nonce?: string };
+
+function runCssModule(elements: FakeElement[], id: string, css: string): FakeElement[] {
+  const head: FakeElement[] = [];
+  const document = {
+    getElementById: (wanted: string) => elements.find((el) => el.id === wanted) ?? null,
+    querySelectorAll: (selector: string) =>
+      Object.is(selector, "style[id]")
+        ? [...elements, ...head].filter((el) => el.tagName === "STYLE" && el.id !== "")
+        : [],
+    querySelector: () => null,
+    createElement: (tag: string): FakeElement => ({
+      tagName: tag.toUpperCase(),
+      id: "",
+      textContent: "",
+    }),
+    head: { appendChild: (el: FakeElement) => void head.push(el) },
+  };
+  const code = cssImportModule(id, css).replace("export default undefined;", "");
+  new Function("document", code)(document);
+  return head;
+}
+
+describe("cssImportModule", () => {
+  it("rewrites the server's style tag in place", () => {
+    const style = { tagName: "STYLE", id: "/routes/global.css", textContent: "old" };
+    expect(runCssModule([style], "/routes/global.css", "a{}")).toEqual([]);
+    expect(style.textContent).toBe("a{}");
+  });
+
+  it("an element of another kind with the id is not wiped, and the style still lands", () => {
+    const forged = { tagName: "DIV", id: "/routes/global.css", textContent: "post" };
+    const added = runCssModule([forged], "/routes/global.css", "a{}");
+    expect(forged.textContent).toBe("post");
+    expect(added).toHaveLength(1);
+    expect(added[0]?.tagName).toBe("STYLE");
+    expect(added[0]?.textContent).toBe("a{}");
+  });
+
+  it("a forged element ahead of the real style does not block it", () => {
+    const forged = { tagName: "P", id: "/routes/global.css", textContent: "post" };
+    const style = { tagName: "STYLE", id: "/routes/global.css", textContent: "old" };
+    expect(runCssModule([forged, style], "/routes/global.css", "a{}")).toEqual([]);
+    expect(forged.textContent).toBe("post");
+    expect(style.textContent).toBe("a{}");
   });
 });

@@ -91,6 +91,7 @@ import {
 import { buildFlowModuleStub, isFlowModuleSpecifier } from "./flow-modules";
 import {
   clientScript as hmrClientScript,
+  cssImportModule,
   encode as encodeHmr,
   type HmrMessage,
   mergePending,
@@ -4352,27 +4353,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
                 const css = await processCSS(filePath, projectPath);
 
                 if (isImport) {
-                  // Return as JS module that injects CSS
-                  const escapedCss = css
-                    .replace(/\\/g, "\\\\")
-                    .replace(/`/g, "\\`")
-                    .replace(/\$/g, "\\$");
-                  const js = `
-const id = "${url.pathname}";
-const css = \`${escapedCss}\`;
-let el = document.getElementById(id);
-if (!el) {
-  el = document.createElement('style');
-  el.id = id;
-  // The page's CSP admits a style block by its nonce; a page with one lends it.
-  const nonced = document.querySelector("style[nonce], script[nonce]");
-  if (nonced && nonced.nonce) el.nonce = nonced.nonce;
-  document.head.appendChild(el);
-}
-// The server usually inlined this already; rewriting identical text restyles the page for nothing.
-if (el.textContent !== css) el.textContent = css;
-export default undefined;
-`;
+                  const js = cssImportModule(url.pathname, css);
                   return new Response(js, {
                     headers: { "Content-Type": "application/javascript" },
                   });

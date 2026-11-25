@@ -416,6 +416,7 @@ function escapeAttribute(text: string): string {
 // removed before the scheme is read, so `jav\tascript:` reads as javascript:.
 const URL_INVISIBLE =
   /[\u0000-\u0020\u007f-\u00a0\u00ad\u1680\u180e\u2000-\u200f\u2028\u2029\u202f\u205f\u3000\ufeff]/g;
+const LEADING_URL_INVISIBLE = new RegExp(`^${URL_INVISIBLE.source}+`);
 
 // http(s), mailto and relative URLs, plus any scheme options allowed. A
 // protocol-relative `//host` is refused: it loads from another host.
@@ -645,8 +646,12 @@ function sanitize(source: string, config: Config): string {
       } else if (URL_ATTRIBUTES.has(name)) {
         if (!safeUrl(value, config.schemes)) continue;
         // A same-document link follows its target's prefixed id.
-        if (name === "href" && config.idPrefix !== "" && value.length > 1 && value[0] === "#") {
-          value = `#${config.idPrefix}${value.slice(1)}`;
+        if (name === "href" && config.idPrefix !== "") {
+          // A browser skips these before a leading "#", so " #root" still targets #root.
+          const target = value.replace(LEADING_URL_INVISIBLE, "");
+          if (target.length > 1 && target[0] === "#") {
+            value = `#${config.idPrefix}${target.slice(1)}`;
+          }
         }
       }
       if (name === "rel") rel = kept.length;

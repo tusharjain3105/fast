@@ -483,6 +483,13 @@ describe("sanitizeHtml(): ids", () => {
     );
   });
 
+  it("idPrefix: a hash link behind leading spaces or controls is rewritten too", () => {
+    // A browser strips these before resolving the URL, so each one targets #root.
+    for (const href of [" #root", "\t#root", "&#32;#root", "\n\u0001 #root"]) {
+      expect(clean(`<a href="${href}">a</a>`, { idPrefix: "u-" })).toBe('<a href="#u-root">a</a>');
+    }
+  });
+
   it("idPrefix: a reserved id stays dropped, a clobbering name becomes harmless", () => {
     expect(clean('<p id="fast-state">x</p><p id="cookie">y</p>', { idPrefix: "u-" })).toBe(
       '<p id="u-fast-state">x</p><p id="u-cookie">y</p>',
