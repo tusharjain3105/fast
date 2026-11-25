@@ -41,7 +41,7 @@ const FORM_TAG = /<form\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
 // read as an attribute of its own.
 const ATTRIBUTE = /\s*([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+)))?|[\s\S]/g;
 
-type MessageError = "unauthorized" | "refused";
+type MessageError = "unauthorized" | "refused" | "server-error";
 
 /** What a native post leaves for the next render. Never data, input or a run id. */
 export interface FlowMessage {
@@ -182,7 +182,8 @@ export function parseFlowMessage(raw: string): FlowMessage | null {
   if (
     !Object.is(error, undefined) &&
     !Object.is(error, "unauthorized") &&
-    !Object.is(error, "refused")
+    !Object.is(error, "refused") &&
+    !Object.is(error, "server-error")
   ) {
     return null;
   }
@@ -226,6 +227,9 @@ async function messageOf(answer: Response, shown: string | undefined): Promise<F
       ...(hasErrors ? { errors } : {}),
       ...(Object.is(status, 409) ? { notice: STALE_NOTICE } : {}),
     };
+  }
+  if (status >= 500 && isPlainRecord(body) && Object.is(body.retry, false)) {
+    return { error: "server-error" };
   }
   return { error: Object.is(status, 401) ? "unauthorized" : "refused" };
 }

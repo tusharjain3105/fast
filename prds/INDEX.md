@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**120 of 144 PRDs complete**, 484 of 548 tasks ticked.
+**121 of 145 PRDs complete**, 488 of 551 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -29,7 +29,7 @@ its own commits and solution note saying the old number.
 | 42 | [docs-page](./prd-42-docs-page/) | Website docs page | In progress (2/5) |
 | 43 | [examples](./prd-43-examples/) | Website interactive examples | Not started |
 | 44 | [comparison](./prd-44-comparison/) | Website React comparison page | Not started |
-| 54 | [one-database-layer](./prd-54-one-database-layer/) | A user changes their database by following one documented layer | In progress (1/5) |
+| 54 | [one-database-layer](./prd-54-one-database-layer/) | A user changes their database by following one documented layer | In progress (1/4) |
 | 68 | [own-server](./prd-68-own-server/) | Fast's own server, no Elysia, proven faster | In progress (1/4) |
 | 70 | [server-parity](./prd-70-server-parity/) | Server code style and feature parity with Express and Elysia | Not started |
 | 79 | [benchmarks](./prd-79-benchmarks/) | Fast is measured against the frameworks people would pick instead | In progress (3/5) |
@@ -49,7 +49,7 @@ its own commits and solution note saying the old number.
 | 159 | [security-patches](./prd-159-security-patches/) | Autopatch: security fixes reach running apps without a redeploy | In progress (4/5) |
 | 164 | [markdown-components](./prd-164-markdown-components/) | A Markdown file is a component, and a page | Not started |
 
-## Complete (120)
+## Complete (121)
 
 | # | PRD | Title | Tasks | Solution note |
 |---|-----|-------|-------|---------------|
@@ -172,6 +172,7 @@ its own commits and solution note saying the old number.
 | 154 | [studio-workbench](./prd-154-studio-workbench/) | Fast Studio is where you build the app, not only where you inspect it | 5 | yes |
 | 160 | [static-by-default](./prd-160-static-by-default/) | A page that does not need the request is static, without saying so | 4 | yes |
 | 161 | [routes-object](./prd-161-routes-object/) | Every route is a typed value: `routes.about` is `"/about"` | 3 | yes |
+| 162 | [typed-database](./prd-162-typed-database/) | The schema says what a column is, and every row comes back typed | 4 | yes |
 | 163 | [inner-html](./prd-163-inner-html/) | Insert trusted HTML that paints with the page | 3 | yes |
 
 ## Planned, with no folder yet

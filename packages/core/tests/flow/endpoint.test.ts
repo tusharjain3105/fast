@@ -1020,4 +1020,134 @@ describe("handleFlowEvent(): a native form post (no JavaScript)", () => {
     });
     expect(fetched.status).toBe(422);
   });
+
+  it("a final server error: 303, and the message says server-error", async () => {
+    strictFlow();
+    const sent = await nativePost("/_fast/flow/strict/submit", {
+      email: "a@b.c",
+      _event: eventId(),
+      _state: "welcome",
+      _return: "/strict",
+    });
+    expect(sent.status).toBe(303);
+    expect(messageOf(sent, flowMessageCookieName("strict"))).toEqual({ error: "server-error" });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Final errors: a step that fails the same way every time is not worth a resend
+// ---------------------------------------------------------------------------
+
+function looksLikeEmail(value: unknown): boolean {
+  return value === undefined || (typeof value === "string" && value.includes("@"));
+}
+
+function strictFlow() {
+  return flow("strict", {
+    data: shape<{ email?: string }>({ email: looksLikeEmail }),
+    from: "page",
+    initial: "welcome",
+    states: {
+      welcome: {
+        on: {
+          // The user report: a fail() patch that breaks the data schema.
+          submit: {
+            input: emailSchema(),
+            handle: ({ fail }) => fail({ email: "User does not exist" }, { email: "nobody" }),
+          },
+          // A handler that returns something that is not a decision.
+          vague: { handle: () => undefined as never },
+          crash: {
+            handle: () => {
+              throw new Error("the auth service is down: secret-token");
+            },
+          },
+          busy: {
+            handle: () => {
+              throw Object.assign(new Error("database is locked"), { code: "SQLITE_BUSY" });
+            },
+          },
+        },
+      },
+    },
+  });
+}
+
+async function postStrict(
+  event: string,
+  options: { hideErrors: boolean; logged?: string[] },
+): Promise<{ status: number; body: Record<string, unknown>; text: string }> {
+  const request = new Request(`http://localhost/_fast/flow/strict/${event}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ eventId: eventId(), state: "welcome", input: { email: "a@b.c" } }),
+  });
+  const response = await _runWithResponseCookies({ request, jar: undefined }, () =>
+    handleFlowEvent(request, {
+      hideErrors: options.hideErrors,
+      onError: (describe) => options.logged?.push(describe),
+      withContext: (req, fn) =>
+        serverStorage.run({ ...createRequestContext(req), user: null, session: null }, fn),
+    }),
+  );
+  const text = await response.text();
+  return { status: response.status, body: JSON.parse(text) as Record<string, unknown>, text };
+}
+
+describe("handleFlowEvent(): final errors", () => {
+  it("a patch breaking the data schema: 500 with retry: false, the code, flow, state and event", async () => {
+    strictFlow();
+    const logged: string[] = [];
+    const sent = await postStrict("submit", { hideErrors: false, logged });
+    expect(sent.status).toBe(500);
+    expect(sent.body).toMatchObject({
+      retry: false,
+      code: "FLOW_DATA",
+      flow: "strict",
+      state: "welcome",
+      event: "submit",
+    });
+    expect(String(sent.body.detail)).toContain("data does not match its schema");
+    expect(String(sent.body.detail)).toContain('state "welcome", event "submit"');
+    expect(logged).toEqual(['flow strict.submit in state "welcome"']);
+    // The failed step never committed: no run was created.
+    expect(store.listRuns("strict", {})).toHaveLength(0);
+  });
+
+  it("hidden errors (production): still final, with nothing of the reason", async () => {
+    strictFlow();
+    const sent = await postStrict("submit", { hideErrors: true });
+    expect(sent.status).toBe(500);
+    expect(sent.body.retry).toBe(false);
+    expect(sent.body.requestId).toBeString();
+    for (const leak of ["code", "detail", "state"]) expect(sent.body[leak]).toBeUndefined();
+  });
+
+  it("a handler returning no decision (a FlowError) is final in production too", async () => {
+    strictFlow();
+    expect((await postStrict("vague", { hideErrors: true })).body.retry).toBe(false);
+    const dev = await postStrict("vague", { hideErrors: false });
+    expect(dev.body).toMatchObject({ retry: false, code: "FLOW_HANDLER" });
+  });
+
+  it("a plain thrown Error: final in development, transient (resent) in production", async () => {
+    strictFlow();
+    const dev = await postStrict("crash", { hideErrors: false });
+    expect(dev.status).toBe(500);
+    expect(dev.body.retry).toBe(false);
+    expect(dev.body.code).toBeUndefined();
+    const prod = await postStrict("crash", { hideErrors: true });
+    expect(prod.status).toBe(500);
+    expect(prod.body.retry).toBeUndefined();
+    expect(prod.text).not.toContain("secret-token");
+  });
+
+  it("a busy or locked database is transient everywhere", async () => {
+    strictFlow();
+    for (const hideErrors of [false, true]) {
+      const sent = await postStrict("busy", { hideErrors });
+      expect(sent.status).toBe(500);
+      expect(sent.body.retry).toBeUndefined();
+    }
+  });
 });

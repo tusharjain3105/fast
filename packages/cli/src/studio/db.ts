@@ -6,8 +6,10 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
-import type { DbInstance } from "@fast/core/server";
+import type { ColumnDef, ColumnReference, DbInstance } from "@fast/core/server";
 
+import { columnDefault, NOW_SQL, UUID_SQL } from "../../../core/src/server/db-ddl";
+import { isSqlFragment } from "../../../core/src/server/sql-fragment";
 import { getAppliedMigrations } from "../db";
 
 // Tables Studio never surfaces — internal bookkeeping, not developer data.
@@ -17,10 +19,19 @@ function isInternalTable(name: string): boolean {
 
 export interface SchemaColumn {
   name: string;
+  /** The SQLite storage type. */
   type: string;
+  /** What the column holds: the storage type, or uuid, boolean, timestamp, json or enum. */
+  kind: string;
   primaryKey: boolean;
+  /** NOT NULL as SQLite gets it: a primary key of the new kinds is never null. */
   notNull: boolean;
   unique: boolean;
+  /** The default as the panel shows it: a literal as JSON, `now`, `uuid`, or the SQL expression. */
+  default?: string;
+  values?: string[];
+  onUpdateNow?: boolean;
+  references?: ColumnReference;
 }
 export interface SchemaTable {
   name: string;
@@ -38,6 +49,39 @@ export interface SchemaGraph {
   fkEdges: FkEdge[];
 }
 
+function defaultText(def: ColumnDef): string | undefined {
+  const value = columnDefault(def);
+  if (value === undefined) return undefined;
+  if (isSqlFragment(value)) {
+    if (value.text === NOW_SQL) return "now";
+    if (value.text === UUID_SQL) return "uuid";
+    return value.text;
+  }
+  if (def.kind === "boolean" && typeof value === "number") return value === 0 ? "false" : "true";
+  // A json default is stored as its JSON text already.
+  if (def.kind === "json" && typeof value === "string") return value;
+  return JSON.stringify(value);
+}
+
+function panelColumn(name: string, def: ColumnDef): SchemaColumn {
+  const primaryKey = def.primaryKey ?? false;
+  const column: SchemaColumn = {
+    name,
+    type: def.type,
+    kind: def.kind ?? def.type,
+    primaryKey,
+    // Mirrors columnSQL: the new kinds' primary keys get NOT NULL, the old kinds' do not.
+    notNull: (def.notNull ?? false) || (def.kind !== undefined && primaryKey),
+    unique: def.unique ?? false,
+  };
+  const shown = defaultText(def);
+  if (shown !== undefined) column.default = shown;
+  if (def.values !== undefined) column.values = [...def.values];
+  if (def.onUpdateNow === true) column.onUpdateNow = true;
+  if (def.references !== undefined) column.references = { ...def.references };
+  return column;
+}
+
 export function collectSchema(dbInstance: DbInstance): SchemaGraph {
   const db = dbInstance._db;
   const schema = dbInstance._config.schema ?? {};
@@ -47,13 +91,7 @@ export function collectSchema(dbInstance: DbInstance): SchemaGraph {
   for (const tableDef of Object.values(schema)) {
     if (isInternalTable(tableDef.name)) continue;
 
-    const columns: SchemaColumn[] = Object.entries(tableDef.columns).map(([name, def]) => ({
-      name,
-      type: def.type,
-      primaryKey: def.primaryKey ?? false,
-      notNull: def.notNull ?? false,
-      unique: def.unique ?? false,
-    }));
+    const columns = Object.entries(tableDef.columns).map(([name, def]) => panelColumn(name, def));
 
     let rowCount = 0;
     try {

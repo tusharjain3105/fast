@@ -15,6 +15,7 @@ export const POST = route({ params: SlugParams }, async ({ params, request }) =>
       headers: { "Content-Type": "application/json" },
     });
   }
-  db._db.run("UPDATE articles SET likes = likes + 1 WHERE id = ?", [article.id]);
+  // An increment in SQL, so two likes at once both count.
+  db.sql`UPDATE articles SET likes = likes + 1 WHERE id = ${article.id}`;
   return { likes: article.likes + 1 };
 });

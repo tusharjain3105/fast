@@ -5,7 +5,7 @@
 
 import { validateStandard } from "../socket/standard-schema";
 import { parseDuration } from "./duration";
-import { flowError } from "./errors";
+import { flowError, markFailedStep } from "./errors";
 import { newRunId, randomBase62 } from "./ids";
 import { resolveRunRef, resolveStartKey } from "./keys";
 import { flowRunChanged } from "./live-bus";
@@ -196,7 +196,11 @@ export interface UpgradeReport {
  */
 export type TimerOutcome = "fired" | "stale" | "unknown-flow" | "conflict";
 
-async function validateData(flow: CompiledFlow, value: unknown): Promise<FlowData> {
+async function validateData(
+  flow: CompiledFlow,
+  value: unknown,
+  where = `flow "${flow.name}"`,
+): Promise<FlowData> {
   let data = value;
   if (flow.data !== undefined) {
     const result = await validateStandard(flow.data, value);
@@ -204,7 +208,7 @@ async function validateData(flow: CompiledFlow, value: unknown): Promise<FlowDat
       throw flowError(
         "FLOW_DATA",
         flow.name,
-        `flow "${flow.name}": data does not match its schema: ${result.issues.join("; ")}`,
+        `${where}: data does not match its schema: ${result.issues.join("; ")}`,
       );
     }
     data = result.value;
@@ -576,80 +580,92 @@ export function createFlowEngine(options: FlowEngineOptions): FlowEngine {
     const base = created ?? run;
     const step = base.rev + 1;
     const context = { flow: compiled, run: base, now, caller, collector };
+    try {
+      // A run created by this event enters its initial state first, as start() would.
+      if (created !== null) {
+        await runEnter({ ...context, state: created.state, data: created.data, step: created.rev });
+      }
+      const decision: StepDecision =
+        spec.handle === undefined
+          ? { kind: "to", state: spec.target as string, patch: undefined }
+          : await runHandler(
+              { ...context, state: base.state, data: base.data, step, event, input: checkedInput },
+              spec.handle,
+            );
+      if (Object.is(decision.kind, "ignore")) {
+        collector.close();
+        return refuse("ignored");
+      }
 
-    // A run created by this event enters its initial state first, as start() would.
-    if (created !== null) {
-      await runEnter({ ...context, state: created.state, data: created.data, step: created.rev });
-    }
-    const decision: StepDecision =
-      spec.handle === undefined
-        ? { kind: "to", state: spec.target as string, patch: undefined }
-        : await runHandler(
-            { ...context, state: base.state, data: base.data, step, event, input: checkedInput },
-            spec.handle,
-          );
-    if (Object.is(decision.kind, "ignore")) {
+      const patch = decision.kind === "ignore" ? undefined : decision.patch;
+      const data =
+        patch === undefined
+          ? base.data
+          : await validateData(
+              compiled,
+              { ...base.data, ...patch },
+              `flow "${compiled.name}", state "${base.state}", event "${event}", ${decision.kind}() patch`,
+            );
+      const state = decision.kind === "to" ? decision.state : base.state;
+      if (decision.kind === "to") {
+        await runEnter({ ...context, state, data, step });
+      }
       collector.close();
-      return refuse("ignored");
-    }
+      const starts = await prepareStarts(compiled, collector.starts, caller, now, 1);
 
-    const patch = decision.kind === "ignore" ? undefined : decision.patch;
-    const data =
-      patch === undefined ? base.data : await validateData(compiled, { ...base.data, ...patch });
-    const state = decision.kind === "to" ? decision.state : base.state;
-    if (decision.kind === "to") {
-      await runEnter({ ...context, state, data, step });
-    }
-    collector.close();
-    const starts = await prepareStarts(compiled, collector.starts, caller, now, 1);
-
-    const final = compiled.states[state]?.final ?? false;
-    const next: RunRecord = {
-      ...base,
-      state,
-      data,
-      rev: step,
-      idleAt: final || compiled.idleMs === null ? null : now + compiled.idleMs,
-      updatedAt: now,
-      endedAt: final ? now : null,
-    };
-    const result: SendResult =
-      decision.kind === "fail"
-        ? { applied: true, state, runId: run.id, errors: decision.errors }
-        : { applied: true, state, runId: run.id };
-    const plan: StepPlan = {
-      create:
-        created === null ? null : { run: created, event: startEvent(created, caller, sender, now) },
-      update: {
-        run: next,
-        expectedRev: base.rev,
-        event: {
-          runId: run.id,
-          eventId: sendOptions.eventId ?? `evt_${randomBase62(22)}`,
-          name: event,
-          // Only the stored copy is masked; the handler above saw the real input.
-          input: maskSecrets(checkedInput ?? null, spec.secret),
-          result,
-          actor: sendOptions.actor ?? null,
-          sender,
-          at: now,
+      const final = compiled.states[state]?.final ?? false;
+      const next: RunRecord = {
+        ...base,
+        state,
+        data,
+        rev: step,
+        idleAt: final || compiled.idleMs === null ? null : now + compiled.idleMs,
+        updatedAt: now,
+        endedAt: final ? now : null,
+      };
+      const result: SendResult =
+        decision.kind === "fail"
+          ? { applied: true, state, runId: run.id, errors: decision.errors }
+          : { applied: true, state, runId: run.id };
+      const plan: StepPlan = {
+        create:
+          created === null
+            ? null
+            : { run: created, event: startEvent(created, caller, sender, now) },
+        update: {
+          run: next,
+          expectedRev: base.rev,
+          event: {
+            runId: run.id,
+            eventId: sendOptions.eventId ?? `evt_${randomBase62(22)}`,
+            name: event,
+            // Only the stored copy is masked; the handler above saw the real input.
+            input: maskSecrets(checkedInput ?? null, spec.secret),
+            result,
+            actor: sendOptions.actor ?? null,
+            sender,
+            at: now,
+          },
         },
-      },
-      enter: decision.kind === "to" ? state : created === null ? null : created.state,
-      effects: collector.effects,
-      writes: collector.writes,
-      links: collector.links,
-    };
-    const commits: StepCommit[] = [];
-    const saved = store.transaction((): RunRecord | null => {
-      const committed = commitStep(store, compiled, plan, now);
-      if (committed === null) return null;
-      for (const prepared of starts) commitStart(store, prepared, now, commits);
-      return committed;
-    });
-    if (saved === null) return { kind: "conflict", run };
-    notify([{ run: saved, effects: collector.effects }, ...commits]);
-    return done(result);
+        enter: decision.kind === "to" ? state : created === null ? null : created.state,
+        effects: collector.effects,
+        writes: collector.writes,
+        links: collector.links,
+      };
+      const commits: StepCommit[] = [];
+      const saved = store.transaction((): RunRecord | null => {
+        const committed = commitStep(store, compiled, plan, now);
+        if (committed === null) return null;
+        for (const prepared of starts) commitStart(store, prepared, now, commits);
+        return committed;
+      });
+      if (saved === null) return { kind: "conflict", run };
+      notify([{ run: saved, effects: collector.effects }, ...commits]);
+      return done(result);
+    } catch (error) {
+      markFailedStep(error, { flow: compiled.name, state: base.state, event });
+      throw error;
+    }
   }
 
   async function send(

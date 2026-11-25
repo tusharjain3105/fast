@@ -27,7 +27,7 @@ export interface FlowPage<S extends string = string, V = unknown> {
   /** Only on the render after a native form post (11a): its stale-tab notice. */
   readonly notice?: string | null;
   /** Only on the render after a native form post (11a): why it was not applied. */
-  readonly error?: "unauthorized" | "refused" | null;
+  readonly error?: "unauthorized" | "refused" | "server-error" | null;
   /** The state's own title, null when the flow set none: the page title and the announcement. */
   readonly title?: string | null;
   /** A final state's `redirect`: where the page goes when the run reaches it. */

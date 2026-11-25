@@ -274,6 +274,17 @@ describe("instrumentSqlite(): timed queries", () => {
 // ---------------------------------------------------------------------------
 // Task 1: tracing is cheap enough to leave on in every dev server
 // ---------------------------------------------------------------------------
+describe("instrumentSqlite(): statement wrappers", () => {
+  it("a statement hands back one wrapper per method, made on first access", () => {
+    const db = instrumentSqlite(new Database(":memory:"));
+    const statement = db.query("SELECT 1 AS one");
+    expect(statement.all).toBe(statement.all);
+    expect(statement.all()).toEqual([{ one: 1 }]);
+    expect(db.query("SELECT 2 AS two").get()).toEqual({ two: 2 });
+    db.close();
+  });
+});
+
 describe("trace: overhead", () => {
   afterEach(() => disableTracing());
 

@@ -19,7 +19,9 @@ flow.steps(name: string, options: StepsOptions, list: (EnterFunction | Duration)
 ```
 
 Flow files live under `flows/`, at any depth, named `*.flow.ts` (or `.tsx`, `.js`,
-`.jsx`). `fast dev` and `fast start` load them and run the runner.
+`.jsx`). `fast dev` and `fast start` load them and run the runner. Under `fast dev` an
+edit re-imports them, and the first flow file added to an app that started without one
+opens the flow store and starts the runner, with no restart.
 
 ### Flow options
 
@@ -115,7 +117,7 @@ interface FlowHandle {
   pending: boolean;                       // from a send until its answer
   isPending(name): boolean;               // a send of that event is on its way, resends included
   slow: boolean;                          // the answer has taken 8 s
-  error: "offline" | "unauthorized" | "refused" | null; // also after a refused post without JavaScript
+  error: "offline" | "unauthorized" | "refused" | "server-error" | null; // also after a refused post without JavaScript
   retry(): void;                          // sends what went offline again, same event id
   notice: string | null;                  // "This step was already completed" after a stale tab's event, with or without JavaScript
   cooldown(name): number;                 // whole seconds until name may be sent again
@@ -182,6 +184,7 @@ applies it once. Only nodes that read a changed field re-render.
 |---|---|
 | Slow answer | `pending` and `isPending(name)` at once; `slow` once one request has waited 8 s; the state waits for the server |
 | Fails (offline, a 5xx, or no whole answer within 15 s) | Resends the same event id after 1 s, 2 s and 4 s, then `error: "offline"` with `pending`, `isPending(name)` and `slow` false; `retry()` or the browser's `online` event sends it again |
+| The step fails the same way every time (a 500 marked `retry: false`) | Sent once, never resent: `error: "server-error"`, `pending` false; in `fast dev` the error overlay names the flow, state, event and message |
 | Two sends in a row | Queued per run, in order; the same event and input while one is on its way is one send |
 | The run moved on elsewhere | 409: the current state and view, and `notice` |
 | Countdowns | From the server's due times and its clock, so a slow answer does not skew them |
@@ -192,7 +195,20 @@ is `from: "page"`, then `access()` for a run the page opened by key, then the in
 against the event's schema (422 problem+json with each issue's path). An unknown flow,
 an unknown or server-only event, and a run the page may not open all get the same 404,
 so no name can be probed. It answers `{ applied, state, view, errors, rev, ... }`, 409
-when the state the page showed is not the run's, or 429 during a cooldown. Event ids
+when the state the page showed is not the run's, or 429 during a cooldown.
+
+A step that throws answers 500 problem+json. When a resend would fail the same way, the
+body carries `retry: false` and the handle does not resend it:
+
+| What threw | Final (`retry: false`)? |
+|---|---|
+| A `FlowError`: a `to()` or `fail()` patch that breaks the `data` schema (`FLOW_DATA`), a handler that returns no decision or names no state, an undeclared effect | Always |
+| A busy or locked database (`SQLITE_BUSY`, `SQLITE_LOCKED`) | Never: resent |
+| Any other error the app threw | In `fast dev` (errors not hidden), so the stack shows at once; resent in production, where it is most often an outside service's blip and the event id makes a resend safe |
+
+In `fast dev` the body also has the error's `detail`, `code`, `flow`, `state` and
+`event`, and the terminal names the state; with hidden errors (production) it has only
+`retry: false` and the `requestId`. Event ids
 are 22 to 64 letters, digits, `-` or `_`; the handle makes random ones.
 
 The first event of a visitor's run sets its cookie: HttpOnly, SameSite=Lax, kept for
@@ -252,7 +268,7 @@ is no open redirect. The fragment is dropped.
 What the person must see after the redirect travels in a one-time cookie,
 `fast-flow-msg-<name>` (`__Host-` and Secure in production or over https, as the run
 cookie): HttpOnly, SameSite=Lax, Path=/, Max-Age 60 seconds. It holds the field errors,
-the stale-tab notice or the refusal (`"unauthorized"` or `"refused"`), and the state
+the stale-tab notice or the refusal (`"unauthorized"`, `"refused"` or `"server-error"`), and the state
 the errors were for; never the run's data or a run id. Fast never puts the values typed
 in it, but an error message is copied as written: a schema message that quotes the
 submitted value ("`hunter2` is too short") lands in the cookie too, so write input
@@ -530,7 +546,10 @@ stored in the database, so any machine can run an old run.
 
 Write the states, then the events each one accepts. Return `to(state, patch)` to
 move on, `fail(errors, patch)` to stay with field errors, or `ignore()` to drop the
-event:
+event. The page reads `fail()`'s errors as `run.errors.<field>`, so their keys are typed
+from the event's input fields (any key for an event without an input schema), and `fast
+dev` warns once about a key that is not one. Both patches are typed as a partial of the
+flow's `data` output, and are checked against its schema when the step applies:
 
 ```ts
 // flows/login.flow.ts, simplified: tries are counted in the run, so going back or a new

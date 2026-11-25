@@ -25,11 +25,10 @@ export const GET = route(
     // and the row carries the author's email. This endpoint used to serve every
     // author's drafts to anyone who asked, because only POST checked the session.
     if (!wantsDrafts) {
-      const articles = db._db
-        .query(
-          "SELECT id, slug, title, body, status, author, likes, createdAt FROM articles WHERE status = 'published' ORDER BY createdAt DESC",
-        )
-        .all();
+      const articles = db.articles.find(
+        { status: "published" },
+        { orderBy: { createdAt: "desc" } },
+      );
       return { articles };
     }
 
@@ -37,11 +36,10 @@ export const GET = route(
     if (!user) return json({ error: "You must be signed in to view drafts." }, 401);
 
     // Scoped to the caller: signing in must not reveal other people's drafts.
-    const articles = db._db
-      .query(
-        "SELECT id, slug, title, body, status, author, likes, createdAt FROM articles WHERE status = 'draft' AND author = ? ORDER BY createdAt DESC",
-      )
-      .all(user.email);
+    const articles = db.articles.find(
+      { status: "draft", author: user.email },
+      { orderBy: { createdAt: "desc" } },
+    );
     return { articles };
   },
 );

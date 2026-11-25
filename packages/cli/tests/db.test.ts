@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { column, createDb, table } from "../../core/src/db";
+import { column, createDb, sql, table, type TableDef } from "../../core/src/db";
 import {
   applySchema,
   CLIError,
@@ -174,6 +174,286 @@ describe("db:push: schema application", () => {
 });
 
 // ---------------------------------------------------------------------------
+// PRD-162 task 1: new column types and constraints through db:push
+// ---------------------------------------------------------------------------
+function shapeSchema(): Record<string, TableDef> {
+  const users = table("users", {
+    id: column.uuid().primaryKey(),
+    email: column.text().notNull().unique(),
+    role: column.enum(["reader", "author", "admin"]).notNull().default("reader"),
+    suspended: column.boolean().notNull().default(false),
+    createdAt: column.timestamp().notNull().defaultNow(),
+  });
+  const posts = table("posts", {
+    id: column.uuid().primaryKey(),
+    authorId: column.uuid().notNull().references(users.id, { onDelete: "cascade" }),
+    title: column.text().notNull(),
+    meta: column.json<{ tags: string[] }>(),
+    status: column.enum(["draft", "published"]).notNull().default("draft"),
+    publishedAt: column.timestamp(),
+    updatedAt: column.timestamp().notNull().defaultNow().onUpdateNow(),
+  });
+  return { users, posts };
+}
+
+describe("db:push: new column types and constraints", () => {
+  it("a new table gets its defaults, CHECKs and foreign keys, and SQLite enforces them", async () => {
+    const dbInstance = createDb({ url: join(tmpDir, "app.db"), schema: shapeSchema() });
+    await dbPush({ projectRoot: tmpDir, dbInstance });
+    const db = dbInstance._db;
+
+    expect(db.query("PRAGMA foreign_key_list(posts)").all()).toMatchObject([
+      { table: "users", from: "authorId", to: "id", on_delete: "CASCADE", on_update: "NO ACTION" },
+    ]);
+
+    db.run("INSERT INTO users (email) VALUES ('a@example.com')");
+    const user = db.query("SELECT * FROM users").get() as Record<string, string | number>;
+    expect(user.id).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/,
+    );
+    expect(user.role).toBe("reader");
+    expect(user.suspended).toBe(0);
+    expect(user.createdAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+
+    expect(() =>
+      db.run("INSERT INTO users (email, role) VALUES ('b@example.com', 'owner')"),
+    ).toThrow(/CHECK constraint failed/);
+    expect(() =>
+      db.run("INSERT INTO users (email, suspended) VALUES ('c@example.com', 2)"),
+    ).toThrow(/CHECK constraint failed/);
+    expect(() =>
+      db.run("INSERT INTO posts (authorId, title) VALUES ('no-such-user', 'Hello')"),
+    ).toThrow(/FOREIGN KEY constraint failed/);
+    expect(() =>
+      db.run("INSERT INTO posts (authorId, title, meta) VALUES (?, 'Hello', '{oops')", [user.id]),
+    ).toThrow(/CHECK constraint failed/);
+
+    db.run("INSERT INTO posts (authorId, title) VALUES (?, 'Hello')", [user.id]);
+    expect(db.query("SELECT status FROM posts").get()).toEqual({ status: "draft" });
+    db.run("DELETE FROM users");
+    expect(db.query("SELECT count(*) AS n FROM posts").get()).toEqual({ n: 0 });
+  });
+
+  it("pushing the same schema again changes nothing and refuses nothing", async () => {
+    const dbInstance = createDb({ url: join(tmpDir, "app.db"), schema: shapeSchema() });
+    await dbPush({ projectRoot: tmpDir, dbInstance });
+    const before = dbInstance._db.query("SELECT sql FROM sqlite_master ORDER BY name").all();
+    await dbPush({ projectRoot: tmpDir, dbInstance });
+    expect(dbInstance._db.query("SELECT sql FROM sqlite_master ORDER BY name").all()).toEqual(
+      before,
+    );
+  });
+
+  it("a new column on an existing table gets its type, default and CHECK", async () => {
+    const dbPath = join(tmpDir, "app.db");
+    const seed = new Database(dbPath);
+    seed.exec('CREATE TABLE "todos" ("id" INTEGER PRIMARY KEY)');
+    seed.run("INSERT INTO todos (id) VALUES (1)");
+    seed.close();
+
+    const dbInstance = createDb({
+      url: dbPath,
+      schema: {
+        todos: table("todos", {
+          id: column.integer().primaryKey(),
+          done: column.boolean().notNull().default(false),
+          priority: column.enum(["low", "high"]).notNull().default("low"),
+          tags: column.json<string[]>(),
+          title: column.text().check(sql`length("title") > 0`),
+        }),
+      },
+    });
+    await dbPush({ projectRoot: tmpDir, dbInstance });
+    const db = dbInstance._db;
+
+    expect(db.query("SELECT done, priority, tags FROM todos").get()).toEqual({
+      done: 0,
+      priority: "low",
+      tags: null,
+    });
+    expect(() => db.run("UPDATE todos SET done = 5")).toThrow(/CHECK constraint failed/);
+    expect(() => db.run("UPDATE todos SET priority = 'urgent'")).toThrow(/CHECK constraint failed/);
+    expect(() => db.run("UPDATE todos SET tags = 'not json'")).toThrow(/CHECK constraint failed/);
+    expect(() => db.run("UPDATE todos SET title = ''")).toThrow(/CHECK constraint failed/);
+    // The added columns' CHECKs are found again, so a second push refuses nothing.
+    await dbPush({ projectRoot: tmpDir, dbInstance });
+  });
+
+  it("refuses a new foreign key on an existing table, names it, and changes nothing", async () => {
+    const dbPath = join(tmpDir, "app.db");
+    const seed = new Database(dbPath);
+    seed.exec('CREATE TABLE "users" ("id" TEXT PRIMARY KEY)');
+    seed.exec('CREATE TABLE "posts" ("id" INTEGER PRIMARY KEY)');
+    seed.close();
+
+    const users = table("users", { id: column.uuid().primaryKey() });
+    const dbInstance = createDb({
+      url: dbPath,
+      schema: {
+        users,
+        posts: table("posts", {
+          id: column.integer().primaryKey(),
+          title: column.text(),
+          authorId: column.uuid().references(users.id),
+        }),
+        tags: table("tags", { id: column.integer().primaryKey() }),
+      },
+    });
+
+    const err = await dbPush({ projectRoot: tmpDir, dbInstance }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(CLIError);
+    const message = (err as CLIError).message;
+    expect(message).toContain('"posts"."authorId"');
+    expect(message).toContain("foreign key");
+    expect(message).toContain("db/migrations/");
+    expect(message).toContain("db:migrate");
+
+    const db = dbInstance._db;
+    const cols = db.query("PRAGMA table_info(posts)").all() as { name: string }[];
+    expect(cols.map((c) => c.name)).toEqual(["id"]);
+    expect(db.query("SELECT name FROM sqlite_master WHERE name = 'tags'").get()).toBeNull();
+  });
+
+  it("refuses a foreign key added to an existing column", async () => {
+    const dbPath = join(tmpDir, "app.db");
+    const seed = new Database(dbPath);
+    seed.exec('CREATE TABLE "users" ("id" TEXT PRIMARY KEY)');
+    seed.exec('CREATE TABLE "posts" ("id" INTEGER PRIMARY KEY, "authorId" TEXT)');
+    seed.close();
+
+    const users = table("users", { id: column.text().primaryKey() });
+    const dbInstance = createDb({
+      url: dbPath,
+      schema: {
+        users,
+        posts: table("posts", {
+          id: column.integer().primaryKey(),
+          authorId: column.text().references(users.id, { onDelete: "cascade" }),
+        }),
+      },
+    });
+    await expect(dbPush({ projectRoot: tmpDir, dbInstance })).rejects.toThrow(
+      /"posts"."authorId".*foreign key/,
+    );
+  });
+
+  it("a hand-made table with an equivalent CHECK is accepted silently", async () => {
+    const dbPath = join(tmpDir, "app.db");
+    const seed = new Database(dbPath);
+    seed.exec(`CREATE TABLE posts (
+      id INTEGER PRIMARY KEY,
+      status TEXT CHECK(status IN ('draft','published')),
+      done INTEGER,
+      CHECK ( Done in ( 0 , 1 ) )
+    )`);
+    seed.close();
+
+    const dbInstance = createDb({
+      url: dbPath,
+      schema: {
+        posts: table("posts", {
+          id: column.integer().primaryKey(),
+          status: column.enum(["draft", "published"]),
+          done: column.boolean(),
+          title: column.text(),
+        }),
+      },
+    });
+    const warnings = applySchema(dbInstance._db, dbInstance._config.schema ?? {});
+    expect(warnings).toEqual([]);
+    const cols = dbInstance._db.query("PRAGMA table_info(posts)").all() as { name: string }[];
+    expect(cols.map((c) => c.name)).toContain("title");
+  });
+
+  it("a string literal's case and spacing still count: 'Draft' is not 'draft'", () => {
+    const db = new Database(join(tmpDir, "app.db"));
+    db.exec(`CREATE TABLE posts (status TEXT CHECK (status IN ('Draft', 'published')))`);
+    const warnings = applySchema(db, {
+      posts: table("posts", { status: column.enum(["draft", "published"]) }),
+    });
+    expect(warnings).toHaveLength(1);
+  });
+
+  it("a different CHECK on an existing column warns, names it, and the push continues", async () => {
+    const dbPath = join(tmpDir, "app.db");
+    const first = createDb({
+      url: dbPath,
+      schema: { posts: table("posts", { status: column.enum(["draft", "published"]) }) },
+    });
+    await dbPush({ projectRoot: tmpDir, dbInstance: first });
+    first._db.close();
+
+    const second = createDb({
+      url: dbPath,
+      schema: {
+        posts: table("posts", {
+          status: column.enum(["draft", "published", "archived"]),
+          title: column.text(),
+        }),
+      },
+    });
+    const warnings = applySchema(second._db, second._config.schema ?? {});
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain('"posts"."status"');
+    expect(warnings[0]).toContain(`CHECK ("status" IN ('draft', 'published', 'archived'))`);
+    expect(warnings[0]).toContain("db/migrations/");
+    const cols = second._db.query("PRAGMA table_info(posts)").all() as { name: string }[];
+    expect(cols.map((c) => c.name)).toContain("title");
+
+    const logged: string[] = [];
+    const original = console.warn;
+    console.warn = (...args: unknown[]) => void logged.push(args.join(" "));
+    try {
+      await dbPush({ projectRoot: tmpDir, dbInstance: second });
+    } finally {
+      console.warn = original;
+    }
+    expect(logged.join("\n")).toContain('"posts"."status"');
+  });
+
+  it("runs its statements in one transaction: a failure leaves nothing applied", () => {
+    const db = new Database(join(tmpDir, "app.db"));
+    db.exec('CREATE TABLE "posts" ("id" INTEGER PRIMARY KEY)');
+    db.run("INSERT INTO posts (id) VALUES (1)");
+    // SQLite refuses a NOT NULL column without a default on a table with rows.
+    expect(() =>
+      applySchema(db, {
+        aaa: table("aaa", { id: column.integer().primaryKey() }),
+        posts: table("posts", {
+          id: column.integer().primaryKey(),
+          note: column.text(),
+          title: column.text().notNull(),
+        }),
+      }),
+    ).toThrow(/NOT NULL/);
+    expect(db.query("SELECT name FROM sqlite_master WHERE name = 'aaa'").get()).toBeNull();
+    const cols = db.query("PRAGMA table_info(posts)").all() as { name: string }[];
+    expect(cols.map((c) => c.name)).toEqual(["id"]);
+  });
+
+  it("refuses a new column whose default is an expression, which SQLite cannot add", async () => {
+    const dbPath = join(tmpDir, "app.db");
+    const seed = new Database(dbPath);
+    seed.exec('CREATE TABLE "posts" ("id" INTEGER PRIMARY KEY)');
+    seed.close();
+
+    const dbInstance = createDb({
+      url: dbPath,
+      schema: {
+        posts: table("posts", {
+          id: column.integer().primaryKey(),
+          createdAt: column.timestamp().notNull().defaultNow(),
+        }),
+      },
+    });
+    const err = await dbPush({ projectRoot: tmpDir, dbInstance }).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(CLIError);
+    expect((err as CLIError).message).toContain('"posts"."createdAt"');
+    expect((err as CLIError).message).toContain("expression default");
+  });
+});
+
+// ---------------------------------------------------------------------------
 // Task 2: db:migrate — apply SQL files with tracking
 // ---------------------------------------------------------------------------
 describe("db:migrate: pending migration application", () => {
@@ -268,6 +548,80 @@ describe("db:migrate: pending migration application", () => {
     const db = new Database(dbPath);
     const applied = getAppliedMigrations(db);
     expect(applied).toEqual(["001_create_users.sql"]);
+  });
+});
+
+describe("db:migrate: schema drift hint", () => {
+  const HINT = "db/index.ts has changes the database does not: run `bun run db:push`";
+  let dbPath: string;
+  let migrationsDir: string;
+  let logged: string[];
+  let originalLog: typeof console.log;
+
+  beforeEach(() => {
+    dbPath = join(tmpDir, "test.db");
+    migrationsDir = join(tmpDir, "migrations");
+    mkdirSync(migrationsDir, { recursive: true });
+    writeFileSync(
+      join(migrationsDir, "001_create_users.sql"),
+      `CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL);`,
+    );
+    logged = [];
+    originalLog = console.log;
+    console.log = (...args: unknown[]) => void logged.push(args.join(" "));
+  });
+
+  afterEach(() => {
+    console.log = originalLog;
+  });
+
+  function hints(): string[] {
+    return logged.filter((line) => line.includes(HINT));
+  }
+
+  it("a column in the schema but not the database: prints the hint once, after migrating", async () => {
+    const schema = {
+      users: table("users", {
+        id: column.integer().primaryKey(),
+        name: column.text().notNull(),
+        email: column.text(),
+      }),
+    };
+    await dbMigrate({ dbPath, migrationsDir, schema });
+    expect(hints()).toHaveLength(1);
+    expect(logged.at(-1)).toContain(HINT);
+  });
+
+  it("a table in the schema but not the database: prints the hint", async () => {
+    const schema = {
+      users: table("users", { id: column.integer().primaryKey(), name: column.text() }),
+      posts: table("posts", { id: column.integer().primaryKey() }),
+    };
+    await dbMigrate({ dbPath, migrationsDir, schema });
+    expect(hints()).toHaveLength(1);
+  });
+
+  it("no pending migrations: still prints the hint when the schema has drifted", async () => {
+    await dbMigrate({ dbPath, migrationsDir });
+    logged = [];
+    const schema = {
+      users: table("users", { id: column.integer().primaryKey(), bio: column.text() }),
+    };
+    await dbMigrate({ dbPath, migrationsDir, schema });
+    expect(hints()).toHaveLength(1);
+  });
+
+  it("schema matches the database: prints no hint", async () => {
+    const schema = {
+      users: table("users", { id: column.integer().primaryKey(), name: column.text() }),
+    };
+    await dbMigrate({ dbPath, migrationsDir, schema });
+    expect(hints()).toHaveLength(0);
+  });
+
+  it("no schema given: prints no hint", async () => {
+    await dbMigrate({ dbPath, migrationsDir });
+    expect(hints()).toHaveLength(0);
   });
 });
 
@@ -475,6 +829,28 @@ export default function(db: Database) {
 
     const rows = dbInstance._db.query("SELECT name FROM users").all() as { name: string }[];
     expect(rows.find((r) => r.name === "SeedReceived")).toBeDefined();
+  });
+
+  it("runs the seed with foreign keys enforced, with and without --reset", async () => {
+    const users = table("users", { id: column.uuid().primaryKey() });
+    const inst = createDb({
+      url: join(tmpDir, "seed-fk.db"),
+      schema: {
+        users,
+        posts: table("posts", { authorId: column.uuid().notNull().references(users.id) }),
+      },
+    });
+    applySchema(inst._db, inst._config.schema ?? {});
+    writeFileSync(
+      join(tmpDir, "db", "seed.ts"),
+      `export default (db) => { db.run("INSERT INTO posts (authorId) VALUES ('nobody')"); };`,
+    );
+    await expect(dbSeed({ projectRoot: tmpDir, reset: false, dbInstance: inst })).rejects.toThrow(
+      /FOREIGN KEY constraint failed/,
+    );
+    await expect(dbSeed({ projectRoot: tmpDir, reset: true, dbInstance: inst })).rejects.toThrow(
+      /FOREIGN KEY constraint failed/,
+    );
   });
 
   it("throws CLIError when seed default export is not a function", async () => {
