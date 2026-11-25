@@ -144,7 +144,7 @@ PRD order:
 
 `<article innerHTML={trustedHtml(html)} />` and a built-in `sanitizeHtml`, rendered on the server and adopted by hydration. Builds right after PRD-161, before PRD-162.
 
-### PRD-164: Markdown files as components and pages (2026-11-22)
+### PRD-164: Markdown files as components and pages (done 2026-11-25)
 
 `import Post, { meta } from "./post.md"` and `routes/about.md` as a page, compiled with `Bun.markdown` at build. Builds after PRD-162; uses PRD-163's sanitizer for raw HTML in Markdown.
 

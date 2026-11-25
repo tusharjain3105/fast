@@ -17,7 +17,7 @@
       "Step 2: Implement .md routes, overrides and HMR",
       "Step 3: Add the dev overlay error for bad frontmatter"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "non-functional",
@@ -27,6 +27,6 @@
       "Step 2: Run bun run check, bun run test, the main, production and start Playwright configs, the blog e2e and verify:scaffold",
       "Step 3: Record what running it found in the solution note"
     ],
-    "passes": false
+    "passes": true
   }
 ]

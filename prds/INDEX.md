@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**121 of 145 PRDs complete**, 489 of 551 tasks ticked.
+**122 of 145 PRDs complete**, 491 of 551 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (24)
+## Open (23)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -47,9 +47,8 @@ its own commits and solution note saying the old number.
 | 148 | [sanitize-html](./prd-148-sanitize-html/) | User-written HTML can be rendered safely with one allowlist-based call | Not started |
 | 153 | [server-speed-regression](./prd-153-server-speed-regression/) | Fast's server beats Elysia on every route again, and a check keeps it there | In progress (3/5) |
 | 159 | [security-patches](./prd-159-security-patches/) | Autopatch: security fixes reach running apps without a redeploy | In progress (4/5) |
-| 164 | [markdown-components](./prd-164-markdown-components/) | A Markdown file is a component, and a page | In progress (1/3) |
 
-## Complete (121)
+## Complete (122)
 
 | # | PRD | Title | Tasks | Solution note |
 |---|-----|-------|-------|---------------|
@@ -174,6 +173,7 @@ its own commits and solution note saying the old number.
 | 161 | [routes-object](./prd-161-routes-object/) | Every route is a typed value: `routes.about` is `"/about"` | 3 | yes |
 | 162 | [typed-database](./prd-162-typed-database/) | The schema says what a column is, and every row comes back typed | 4 | yes |
 | 163 | [inner-html](./prd-163-inner-html/) | Insert trusted HTML that paints with the page | 3 | yes |
+| 164 | [markdown-components](./prd-164-markdown-components/) | A Markdown file is a component, and a page | 3 | yes |
 
 ## Planned, with no folder yet
 
