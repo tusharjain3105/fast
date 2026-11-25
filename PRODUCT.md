@@ -251,6 +251,14 @@ Components known to the compiler that enable fine-grained reactive rendering.
 | `<Lazy component={} fallback={}>` | Renders a lazy-loaded component, shows fallback during chunk fetch |
 | `<Dynamic fallback={}>` | PPR dynamic hole — static shell wraps it, filled at request time |
 
+### Inserting HTML: `innerHTML` (PRD-163)
+
+`innerHTML` on any HTML element takes only a `TrustedHtml`, never a plain string:
+`trustedHtml(html)` when the app produced the HTML, `sanitizeHtml(html, options?)` (built in, no
+dependency, the same output on server and client) for anything a visitor wrote. The HTML is in the
+server response, hydration adopts it untouched, and a reactive value rewrites it once per change.
+Under the default CSP, scripts in inserted HTML never run. See `docs/components/inserting-html.mdx`.
+
 ---
 
 ## 8. Event System

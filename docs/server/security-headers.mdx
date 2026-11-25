@@ -162,8 +162,10 @@ loader that inserts it). Everything else is blocked:
   function, `onClick={() => ...}`. A handler prop with no value (`onClick={props.onClick}`
   when none was given) writes nothing
 - a `<script src>` from an origin `scriptSrc` does not list
-- any script or style in raw HTML you insert (`innerHTML`, a CMS body): it is never
-  trusted, whatever it contains
+- any script, inline handler or `javascript:` URL in HTML you insert with the `innerHTML`
+  prop (a CMS body, rendered Markdown), whatever it contains: wrapping it in
+  `trustedHtml()` vouches for the markup, not for its scripts. See
+  [inserting HTML](../components/inserting-html.mdx)
 
 **Trying the policy on an existing app.** `reportOnly: true` sends the same policy as
 `Content-Security-Policy-Report-Only`: the browser reports each violation and blocks
