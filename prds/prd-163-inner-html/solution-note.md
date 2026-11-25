@@ -62,3 +62,17 @@ Commits `9cf6fb07`, `ddc70048`, after a security review and a re-review.
 - The corpus is 235 cases plus 2,000 random tag soups checked as a fixed point.
 - The id filter is a denylist: app-specific globals (`config`, `dataLayer`) stay clobberable unless the
   app uses `idPrefix` or `ids: "drop"` for visitor content.
+
+## Task 3: docs and review follow-ups, done 2026-11-25
+
+Commits `f7599c47`, `7ff339c9`. All three tasks pass.
+
+- `docs/components/inserting-html.mdx` (the trust model, first paint and hydration, reactive values,
+  refusals, `TrustedHtml` not surviving JSON, the sanitizer's allowlist, URL rules and options, the id
+  denylist, the `class` overlay risk, the `data:` scheme as the caller's risk, the bundle-audit note,
+  and that with `csp: false` scripts in server-rendered `trustedHtml` do run);
+  `docs/server/security-headers.mdx` and `PRODUCT.md` updated.
+- Re-review follow-ups: the dev CSS import writes only into a `<style>` with its id; `idPrefix` strips
+  leading invisible characters before matching `#`; the inline PPR patch script skips
+  `[data-dynamic-id]` inside `[data-fast-html]`.
+- Not done: the website's hand-written docs page has no `innerHTML` section yet.

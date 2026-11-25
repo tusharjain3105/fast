@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**119 of 144 PRDs complete**, 483 of 548 tasks ticked.
+**120 of 144 PRDs complete**, 484 of 548 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (25)
+## Open (24)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -47,10 +47,9 @@ its own commits and solution note saying the old number.
 | 148 | [sanitize-html](./prd-148-sanitize-html/) | User-written HTML can be rendered safely with one allowlist-based call | Not started |
 | 153 | [server-speed-regression](./prd-153-server-speed-regression/) | Fast's server beats Elysia on every route again, and a check keeps it there | In progress (3/5) |
 | 159 | [security-patches](./prd-159-security-patches/) | Autopatch: security fixes reach running apps without a redeploy | In progress (4/5) |
-| 163 | [inner-html](./prd-163-inner-html/) | Insert trusted HTML that paints with the page | In progress (2/3) |
 | 164 | [markdown-components](./prd-164-markdown-components/) | A Markdown file is a component, and a page | Not started |
 
-## Complete (119)
+## Complete (120)
 
 | # | PRD | Title | Tasks | Solution note |
 |---|-----|-------|-------|---------------|
@@ -173,6 +172,7 @@ its own commits and solution note saying the old number.
 | 154 | [studio-workbench](./prd-154-studio-workbench/) | Fast Studio is where you build the app, not only where you inspect it | 5 | yes |
 | 160 | [static-by-default](./prd-160-static-by-default/) | A page that does not need the request is static, without saying so | 4 | yes |
 | 161 | [routes-object](./prd-161-routes-object/) | Every route is a typed value: `routes.about` is `"/about"` | 3 | yes |
+| 163 | [inner-html](./prd-163-inner-html/) | Insert trusted HTML that paints with the page | 3 | yes |
 
 ## Planned, with no folder yet
 
