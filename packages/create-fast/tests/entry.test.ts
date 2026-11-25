@@ -9,6 +9,7 @@ import { join } from "node:path";
 
 import { STUDIO_BASE_COMMIT as CLI_BASE_COMMIT } from "../../cli/src/studio/fresh-app";
 import { STUDIO_BASE_COMMIT } from "../scaffold";
+import { type Answer, answerPrompts } from "./answer-prompts";
 import {
   CREATE_FAST,
   fixtureHome,
@@ -21,6 +22,8 @@ import {
 const GOLDEN = JSON.parse(
   readFileSync(join(import.meta.dir, "fixtures", "terminal-runs.json"), "utf8"),
 ) as Record<string, { code: number; stdout: string }>;
+
+const BUILD_WHERE = "Build in Studio or in the terminal?";
 
 const dirs: string[] = [];
 afterAll(() => {
@@ -38,7 +41,7 @@ function gitOut(dir: string, args: string[]): string {
 
 async function runIn(
   args: string[],
-  input: { pty?: boolean; answers?: string[] } = {},
+  input: { pty?: boolean; answers?: Answer[] } = {},
 ): Promise<{ code: number; output: string; app: string }> {
   const work = mkdtempSync(join(tmpdir(), "fast-entry-"));
   dirs.push(work);
@@ -62,14 +65,10 @@ async function runIn(
       ]
     : command;
   const proc = Bun.spawn(argv, { cwd, env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
-  for (const answer of input.answers ?? []) {
-    await Bun.sleep(700);
-    proc.stdin.write(answer);
-  }
-  if (!input.pty) await proc.stdin.end();
   const timer = setTimeout(() => proc.kill(), 50_000);
+  // Under the pty, stdin stays open until the run exits, as it did before answers waited.
   const [out, err] = await Promise.all([
-    new Response(proc.stdout).text(),
+    answerPrompts(proc.stdout, proc.stdin, input.answers ?? [], { end: input.pty !== true }),
     new Response(proc.stderr).text(),
   ]);
   const code = await proc.exited;
@@ -150,7 +149,10 @@ describe("create-fast entry: --studio", () => {
 
 describe("create-fast entry: the question in a terminal", () => {
   it("Enter picks Studio", async () => {
-    const { code, output, app } = await runIn(["--no-install"], { pty: true, answers: ["\r"] });
+    const { code, output, app } = await runIn(["--no-install"], {
+      pty: true,
+      answers: [{ question: BUILD_WHERE, keys: "\r" }],
+    });
     expect(output).toContain("Build in Studio or in the terminal?");
     expect(code).toBe(0);
     expect(output).toContain("bunx fast studio --open");
@@ -161,7 +163,12 @@ describe("create-fast entry: the question in a terminal", () => {
     const { code, output, app } = await runIn(["--no-git", "--no-install"], {
       pty: true,
       // The terminal, a template, the first one, deploy files yes.
-      answers: ["\x1b[B\r", "\r", "\r", "\r"],
+      answers: [
+        { question: BUILD_WHERE, keys: "\x1b[B\r" },
+        { question: "How do you want to start?", keys: "\r" },
+        { question: "Which template?", keys: "\r" },
+        { question: "Add deployment files", keys: "\r" },
+      ],
     });
     expect(output).toContain("Build in Studio or in the terminal?");
     expect(output).toContain("How do you want to start?");

@@ -9,6 +9,7 @@ import prompts, { type PromptObject } from "prompts";
 
 import { initRepo, initRepoWithCommit } from "./git";
 import { pinFastDeps } from "./manifest";
+import { keyFeed } from "./prompt-input";
 import {
   fastHome,
   findMonorepoRoot,
@@ -89,20 +90,14 @@ function fail(message: string): never {
 
 // prompts spins forever when stdin ends mid-question (CI, `< /dev/null`), so a
 // closed stdin while a question is open exits instead.
-let stdinClosed = false;
-process.stdin.once("end", () => {
-  stdinClosed = true;
-});
+const keys = keyFeed(process.stdin, () =>
+  fail("stdin closed before every question was answered. Pass flags or --yes."),
+);
 
 async function ask(question: Omit<PromptObject, "name">): Promise<unknown> {
-  const watch = setInterval(() => {
-    if (stdinClosed) fail("stdin closed before every question was answered. Pass flags or --yes.");
-  }, 50);
-  try {
-    return (await prompts({ ...question, name: "v" } as PromptObject)).v;
-  } finally {
-    clearInterval(watch);
-  }
+  return keys.question(
+    async (stdin) => (await prompts({ ...question, name: "v", stdin } as PromptObject)).v,
+  );
 }
 
 // ---------------------------------------------------------------------------

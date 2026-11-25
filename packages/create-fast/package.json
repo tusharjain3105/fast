@@ -9,6 +9,7 @@
     "releases.ts",
     "starters.ts",
     "manifest.ts",
+    "prompt-input.ts",
     "env-files.ts",
     "deploy-files.ts",
     "generators.ts",

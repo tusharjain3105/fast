@@ -14,6 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+import { type Answer, answerPrompts } from "./answer-prompts";
 import { writeStarter } from "./starter-fixture";
 
 export const REPO_ROOT = resolve(import.meta.dir, "..", "..", "..");
@@ -27,8 +28,8 @@ const VERSION = (
 export interface TerminalRun {
   id: string;
   args: string[];
-  /** Typed into prompts, one per question, spaced out. */
-  answers: string[];
+  /** Typed into prompts, each once its question is drawn. */
+  answers: Answer[];
 }
 
 export const TERMINAL_RUNS: TerminalRun[] = [
@@ -39,9 +40,25 @@ export const TERMINAL_RUNS: TerminalRun[] = [
   },
   { id: "yes", args: ["--yes", "--no-git", "--no-install"], answers: [] },
   // Styling, the admin area, SEO and deploy asked; Enter on each.
-  { id: "prompts", args: ["--db", "--no-git", "--no-install"], answers: ["\n", "\n", "\n", "\n"] },
+  {
+    id: "prompts",
+    args: ["--db", "--no-git", "--no-install"],
+    answers: [
+      { question: "Styling", keys: "\n" },
+      { question: "Add a protected /admin area", keys: "\n" },
+      { question: "Set up SEO?", keys: "\n" },
+      { question: "Add deployment files", keys: "\n" },
+    ],
+  },
   // How to start, then which template: Enter on each.
-  { id: "template", args: ["--no-git", "--no-install", "--no-deploy"], answers: ["\n", "\n"] },
+  {
+    id: "template",
+    args: ["--no-git", "--no-install", "--no-deploy"],
+    answers: [
+      { question: "How do you want to start?", keys: "\n" },
+      { question: "Which template?", keys: "\n" },
+    ],
+  },
 ];
 
 export interface Recorded {
@@ -118,14 +135,8 @@ export async function record(
       ...options.env,
     },
   });
-  for (const answer of run.answers) {
-    await Bun.sleep(400);
-    proc.stdin.write(answer);
-  }
-  await Bun.sleep(400);
-  await proc.stdin.end();
   const [stdout, stderr] = await Promise.all([
-    new Response(proc.stdout).text(),
+    answerPrompts(proc.stdout, proc.stdin, run.answers, { end: true }),
     new Response(proc.stderr).text(),
   ]);
   const code = await proc.exited;

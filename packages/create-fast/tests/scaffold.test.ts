@@ -26,6 +26,7 @@ import { join, resolve } from "node:path";
 import { checkAppIconFiles } from "../../cli/src/app-manifest";
 import { validateFastConfig } from "../../cli/src/config";
 import { readSecurityConfig } from "../../cli/src/security-config";
+import { type Answer, answerPrompts } from "./answer-prompts";
 import { writeStarter } from "./starter-fixture";
 
 const REPO_ROOT = resolve(import.meta.dir, "..", "..", "..");
@@ -1125,7 +1126,7 @@ async function runWithStarters(
   cwd: string,
   starters: string,
   args: string[],
-  answers: string[] = [],
+  answers: Answer[] = [],
 ): Promise<{ code: number; output: string }> {
   const proc = Bun.spawn(["bun", CREATE_FAST, ...args], {
     cwd,
@@ -1134,21 +1135,16 @@ async function runWithStarters(
     stderr: "pipe",
     env: { ...process.env, FAST_HOME: FIXTURE_HOME, FAST_STARTERS_DIR: starters },
   });
-  // One answer per prompt, spaced out: prompts reads each through a fresh readline.
-  for (const answer of answers) {
-    await Bun.sleep(400);
-    proc.stdin.write(answer);
-  }
-  await Bun.sleep(400);
-  await proc.stdin.end();
   const [out, err] = await Promise.all([
-    new Response(proc.stdout).text(),
+    answerPrompts(proc.stdout, proc.stdin, answers, { end: true }),
     new Response(proc.stderr).text(),
   ]);
   return { code: await proc.exited, output: `${out}${err}` };
 }
 
 const DOWN = "\x1b[B";
+const HOW = "How do you want to start?";
+const WHICH = "Which template?";
 
 describe("create-fast - starters", () => {
   let tmpDir: string;
@@ -1238,7 +1234,12 @@ describe("create-fast - starters", () => {
   }, 60_000);
 
   it("prompt - Enter on the first choice starts the tutorial", async () => {
-    const { code } = await runWithStarters(tmpDir, starters, ["app", ...GIT_INSTALL], ["\n"]);
+    const { code } = await runWithStarters(
+      tmpDir,
+      starters,
+      ["app", ...GIT_INSTALL],
+      [{ question: HOW, keys: "\n" }],
+    );
     expect(code).toBe(0);
     expect(existsSync(join(tmpDir, "app", "routes/index.tsx"))).toBe(true);
   }, 60_000);
@@ -1248,10 +1249,33 @@ describe("create-fast - starters", () => {
       tmpDir,
       starters,
       ["app", ...GIT_INSTALL],
-      [`${DOWN}\n`, `${DOWN}\n`],
+      [
+        { question: HOW, keys: `${DOWN}\n` },
+        { question: WHICH, keys: `${DOWN}\n` },
+      ],
     );
     expect(code).toBe(0);
-    expect(output).toContain("Chat");
+    expect(output).toContain("Included: Chat template");
+  }, 60_000);
+
+  it("prompt - answers that arrive before their questions are drawn each reach their own", async () => {
+    // One read carries both answers, as when the start is slow or the answers are piped. prompts
+    // alone took the first and dropped the rest, and the run died with "stdin closed".
+    const proc = Bun.spawn(["bun", CREATE_FAST, "app", ...GIT_INSTALL], {
+      cwd: tmpDir,
+      stdin: "pipe",
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, FAST_HOME: FIXTURE_HOME, FAST_STARTERS_DIR: starters },
+    });
+    proc.stdin.write(`${DOWN}\n${DOWN}\n`);
+    await proc.stdin.end();
+    const [out, err] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+    ]);
+    expect(await proc.exited).toBe(0);
+    expect(`${out}${err}`).toContain("Included: Chat template");
   }, 60_000);
 
   it("prompt - hides Learn Fast when there is no tutorial", async () => {
@@ -1260,7 +1284,10 @@ describe("create-fast - starters", () => {
       tmpDir,
       starters,
       ["app", ...GIT_INSTALL],
-      ["\n", "\n"],
+      [
+        { question: HOW, keys: "\n" },
+        { question: WHICH, keys: "\n" },
+      ],
     );
     expect(output).not.toContain("Learn Fast");
   }, 60_000);
