@@ -234,6 +234,13 @@ function subscribeWhileRendered<T>(source: Reactive<T>, cb: (v: T) => void): voi
   onScopeDispose(source.subscribe(cb));
 }
 
+// A `when` is any value, judged by truthiness. The compiler wraps an expression
+// in compute() but passes an arrow through as written, so a function here is a
+// getter (as a function in a For row is): read it tracked, never as truthy itself.
+function conditionSource(raw: unknown): unknown {
+  return flattenReactive(typeof raw === "function" ? compute(raw as () => unknown) : raw);
+}
+
 // ---------------------------------------------------------------------------
 // Lifecycle helpers
 // ---------------------------------------------------------------------------
@@ -255,7 +262,9 @@ function fireUnmount(node: Node): void {
 // ---------------------------------------------------------------------------
 
 export interface ShowProps {
-  when: Reactive<unknown> | boolean;
+  // Any value, judged by truthiness: a plain value, a signal or compute(), or a
+  // getter `() => value`. In JSX `when={errors.email}` is tracked as written.
+  when: unknown;
   // Eager Node for direct callers; thunk when emitted by the compiler so the
   // branch can be (re)built lazily as real DOM after hydration.
   fallback?: Node | (() => Node);
@@ -274,7 +283,7 @@ function toNodeArray(children: Node | Node[] | undefined | null): Node[] {
 }
 
 export function Show({ when: rawWhen, fallback, children, __loc, __expr }: ShowProps): Node {
-  const when = flattenReactive(rawWhen);
+  const when = conditionSource(rawWhen);
   const childThunk = asThunk(children);
   const fallbackThunk = fallback != null ? asThunk(fallback) : null;
 
@@ -819,7 +828,7 @@ export function For<T>({ each: rawEach, children: renderFn }: ForProps<T>): Node
 // children as real DOM (or SafeHtml in SSR string mode) each time the case
 // becomes active.
 interface MatchDescriptor {
-  when?: Reactive<unknown> | boolean;
+  when?: unknown;
   // Present only for the value form: `<Match is>`.
   hasIs: boolean;
   is?: unknown;
@@ -844,7 +853,7 @@ interface MatchCommon {
 // One form per Match: a condition, a value, or the catch-all on its own.
 export type MatchProps<T = unknown> = MatchCommon &
   (
-    | { when: Reactive<unknown> | boolean; is?: never; default?: never }
+    | { when: unknown; is?: never; default?: never }
     // Matches when the enclosing <Switch on> value is Object.is-equal to this
     // value, or to any element when an array is given.
     | { is: T | readonly T[]; when?: never; default?: never }
@@ -869,7 +878,7 @@ export function Match<T = unknown>(props: MatchProps<T>): Node {
       `[fast] <Match> at ${__loc ?? "an unknown location"} has both is and when; use is with <Switch on>, or when alone.`,
     );
   }
-  const when = flattenReactive(rawWhen);
+  const when = conditionSource(rawWhen);
   const childrenThunk = asThunk<Node>(
     children ??
       (_ssrStringMode ? (new SafeHtml("") as unknown as Node) : document.createDocumentFragment()),

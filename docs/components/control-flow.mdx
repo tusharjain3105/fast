@@ -6,7 +6,7 @@
 
 ```tsx
 interface ShowProps {
-  when: Reactive<unknown> | boolean;
+  when: unknown;   // any value, judged by truthiness; a signal, compute() or getter is tracked
   fallback?: Node | (() => Node);
   children?: Node | Node[] | (() => Node | Node[]);
 }
@@ -18,7 +18,7 @@ interface ForProps<T> {
 
 interface SwitchProps<T> { on?: Reactive<T> | T; children?: Node | Node[] }   // expects Match children
 type MatchProps<T> = { children?: Node | (() => Node) } & (
-  | { when: Reactive<unknown> | boolean }   // the condition form
+  | { when: unknown }                       // the condition form, as Show's when
   | { is: T | readonly T[] }                // the value form, with Switch on
   | { default: true }                       // the catch-all, on its own
 );
@@ -55,12 +55,26 @@ Children are passed as thunks rather than as built nodes, and that detail carrie
 ## How to use
 
 ```tsx
-<Show when={compute(() => user.value !== null)} fallback={<SignInPrompt />}>
+<Show when={user.value !== null} fallback={<SignInPrompt />}>
   <Dashboard />
+</Show>
+
+<Show when={errors.email}>
+  <p class="error">{errors.email}</p>
 </Show>
 ```
 
-`when` must be reactive to react. A plain boolean is accepted and stays fixed forever, which is occasionally what you want and is usually a bug. Inside JSX the compiler wraps the expression for you; passing `when={user.value !== null}` from outside JSX does not.
+`when` takes any value and is judged by truthiness: a non-empty string or a non-zero number shows the children; `""`, `0`, `null`, `undefined` and `false` show the fallback. Write the expression itself. Inside JSX the compiler wraps an expression that reads a signal or store in `compute()`, so `when={errors.email}` follows the store as it changes.
+
+A function passed as `when` is a getter: `when={() => form.errors.email}` is read inside a `compute()`, so it is tracked the same way, and its result is judged by truthiness, never the function itself. Use it when the compiler cannot see the read, for example on an object that came in through props.
+
+Outside JSX nothing wraps the expression, so pass a signal, a `compute()` or a getter:
+
+```ts
+Show({ when: compute(() => user.value !== null), children: () => Dashboard() });
+```
+
+A plain value (`when={true}`, or `when={user.value !== null}` built outside JSX) is read once and stays fixed, which is occasionally what you want and is usually a bug.
 
 ```tsx
 <For each={riffs}>
@@ -74,8 +88,8 @@ Neither a keyed nor an unkeyed `For` re-renders a row whose item changed in plac
 
 ```tsx
 <Switch>
-  <Match when={compute(() => status.value === "loading")}><Spinner /></Match>
-  <Match when={compute(() => status.value === "error")}><ErrorNotice /></Match>
+  <Match when={status.value === "loading"}><Spinner /></Match>
+  <Match when={status.value === "error"}><ErrorNotice /></Match>
   <Match when={true}><Results /></Match>
 </Switch>
 ```
