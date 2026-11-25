@@ -7,7 +7,7 @@
       "Step 2: Implement the compile step and the module type",
       "Step 3: Wire it into the dev module server and the build, with nothing of the parser in client output"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
