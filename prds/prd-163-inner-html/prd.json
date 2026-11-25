@@ -1,0 +1,32 @@
+[
+  {
+    "category": "functional",
+    "description": "The innerHTML prop: typed on every HTML element as TrustedHtml or a reactive of it, trustedHtml exported, written verbatim by server and static rendering, set on client creation, adopted untouched by hydration, replaced on reactive change, through both h() and the compiler's static-template path; plain strings and children with innerHTML refused by types and in dev",
+    "steps": [
+      "Step 1: Write core tests (SSR, client, hydration node identity, reactive replacement, refusals) and tsc type tests",
+      "Step 2: Implement the prop in h(), the compiler's static templates and hydration",
+      "Step 3: Add an e2e on the fixture app: static and SSR pages show the HTML on first paint with no hydration warning, and a reactive value updates it"
+    ],
+    "passes": true
+  },
+  {
+    "category": "functional",
+    "description": "sanitizeHtml: a built-in allowlist sanitizer with no dependency, following PRD-131's approach, deterministic on server and client, bounded in size, depth and time, with options that widen the allowlist explicitly",
+    "steps": [
+      "Step 1: Write the allowlist table and an XSS corpus test, a server-client equality test and the limits tests",
+      "Step 2: Implement the parser, allowlist and serialiser",
+      "Step 3: Measure a 100 kB post and record it in the solution note"
+    ],
+    "passes": true
+  },
+  {
+    "category": "non-functional",
+    "description": "Docs: Inserting HTML in docs/components with the trust model and allowlist, security-headers updated, PRODUCT.md; every suite green",
+    "steps": [
+      "Step 1: Write the docs and update PRODUCT.md",
+      "Step 2: Run bun run check, bun run test and the main, production and start Playwright configs",
+      "Step 3: Record what running it found in the solution note"
+    ],
+    "passes": true
+  }
+]

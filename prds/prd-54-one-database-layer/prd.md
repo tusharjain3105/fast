@@ -110,7 +110,7 @@ migration unless it does.
 the add-a-column steps. `verify:scaffold` runs them end to end: add a column, `db:new`, write
 the SQL, `db:migrate`, insert, read back.
 
-**FR5 Typed rows.** Rows read through the schema's helpers are typed from the
+**FR5 Typed rows.** Moved to PRD-162 (2026-11-22), which builds it with the special columns and a typed table API. Rows read through the schema's helpers are typed from the
 `table()` definition, so `dueDate` is `string | null` in the editor without a hand-written
 interface.
 

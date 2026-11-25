@@ -6,13 +6,14 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { createDb } from "../../src/db";
+import { column, createDb, table } from "../../src/db";
 import { h } from "../../src/dom/h";
 import { query } from "../../src/reactivity/query";
 import { _setSSRUrl, url } from "../../src/router/url";
 import { rpc } from "../../src/rpc/marker";
 import { Fast, type FastServerContext } from "../../src/server/context";
 import { createCookieAPIFromHeader } from "../../src/server/cookie";
+import { createTableSQL } from "../../src/server/db-ddl";
 import { _noteRenderRead } from "../../src/ssr/read-probe";
 import { renderToString } from "../../src/ssr/render";
 import {
@@ -163,6 +164,15 @@ describe("trackRequestReads(): data loads", () => {
     });
     expect(whats(records)).toEqual(['load:db query "select 1 as one"']);
     expect(records[0]?.at).toMatch(AT);
+  });
+
+  it("a table API read in a render: recorded with its SQL (PRD-162)", async () => {
+    const notes = table("notes", { id: column.integer().primaryKey(), body: column.text() });
+    const db = createDb({ url: ":memory:", schema: { notes } });
+    db._db.exec(createTableSQL(notes));
+    const records = await recordRender(() => h("p", null, String(db.notes.count())));
+    expect(whats(records)).toEqual(['load:db query "SELECT count(*) AS n FROM "notes""']);
+    db._db.close();
   });
 
   it("Fast.server access in a render: recorded", async () => {

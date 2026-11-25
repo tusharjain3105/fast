@@ -4,9 +4,10 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { DbInstance } from "@fast/core/server";
+import { column, createDb, type DbInstance, sql, table } from "@fast/core/server";
 
 import { collectSchema, listMigrations, runQuery } from "../src/studio/db";
+import { columnChips, columnKind } from "../src/studio/ui/database-columns";
 
 // Build a real in-memory DbInstance with a tiny schema for introspection tests.
 function makeDb(): DbInstance {
@@ -137,5 +138,172 @@ describe("listMigrations()", () => {
 
   it("returns an empty list when the migrations dir does not exist", () => {
     expect(listMigrations(join(dir, "nope"), makeDb())).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-162 task 3: the new column kinds in the Database panel
+// ---------------------------------------------------------------------------
+
+function typedDb(): DbInstance {
+  const users = table("users", {
+    id: column.uuid().primaryKey(),
+    email: column.text().notNull().unique(),
+    role: column.enum(["reader", "admin"]).notNull().default("reader"),
+    suspended: column.boolean().notNull().default(false),
+    createdAt: column.timestamp().notNull().defaultNow(),
+  });
+  const posts = table("posts", {
+    id: column.integer().primaryKey().autoIncrement(),
+    authorId: column
+      .uuid()
+      .notNull()
+      .references(users.id, { onDelete: "cascade", onUpdate: "restrict" }),
+    meta: column.json<{ tags: string[] }>().default({ tags: [] }),
+    publishedAt: column.timestamp().default(sql`CURRENT_TIMESTAMP`),
+    updatedAt: column.timestamp().notNull().defaultNow().onUpdateNow(),
+  });
+  return createDb({ url: ":memory:", schema: { users, posts } });
+}
+
+function columnsOf(db: DbInstance, name: string): Record<string, unknown>[] {
+  const found = collectSchema(db).tables.find((t) => t.name === name);
+  if (found === undefined) throw new Error(`${name} is missing`);
+  return found.columns as unknown as Record<string, unknown>[];
+}
+
+describe("collectSchema(): PRD-162 column kinds", () => {
+  it("reports kind, enum values, defaults and references from the schema", () => {
+    const db = typedDb();
+    expect(columnsOf(db, "users")).toEqual([
+      {
+        name: "id",
+        type: "text",
+        kind: "uuid",
+        primaryKey: true,
+        notNull: true,
+        unique: false,
+        default: "uuid",
+      },
+      { name: "email", type: "text", kind: "text", primaryKey: false, notNull: true, unique: true },
+      {
+        name: "role",
+        type: "text",
+        kind: "enum",
+        primaryKey: false,
+        notNull: true,
+        unique: false,
+        default: '"reader"',
+        values: ["reader", "admin"],
+      },
+      {
+        name: "suspended",
+        type: "integer",
+        kind: "boolean",
+        primaryKey: false,
+        notNull: true,
+        unique: false,
+        default: "false",
+      },
+      {
+        name: "createdAt",
+        type: "text",
+        kind: "timestamp",
+        primaryKey: false,
+        notNull: true,
+        unique: false,
+        default: "now",
+      },
+    ]);
+    expect(columnsOf(db, "posts")).toEqual([
+      {
+        name: "id",
+        type: "integer",
+        kind: "integer",
+        primaryKey: true,
+        notNull: false,
+        unique: false,
+      },
+      {
+        name: "authorId",
+        type: "text",
+        kind: "uuid",
+        primaryKey: false,
+        notNull: true,
+        unique: false,
+        references: { table: "users", column: "id", onDelete: "cascade", onUpdate: "restrict" },
+      },
+      {
+        name: "meta",
+        type: "text",
+        kind: "json",
+        primaryKey: false,
+        notNull: false,
+        unique: false,
+        default: '{"tags":[]}',
+      },
+      {
+        name: "publishedAt",
+        type: "text",
+        kind: "timestamp",
+        primaryKey: false,
+        notNull: false,
+        unique: false,
+        default: "CURRENT_TIMESTAMP",
+      },
+      {
+        name: "updatedAt",
+        type: "text",
+        kind: "timestamp",
+        primaryKey: false,
+        notNull: true,
+        unique: false,
+        default: "now",
+        onUpdateNow: true,
+      },
+    ]);
+  });
+
+  it("an old schema's columns carry only kind beside the flags they had", () => {
+    const users = collectSchema(makeDb()).tables.find((t) => t.name === "users");
+    expect(users?.columns).toEqual([
+      {
+        name: "id",
+        type: "integer",
+        kind: "integer",
+        primaryKey: true,
+        notNull: false,
+        unique: false,
+      },
+      { name: "email", type: "text", kind: "text", primaryKey: false, notNull: true, unique: true },
+    ]);
+  });
+});
+
+describe("columnKind() and columnChips(): what a column row shows", () => {
+  it("the kind, with an enum's values", () => {
+    const [, email, role] = columnsOf(typedDb(), "users") as never[];
+    expect(columnKind(email)).toBe("text");
+    expect(columnKind(role)).toBe("enum: reader, admin");
+  });
+
+  it("chips for keys, defaults, on update and references", () => {
+    const db = typedDb();
+    const [id, email, role, suspended] = columnsOf(db, "users") as never[];
+    expect(columnChips(id)).toEqual([
+      { text: "pk", tone: "tone-srv" },
+      { text: "default uuid", tone: "tone-plain" },
+    ]);
+    expect(columnChips(email)).toEqual([{ text: "unique", tone: "tone-sig" }]);
+    expect(columnChips(role)).toEqual([{ text: 'default "reader"', tone: "tone-plain" }]);
+    expect(columnChips(suspended)).toEqual([{ text: "default false", tone: "tone-plain" }]);
+    const [, authorId, , , updatedAt] = columnsOf(db, "posts") as never[];
+    expect(columnChips(authorId)).toEqual([
+      { text: "references users.id (cascade, on update restrict)", tone: "tone-srv" },
+    ]);
+    expect(columnChips(updatedAt)).toEqual([
+      { text: "default now", tone: "tone-plain" },
+      { text: "on update now", tone: "tone-plain" },
+    ]);
   });
 });

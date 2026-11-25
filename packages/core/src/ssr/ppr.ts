@@ -18,7 +18,8 @@ import {
   DYNAMIC_PATCHED_EVENT,
   DYNAMIC_READY_ATTRIBUTE,
 } from "../dom/dynamic";
-import { renderToString } from "./render";
+import { _queryAllOutsideTrustedHtml } from "../dom/trusted-html";
+import { _splitStateScript, renderToString } from "./render";
 
 // ---------------------------------------------------------------------------
 // renderPPRShell — produce the static shell HTML (fallbacks in Dynamic holes).
@@ -79,9 +80,7 @@ export async function _renderPPRHolesAndState(
     holes.set(match[1], match[2]);
     match = pattern.exec(fullHtml);
   }
-  const stateJson = /<script id="fast-state" type="application\/json">([\s\S]*?)<\/script>/.exec(
-    fullHtml,
-  )?.[1];
+  const { stateJson } = _splitStateScript(fullHtml);
   const state = !stateJson ? {} : (JSON.parse(stateJson) as Record<string, unknown>);
   return { holes, state };
 }
@@ -92,8 +91,8 @@ export async function _renderPPRHolesAndState(
 // the holes are in, so it hydrates them.
 // ---------------------------------------------------------------------------
 export function patchDynamicHoles(root: Element, holes: Map<string, string>): void {
-  const marked = root.querySelectorAll("[data-dynamic-id]");
-  for (const el of Array.from(marked)) {
+  // A hole marker inside innerHTML content is the app's markup, not a hole.
+  for (const el of _queryAllOutsideTrustedHtml(root, "[data-dynamic-id]")) {
     const id = el.getAttribute("data-dynamic-id");
     if (!id) continue;
     const html = holes.get(id);

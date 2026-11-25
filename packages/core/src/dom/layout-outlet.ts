@@ -40,6 +40,7 @@ import { _renderMarkingLinks } from "./active-link";
 import { fireMountLifecycles, fireUnmountLifecycles } from "./events";
 import { _registerSpaLinkHandler, SafeHtml } from "./h";
 import { pageResultHtml, pageResultNode } from "./page-result";
+import { _hydrationCommentWalker } from "./trusted-html";
 
 // ---------------------------------------------------------------------------
 // SPA <a> interception — register once at module load.
@@ -131,7 +132,7 @@ function findOutletAnchors(depth: number): { start: ChildNode; end: ChildNode } 
 
   const startName = `outlet-${depth}-start`;
   const endName = `outlet-${depth}-end`;
-  const walker = document.createTreeWalker(root, NodeFilter.SHOW_COMMENT);
+  const walker = _hydrationCommentWalker(root);
 
   let start: ChildNode | null = null;
   let end: ChildNode | null = null;

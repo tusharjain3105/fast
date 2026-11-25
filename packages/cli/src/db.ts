@@ -2,8 +2,18 @@ import { Database } from "bun:sqlite";
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
-import type { ColumnDef, DbInstance, TableDef } from "@fast/core/server";
+import type { ColumnReference, DbInstance, TableDef } from "@fast/core/server";
 import kleur from "kleur";
+
+import {
+  columnChecks,
+  columnDefault,
+  columnSQL,
+  createTableSQL,
+  foreignKeyAction,
+  quoteIdentifier,
+} from "../../core/src/server/db-ddl";
+import { isSqlFragment } from "../../core/src/server/sql-fragment";
 
 // ---------------------------------------------------------------------------
 // CLIError — user-facing errors that map to a specific exit code.
@@ -24,50 +34,147 @@ export class CLIError extends Error {
 // Schema helpers — generate SQL DDL from TableDef, apply to SQLite
 // ---------------------------------------------------------------------------
 
-function defaultSQL(value: string | number | null): string {
-  if (value === null) return "NULL";
-  if (typeof value === "number") {
-    if (!Number.isFinite(value))
-      throw new CLIError(`A column default must be a finite number, got ${value}`);
-    return String(value);
-  }
-  return `'${value.replaceAll("'", "''")}'`;
+const MIGRATION_ROUTE =
+  "Write a migration in db/migrations/ (rebuild the table: create the new one, copy the rows, " +
+  "drop the old, rename) and apply it with `fast db:migrate`.";
+
+// Compares CHECKs as SQLite would read them: string literals exactly, everything else without
+// identifier quotes, case or layout, so a hand-written equivalent of Fast's CHECK matches it.
+export function normalizeSQL(text: string): string {
+  const quoted: string[] = [];
+  const outside = text.replace(/'(?:[^']|'')*'/g, (literal) => {
+    quoted.push(literal);
+    return `\u0000${quoted.length - 1}\u0000`;
+  });
+  return outside
+    .toLowerCase()
+    .replace(/["`[\]]/g, "")
+    .replace(/\s+/g, " ")
+    .replace(/ ?([(),]) ?/g, "$1")
+    .trim()
+    .replace(/\u0000(\d+)\u0000/g, (_match, index: string) => quoted[Number(index)] ?? "");
 }
 
-function buildColumnSQL(name: string, def: ColumnDef): string {
-  let sql = `"${name}" ${def.type.toUpperCase()}`;
-  if (def.primaryKey) sql += " PRIMARY KEY";
-  // AUTOINCREMENT only valid after PRIMARY KEY on integer columns in SQLite
-  if (def.autoIncrement && def.primaryKey) sql += " AUTOINCREMENT";
-  if (def.notNull && !def.primaryKey) sql += " NOT NULL";
-  if (def.unique && !def.primaryKey) sql += " UNIQUE";
-  if (def.default !== undefined) sql += ` DEFAULT ${defaultSQL(def.default)}`;
-  return sql;
+interface ForeignKeyRow {
+  from: string;
+  table: string;
+  to: string;
+  on_update: string;
+  on_delete: string;
+}
+
+function hasForeignKey(rows: ForeignKeyRow[], column: string, reference: ColumnReference): boolean {
+  return rows.some(
+    (row) =>
+      row.from === column &&
+      row.table === reference.table &&
+      row.to === reference.column &&
+      row.on_delete === foreignKeyAction(reference.onDelete) &&
+      row.on_update === foreignKeyAction(reference.onUpdate),
+  );
+}
+
+// What db:push would do to an existing table, or why SQLite cannot do it in place.
+function planExistingTable(
+  db: Database,
+  tableDef: TableDef,
+  existing: Set<string>,
+): {
+  statements: string[];
+  refusals: string[];
+  warnings: string[];
+} {
+  const statements: string[] = [];
+  const refusals: string[] = [];
+  const warnings: string[] = [];
+  const table = quoteIdentifier(tableDef.name);
+  const foreignKeys = db.query(`PRAGMA foreign_key_list(${table})`).all() as ForeignKeyRow[];
+  const createSQL =
+    (
+      db
+        .query("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?")
+        .get(tableDef.name) as { sql: string } | null
+    )?.sql ?? "";
+  const normalizedCreateSQL = normalizeSQL(createSQL);
+
+  for (const [name, def] of Object.entries(tableDef.columns)) {
+    const where = `"${tableDef.name}"."${name}"`;
+    if (!existing.has(name)) {
+      const value = columnDefault(def);
+      if (def.references !== undefined) {
+        refusals.push(
+          `${where}: db:push cannot add a foreign key to the existing table "${tableDef.name}" ` +
+            `(SQLite has no ALTER TABLE for it).`,
+        );
+      } else if (value !== undefined && isSqlFragment(value)) {
+        const expression = def.default === undefined ? "a generated uuid" : value.text;
+        refusals.push(
+          `${where}: db:push cannot add a column with an expression default (${expression}) to ` +
+            `the existing table "${tableDef.name}"; SQLite only adds constant defaults.`,
+        );
+      } else {
+        statements.push(`ALTER TABLE ${table} ADD COLUMN ${columnSQL(name, def)}`);
+      }
+      continue;
+    }
+    if (def.references !== undefined && !hasForeignKey(foreignKeys, name, def.references)) {
+      refusals.push(
+        `${where}: db:push cannot add or change a foreign key on the existing table ` +
+          `"${tableDef.name}" (SQLite has no ALTER TABLE for it).`,
+      );
+    }
+    // Column-level or table-level: either way the CHECK is in the table's CREATE TABLE text.
+    const missing = columnChecks(name, def).filter(
+      (check) => !normalizedCreateSQL.includes(normalizeSQL(check)),
+    );
+    if (missing.length > 0) {
+      // The rows are already there; refusing would block every later push for a constraint the
+      // app can add when it chooses, so this only warns.
+      warnings.push(
+        `${where}: ${missing.join(", ")} is not on the existing table "${tableDef.name}", so ` +
+          `SQLite does not enforce it (db:push cannot add constraints). ${MIGRATION_ROUTE}`,
+      );
+    }
+  }
+  return { statements, refusals, warnings };
 }
 
 // applySchema — diffing CREATE TABLE / ALTER TABLE against the live SQLite schema.
 // New tables are created. New columns on existing tables are added via ALTER TABLE.
-// Column modifications and deletions are out of scope for db:push (use migrations).
-export function applySchema(db: Database, schema: Record<string, TableDef>): void {
-  for (const tableDef of Object.values(schema)) {
-    const existing = db.query(`PRAGMA table_info("${tableDef.name}")`).all() as { name: string }[];
-
-    if (existing.length === 0) {
-      // Table does not exist — create it from scratch.
-      const colDefs = Object.entries(tableDef.columns)
-        .map(([name, def]) => buildColumnSQL(name, def))
-        .join(", ");
-      db.exec(`CREATE TABLE "${tableDef.name}" (${colDefs})`);
-    } else {
-      // Table exists — add any columns that are missing.
-      const existingCols = new Set(existing.map((r) => r.name));
-      for (const [name, def] of Object.entries(tableDef.columns)) {
-        if (!existingCols.has(name)) {
-          db.exec(`ALTER TABLE "${tableDef.name}" ADD COLUMN ${buildColumnSQL(name, def)}`);
-        }
+// A change SQLite cannot make in place (a foreign key, an expression default on a new column) is
+// refused before anything runs; a declared CHECK missing from an existing column is returned as a
+// warning. Column changes and deletions are left to migrations.
+export function applySchema(db: Database, schema: Record<string, TableDef>): string[] {
+  const statements: string[] = [];
+  const refusals: string[] = [];
+  const warnings: string[] = [];
+  try {
+    for (const tableDef of Object.values(schema)) {
+      const existing = db.query(`PRAGMA table_info(${quoteIdentifier(tableDef.name)})`).all() as {
+        name: string;
+      }[];
+      if (existing.length === 0) {
+        statements.push(createTableSQL(tableDef));
+        continue;
       }
+      const plan = planExistingTable(db, tableDef, new Set(existing.map((row) => row.name)));
+      statements.push(...plan.statements);
+      refusals.push(...plan.refusals);
+      warnings.push(...plan.warnings);
     }
+  } catch (err) {
+    // A bad default in the schema is the developer's to fix, reported like any other CLI error.
+    if (err instanceof Error && /finite number/.test(err.message)) throw new CLIError(err.message);
+    throw err;
   }
+  if (refusals.length > 0) {
+    throw new CLIError(`${refusals.join("\n")}\n${MIGRATION_ROUTE}`);
+  }
+  // All or nothing: a statement SQLite rejects at run time leaves the database as it was.
+  db.transaction(() => {
+    for (const statement of statements) db.exec(statement);
+  })();
+  return warnings;
 }
 
 // ---------------------------------------------------------------------------
@@ -103,7 +210,8 @@ export async function dbPush(opts: {
 
   const tableCount = Object.keys(dbInstance._config.schema).length;
   console.log(kleur.blue(`Applying schema (${tableCount} table(s))...`));
-  applySchema(dbInstance._db, dbInstance._config.schema);
+  const warnings = applySchema(dbInstance._db, dbInstance._config.schema);
+  for (const warning of warnings) console.warn(kleur.yellow(`Warning: ${warning}`));
   console.log(kleur.green("✓ Schema pushed successfully"));
 }
 
@@ -132,18 +240,45 @@ export function getAppliedMigrations(db: Database): string[] {
 // db:migrate
 // ---------------------------------------------------------------------------
 
-export async function dbMigrate(opts: { dbPath: string; migrationsDir: string }): Promise<void> {
+export const SCHEMA_DRIFT_HINT =
+  "db/index.ts has changes the database does not: run `bun run db:push`";
+
+// True when the schema declares a table or column the database lacks. db:migrate runs only the
+// SQL files, so a schema edited without a push would otherwise go unnoticed until a query fails.
+export function schemaHasDrift(db: Database, schema: Record<string, TableDef>): boolean {
+  return Object.values(schema).some((tableDef) => {
+    const existing = db.query(`PRAGMA table_info(${quoteIdentifier(tableDef.name)})`).all() as {
+      name: string;
+    }[];
+    if (existing.length === 0) return true;
+    const names = new Set(existing.map((row) => row.name));
+    return Object.keys(tableDef.columns).some((name) => !names.has(name));
+  });
+}
+
+export async function dbMigrate(opts: {
+  dbPath: string;
+  migrationsDir: string;
+  // The schema from db/index.ts, when there is one, to point at db:push after migrating.
+  schema?: Record<string, TableDef>;
+}): Promise<void> {
   if (!existsSync(opts.migrationsDir)) {
     throw new CLIError(`Migrations directory not found: ${opts.migrationsDir}`);
   }
 
   const db = new Database(opts.dbPath);
   ensureMigrationsTable(db);
+  await applyPendingMigrations(db, opts.migrationsDir);
+  if (opts.schema !== undefined && schemaHasDrift(db, opts.schema)) {
+    console.log(kleur.yellow(SCHEMA_DRIFT_HINT));
+  }
+}
 
+async function applyPendingMigrations(db: Database, migrationsDir: string): Promise<void> {
   const applied = new Set(getAppliedMigrations(db));
 
   // Read all up-migration SQL files, sorted lexicographically (ascending filename).
-  const files = readdirSync(opts.migrationsDir)
+  const files = readdirSync(migrationsDir)
     .filter((f) => f.endsWith(".sql") && !f.endsWith(".down.sql"))
     .sort();
 
@@ -155,7 +290,7 @@ export async function dbMigrate(opts: { dbPath: string; migrationsDir: string })
   }
 
   for (const filename of pending) {
-    const sql = await Bun.file(join(opts.migrationsDir, filename)).text();
+    const sql = await Bun.file(join(migrationsDir, filename)).text();
     // Apply migration and record it inside a single transaction for atomicity.
     db.transaction(() => {
       db.exec(sql);

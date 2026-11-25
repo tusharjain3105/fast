@@ -24,13 +24,12 @@ export const POST = route(
         headers: { "Content-Type": "application/json" },
       });
     }
-    const author = body.author || "Anonymous";
-    const text = body.body;
-    const createdAt = new Date().toISOString();
-    const res = db._db.run(
-      "INSERT INTO comments (articleId, author, body, createdAt) VALUES (?, ?, ?, ?)",
-      [article.id, author, text, createdAt],
-    );
-    return { comment: { id: Number(res.lastInsertRowid), author, body: text, createdAt } };
+    const comment = db.comments.insert({
+      articleId: article.id,
+      author: body.author || "Anonymous",
+      body: body.body,
+      createdAt: new Date(),
+    });
+    return { comment };
   },
 );

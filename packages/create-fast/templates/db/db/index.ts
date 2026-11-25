@@ -1,7 +1,8 @@
 import { join } from "node:path";
 
 // SQLite database via @fast/core/server's createDb. This is the shape Fast Studio's Database
-// panel and the `fast db:*` commands understand ({ _db, _config }).
+// panel and the `fast db:*` commands understand ({ _db, _config }), and each table in the
+// schema becomes a typed API: db.todos.find(), db.todos.insert() and so on.
 import { column, createDb, table } from "@fast/core/server";
 
 import { env } from "../env";
@@ -10,9 +11,10 @@ export default createDb({
   url: env.DATABASE_URL ?? join(import.meta.dir, "app.db"),
   schema: {
     todos: table("todos", {
-      id: column.integer().primaryKey().autoIncrement(),
+      id: column.uuid().primaryKey(),
       title: column.text().notNull(),
-      done: column.integer(),
+      done: column.boolean().notNull().default(false),
+      createdAt: column.timestamp().notNull().defaultNow(),
     }),
   },
 });

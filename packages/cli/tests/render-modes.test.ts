@@ -281,6 +281,48 @@ describe("renderForMode(): ppr", () => {
     expect(attributes.has("data-dynamic-ready")).toBe(true);
     expect(dispatched).toEqual(["fast:dynamic"]);
   });
+
+  // PRD-163: a hole forged inside innerHTML content is the app's markup, not Fast's.
+  it("patch script: skips a data-dynamic-id element inside innerHTML content", async () => {
+    const factory = () =>
+      h(
+        "div",
+        null,
+        h(Dynamic, { fallback: h("span", null, "Loading") as Node }, h("p", null, "Real") as Node),
+      ) as Node;
+    const { content } = await renderForMode(factory, "ppr", {
+      caches: both(new Map()),
+      cacheKey: "/ppr-forged",
+    });
+    const script = /<script>([\s\S]*)<\/script>$/.exec(content)?.[1] ?? "";
+
+    function element(trusted: boolean): {
+      innerHTML: string;
+      parentElement: { closest: (selector: string) => object | null };
+      getAttribute: (name: string) => string | null;
+      setAttribute: (name: string, value: string) => void;
+    } {
+      const attributes = new Map<string, string>([["data-dynamic-id", "d0"]]);
+      return {
+        innerHTML: "forged",
+        parentElement: {
+          closest: (selector: string) => (trusted && selector === "[data-fast-html]" ? {} : null),
+        },
+        getAttribute: (name) => attributes.get(name) ?? null,
+        setAttribute: (name, value) => void attributes.set(name, value),
+      };
+    }
+    const forged = element(true);
+    const real = element(false);
+    const fakeDocument = {
+      getElementById: () => ({ querySelectorAll: () => [forged, real] }),
+      dispatchEvent: () => undefined,
+    };
+    new Function("document", script)(fakeDocument);
+
+    expect(forged.innerHTML).toBe("forged");
+    expect(real.innerHTML).toBe("<p>Real</p>");
+  });
 });
 
 // ---------------------------------------------------------------------------

@@ -5,6 +5,7 @@ import { parseArgs } from "node:util";
 
 import kleur from "kleur";
 
+import type { TableDef } from "../../core/src/db";
 import { FLOW_LINK_PATH } from "../../core/src/flow/link";
 // PRD-140: the server renders cookie-persisted state per request, so it has persist's code
 // from the start; a browser page gets it only when the app uses it.
@@ -91,6 +92,7 @@ import {
 import { buildFlowModuleStub, isFlowModuleSpecifier } from "./flow-modules";
 import {
   clientScript as hmrClientScript,
+  cssImportModule,
   encode as encodeHmr,
   type HmrMessage,
   mergePending,
@@ -604,19 +606,27 @@ function binaryAppPlugin(projectPath: string): import("bun").BunPlugin {
 // `db:migrate`/`db:rollback` target the SAME database the app and Studio read. Falls
 // back to <projectRoot>/db.sqlite when there is no db/index.ts.
 async function resolveDbPath(projectRoot: string): Promise<string> {
+  return (await resolveDbConfig(projectRoot)).dbPath;
+}
+
+// The schema rides along so db:migrate can say when db/index.ts is ahead of the database.
+async function resolveDbConfig(
+  projectRoot: string,
+): Promise<{ dbPath: string; schema?: Record<string, TableDef> }> {
   const { join } = await import("node:path");
   const { existsSync } = await import("node:fs");
   const dbIndex = join(projectRoot, "db", "index.ts");
   if (existsSync(dbIndex)) {
     try {
       const mod = await import(dbIndex);
-      const url = mod.default?._config?.url as string | undefined;
-      if (url) return url;
+      const dbConfig = mod.default?._config as
+        { url?: string; schema?: Record<string, TableDef> } | undefined;
+      if (dbConfig?.url) return { dbPath: dbConfig.url, schema: dbConfig.schema };
     } catch {
       /* fall through to default */
     }
   }
-  return join(projectRoot, "db.sqlite");
+  return { dbPath: join(projectRoot, "db.sqlite") };
 }
 
 switch (command) {
@@ -972,7 +982,8 @@ export default function Page() {
     const { _renderOutletSSR } = await import("../../core/src/dom/layout-outlet");
     const { _scriptTrustMarks } = await import("../../core/src/dom/h");
     const { _pageResultSSR } = await import("../../core/src/dom/page-result");
-    const { _renderPageInScope, renderToString } = await import("../../core/src/ssr/render");
+    const { _renderPageInScope, _splitStateScript, renderToString } =
+      await import("../../core/src/ssr/render");
     const {
       apiResponse,
       bunRoutePattern,
@@ -3529,22 +3540,19 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
                 { styles: navStyles, state: navQueryState },
               );
 
-              // Split the appended <script id="fast-state"> from the markup.
+              // Split the appended <script id="fast-state"> from the markup: only the
+              // trailing one is Fast's, never one inside innerHTML content.
               let navState: Record<string, unknown> = {};
-              const stateMatch = full.match(
-                /<script id="fast-state" type="application\/json">([\s\S]*?)<\/script>/,
-              );
-              if (stateMatch) {
+              const { markup, stateJson } = _splitStateScript(full);
+              if (stateJson !== null) {
                 try {
-                  navState = JSON.parse(stateMatch[1]);
+                  navState = JSON.parse(stateJson);
                 } catch {
                   navState = {};
                 }
               }
               // Inserted as inert HTML, so its scripts never run and it needs no nonce.
-              const partialHtml = _unmarkInline(
-                full.replace(/<script id="fast-state"[\s\S]*?<\/script>/, ""),
-              );
+              const partialHtml = _unmarkInline(markup);
 
               const navLayouts = await loadLayoutModules();
               const navData = navLoad.kind === "data" ? navLoad.data : undefined;
@@ -3953,7 +3961,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
         const { h } = await import("../../core/src/dom/h");
         const Component = module.default as (props: unknown) => Node;
         const html = await renderToString(() => h(Component as never, props as never) as Node);
-        return html.replace(/<script id="fast-state"[\s\S]*?<\/script>/, "");
+        return _splitStateScript(html).markup;
       };
     }
 
@@ -4354,27 +4362,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
                 const css = await processCSS(filePath, projectPath);
 
                 if (isImport) {
-                  // Return as JS module that injects CSS
-                  const escapedCss = css
-                    .replace(/\\/g, "\\\\")
-                    .replace(/`/g, "\\`")
-                    .replace(/\$/g, "\\$");
-                  const js = `
-const id = "${url.pathname}";
-const css = \`${escapedCss}\`;
-let el = document.getElementById(id);
-if (!el) {
-  el = document.createElement('style');
-  el.id = id;
-  // The page's CSP admits a style block by its nonce; a page with one lends it.
-  const nonced = document.querySelector("style[nonce], script[nonce]");
-  if (nonced && nonced.nonce) el.nonce = nonced.nonce;
-  document.head.appendChild(el);
-}
-// The server usually inlined this already; rewriting identical text restyles the page for nothing.
-if (el.textContent !== css) el.textContent = css;
-export default undefined;
-`;
+                  const js = cssImportModule(url.pathname, css);
                   return new Response(js, {
                     headers: { "Content-Type": "application/javascript" },
                   });
@@ -7576,10 +7564,8 @@ ${embeddedAppSource({
     const { dbMigrate, CLIError } = await import("./db");
     try {
       const projectRoot = process.cwd();
-      await dbMigrate({
-        dbPath: await resolveDbPath(projectRoot),
-        migrationsDir: join(projectRoot, "db", "migrations"),
-      });
+      const { dbPath, schema } = await resolveDbConfig(projectRoot);
+      await dbMigrate({ dbPath, schema, migrationsDir: join(projectRoot, "db", "migrations") });
     } catch (err) {
       if (err instanceof CLIError) {
         console.log(kleur.red(`Error: ${err.message}`));
@@ -7635,8 +7621,8 @@ ${embeddedAppSource({
   case "db":
     console.log(kleur.magenta("\n🗄 Fast Database CLI\n"));
     console.log("Commands:");
-    console.log("  db:push      Apply schema changes directly (dev only)");
-    console.log("  db:migrate   Generate and apply pending migrations");
+    console.log("  db:push      Create missing tables and columns from db/index.ts (dev only)");
+    console.log("  db:migrate   Apply pending db/migrations/*.sql files");
     console.log("  db:rollback  Revert the most recent migration");
     console.log("  db:seed      Run db/seed.ts (--reset to clear first)\n");
     break;

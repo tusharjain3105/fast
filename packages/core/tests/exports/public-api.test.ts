@@ -32,6 +32,8 @@ describe("@fast/core: public exports", () => {
     "Dynamic",
     "Outlet",
     "Fast",
+    "trustedHtml",
+    "sanitizeHtml",
   ] as const;
 
   for (const name of REQUIRED) {
@@ -66,7 +68,14 @@ describe("@fast/core/server: public exports", () => {
 // Step 3: @fast/core/client surface
 // ---------------------------------------------------------------------------
 describe("@fast/core/client: public exports", () => {
-  const REQUIRED = ["hydrateApp", "mountApp", "live", "channel", "navigate"] as const;
+  const REQUIRED = [
+    "hydrateApp",
+    "mountApp",
+    "live",
+    "channel",
+    "navigate",
+    "sanitizeHtml",
+  ] as const;
 
   for (const name of REQUIRED) {
     it(`exports ${name} as a function`, () => {

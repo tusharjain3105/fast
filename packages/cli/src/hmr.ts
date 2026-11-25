@@ -227,6 +227,35 @@ export function styleTag(href: string, css: string): string {
 }
 
 /**
+ * The JS module dev serves for a `?import` stylesheet: it adopts the server's
+ * style tag by id, or adds one.
+ *
+ * Only a `<style>` with that id counts (PRD-163): innerHTML content can hold any
+ * element with `id="/routes/global.css"`, and writing the CSS into it would wipe
+ * that content and leave the page unstyled.
+ */
+export function cssImportModule(id: string, css: string): string {
+  return `const id = ${JSON.stringify(id)};
+const css = ${JSON.stringify(css)};
+let el = null;
+for (const style of document.querySelectorAll("style[id]")) {
+  if (style.id === id) { el = style; break; }
+}
+if (!el) {
+  el = document.createElement('style');
+  el.id = id;
+  // The page's CSP admits a style block by its nonce; a page with one lends it.
+  const nonced = document.querySelector("style[nonce], script[nonce]");
+  if (nonced && nonced.nonce) el.nonce = nonced.nonce;
+  document.head.appendChild(el);
+}
+// The server usually inlined this already; rewriting identical text restyles the page for nothing.
+if (el.textContent !== css) el.textContent = css;
+export default undefined;
+`;
+}
+
+/**
  * The script injected into every dev HTML response.
  *
  * On a css message it refetches that stylesheet and replaces the matching

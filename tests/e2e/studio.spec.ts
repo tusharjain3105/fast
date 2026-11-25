@@ -264,4 +264,22 @@ test.describe("Signals and Database", () => {
     await page.getByRole("button", { name: "Run", exact: true }).click();
     await expect(page.locator(".callout.err")).toBeVisible();
   });
+
+  test("Database shows PRD-162's column kinds, defaults and references", async ({ page }) => {
+    await page.goto("/__studio#/database");
+    const notes = page.locator(".card", { has: page.getByText("notes", { exact: true }) });
+    await expect(notes).toBeVisible({ timeout: 15_000 });
+    const row = (name: string) =>
+      notes.locator(".db-col", { has: page.getByText(name, { exact: true }) });
+    await expect(row("id")).toContainText("uuid");
+    await expect(row("id")).toContainText("default uuid");
+    await expect(row("authorId")).toContainText("references users.id (cascade)");
+    await expect(row("status")).toContainText("enum: draft, published");
+    await expect(row("status")).toContainText('default "draft"');
+    await expect(row("pinned")).toContainText("boolean");
+    await expect(row("pinned")).toContainText("default false");
+    await expect(row("meta")).toContainText("json");
+    await expect(row("updatedAt")).toContainText("timestamp");
+    await expect(row("updatedAt")).toContainText("on update now");
+  });
 });

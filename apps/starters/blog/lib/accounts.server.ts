@@ -1,4 +1,6 @@
 // Accounts, devices and sign-in codes for flows/login.flow.ts. Server only.
+import { isDbError, type RowOf } from "@fast/core/server";
+
 import db from "../db";
 import { sessionSecret } from "../session";
 import { signInLimits } from "./sign-in-limits";
@@ -12,14 +14,7 @@ export interface Account {
   locked: boolean;
 }
 
-interface AccountRow {
-  id: number;
-  email: string;
-  prefersCode: number;
-  lockedAt: string | null;
-}
-
-function toAccount(row: AccountRow | null): Account | null {
+function toAccount(row: RowOf<typeof db.users> | null): Account | null {
   if (row === null) return null;
   return {
     id: row.id,
@@ -30,34 +25,26 @@ function toAccount(row: AccountRow | null): Account | null {
 }
 
 export function findAccount(email: string): Account | null {
-  const row = db._db
-    .query("SELECT id, email, prefersCode, lockedAt FROM users WHERE email = ?")
-    .get(email) as AccountRow | null;
-  return toAccount(row);
+  return toAccount(db.users.findOne({ email }));
 }
 
 export function accountById(id: number): Account | null {
-  const row = db._db
-    .query("SELECT id, email, prefersCode, lockedAt FROM users WHERE id = ?")
-    .get(id) as AccountRow | null;
-  return toAccount(row);
+  return toAccount(db.users.findOne({ id }));
 }
 
 /** Null when the email was taken between the two steps. */
 export async function createAccount(email: string, password: string): Promise<Account | null> {
   const passwordHash = await Bun.password.hash(password);
-  const created = db._db
-    .query(
-      "INSERT INTO users (email, passwordHash, createdAt) VALUES (?, ?, ?) ON CONFLICT(email) DO NOTHING RETURNING id",
-    )
-    .get(email, passwordHash, new Date().toISOString()) as { id: number } | null;
-  return created === null ? null : findAccount(email);
+  try {
+    return toAccount(db.users.insert({ email, passwordHash, createdAt: new Date() }));
+  } catch (err) {
+    if (isDbError(err) && err.constraint === "unique") return null;
+    throw err;
+  }
 }
 
 export async function checkPassword(id: number, password: string): Promise<boolean> {
-  const row = db._db.query("SELECT passwordHash FROM users WHERE id = ?").get(id) as {
-    passwordHash: string;
-  } | null;
+  const row = db.users.findOne({ id });
   return row === null ? false : Bun.password.verify(password, row.passwordHash);
 }
 
@@ -66,17 +53,13 @@ export async function checkPassword(id: number, password: string): Promise<boole
  * device is known any more, so the one that was not the owner needs a code again.
  */
 export function secureAccount(id: number): void {
-  db._db.run("UPDATE users SET lockedAt = ?, sessionsValidAfter = ? WHERE id = ?", [
-    new Date().toISOString(),
-    Date.now(),
-    id,
-  ]);
-  db._db.run("DELETE FROM devices WHERE userId = ?", [id]);
+  db.users.update({ id }, { lockedAt: new Date(), sessionsValidAfter: Date.now() });
+  db.devices.delete({ userId: id });
 }
 
 /** A code from the mailbox proves the owner, so it lifts the lock. */
 export function unlockAccount(id: number): void {
-  db._db.run("UPDATE users SET lockedAt = NULL WHERE id = ?", [id]);
+  db.users.update({ id }, { lockedAt: null });
 }
 
 export function userIdFor(email: string): number | null {
@@ -118,19 +101,15 @@ export function newDeviceId(): string {
 
 export function knownDevice(userId: number, deviceId: string | null): boolean {
   if (deviceId === null) return false;
-  const row = db._db
-    .query("SELECT 1 AS found FROM devices WHERE userId = ? AND deviceHash = ?")
-    .get(userId, sha256(deviceId));
-  return row !== null;
+  return db.devices.count({ userId, deviceHash: sha256(deviceId) }) > 0;
 }
 
 export function rememberDevice(userId: number, deviceId: string, label: string | null): void {
   const now = new Date().toISOString();
-  db._db.run(
-    `INSERT INTO devices (userId, deviceHash, label, createdAt, lastSeenAt) VALUES (?, ?, ?, ?, ?)
-     ON CONFLICT(userId, deviceHash) DO UPDATE SET lastSeenAt = excluded.lastSeenAt`,
-    [userId, sha256(deviceId), label, now, now],
-  );
+  // An upsert is beyond the table API, so this one is SQL, with every value bound.
+  db.sql`INSERT INTO devices (userId, deviceHash, label, createdAt, lastSeenAt)
+    VALUES (${userId}, ${sha256(deviceId)}, ${label}, ${now}, ${now})
+    ON CONFLICT(userId, deviceHash) DO UPDATE SET lastSeenAt = excluded.lastSeenAt`;
 }
 
 // ---------------------------------------------------------------------------

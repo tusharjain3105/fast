@@ -136,6 +136,18 @@ PRD order:
 
 `import { routes } from "@fast/core"`: `routes.about` is `"/about"`, `routes.blogs.slug({ slug })` builds a checked URL. Depends on PRD-74 and PRD-88 (both done). Builds after PRD-160 task 2, since both touch the route scan in `packages/cli/src/index.ts`.
 
+### PRD-162: special columns and a typed table API (done 2026-11-23)
+
+`column.uuid()`, `boolean()`, `timestamp().defaultNow()`, `json<T>()`, `enum([...])`, `.references()`, and `db.<table>.insert/find/update/delete/count` typed from the schema. Takes over PRD-54's typed-rows task. Builds after PRD-160 and PRD-161.
+
+### PRD-163: insert trusted HTML (done 2026-11-25)
+
+`<article innerHTML={trustedHtml(html)} />` and a built-in `sanitizeHtml`, rendered on the server and adopted by hydration. Builds right after PRD-161, before PRD-162.
+
+### PRD-164: Markdown files as components and pages (2026-11-22)
+
+`import Post, { meta } from "./post.md"` and `routes/about.md` as a page, compiled with `Bun.markdown` at build. Builds after PRD-162; uses PRD-163's sanitizer for raw HTML in Markdown.
+
 ### Releases
 
 - v0.2.3 is approved in principle; the open choices are what to release (`main` as is after every

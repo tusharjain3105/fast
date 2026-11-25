@@ -22,6 +22,7 @@ import {
   isHydrating,
   type PPRMode,
 } from "../reactivity/env";
+import { _queryOutsideTrustedHtml } from "./trusted-html";
 
 // ---------------------------------------------------------------------------
 // Flags set by renderPPRShell() and renderPPRHoles() in ppr.ts. A render takes
@@ -138,7 +139,8 @@ export function Dynamic({ children, fallback }: DynamicProps): Node {
     // A PPR shell holds this hole as a marked element. Without one the server
     // rendered the children inline (a nav partial), and they hydrate inline.
     const id = nextDynamicId();
-    const el = _getHydrationRoot()?.querySelector(`[data-dynamic-id="${id}"]`) ?? null;
+    const root = _getHydrationRoot();
+    const el = root === null ? null : _queryOutsideTrustedHtml(root, `[data-dynamic-id="${id}"]`);
     if (el !== null) {
       pendingHoles.push({
         el,

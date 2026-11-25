@@ -3,18 +3,12 @@
 
 import { compute, For, query, Show, state } from "@fast/core";
 
+import { type ColumnChip, columnChips, columnKind, type PanelColumn } from "./database-columns";
 import { getJson, ms, postJson } from "./shared";
 
-interface SchemaColumn {
-  name: string;
-  type: string;
-  primaryKey: boolean;
-  notNull: boolean;
-  unique: boolean;
-}
 interface SchemaTable {
   name: string;
-  columns: readonly SchemaColumn[];
+  columns: readonly PanelColumn[];
   rowCount: number;
 }
 interface FkEdge {
@@ -76,15 +70,15 @@ export function DatabaseView(): Node {
           </span>
         </div>
         <For each={t.columns}>
-          {(c: SchemaColumn) =>
+          {(c: PanelColumn) =>
             (
               <div className="db-col" key={c.name}>
                 <span className="name">{c.name}</span>
-                <span className="mono muted">{c.type.toLowerCase()}</span>
-                {c.primaryKey ? ((<span className="chip tone-srv">pk</span>) as Node) : null}
-                {c.unique && !c.primaryKey
-                  ? ((<span className="chip tone-sig">unique</span>) as Node)
-                  : null}
+                <span className="mono muted">{columnKind(c)}</span>
+                {columnChips(c).map(
+                  (chip: ColumnChip) =>
+                    (<span className={`chip ${chip.tone}`}>{chip.text}</span>) as Node,
+                )}
               </div>
             ) as Node
           }

@@ -40,6 +40,13 @@ import {
   SYNTHETIC_EVENTS,
 } from "../dom/synthetic-events";
 import {
+  _beginTrustedHtmlPass,
+  _endTrustedHtmlPass,
+  _fastDataScript,
+  _queryAllOutsideTrustedHtml,
+  _queryOutsideTrustedHtml,
+} from "../dom/trusted-html";
+import {
   buildInCleanupScope,
   type CleanupScope,
   createCleanupScope,
@@ -110,9 +117,10 @@ export function hydrate(
   signals: Record<string, unknown>,
   scopes: Record<string, CleanupScope | null> = {},
 ): void {
-  const marked = root.querySelectorAll("[data-fast-hydratable]");
+  // innerHTML content is the app's markup, never Fast's, whatever it looks like.
+  const marked = _queryAllOutsideTrustedHtml(root, "[data-fast-hydratable]");
 
-  for (const el of Array.from(marked)) {
+  for (const el of marked) {
     const children = Array.from(el.childNodes);
     const markers: { id: string; start: ChildNode; end?: ChildNode }[] = [];
 
@@ -268,7 +276,7 @@ function attachCollectedBindings(root: ParentNode): void {
   const eventMap = _getEventHandlerMap();
   for (const [id, bindings] of Object.entries(eventMap)) {
     const selector = `[data-fast-ev="${id}"]`;
-    const el = root.querySelector(selector);
+    const el = _queryOutsideTrustedHtml(root, selector);
     if (!el) {
       // Hydration mismatch (structural): the client expected an interactive
       // element the server DOM doesn't contain. Warn in dev and skip.
@@ -380,7 +388,7 @@ function attachBindings(el: Element, bindings: HydrationBindingsOf): void {
 // run around it must not find its elements. Its children are set aside for
 // that run (the marked element stays, so <Dynamic> finds it) and put back.
 function setHolesAside(root: ParentNode): () => void {
-  const holes = Array.from(root.querySelectorAll("[data-dynamic-id]"));
+  const holes = _queryAllOutsideTrustedHtml(root, "[data-dynamic-id]");
   if (holes.length === 0) return () => {};
   const contents = holes.map((el) => {
     const content = el.ownerDocument.createDocumentFragment();
@@ -436,7 +444,8 @@ export function hydrateApp(Page: FastComponent): void {
   const root = document.getElementById("root") || document.body;
 
   // Phase 0: Parse SSR state for hydration
-  const stateEl = document.getElementById("fast-state");
+  // Never a fast-state forged inside innerHTML content, which comes first in the document.
+  const stateEl = _fastDataScript("fast-state");
   _beginPersistedHydration({});
   if (stateEl) {
     try {
@@ -460,6 +469,7 @@ export function hydrateApp(Page: FastComponent): void {
   _resetEventRegistry();
   _resetDynamicIds();
   _setSSRStringMode(false);
+  _beginTrustedHtmlPass();
   const restoreHoles = setHolesAside(root);
   try {
     _setHydrating(true);
@@ -474,6 +484,7 @@ export function hydrateApp(Page: FastComponent): void {
     attachCollectedBindings(root);
   } finally {
     restoreHoles();
+    _endTrustedHtmlPass();
   }
   const holes = _takePendingHoles();
 
@@ -526,6 +537,7 @@ export function _hydrateInto(
   _resetEventRegistry();
   _resetDynamicIds();
   _setSSRStringMode(false);
+  _beginTrustedHtmlPass();
   const restoreHoles = setHolesAside(container);
   try {
     _setHydrating(true);
@@ -542,6 +554,7 @@ export function _hydrateInto(
     attachCollectedBindings(container);
   } finally {
     restoreHoles();
+    _endTrustedHtmlPass();
   }
   const holes = _takePendingHoles();
 

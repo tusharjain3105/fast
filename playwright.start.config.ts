@@ -36,6 +36,7 @@ export default defineConfig({
     "form-posts.spec.ts",
     "body-post.spec.ts",
     "routes-object.spec.ts",
+    "inner-html.spec.ts",
   ],
   timeout: 30_000,
   retries: 1,

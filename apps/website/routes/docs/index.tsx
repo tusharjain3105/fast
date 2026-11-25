@@ -1889,9 +1889,9 @@ export const socket = defineSocket({
             margin: "0.75rem 0",
           }}
         >
-          Fast's database layer is createDb from @fast/core/server: a bun:sqlite handle with a small
-          schema DSL that the db commands and the Studio database panel understand. Fast ships no
-          ORM.
+          Fast's database layer is createDb from @fast/core/server: a bun:sqlite handle with a
+          schema DSL that the db commands and the Studio database panel understand, and a typed API
+          for every table in it. Fast ships no ORM.
         </p>
 
         <Code>{`// db/index.ts
@@ -1902,12 +1902,18 @@ export default createDb({
   url: join(import.meta.dir, "app.db"),
   schema: {
     todos: table("todos", {
-      id: column.integer().primaryKey().autoIncrement(),
+      id: column.uuid().primaryKey(),
       title: column.text().notNull(),
-      done: column.integer(),
+      done: column.boolean().notNull().default(false),
+      createdAt: column.timestamp().notNull().defaultNow(),
     }),
   },
-});`}</Code>
+});
+
+// server/todos.server.ts: rows typed from the schema, values bound
+const open = db.todos.find({ done: false }, { orderBy: { createdAt: "asc" } });
+db.todos.insert({ title: "Ship it" });
+db.todos.update({ id }, { done: true });`}</Code>
 
         <h3
           style={{
@@ -1920,8 +1926,8 @@ export default createDb({
           CLI Commands
         </h3>
 
-        <Code>{`bun fast db:push       # Create missing tables and columns (dev)
-bun fast db:migrate    # Apply pending db/migrations/*.sql
+        <Code>{`bun fast db:push       # Apply db/index.ts: create missing tables and columns (dev)
+bun fast db:migrate    # Run pending db/migrations/*.sql, and nothing else
 bun fast db:rollback   # Revert the last migration
 bun fast db:seed       # Run db/seed.ts`}</Code>
 
