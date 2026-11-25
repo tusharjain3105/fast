@@ -40,6 +40,9 @@ export default function RootLayout({ children }: LayoutProps) {
         <a href={routes.index} className="font-semibold" data-testid="nav-home">
           ⚡ Fast Blog
         </a>
+        <a href={routes.about} className={navLinkClass} data-testid="nav-about">
+          About
+        </a>
         <div className="ml-auto flex items-center gap-4">
           <Show
             when={email.value !== null}

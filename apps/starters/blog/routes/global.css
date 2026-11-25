@@ -23,3 +23,28 @@ html {
   background: var(--color-background);
   color: var(--color-foreground);
 }
+
+/* A Markdown page (routes/about.md) renders plain elements straight into <main>: give
+   them a readable shape. In the base layer, so a utility class still wins. */
+@layer base {
+  main > h1 {
+    font-size: 1.875rem;
+    font-weight: 700;
+    margin-bottom: 1rem;
+  }
+  main > h2 {
+    font-size: 1.25rem;
+    font-weight: 600;
+    margin: 1.5rem 0 0.5rem;
+  }
+  main > p {
+    margin: 0.75rem 0;
+  }
+  main > ul {
+    list-style: disc;
+    padding-left: 1.5rem;
+  }
+  main > p a {
+    text-decoration: underline;
+  }
+}

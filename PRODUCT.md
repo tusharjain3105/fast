@@ -259,6 +259,19 @@ dependency, the same output on server and client) for anything a visitor wrote. 
 server response, hydration adopts it untouched, and a reactive value rewrites it once per change.
 Under the default CSP, scripts in inserted HTML never run. See `docs/components/inserting-html.mdx`.
 
+### Markdown content (PRD-164)
+
+A `.md` file is a component: `import Post, { meta, headings } from "./post.md"` compiles the
+file at dev and build time (`Bun.markdown`, CommonMark plus GFM) to static Fast JSX, so no parser
+ships and nothing is inserted as a string. `meta` is the YAML frontmatter, `headings` lists
+`{ depth, text, id }` with GitHub-style slug ids on the heading elements, and
+`<Post components={{ a: Link }} />` renders chosen elements with app components. Under `routes/`
+a `.md` file is a page at its path, in its layouts, with `meta.title` and `meta.description` as
+its title and SEO, static unless a layout or middleware needs the request. Raw HTML in a file
+goes through `sanitizeHtml` with ids dropped; edits hot-update in `fast dev`, and a frontmatter
+error shows on the dev overlay with file and line. No footnotes, no MDX. See
+`docs/components/markdown.mdx`.
+
 ---
 
 ## 8. Event System

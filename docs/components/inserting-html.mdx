@@ -65,6 +65,10 @@ It follows the approach of the [icons](icons.mdx) SVG parser: it never copies th
 tokenizes it as a browser would, builds the tree, and writes out only what the allowlist
 keeps, with every end tag present and every value escaped.
 
+For Markdown you keep in files, you do not need either: [Markdown content](markdown.mdx)
+compiles a `.md` file to JSX at build time, with its raw HTML sanitized, and nothing to
+insert.
+
 ## How to use
 
 ```tsx
