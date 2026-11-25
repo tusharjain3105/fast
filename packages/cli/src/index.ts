@@ -11,6 +11,7 @@ import { FLOW_LINK_PATH } from "../../core/src/flow/link";
 // from the start; a browser page gets it only when the app uses it.
 import "../../core/src/reactivity/persist";
 import { escapeAttr } from "../../core/src/dom/escape";
+import { sanitizeHtml } from "../../core/src/dom/sanitize-html";
 import { FLOW_EVENT_PATH } from "../../core/src/flow/payload-key";
 import { _flowPageTitle, _flowStepClaimed, _markFlowStep } from "../../core/src/flow/steps";
 import { createMiddlewareDispatch } from "../../core/src/middleware/dispatch";
@@ -502,8 +503,8 @@ function ensureSsrPlugin(
         // on both sides or the reactive-text marker IDs diverge and
         // hydration silently fails to re-subscribe.
         // Filter allows the dev cache-buster query (index.tsx?update=…);
-        // strip it before reading the file from disk.
-        build.onLoad({ filter: /\.tsx(\?.*)?$/ }, async (args) => {
+        // strip it before reading the file from disk. A .md file compiles to TSX (PRD-164).
+        build.onLoad({ filter: /\.(tsx|md)(\?.*)?$/ }, async (args) => {
           if (process.env.FAST_TRACE_PLUGIN === "1") console.log("[ssr-plugin] onLoad", args.path);
           const filePathOnly = args.path.split("?")[0];
           const source = await Bun.file(filePathOnly).text();
@@ -522,6 +523,7 @@ function ensureSsrPlugin(
               root: projectPath,
               ssr: ssrTemplates,
               icons: iconOptions,
+              sanitizeHtml,
             });
             warnSsrFallback(filePathOnly, ssrFallback);
             return { contents: code, loader: "tsx" };
@@ -545,13 +547,14 @@ function ensureSsrPlugin(
 const fastCompilerPlugin: import("bun").BunPlugin = {
   name: "fast-compiler",
   setup(build) {
-    build.onLoad({ filter: /\.tsx$/ }, async (args: { path: string }) => {
+    build.onLoad({ filter: /\.(tsx|md)$/ }, async (args: { path: string }) => {
       const source = await Bun.file(args.path).text();
       try {
         const { transform } = await import("../../compiler/src/index");
         const { code, ssrFallback } = transform(args.path, source, {
           ssr: ssrTemplates,
           icons: iconOptions,
+          sanitizeHtml,
         });
         warnSsrFallback(args.path, ssrFallback);
         return { contents: code, loader: "tsx" };
@@ -567,30 +570,33 @@ const fastCompilerPlugin: import("bun").BunPlugin = {
 // fastCompilerPlugin. One plugin, because Bun gives a file to the first onLoad that matches.
 function binaryAppPlugin(projectPath: string): import("bun").BunPlugin {
   const appPrefix = `${projectPath}/`;
-  const LOADERS = { ts: "ts", tsx: "tsx", js: "js", mjs: "js", jsx: "jsx" } as const;
+  const LOADERS = { ts: "ts", tsx: "tsx", js: "js", mjs: "js", jsx: "jsx", md: "tsx" } as const;
   return {
     name: "fast-binary-app",
     setup(build) {
-      build.onLoad({ filter: /\.(tsx|ts|jsx|js|mjs)$/ }, async (args: { path: string }) => {
+      build.onLoad({ filter: /\.(tsx|ts|jsx|js|mjs|md)$/ }, async (args: { path: string }) => {
         const extension = args.path.slice(args.path.lastIndexOf(".") + 1) as keyof typeof LOADERS;
         let source = await Bun.file(args.path).text();
         const inApp =
           args.path.startsWith(appPrefix) &&
           !args.path.includes("/node_modules/") &&
           !args.path.startsWith(`${appPrefix}.fast/`);
-        if (inApp) {
+        if (inApp && extension !== "md") {
           const { rewriteImportMeta } = await import("./binary-paths");
           source = rewriteImportMeta(source, args.path.slice(appPrefix.length));
           // A .server module's rpc() exports carry their ids, as under fast start (PRD-49).
           if (isServerModuleSpecifier(args.path))
             source = withRpcIds(projectPath, args.path, source);
         }
-        if (extension !== "tsx") return { contents: source, loader: LOADERS[extension] };
+        if (extension !== "tsx" && extension !== "md") {
+          return { contents: source, loader: LOADERS[extension] };
+        }
         try {
           const { transform } = await import("../../compiler/src/index");
           const { code, ssrFallback } = transform(args.path, source, {
             ssr: ssrTemplates,
             icons: iconOptions,
+            sanitizeHtml,
           });
           warnSsrFallback(args.path, ssrFallback);
           return { contents: code, loader: "tsx" };
@@ -4469,13 +4475,15 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
               try {
                 // Run compiler reactive transform on TSX source before Bun transpilation.
                 // This wraps store/state reads in JSX children with compute().
+                // A .md file compiles to TSX in the transform below (PRD-164).
+                const markdown = resolved.endsWith(".md");
                 let source: string;
                 try {
-                  source = await toClientSource(resolved, contents);
+                  source = markdown ? contents : await toClientSource(resolved, contents);
                 } catch (error) {
                   return compileErrorModule(error);
                 }
-                if (resolved.endsWith(".tsx")) {
+                if (resolved.endsWith(".tsx") || markdown) {
                   try {
                     const { transform: compilerTransform } = await import(
                       join(pkgCompilerDir, "src/index")
@@ -4490,13 +4498,14 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
                       sourceRoot: projectPath,
                       root: projectPath,
                       icons: iconOptions,
+                      sanitizeHtml,
                     });
                     source = code;
                   } catch (error) {
                     return compileErrorModule(error);
                   }
                 }
-                const loader = resolved.endsWith(".tsx") ? "tsx" : "ts";
+                const loader = resolved.endsWith(".tsx") || markdown ? "tsx" : "ts";
                 const js = await transpileForBrowser(source, loader, appTranspile);
                 let out = remapImports(js, resolved);
                 const moduleId = url.pathname.slice(1);
@@ -4548,13 +4557,16 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
               try {
                 const file = Bun.file(filePath);
                 if (await file.exists()) {
+                  // A .md file compiles to TSX in the transform below (PRD-164).
+                  const markdown = filePath.endsWith(".md");
                   let source: string;
                   try {
-                    source = await toClientSource(filePath, await file.text());
+                    const raw = await file.text();
+                    source = markdown ? raw : await toClientSource(filePath, raw);
                   } catch (error) {
                     return compileErrorModule(error);
                   }
-                  const loader = filePath.endsWith(".tsx") ? "tsx" : "ts";
+                  const loader = filePath.endsWith(".tsx") || markdown ? "tsx" : "ts";
                   // Run compiler reactive transform on TSX files
                   if (loader === "tsx") {
                     try {
@@ -4567,6 +4579,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
                         sourceRoot: projectPath,
                         root: projectPath,
                         icons: iconOptions,
+                        sanitizeHtml,
                       });
                       source = code;
                     } catch (error) {
@@ -6745,19 +6758,23 @@ export const flowLinkPage = ${flowLinkEntry};
     const buildCompilerPlugin: import("bun").BunPlugin = {
       name: "fast-compiler-build",
       setup(build) {
-        build.onLoad({ filter: /\.tsx$/ }, async (args: { path: string }) => {
+        build.onLoad({ filter: /\.(tsx|md)$/ }, async (args: { path: string }) => {
           const tStart = performance.now();
           const raw = await Bun.file(args.path).text();
           try {
-            const { stripServerExports, transform } = await import("../../compiler/src/index");
+            const { isMarkdownFile, stripServerExports, transform } =
+              await import("../../compiler/src/index");
+            // A .md file has no handlers and no env reads: it compiles straight to JSX.
+            const markdown = isMarkdownFile(args.path);
             // Route modules lose their GET/POST/... exports on the way to the
             // browser. Scoped to the routes directory: elsewhere an uppercase GET export is
             // just a name.
-            const stripped = args.path.startsWith(routesDir)
-              ? stripServerExports(args.path, raw).code
-              : raw;
-            const source = await clientEnvReads(args.path, stripped);
-            const { code } = transform(args.path, source, { icons: iconOptions });
+            const stripped =
+              args.path.startsWith(routesDir) && !markdown
+                ? stripServerExports(args.path, raw).code
+                : raw;
+            const source = markdown ? raw : await clientEnvReads(args.path, stripped);
+            const { code } = transform(args.path, source, { icons: iconOptions, sanitizeHtml });
             routeTimings.set(args.path, performance.now() - tStart);
             return { contents: code, loader: "tsx" };
           } catch (error) {

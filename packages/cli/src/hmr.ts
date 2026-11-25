@@ -79,8 +79,9 @@ export interface ModuleGraph {
   reloadOnly(module: string): boolean;
 }
 
-// Only a module can be re-imported. A .json or an image is a reload.
-const MODULE_EXTENSION = /\.[jt]sx?$/;
+// Only a module can be re-imported (a .md file compiles to one, PRD-164). A .json or an
+// image is a reload.
+const MODULE_EXTENSION = /\.([jt]sx?|md)$/;
 
 /**
  * What a change to `filename` (relative to the routes directory, whose

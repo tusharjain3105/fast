@@ -21,6 +21,15 @@ declare module "*.svg?component" {
   export default Component;
 }
 
+// PRD-164: the compiler turns the file into a component (packages/compiler/src/markdown.ts).
+declare module "*.md" {
+  const Component: import("./dom/markdown").MarkdownComponent;
+  export default Component;
+  /** The frontmatter, parsed as YAML; `{}` when the file has none. */
+  export const meta: Record<string, unknown>;
+  export const headings: import("./dom/markdown").MarkdownHeading[];
+}
+
 declare module "*.png" {
   const src: string;
   export default src;

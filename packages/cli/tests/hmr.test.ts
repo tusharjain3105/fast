@@ -170,6 +170,19 @@ describe("planChange", () => {
     });
   });
 
+  it("updates a .md file's importers: it compiles to a module (PRD-164)", () => {
+    const graph = {
+      affectedBy: (m: string) => (m === "routes/post.md" ? [m, "routes/blog.tsx"] : [m]),
+      reloadOnly: () => false,
+    };
+    expect(planChange("post.md", graph, "4")).toEqual({
+      kind: "update",
+      modules: ["routes/post.md", "routes/blog.tsx"],
+      version: "4",
+      styles: [],
+    });
+  });
+
   it("names the module under the directory routesDir names", () => {
     expect(planChange("counter.tsx", noGraph, "7", [], "src/app")).toEqual({
       kind: "update",
@@ -487,6 +500,7 @@ describe("watchesOutsideRoutes", () => {
     expect(watchesOutsideRoutes("components/badge.tsx", "routes", "public")).toBe(true);
     expect(watchesOutsideRoutes("stores/global.store.ts", "routes", "public")).toBe(true);
     expect(watchesOutsideRoutes("lib/theme.css", "routes", "public")).toBe(true);
+    expect(watchesOutsideRoutes("content/post.md", "routes", "public")).toBe(true);
   });
 
   it("leaves the routes directory to its own watcher", () => {

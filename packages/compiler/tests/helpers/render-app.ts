@@ -16,6 +16,7 @@ import { plugin } from "bun";
 import { routesData } from "../../../cli/src/route-map";
 import { withRpcIds } from "../../../cli/src/rpc-modules";
 import { _renderOutletSSR } from "../../../core/src/dom/layout-outlet";
+import { sanitizeHtml } from "../../../core/src/dom/sanitize-html";
 import { _setPreferenceSpecs } from "../../../core/src/preferences/server";
 import { readPreferenceSpecs } from "../../../core/src/preferences/spec";
 import { _installRoutes } from "../../../core/src/router/routes-object";
@@ -53,9 +54,13 @@ const fallbacks: Record<string, string> = {};
 plugin({
   name: "ssr-golden",
   setup(build) {
-    build.onLoad({ filter: /\.tsx$/ }, async (args) => {
+    // A .md file compiles to TSX (PRD-164).
+    build.onLoad({ filter: /\.(tsx|md)$/ }, async (args) => {
       const source = await Bun.file(args.path).text();
-      const { code, ssrFallback } = transform(args.path, source, { ssr: target === "ssr" });
+      const { code, ssrFallback } = transform(args.path, source, {
+        ssr: target === "ssr",
+        sanitizeHtml,
+      });
       if (ssrFallback !== undefined) fallbacks[relative(appDir, args.path)] = ssrFallback;
       return { contents: code, loader: "tsx" };
     });

@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { plugin } from "bun";
 
 import type { IconCompileOptions } from "../../compiler/src/icons";
+import { sanitizeHtml } from "../../core/src/dom/sanitize-html";
 import type { PreferenceSpec } from "../../core/src/preferences/spec";
 import type { _RoutesData } from "../../core/src/router/routes-object";
 import { createEngine, type PageRequest, type PageResult } from "./render-mode-engine";
@@ -67,13 +68,15 @@ async function registerCompiler(request: ChildRequest): Promise<void> {
         const subpath = args.path.replace(/^@fast\/core/, "");
         return { path: join(FAST_PACKAGES, "core", "src", subpath || "index.ts") };
       });
-      build.onLoad({ filter: /\.tsx(\?.*)?$/ }, async (args) => {
+      // A .md file compiles to TSX (PRD-164).
+      build.onLoad({ filter: /\.(tsx|md)(\?.*)?$/ }, async (args) => {
         const file = args.path.split("?")[0] ?? args.path;
         const source = await Bun.file(file).text();
         const { code } = transform(file, source, {
           root: request.root,
           ssr: request.compile?.ssr ?? true,
           icons: request.compile?.icons ?? {},
+          sanitizeHtml,
         });
         return { contents: code, loader: "tsx" };
       });

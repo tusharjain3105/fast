@@ -69,6 +69,13 @@ export { _getNodeKey, Fragment, h } from "./dom/h";
 export type { IconChild, IconComponent, IconNode, IconProps } from "./dom/icon";
 export { _icon } from "./dom/icon";
 export type { OutletProps } from "./dom/layout-outlet";
+export type {
+  MarkdownComponent,
+  MarkdownElement,
+  MarkdownHeading,
+  MarkdownOverride,
+  MarkdownProps,
+} from "./dom/markdown";
 export { _renderOutletSSR, Outlet, ProgressBar } from "./dom/layout-outlet";
 export type { LazyProps } from "./dom/lazy-component";
 export { Lazy } from "./dom/lazy-component";

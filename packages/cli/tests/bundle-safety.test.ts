@@ -149,6 +149,35 @@ describe("the stubbing mechanism actually ran", () => {
 });
 
 // ---------------------------------------------------------------------------
+// PRD-164: a .md import ships as compiled JSX. The parser, the sanitizer's slot
+// markers and the Markdown source stay at build time.
+// ---------------------------------------------------------------------------
+describe("no Markdown parser in client output", () => {
+  it("ships the compiled document", () => {
+    // The fixture's markdown-post.md, as the text of its compiled paragraph.
+    expect(clientSource.some(({ code }) => code.includes("Why the best developer tools"))).toBe(
+      true,
+    );
+  });
+
+  const forbidden: { what: string; pattern: RegExp }[] = [
+    { what: "Bun.markdown", pattern: /\bmarkdown\.(react|html|render)\b/ },
+    { what: "the Markdown source", pattern: /\*\*restraint\*\*|\| Tool \| Noise \|/ },
+    { what: "the frontmatter source", pattern: /title: Designing Quiet Interfaces/ },
+    { what: "the sanitizer's slot markers", pattern: /md-slot/ },
+    { what: "the raw HTML's script", pattern: /__mdScriptRan/ },
+  ];
+  for (const { what, pattern } of forbidden) {
+    it(`contains no ${what}`, () => {
+      const hits = clientSource
+        .filter(({ code }) => pattern.test(code))
+        .map(({ file }) => file.slice(DIST.length + 1));
+      expect(hits).toEqual([]);
+    });
+  }
+});
+
+// ---------------------------------------------------------------------------
 // PRD-85: dev source tags never reach a build, client or server. The server
 // bundle is what `fast start` renders with, so its HTML would carry them too.
 // ---------------------------------------------------------------------------

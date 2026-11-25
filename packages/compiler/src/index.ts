@@ -21,6 +21,7 @@ import MagicString from "magic-string";
 
 import { expandReactiveAliases } from "./aliases";
 import { compileIconImports, type IconCompileOptions } from "./icons";
+import { compileMarkdown, isMarkdownFile, type MarkdownSanitizer } from "./markdown";
 import { parseSync, Visitor } from "./oxc";
 import { isFlowModuleSpecifier } from "./route-exports";
 import { compileSSRTemplates, prependInLine } from "./ssr-templates";
@@ -28,6 +29,12 @@ import { compileSSRTemplates, prependInLine } from "./ssr-templates";
 export { type RpcParam, type RpcSignature, rpcSignatures } from "./signatures";
 export { compileSSRTemplates } from "./ssr-templates";
 export { type EnvReadOptions, inlineEnvReads } from "./env-reads";
+export {
+  compileMarkdown,
+  isMarkdownFile,
+  type MarkdownHeading,
+  type MarkdownSanitizer,
+} from "./markdown";
 
 // ---------------------------------------------------------------------------
 // AST helpers — reactive .value detection
@@ -1115,6 +1122,9 @@ export interface TransformOptions {
   sourceRoot?: string;
   // PRD-131: `icons` from fast.config.ts (size and default class of icon components).
   icons?: IconCompileOptions;
+  // PRD-164: raw HTML in a .md file goes through this (@fast/core's sanitizeHtml);
+  // without it, raw HTML is dropped.
+  sanitizeHtml?: MarkdownSanitizer;
 }
 
 const CONDITION_TAGS = new Set(["Show", "Switch", "Match"]);
@@ -1445,7 +1455,8 @@ function emitSourceTags(
   components: ComponentDeclaration[],
   s: MagicString,
 ): void {
-  const lineOf = lineLocator(source);
+  // A .md module is generated, so its lines are not the file's: tags name line 1.
+  const lineOf = isMarkdownFile(moduleId) ? (): number => 1 : lineLocator(source);
   const rootOwners = new Map<AstNode, string>();
   for (const { name, fn } of components) {
     const roots = new Set<AstNode>();
@@ -1515,9 +1526,13 @@ export function transform(
   rawInput: string,
   options: TransformOptions = {},
 ): TransformResult {
+  // PRD-164: a Markdown file becomes a TSX module first, and compiles as one.
+  const moduleSource = isMarkdownFile(filename)
+    ? compileMarkdown(filename, rawInput, { sanitizeHtml: options.sanitizeHtml }).code
+    : rawInput;
   // PRD-131: icon and `?component` imports become components before anything
   // else reads the module, so every later pass sees ordinary declarations.
-  const input = compileIconImports(filename, rawInput, options.icons) ?? rawInput;
+  const input = compileIconImports(filename, moduleSource, options.icons) ?? moduleSource;
   const parsed = parseComponentSource(filename, input);
 
   // Pass 1 — discover reactive identifiers in this file

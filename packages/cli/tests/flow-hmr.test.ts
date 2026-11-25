@@ -115,11 +115,22 @@ describe("fast dev: adding and editing a flow file", () => {
     return { status: res.status, text: plain(await res.text()) };
   }
 
-  async function renderUntil(text: string): Promise<{ status: number; text: string }> {
+  // `rewrite` writes the file again every 2s while the page lags: fast dev logs "Server
+  // active" before its project watcher exists, so under load the first write can land
+  // before anything watches for it.
+  async function renderUntil(
+    text: string,
+    rewrite?: () => void,
+  ): Promise<{ status: number; text: string }> {
     let page = await render();
     const deadline = Date.now() + 20_000;
+    let nextRewrite = Date.now() + 2_000;
     while (!(page.status === 200 && page.text.includes(text)) && Date.now() < deadline) {
       await Bun.sleep(100);
+      if (rewrite !== undefined && Date.now() >= nextRewrite) {
+        rewrite();
+        nextRewrite = Date.now() + 2_000;
+      }
       page = await render();
     }
     return page;
@@ -141,8 +152,9 @@ describe("fast dev: adding and editing a flow file", () => {
   }
 
   it("a flow added while fast dev runs: its page renders and its events apply, no restart", async () => {
-    write(dir, "flows/login.flow.tsx", loginFlow("first"));
-    const page = await renderUntil("step-welcome-first");
+    const add = (): void => write(dir, "flows/login.flow.tsx", loginFlow("first"));
+    add();
+    const page = await renderUntil("step-welcome-first", add);
     expect(page.status).toBe(200);
     expect(page.text).toContain("step-welcome-first");
     expect(await submit("ev_hmrevent000000000000001")).toContain("step-done-first");
