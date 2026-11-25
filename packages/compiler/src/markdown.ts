@@ -209,7 +209,7 @@ function convertItem(item: unknown, state: WalkState): MdChild[] {
   return convertElement(item, state);
 }
 
-// react() leaves character references in link and image attributes as written.
+// react() leaves character references in href, src, title and a fence language as written.
 // With a sanitizer, its own decoder reads them (an <img alt> keeps any text);
 // without one, numeric references and the five basic names are decoded.
 function attributeText(value: unknown, state: WalkState): string | undefined {
@@ -281,7 +281,7 @@ function convertElement(node: ReactElement, state: WalkState): MdChild[] {
       return [element(type, typeof align === "string" ? [["align", align]] : [], kids())];
     }
     case "pre": {
-      const language = typeof props.language === "string" ? props.language : "";
+      const language = attributeText(props.language, state) ?? "";
       // Kept to characters a class name holds as written.
       const name = language.replace(/[^\w#+.-]/g, "");
       const attrs: [string, string][] = name === "" ? [] : [["class", `language-${name}`]];
@@ -301,7 +301,8 @@ function convertElement(node: ReactElement, state: WalkState): MdChild[] {
       const src = attributeText(props.src, state);
       if (src === undefined || !safeUrl(src)) return [];
       const attrs: [string, string][] = [["src", src]];
-      attrs.push(["alt", attributeText(props.alt, state) ?? ""]);
+      // react() decodes alt itself, unlike href, src and title.
+      attrs.push(["alt", typeof props.alt === "string" ? props.alt : ""]);
       const title = attributeText(props.title, state);
       if (title !== undefined) attrs.push(["title", title]);
       return [element("img", attrs, [])];

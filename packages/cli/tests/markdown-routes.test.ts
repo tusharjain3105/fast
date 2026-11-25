@@ -3,6 +3,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 
 import { createRouteIndex } from "../../core/src/router/scanner";
+import { noteStrayMarkdown } from "../src/route-export-warnings";
 import { routeCheckPath, routeMapPath, writeRouteMap } from "../src/route-map";
 import { fixtureDir, typecheck, writeFixture } from "./helpers/typecheck";
 
@@ -92,4 +93,37 @@ routes.draft;
     expect(result.output).toBe("");
     expect(result.exitCode).toBe(0);
   }, 60_000);
+});
+
+// ---------------------------------------------------------------------------
+// Task 2: a README, CHANGELOG... under routes/ is served, with a warning
+// ---------------------------------------------------------------------------
+
+describe("noteStrayMarkdown(): repository files under routes/", () => {
+  it("warns once per README, CHANGELOG, LICENSE, CONTRIBUTING or CODE_OF_CONDUCT, any case", () => {
+    writeFixture(DIR, {
+      ...FILES,
+      "routes/README.md": "# Readme\n",
+      "routes/docs/changelog.md": "# Changes\n",
+      "routes/License.md": "# License\n",
+      "routes/CONTRIBUTING.md": "# Contributing\n",
+      "routes/code_of_conduct.md": "# Conduct\n",
+      "routes/_README.md": "# Kept out\n",
+      "routes/readme-first.md": "# Not a repository file\n",
+      "routes/README.tsx": "export default function Readme(): null {\n  return null;\n}\n",
+    });
+    const routes = join(DIR, "routes");
+    const files = createRouteIndex(routes).files();
+    const lines: string[] = [];
+    const seen = new Set<string>();
+    noteStrayMarkdown(files, routes, seen, (line) => lines.push(line), "routes");
+    noteStrayMarkdown(files, routes, seen, (line) => lines.push(line), "routes");
+    expect(lines.sort()).toEqual([
+      "[routes] routes/CONTRIBUTING.md is served at /CONTRIBUTING; rename it to _CONTRIBUTING.md to keep it out of routes",
+      "[routes] routes/License.md is served at /License; rename it to _License.md to keep it out of routes",
+      "[routes] routes/README.md is served at /README; rename it to _README.md to keep it out of routes",
+      "[routes] routes/code_of_conduct.md is served at /code_of_conduct; rename it to _code_of_conduct.md to keep it out of routes",
+      "[routes] routes/docs/changelog.md is served at /docs/changelog; rename it to _changelog.md to keep it out of routes",
+    ]);
+  });
 });

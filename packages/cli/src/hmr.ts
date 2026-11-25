@@ -327,8 +327,9 @@ export function clientScript(hmrPath: string): string {
       .catch(function(){});
   }
 
-  // A compile error an update met is on the overlay until an update goes through (PRD-164).
-  var compileErrorShown = false;
+  // The overlay showing a compile error an update met, until an update goes through
+  // (PRD-164). Held by element: an overlay that replaced it is another error, and stays.
+  var compileErrorOverlay = null;
 
   function applyUpdate(version, modules, styles){
     // Started before the swap, not after: the stylesheet and the modules are
@@ -347,10 +348,9 @@ export function clientScript(hmrPath: string): string {
         location.reload();
         return;
       }
-      if (compileErrorShown) {
-        compileErrorShown = false;
-        var overlay = document.getElementById('fast-error-overlay');
-        if (overlay !== null) overlay.remove();
+      if (compileErrorOverlay !== null) {
+        if (compileErrorOverlay.isConnected) compileErrorOverlay.remove();
+        compileErrorOverlay = null;
       }
       console.info('[fast] updated ' + outcome.swapped + ' component(s)');
       // Studio's bridge (PRD-85) reports it; without the bridge nobody listens.
@@ -362,7 +362,7 @@ export function clientScript(hmrPath: string): string {
       // message on the overlay, and the fix arrives as the next update.
       if (err && err.cause === 'fast-compile-error' && window.__fastShowError) {
         window.__fastShowError('Compile error', err.message, '');
-        compileErrorShown = true;
+        compileErrorOverlay = document.getElementById('fast-error-overlay');
         return;
       }
       // A syntax error in the edit, a module that 404s, a component that threw

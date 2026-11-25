@@ -120,3 +120,34 @@ export function noteUnknownExports(
     }
   }
 }
+
+// A repository's own documents, which a .md file under routes/ serves as a page (PRD-164).
+const REPOSITORY_FILES = new Set([
+  "readme",
+  "changelog",
+  "license",
+  "contributing",
+  "code_of_conduct",
+]);
+
+/** Logs once per file a README.md (and the like) under routes/, which is served as a page. */
+export function noteStrayMarkdown(
+  files: RouteFileInfo[],
+  dir: string,
+  seen: Set<string>,
+  log: (line: string) => void,
+  label: string = basename(dir),
+): void {
+  for (const file of files) {
+    const name = basename(file.filePath);
+    if (!name.endsWith(".md")) continue;
+    const stem = name.slice(0, -".md".length);
+    if (!REPOSITORY_FILES.has(stem.toLowerCase()) || seen.has(file.filePath)) continue;
+    seen.add(file.filePath);
+    const rel = relative(dir, file.filePath).split(sep).join("/");
+    log(
+      `[routes] ${label}/${rel} is served at ${file.routePath}; rename it to _${name} ` +
+        "to keep it out of routes",
+    );
+  }
+}

@@ -294,14 +294,6 @@ describe("clientScript, on an update", () => {
     expect(script).toContain("location.reload()");
   });
 
-  it("shows a compile error in the overlay instead of reloading, and clears it on the next update", () => {
-    // PRD-164: a broken edit (a .md file's frontmatter) stays on the page, named, until fixed.
-    expect(script).toContain("err.cause === 'fast-compile-error' && window.__fastShowError");
-    expect(script).toContain("window.__fastShowError('Compile error', err.message, '')");
-    expect(script).toContain("if (compileErrorShown)");
-    expect(script).toContain("document.getElementById('fast-error-overlay')");
-  });
-
   it("still understands the older messages", () => {
     expect(script).toContain("'css:'");
     expect(script).toContain("'reload'");

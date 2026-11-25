@@ -64,4 +64,27 @@ test.describe("editing Markdown in fast dev", () => {
     await expect(page.locator("main")).toContainText("hmr-page-version-3", { timeout: 15_000 });
     await expect(overlay).toHaveCount(0);
   });
+
+  test("a newer error on the overlay stays when the compile error is fixed", async ({ page }) => {
+    await page.goto("/markdown/hmr");
+    await expect(page.locator("main")).toContainText("hmr-page-version-1");
+    const broken = (originals.get(HMR_PAGE) ?? "").replace("title: HMR page", "title: [HMR page");
+    writeFileSync(HMR_PAGE, broken);
+    const overlay = page.locator("#fast-error-overlay");
+    await expect(overlay).toContainText("invalid YAML frontmatter", { timeout: 15_000 });
+
+    // Something else goes wrong while the edit is broken: its overlay replaces the first.
+    await page.evaluate(() =>
+      (window as { __fastShowError?: (t: string, m: string, s: string) => void }).__fastShowError?.(
+        "Client error",
+        "something else broke",
+        "",
+      ),
+    );
+    await expect(overlay).toContainText("something else broke");
+
+    writeFileSync(HMR_PAGE, originals.get(HMR_PAGE)?.replace("version-1", "version-4") ?? "");
+    await expect(page.locator("main")).toContainText("hmr-page-version-4", { timeout: 15_000 });
+    await expect(overlay).toContainText("something else broke");
+  });
 });

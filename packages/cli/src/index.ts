@@ -1240,7 +1240,9 @@ export default function Page() {
     const { writeIconTypes } = await import("./icon-types");
     const { noteLegacyAliases } = await import("./route-table");
     const aliasHintsSeen = new Set<string>();
-    const { createUnknownExportNotifier } = await import("./route-export-warnings");
+    const { createUnknownExportNotifier, noteStrayMarkdown } =
+      await import("./route-export-warnings");
+    const strayMarkdownSeen = new Set<string>();
     const noteRouteExports = createUnknownExportNotifier(
       fastConfig,
       routesDir,
@@ -1287,6 +1289,13 @@ export default function Page() {
         routesName,
       );
       noteRouteExports(routeIndex);
+      noteStrayMarkdown(
+        routeIndex.files(),
+        routesDir,
+        strayMarkdownSeen,
+        (line) => console.log(kleur.yellow(line)),
+        routesName,
+      );
     }
     let devGeneration = 0;
 
@@ -6147,6 +6156,13 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
               routesName,
             );
             noteRouteExports(routeIndex);
+            noteStrayMarkdown(
+              routeIndex.files(),
+              routesDir,
+              strayMarkdownSeen,
+              (line) => console.log(kleur.yellow(line)),
+              routesName,
+            );
           }
           try {
             routes = pageRoutesFrom(routeIndex?.entries() ?? []);
@@ -6414,10 +6430,18 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
     _installRoutes(routesMap);
     const { writeIconTypes } = await import("./icon-types");
     writeIconTypes(projectPath, { sets: iconSets });
-    const { createUnknownExportNotifier } = await import("./route-export-warnings");
+    const { createUnknownExportNotifier, noteStrayMarkdown } =
+      await import("./route-export-warnings");
     createUnknownExportNotifier(fastConfig, routesDir, routesName, (line) =>
       console.warn(kleur.yellow(line)),
     )(routeIndex);
+    noteStrayMarkdown(
+      routeIndex.files(),
+      routesDir,
+      new Set(),
+      (line) => console.warn(kleur.yellow(line)),
+      routesName,
+    );
     // PRD-145 FR3: under "required", an endpoint that takes input without a schema stops the build.
     {
       const { endpointProblems, problemSummary, readValidationConfig } =

@@ -379,6 +379,21 @@ describe("markdownToJsx(): entities in URLs and titles", () => {
     );
   });
 
+  it("decodes each attribute once: react() hands alt over as text already", () => {
+    expect(jsx('![&amp;lt;](/a.png "&amp;lt;") [x](/b "&amp;lt;")')).toBe(
+      '<p><img src="/a.png" alt={"&lt;"} title={"&lt;"} />{" "}<a href="/b" title={"&lt;"}>x</a></p>',
+    );
+    expect(markdownToJsx('![&amp;lt;](/a.png "&amp;lt;")').jsx).toBe(
+      '<p><img src="/a.png" alt={"&lt;"} title={"&lt;"} /></p>',
+    );
+  });
+
+  it("decodes a code fence's language before keeping its class characters", () => {
+    expect(jsx("```c&#43;&#43;\nx\n```")).toBe(
+      '<pre><code class="language-c++">{"x\\n"}</code></pre>',
+    );
+  });
+
   it("refuses a javascript: URL written with entities", () => {
     expect(jsx("[j](&#106;avascript:alert(1)) [k](javas&#99;ript:x)")).toBe(
       '<p><a>j</a>{" "}<a>k</a></p>',
