@@ -28,3 +28,5 @@ const quiet = { loud: false } < 2;
 <div class="callout" onclick="window.__mdClicked = true">Raw <kbd>HTML</kbd><script>window.__mdScriptRan = true</script></div>
 
 [unsafe](javascript:window.__mdLinkRan=true)
+
+<p class="raw-link">See <a href="/markdown/about">the page</a>.</p>

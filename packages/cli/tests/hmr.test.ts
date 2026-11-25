@@ -11,6 +11,7 @@ import { describe, expect, it } from "bun:test";
 import { _PER_REQUEST_MARK } from "../../core/src/ssr/inline-sources";
 import {
   clientScript,
+  compileErrorModuleSource,
   cssImportModule,
   encode,
   mergePending,
@@ -291,6 +292,14 @@ describe("clientScript, on an update", () => {
 
   it("falls back to a reload when the swap refuses", () => {
     expect(script).toContain("location.reload()");
+  });
+
+  it("shows a compile error in the overlay instead of reloading, and clears it on the next update", () => {
+    // PRD-164: a broken edit (a .md file's frontmatter) stays on the page, named, until fixed.
+    expect(script).toContain("err.cause === 'fast-compile-error' && window.__fastShowError");
+    expect(script).toContain("window.__fastShowError('Compile error', err.message, '')");
+    expect(script).toContain("if (compileErrorShown)");
+    expect(script).toContain("document.getElementById('fast-error-overlay')");
   });
 
   it("still understands the older messages", () => {
@@ -644,5 +653,22 @@ describe("cssImportModule", () => {
     expect(runCssModule([forged, style], "/routes/global.css", "a{}")).toEqual([]);
     expect(forged.textContent).toBe("post");
     expect(style.textContent).toBe("a{}");
+  });
+});
+
+describe("compileErrorModuleSource", () => {
+  it("throws the compiler's message, marked as a compile error", () => {
+    const source = compileErrorModuleSource("/app/routes/a.md:2:1: invalid YAML frontmatter");
+    let thrown: unknown;
+    try {
+      new Function(source)();
+    } catch (error) {
+      thrown = error;
+    }
+    expect(thrown).toBeInstanceOf(Error);
+    expect((thrown as Error).message).toBe("/app/routes/a.md:2:1: invalid YAML frontmatter");
+    expect((thrown as Error).cause).toBe("fast-compile-error");
+    // The dev tests and the overlay read the module as a plain throw.
+    expect(source).toStartWith("throw new Error(");
   });
 });

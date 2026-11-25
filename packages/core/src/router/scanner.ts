@@ -50,8 +50,9 @@ export async function scanRouteHandlers(dir: string): Promise<RouteHandler[]> {
   return handlers;
 }
 
-/** File extensions that can carry a route. */
-const ROUTE_EXTENSIONS = [".tsx", ".ts", ".jsx", ".js"] as const;
+/** File extensions that can carry a route. A .md file is a page (PRD-164). */
+const ROUTE_EXTENSIONS = [".tsx", ".ts", ".jsx", ".js", ".md"] as const;
+const ROUTE_EXTENSION = /\.(tsx|ts|jsx|js|md)$/;
 
 function isRouteFile(file: string): boolean {
   if (file.endsWith(".d.ts")) return false;
@@ -421,7 +422,7 @@ function routeIdFor(dir: string, filePath: string): string {
   const parts = relative(dir, filePath)
     .split(sep)
     .filter((part, index, all) => index === all.length - 1 || !isGroupSegment(part));
-  const file = (parts.pop() ?? "").replace(/\.(tsx|ts|jsx|js)$/, "");
+  const file = (parts.pop() ?? "").replace(ROUTE_EXTENSION, "");
   if (convertSegment(file) !== "") parts.push(file);
   return `/${parts.join("/")}`;
 }
@@ -431,7 +432,7 @@ function routeKeyFor(dir: string, filePath: string): string[] {
   const parts = relative(dir, filePath)
     .split(sep)
     .filter((part, index, all) => index === all.length - 1 || !isGroupSegment(part));
-  const file = (parts.pop() ?? "").replace(/\.(tsx|ts|jsx|js)$/, "");
+  const file = (parts.pop() ?? "").replace(ROUTE_EXTENSION, "");
   return [...parts, file].map(routeKeySegment);
 }
 
@@ -627,7 +628,7 @@ export function createRouteIndex(dir: string, label: string = basename(dir)): Ro
       return;
     }
 
-    const converted = convertSegment(name.replace(/\.(tsx|ts|jsx|js)$/, ""));
+    const converted = convertSegment(name.replace(ROUTE_EXTENSION, ""));
     const prefix = routePrefixFor(dir, filePath.slice(0, filePath.length - name.length - 1));
     let routePath = `${prefix}${converted ? `/${converted}` : ""}` || "/";
     let id = routeIdFor(dir, filePath);
@@ -753,7 +754,7 @@ const LEGACY_ALIASES = new Set(["page", "route"]);
 const LEGACY_SOCKET_CALLBACKS = ["open", "message", "close"];
 
 function isLegacySocketFile(name: string, exports: RouteExports): boolean {
-  if (name.replace(/\.(tsx|ts|jsx|js)$/, "") !== "ws") return false;
+  if (name.replace(ROUTE_EXTENSION, "") !== "ws") return false;
   if (exports.names.includes("socket")) return false;
   return LEGACY_SOCKET_CALLBACKS.some((callback) => exports.names.includes(callback));
 }
@@ -769,7 +770,7 @@ export function legacyAliasHint(
 ): string | null {
   const rel = relative(dir, info.filePath).split(sep).join("/");
   const name = rel.slice(rel.lastIndexOf("/") + 1);
-  const stem = name.replace(/\.(tsx|ts|jsx|js)$/, "");
+  const stem = name.replace(ROUTE_EXTENSION, "");
   if (isLegacySocketFile(name, info.exports)) {
     // ws.ts added no segment before PRD-74, so its socket belonged to the parent URL.
     const parent = info.routePath.slice(0, info.routePath.length - "/ws".length) || "/";

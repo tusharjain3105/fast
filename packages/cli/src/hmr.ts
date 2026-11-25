@@ -327,6 +327,9 @@ export function clientScript(hmrPath: string): string {
       .catch(function(){});
   }
 
+  // A compile error an update met is on the overlay until an update goes through (PRD-164).
+  var compileErrorShown = false;
+
   function applyUpdate(version, modules, styles){
     // Started before the swap, not after: the stylesheet and the modules are
     // independent fetches, and the rebuilt CSS should be in the document by the
@@ -344,12 +347,24 @@ export function clientScript(hmrPath: string): string {
         location.reload();
         return;
       }
+      if (compileErrorShown) {
+        compileErrorShown = false;
+        var overlay = document.getElementById('fast-error-overlay');
+        if (overlay !== null) overlay.remove();
+      }
       console.info('[fast] updated ' + outcome.swapped + ' component(s)');
       // Studio's bridge (PRD-85) reports it; without the bridge nobody listens.
       window.dispatchEvent(new CustomEvent('fast:hmr', {
         detail: { modules: modules, swapped: outcome.swapped, kept: outcome.kept }
       }));
     }).catch(function(err){
+      // An edit that does not compile: the page stays as it was, with the compiler's
+      // message on the overlay, and the fix arrives as the next update.
+      if (err && err.cause === 'fast-compile-error' && window.__fastShowError) {
+        window.__fastShowError('Compile error', err.message, '');
+        compileErrorShown = true;
+        return;
+      }
       // A syntax error in the edit, a module that 404s, a component that threw
       // while rebuilding. A reload shows the real error rather than leaving the
       // page on code the developer has already changed.
@@ -429,4 +444,12 @@ export function mergePending(pending: HmrMessage | null, next: HmrMessage): HmrM
   }
   if (pending.kind === next.kind) return next;
   return { kind: "reload" };
+}
+
+/**
+ * The module dev answers for a browser module that does not compile: it throws the
+ * compiler's message, marked so an update that meets it shows it rather than reloading.
+ */
+export function compileErrorModuleSource(message: string): string {
+  return `throw new Error(${JSON.stringify(message)}, { cause: "fast-compile-error" });\n`;
 }

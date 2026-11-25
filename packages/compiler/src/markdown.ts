@@ -30,6 +30,7 @@ export type MarkdownSanitizer = (
   options: {
     allowElements: readonly string[];
     allowAttributes: Readonly<Record<string, readonly string[]>>;
+    ids: "drop";
   },
 ) => unknown;
 
@@ -50,8 +51,17 @@ type MdChild = MdNode | string;
 // Bun.markdown.react() elements, read structurally.
 type ReactElement = { type: unknown; props: Record<string, unknown> };
 
-const SLOT = "md-slot";
-const SLOT_OPTIONS = { allowElements: [SLOT], allowAttributes: { [SLOT]: ["data-n"] } };
+// Raw HTML ids are dropped: heading ids stay unprefixed and unique, and a raw
+// `href="#install"` still reaches the heading.
+function sanitizeOptions(slot: string): Parameters<MarkdownSanitizer>[1] {
+  return { allowElements: [slot], allowAttributes: { [slot]: ["data-n"] }, ids: "drop" };
+}
+
+// A slot marker's tag carries a nonce per compile, so raw HTML cannot write one.
+function slotTag(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(8));
+  return `md-slot-${[...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+}
 
 const VOID_TAGS = new Set(
   "area base br col embed hr img input link meta param source track wbr".split(" "),
@@ -150,6 +160,7 @@ function element(tag: string, attrs: [string, string | true][], children: MdChil
 
 interface WalkState {
   sanitize: MarkdownSanitizer | undefined;
+  slot: string;
   headings: MarkdownHeading[];
   slugs: Map<string, number>;
 }
@@ -180,11 +191,15 @@ function convertChildren(items: unknown[], state: WalkState): MdChild[] {
         .filter((chunk) => typeof chunk === "string")
         .join("");
     } else {
-      html += `<${SLOT} data-n="${slots.length}"></${SLOT}>`;
+      html += `<${state.slot} data-n="${slots.length}"></${state.slot}>`;
       slots.push(convertItem(item, state));
     }
   }
-  return readSanitized(String(state.sanitize(html, SLOT_OPTIONS)), slots);
+  return readSanitized(
+    String(state.sanitize(html, sanitizeOptions(state.slot))),
+    slots,
+    state.slot,
+  );
 }
 
 function convertItem(item: unknown, state: WalkState): MdChild[] {
@@ -192,6 +207,34 @@ function convertItem(item: unknown, state: WalkState): MdChild[] {
   if (typeof item === "number") return [String(item)];
   if (!isElement(item)) return [];
   return convertElement(item, state);
+}
+
+// react() leaves character references in link and image attributes as written.
+// With a sanitizer, its own decoder reads them (an <img alt> keeps any text);
+// without one, numeric references and the five basic names are decoded.
+function attributeText(value: unknown, state: WalkState): string | undefined {
+  if (typeof value !== "string") return undefined;
+  if (!value.includes("&")) return value;
+  if (state.sanitize === undefined) return decodeBasicReferences(value);
+  const html = String(
+    state.sanitize(`<img alt="${value.replace(/"/g, "&quot;")}">`, sanitizeOptions(state.slot)),
+  );
+  const alt = /\salt="([^"]*)"/.exec(html)?.[1];
+  return alt === undefined ? decodeBasicReferences(value) : decodeEntities(alt);
+}
+
+function decodeBasicReferences(text: string): string {
+  return text.replace(
+    /&(?:#[xX]([0-9a-fA-F]+)|#([0-9]+)|(amp|lt|gt|quot|apos));/g,
+    (match, hex: string | undefined, dec: string | undefined, name: string | undefined) => {
+      if (name !== undefined) {
+        const named: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
+        return named[name] ?? match;
+      }
+      const code = hex !== undefined ? Number.parseInt(hex, 16) : Number(dec);
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "\ufffd";
+    },
+  );
 }
 
 function codeText(element: ReactElement): string {
@@ -248,15 +291,19 @@ function convertElement(node: ReactElement, state: WalkState): MdChild[] {
       return [element("code", [], [codeText(node)])];
     case "a": {
       const attrs: [string, string][] = [];
-      if (typeof props.href === "string" && safeUrl(props.href)) attrs.push(["href", props.href]);
-      if (typeof props.title === "string") attrs.push(["title", props.title]);
+      const href = attributeText(props.href, state);
+      if (href !== undefined && safeUrl(href)) attrs.push(["href", href]);
+      const title = attributeText(props.title, state);
+      if (title !== undefined) attrs.push(["title", title]);
       return [element("a", attrs, kids())];
     }
     case "img": {
-      if (typeof props.src !== "string" || !safeUrl(props.src)) return [];
-      const attrs: [string, string][] = [["src", props.src]];
-      attrs.push(["alt", typeof props.alt === "string" ? props.alt : ""]);
-      if (typeof props.title === "string") attrs.push(["title", props.title]);
+      const src = attributeText(props.src, state);
+      if (src === undefined || !safeUrl(src)) return [];
+      const attrs: [string, string][] = [["src", src]];
+      attrs.push(["alt", attributeText(props.alt, state) ?? ""]);
+      const title = attributeText(props.title, state);
+      if (title !== undefined) attrs.push(["title", title]);
       return [element("img", attrs, [])];
     }
     default:
@@ -288,7 +335,7 @@ function decodeEntities(text: string): string {
   });
 }
 
-function readSanitized(html: string, slots: MdChild[][]): MdChild[] {
+function readSanitized(html: string, slots: MdChild[][], slot: string): MdChild[] {
   const root: MdNode = { tag: "", attrs: [], children: [] };
   const stack: MdNode[] = [root];
   const used = new Set<number>();
@@ -311,14 +358,14 @@ function readSanitized(html: string, slots: MdChild[][]): MdChild[] {
       attrs.push([name as string, decodeEntities(value as string)]);
     }
     const tag = opening as string;
-    if (tag === SLOT) {
+    if (tag === slot) {
       const index = Number(attrs.find(([name]) => name === "data-n")?.[1]);
       if (!used.has(index) && slots[index] !== undefined) {
         used.add(index);
         parent.children.push(...(slots[index] as MdChild[]));
       }
       // Anything inside a slot belongs to the slot's parent.
-      stack.push({ tag: SLOT, attrs: [], children: parent.children });
+      stack.push({ tag: slot, attrs: [], children: parent.children });
       continue;
     }
     const node: MdNode = { tag, attrs, children: [] };
@@ -371,7 +418,12 @@ function parseMarkdown(
   options: MarkdownCompileOptions,
 ): { nodes: MdChild[]; headings: MarkdownHeading[] } {
   const tree = Bun.markdown.react(markdown, {}, { autolinks: true }) as unknown;
-  const state: WalkState = { sanitize: options.sanitizeHtml, headings: [], slugs: new Map() };
+  const state: WalkState = {
+    sanitize: options.sanitizeHtml,
+    slot: slotTag(),
+    headings: [],
+    slugs: new Map(),
+  };
   const nodes = convertItem(tree, state).filter(
     (node) => typeof node !== "string" || node.trim() !== "",
   );
@@ -404,9 +456,35 @@ function tryYaml(text: string): { ok: true; value: unknown } | { ok: false; erro
   }
 }
 
+const MAX_FRONTMATTER_BYTES = 64 * 1024;
+const MAX_FRONTMATTER_VALUES = 10_000;
+
+// Copies the parsed value without `__proto__` keys, which an object literal would
+// read as its prototype, counting values so aliases cannot expand without bound.
+function plainValue(value: unknown, budget: { left: number }, filename: string): unknown {
+  budget.left -= 1;
+  if (budget.left < 0) {
+    throw new Error(
+      `${filename}:2:1: the frontmatter expands to more than ${MAX_FRONTMATTER_VALUES} values`,
+    );
+  }
+  if (Array.isArray(value)) return value.map((item) => plainValue(item, budget, filename));
+  if (value === null || typeof value !== "object") return value;
+  const copy: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (key === "__proto__") continue;
+    copy[key] = plainValue(item, budget, filename);
+  }
+  return copy;
+}
+
 function parseFrontmatter(filename: string, lines: string[]): Record<string, unknown> {
+  const text = lines.join("\n");
+  if (new TextEncoder().encode(text).length > MAX_FRONTMATTER_BYTES) {
+    throw new Error(`${filename}:2:1: the frontmatter is over 64 KB`);
+  }
   // The frontmatter's first line is the file's second.
-  const parsed = tryYaml(lines.join("\n"));
+  const parsed = tryYaml(text);
   if (!parsed.ok) {
     // Bun's error has no YAML position: the line is where the longest prefix that
     // still parses ends, so an unclosed bracket names its own line.
@@ -421,7 +499,8 @@ function parseFrontmatter(filename: string, lines: string[]): Record<string, unk
   if (typeof value !== "object" || Array.isArray(value)) {
     throw new Error(`${filename}:2:1: the frontmatter must be key: value pairs`);
   }
-  return value as Record<string, unknown>;
+  const budget = { left: MAX_FRONTMATTER_VALUES };
+  return plainValue(value, budget, filename) as Record<string, unknown>;
 }
 
 function splitFrontmatter(
@@ -437,6 +516,15 @@ function splitFrontmatter(
   const meta = parseFrontmatter(filename, yaml);
   // Blank lines keep the body's line numbers those of the file.
   return { meta, body: "\n".repeat(end + 1) + lines.slice(end + 1).join("\n") };
+}
+
+/** The frontmatter of a .md source, or null when it does not parse. */
+export function readMarkdownMeta(source: string): Record<string, unknown> | null {
+  try {
+    return splitFrontmatter("", source).meta;
+  } catch {
+    return null;
+  }
 }
 
 function componentName(filename: string): string {
@@ -474,8 +562,15 @@ export function compileMarkdown(
   const name = componentName(filename);
   const tags = [...collectTags(nodes, new Set())];
   const indent = (jsx: string, spaces: number): string => jsx.replace(/^/gm, " ".repeat(spaces));
-  const code = `// Compiled by Fast from ${JSON.stringify(basename(filename))} (PRD-164).
+  // Any line terminator in the name would end the comment.
+  const shownName = JSON.stringify(basename(filename)).replace(/[\r\n\u2028\u2029]/g, " ");
+  const pageExports = (["title", "description"] as const)
+    .filter((key) => typeof meta[key] === "string")
+    .map((key) => `export const ${key} = ${JSON.stringify(meta[key])};\n`)
+    .join("");
+  const code = `// Compiled by Fast from ${shownName} (PRD-164).
 export const meta: Record<string, unknown> = ${JSON.stringify(meta)};
+${pageExports}
 export const headings: { depth: number; text: string; id: string }[] = ${JSON.stringify(headings)};
 const __mdTags: string[] = ${JSON.stringify(tags)};
 

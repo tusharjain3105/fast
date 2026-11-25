@@ -1,3 +1,4 @@
+import { isMarkdownFile, readMarkdownMeta } from "./markdown";
 import { parseSync } from "./oxc";
 
 /** What a route module exports, read from its source without running it. */
@@ -186,7 +187,29 @@ function calleeNameOf(node: Expression | null | undefined): string | undefined {
   return undefined;
 }
 
+/**
+ * A .md file's exports, as its compiled module has them (PRD-164): always a page. Broken
+ * frontmatter reads as none, and the compile reports it where the page is served.
+ */
+function markdownRouteExports(source: string): RouteExports {
+  const meta = readMarkdownMeta(source) ?? {};
+  const literals: Record<string, string> = {};
+  for (const key of ["title", "description"]) {
+    const value = meta[key];
+    if (typeof value === "string") literals[key] = value;
+  }
+  return {
+    names: ["meta", "headings", ...Object.keys(literals), "default"],
+    literals,
+    hasStarExport: false,
+    calls: {},
+    importsFlow: false,
+    flowImports: [],
+  };
+}
+
 export function readRouteExports(filename: string, source: string): RouteExports {
+  if (isMarkdownFile(filename)) return markdownRouteExports(source);
   const { program, errors } = parseSync(filename, source, {
     sourceType: "module",
     lang: langFor(filename),

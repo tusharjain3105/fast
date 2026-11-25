@@ -93,6 +93,7 @@ import {
 import { buildFlowModuleStub, isFlowModuleSpecifier } from "./flow-modules";
 import {
   clientScript as hmrClientScript,
+  compileErrorModuleSource,
   cssImportModule,
   encode as encodeHmr,
   type HmrMessage,
@@ -447,7 +448,7 @@ function compileError(error: unknown): Error {
 // only "failed to load".
 function compileErrorModule(error: unknown): Response {
   const err = compileError(error);
-  return new Response(`throw new Error(${JSON.stringify(err.message)});\n`, {
+  return new Response(compileErrorModuleSource(err.message), {
     headers: { "Content-Type": "application/javascript" },
   });
 }

@@ -3,6 +3,7 @@ import { describe, expect, it } from "bun:test";
 import { sanitizeHtml } from "../../core/src/dom/sanitize-html";
 import { transform } from "../src/index";
 import { compileMarkdown, markdownSlug, markdownToJsx } from "../src/markdown";
+import { readRouteExports } from "../src/route-exports";
 
 // PRD-164 task 1: a .md file compiles to a module whose default export renders the
 // document as Fast JSX, with `meta` (frontmatter) and `headings` beside it.
@@ -318,5 +319,127 @@ describe("compileMarkdown(): the module", () => {
     const { code } = transform("/app/hello.md", source, { sanitizeHtml });
     expect(code).not.toContain("Bun.markdown");
     expect(code).not.toContain("sanitizeHtml");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 2: a .md page's title and description, read by the route scan and the server
+// ---------------------------------------------------------------------------
+
+describe("compileMarkdown(): page exports", () => {
+  it("exports title and description when the frontmatter has them as strings", () => {
+    const { code } = compileMarkdown(
+      "/app/routes/about.md",
+      "---\ntitle: About us\ndescription: Who we are.\n---\n# About\n",
+    );
+    expect(code).toContain('export const title = "About us";');
+    expect(code).toContain('export const description = "Who we are.";');
+  });
+
+  it("exports neither when they are absent or not strings", () => {
+    const { code } = compileMarkdown("/app/routes/about.md", "---\ntitle: 3\n---\n# About\n");
+    expect(code).not.toContain("export const title");
+    expect(code).not.toContain("export const description");
+  });
+});
+
+describe("readRouteExports(): a .md file", () => {
+  it("is a page with its title and description as literals", () => {
+    const exports = readRouteExports(
+      "/app/routes/about.md",
+      "---\ntitle: About us\ndescription: Who we are.\n---\n# About\n",
+    );
+    expect(exports.names).toEqual(["meta", "headings", "title", "description", "default"]);
+    expect(exports.literals).toEqual({ title: "About us", description: "Who we are." });
+    expect(exports.hasStarExport).toBe(false);
+    expect(exports.importsFlow).toBe(false);
+  });
+
+  it("broken frontmatter still reads as a page: the compile reports the error", () => {
+    const exports = readRouteExports("/app/routes/about.md", "---\na: [\n---\n# About\n");
+    expect(exports.names).toEqual(["meta", "headings", "default"]);
+    expect(exports.literals).toEqual({});
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Task 2: review fixes
+// ---------------------------------------------------------------------------
+
+describe("markdownToJsx(): entities in URLs and titles", () => {
+  it("decodes entities in a link's href and title", () => {
+    expect(jsx('[a](/x?a=1&amp;b=2 "Q &amp; A")')).toBe(
+      '<p><a href={"/x?a=1&b=2"} title={"Q & A"}>a</a></p>',
+    );
+  });
+
+  it("decodes entities in an image's src, alt and title", () => {
+    expect(jsx('![x &amp; y](/i?a=1&amp;b=2 "t&quot;")')).toBe(
+      '<p><img src={"/i?a=1&b=2"} alt={"x & y"} title={"t\\""} /></p>',
+    );
+  });
+
+  it("refuses a javascript: URL written with entities", () => {
+    expect(jsx("[j](&#106;avascript:alert(1)) [k](javas&#99;ript:x)")).toBe(
+      '<p><a>j</a>{" "}<a>k</a></p>',
+    );
+    expect(jsx("before ![x](&#106;avascript:alert(1)) after")).toBe("<p>before  after</p>");
+  });
+
+  it("decodes numeric entities without a sanitizer too", () => {
+    expect(markdownToJsx("[j](&#106;avascript:x) [a](/x?a&amp;b)").jsx).toBe(
+      '<p><a>j</a>{" "}<a href={"/x?a&b"}>a</a></p>',
+    );
+  });
+});
+
+describe("compileMarkdown(): hardening", () => {
+  it("a line terminator in the file name cannot end the header comment", () => {
+    const { code } = compileMarkdown("/app/a\u2028alert(1)\u2029b\nc.md", "x");
+    const header = code.split("\n")[0] ?? "";
+    expect(header).toContain("alert(1)");
+    expect(code).not.toMatch(/[\u2028\u2029]/);
+    expect(code.split("\n")[1]).toStartWith("export const meta");
+  });
+
+  it("raw HTML ids are dropped, so they cannot collide with heading ids", () => {
+    const out = jsx('# Install\n\n<div id="install"><a href="#install">top</a></div>');
+    expect(out).toBe(
+      ['<h1 id="install">Install</h1>', '<div><a href="#install">top</a></div>'].join("\n"),
+    );
+  });
+
+  it("a __proto__ key in the frontmatter is dropped, at any depth", () => {
+    const { meta, code } = compileMarkdown(
+      "/app/a.md",
+      "---\n__proto__: { polluted: true }\nnested:\n  __proto__: { x: 1 }\n  ok: 2\n---\n",
+    );
+    expect(Object.keys(meta)).toEqual(["nested"]);
+    expect(meta.nested).toEqual({ ok: 2 });
+    expect(code).not.toContain("__proto__");
+  });
+
+  it("frontmatter over 64 KB is an error", () => {
+    const big = `---\ntext: ${"x".repeat(70_000)}\n---\n`;
+    expect(() => compileMarkdown("/app/a.md", big)).toThrow(
+      "/app/a.md:2:1: the frontmatter is over 64 KB",
+    );
+  });
+
+  it("YAML aliases that expand past the limit are an error", () => {
+    const lines = ["---", "a0: &a0 [x, x, x, x, x, x, x, x, x, x]"];
+    for (let i = 1; i < 8; i++) {
+      lines.push(`a${i}: &a${i} [*a${i - 1}, *a${i - 1}, *a${i - 1}, *a${i - 1}, *a${i - 1}]`);
+    }
+    lines.push("---", "");
+    expect(() => compileMarkdown("/app/a.md", lines.join("\n"))).toThrow(
+      "/app/a.md:2:1: the frontmatter expands to more than 10000 values",
+    );
+  });
+
+  it("raw HTML cannot forge a slot marker", () => {
+    // A marker written ahead of the real one would move the heading into the <div>.
+    const out = jsx('<div class="x"><md-slot data-n="0"></md-slot></div>\n\n# Secret');
+    expect(out).toBe(['<div class="x"></div>', '<h1 id="secret">Secret</h1>'].join("\n"));
   });
 });

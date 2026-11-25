@@ -37,6 +37,8 @@ export default defineConfig({
     "body-post.spec.ts",
     "routes-object.spec.ts",
     "inner-html.spec.ts",
+    "markdown.spec.ts",
+    "markdown-pages.spec.ts",
   ],
   timeout: 30_000,
   retries: 1,

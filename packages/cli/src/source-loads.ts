@@ -140,7 +140,7 @@ export function findSourceLoad(
   strip: StripServerExports,
 ): { what: string; at: string } | null {
   for (const entry of files) {
-    const code = entry.strip === true ? strip(entry.file, entry.source).code : entry.source;
+    const code = codeOf(entry.file, entry.source, entry.strip === true ? strip : null);
     const load = firstLoad(code);
     if (load !== null) return { what: load.what, at: `${appPath(root, entry.file)}:${load.line}` };
   }
@@ -156,6 +156,12 @@ export function findSourceLoad(
     }
   }
   return null;
+}
+
+// A .md file compiles to static markup (PRD-164): its text, code fences included, runs nothing.
+function codeOf(file: string, source: string, strip: StripServerExports | null): string {
+  if (file.endsWith(".md")) return "";
+  return strip === null ? source : strip(file, source).code;
 }
 
 const EXTENSIONS = ["", ".ts", ".tsx", "/index.ts", "/index.tsx"];
@@ -199,12 +205,15 @@ export function localImports(
   const seen = new Set<string>([entryFile]);
   const out: { file: string; source: string }[] = [];
   const add = (file: string, text: string): void => {
+    const code = codeOf(file, text, null);
     seen.add(file);
-    out.push({ file, source: text });
-    pending.push({ file, source: text });
+    out.push({ file, source: code });
+    pending.push({ file, source: code });
   };
   // A work list, not recursion: the seen set alone ends a loop, with no depth cap.
-  const pending: { file: string; source: string }[] = [{ file: entryFile, source: entrySource }];
+  const pending: { file: string; source: string }[] = [
+    { file: entryFile, source: codeOf(entryFile, entrySource, null) },
+  ];
   while (pending.length > 0) {
     const current = pending.shift();
     if (current === undefined) break;
