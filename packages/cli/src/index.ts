@@ -6049,19 +6049,24 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
         },
       });
     }
-    console.log(kleur.cyan(`\n🌍 Server active at http://localhost:${publicPort}`));
-    if (isDev) {
-      if (studioCfg.enabled) {
-        console.log(
-          kleur.cyan(`🎨 Studio active at http://localhost:${server.port}${studioCfg.mountPath}`),
-        );
+    // Called once dev's file watchers are armed: Studio's dev child and the tests read
+    // "Server active" as ready, and a file written right after it must be seen.
+    function announceReady(): void {
+      console.log(kleur.cyan(`\n🌍 Server active at http://localhost:${publicPort}`));
+      if (isDev) {
+        if (studioCfg.enabled) {
+          console.log(
+            kleur.cyan(`🎨 Studio active at http://localhost:${server.port}${studioCfg.mountPath}`),
+          );
+        }
+        console.log(kleur.dim(`   Live reload: ws://localhost:${server.port}${HMR_PATH}`));
       }
-      console.log(kleur.dim(`   Live reload: ws://localhost:${server.port}${HMR_PATH}`));
+      console.log(kleur.dim(`   --port / -p to change (current: ${publicPort})\n`));
+      if (rpcCount > 0) {
+        console.log(kleur.dim(`   Server functions: ${rpcCount} module(s) registered\n`));
+      }
     }
-    console.log(kleur.dim(`   --port / -p to change (current: ${publicPort})\n`));
-    if (rpcCount > 0) {
-      console.log(kleur.dim(`   Server functions: ${rpcCount} module(s) registered\n`));
-    }
+    if (!isDev) announceReady();
 
     // Watch project pages — re-scan routes, bust static/ISR caches, trigger reload
     if (isDev) {
@@ -6181,7 +6186,14 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
         scheduleHmr(message);
       }
 
+      const { createWatchProbe, isWatchProbe } = await import("./watch-probe");
+      const routesProbe = createWatchProbe(routesDir, "routes");
+      const projectProbe = createWatchProbe(join(projectPath, ".fast"), "project");
       const appWatcher = watch(routesDir, { recursive: true }, (event, filename) => {
+        if (filename && isWatchProbe(filename)) {
+          routesProbe.claim(filename);
+          return;
+        }
         // An editor's temp or backup file is not a source edit, and letting one
         // through means its non-stylesheet name queues a reload that supersedes
         // the real .css change arriving right behind it.
@@ -6239,6 +6251,10 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
       }
       const projectWatcher = watch(projectPath, { recursive: true }, (event, filename) => {
         if (!filename) return;
+        if (isWatchProbe(filename)) {
+          projectProbe.claim(filename);
+          return;
+        }
         const path = filename.split("\\").join("/");
         bootFlowsLate(path);
         if (path === ENV_FILE || isDotenvFile(path)) {
@@ -6297,6 +6313,9 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
       process.once("exit", () => {
         for (const watcher of devWatchers) watcher.close();
       });
+      // Unconfirmed after the limit, dev starts anyway: a slow watcher beats no server.
+      await Promise.all([routesProbe.armed(), projectProbe.armed()]);
+      announceReady();
     }
     break;
   }
