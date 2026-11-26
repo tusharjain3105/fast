@@ -140,3 +140,31 @@ Commit `8aa8b0f4`.
   imports `.server`, `/articles/[slug]` has params and a loader).
 - Build cost: about 4 ms per undeclared page (task 2); the e2e fixture app's build went from about
   0.43 s to 0.83 s for 92 resolved pages.
+
+## Follow-up: browser-only loads, 2026-11-26
+
+Branch `fix/v040-followups` (after v0.4.0).
+
+### What shipped
+
+- The source check parses a file only when a load pattern matches, then skips a match that sits in a
+  comment, inside an `on*` / `on:*` handler on a lowercase HTML element (JSX or `h()`), inside
+  `onMount`, or inside a local unexported helper that only such handlers reach. Everything else still
+  counts, including `on*` props on components (a component may call them while rendering) and source
+  that fails to parse. False positives (ssr when static was safe) stay acceptable; false negatives do
+  not, per "never wrong beats sometimes useful".
+- Docs (`docs/rendering/static-by-default.mdx`) state the exception; `verify:scaffold` now expects the
+  blog starter's `/about` to be static.
+
+### What running it found
+
+- The blog layout fetches the signed-in user in `onMount`, which held every blog page to ssr. Only
+  `/about` becomes static: every other route has its own loader or `.server` import. `/` had blamed a
+  `fetch()` inside a comment.
+- Review ran 31 adversarial cases (aliases, shadowing, a helper passed to `onMount` and also called at
+  top level, component handlers, `h()`, default exports): no false negative. One theoretical hole
+  remains: a user-defined function named `h` that calls `props.onClick` during render (PM, not asked:
+  accepted, Fast's own `h` never does).
+- Same branch: `fast dev` prints "Server active" only after its `routes/` and `.fast/` watchers each
+  see a probe dotfile (5 s fallback), because a macOS watcher is not live the moment it is created;
+  sanitizer timing tests compare n vs 8 x n/8 by ratio instead of absolute ms.
