@@ -1,36 +1,20 @@
 import { compute, For, Show, state, type TitleContext } from "@fast/core";
 
 import { articleListChanged } from "../../../lib/article-list";
-import { articleForRequest } from "../../../lib/articles.server";
+import { type Article, articleForRequest, type Comment } from "../../../lib/articles.server";
 import { Button } from "../../_ui/button";
-import { Input } from "../../_ui/input";
+import { inputClass } from "../../_ui/input";
 import type { LoaderArgs, PageProps } from "./$types";
 
-interface ArticleRow {
-  id: number;
-  slug: string;
-  title: string;
-  body: string;
-  author: string;
-  likes: number;
-  createdAt: string;
-}
-interface CommentRow {
-  id: number;
-  author: string;
-  body: string;
-  createdAt: string;
-}
 interface ArticleData {
-  article: ArticleRow | null;
-  comments: CommentRow[];
+  article: Article | null;
+  comments: Comment[];
 }
 
 // Per request, with the visitor's session, so each URL renders its own article
 // on the server and an author sees their own draft.
 export async function loader({ params, request }: LoaderArgs): Promise<ArticleData> {
-  const found = await articleForRequest(params.slug, request);
-  return { article: found.article as ArticleRow | null, comments: found.comments as CommentRow[] };
+  return articleForRequest(params.slug, request);
 }
 
 export const title = (_params: { slug: string }, { data }: TitleContext<typeof loader>): string =>
@@ -45,8 +29,8 @@ export const description = (
 export default function ArticlePage({ params, data }: PageProps<typeof loader>) {
   const slug = params.slug;
   const current = state<ArticleData>(data);
-  const article = compute<ArticleRow | null>(() => current.value.article);
-  const comments = compute<readonly CommentRow[]>(() => current.value.comments);
+  const article = compute(() => current.value.article);
+  const comments = compute(() => current.value.comments);
   const likes = compute(() => current.value.article?.likes ?? 0);
 
   async function refresh(): Promise<void> {
@@ -86,7 +70,7 @@ export default function ArticlePage({ params, data }: PageProps<typeof loader>) 
   return (
     <div className="space-y-6">
       <Show
-        when={compute(() => article.value !== null)}
+        when={article.value !== null}
         fallback={
           <p className="text-muted-foreground" data-testid="not-found">
             Article not found.
@@ -95,13 +79,11 @@ export default function ArticlePage({ params, data }: PageProps<typeof loader>) 
       >
         <article className="space-y-4">
           <h1 className="text-3xl font-bold tracking-tight" data-testid="article-title">
-            {compute(() => article.value?.title ?? "")}
+            {article.value?.title ?? ""}
           </h1>
-          <p className="text-sm text-muted-foreground">
-            by {compute(() => article.value?.author ?? "")}
-          </p>
+          <p className="text-sm text-muted-foreground">by {article.value?.author ?? ""}</p>
           <p className="whitespace-pre-wrap leading-relaxed" data-testid="article-body">
-            {compute(() => article.value?.body ?? "")}
+            {article.value?.body ?? ""}
           </p>
           <Button onClick={() => void like()} data-testid="like-btn">
             ♥ Like ({likes})
@@ -109,36 +91,24 @@ export default function ArticlePage({ params, data }: PageProps<typeof loader>) 
         </article>
 
         <section className="space-y-4 border-t border-border pt-6">
-          <h2 className="text-lg font-semibold">
-            Comments ({compute(() => comments.value.length)})
-          </h2>
+          <h2 className="text-lg font-semibold">Comments ({comments.value.length})</h2>
 
           <For each={comments}>
-            {(c: CommentRow) =>
-              (
-                <div
-                  key={String(c.id)}
-                  className="rounded-md border border-border p-3"
-                  data-testid="comment"
-                >
-                  <p className="text-sm font-medium">{c.author}</p>
-                  <p className="text-sm text-muted-foreground">{c.body}</p>
-                </div>
-              ) as Node
-            }
+            {(c) => (
+              <div key={c.id} className="rounded-md border border-border p-3" data-testid="comment">
+                <p className="text-sm font-medium">{c.author}</p>
+                <p className="text-sm text-muted-foreground">{c.body}</p>
+              </div>
+            )}
           </For>
 
           <div className="space-y-2">
-            <Input
-              value={commentAuthor.value}
+            <input
+              bind:value={commentAuthor}
               placeholder="Your name (optional)"
-              onInput={(e: Event) => (commentAuthor.value = (e.target as HTMLInputElement).value)}
+              className={inputClass}
             />
-            <Input
-              value={commentBody.value}
-              placeholder="Add a comment…"
-              onInput={(e: Event) => (commentBody.value = (e.target as HTMLInputElement).value)}
-            />
+            <input bind:value={commentBody} placeholder="Add a comment…" className={inputClass} />
             <Button onClick={() => void addComment()} data-testid="comment-submit">
               Post comment
             </Button>

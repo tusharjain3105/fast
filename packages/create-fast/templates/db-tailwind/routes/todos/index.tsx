@@ -1,6 +1,6 @@
 import { compute, For, Form, form, query, Show } from "@fast/core";
 
-import { addTodo, listTodos, type Todo, toggleTodo } from "../../server/todos.server";
+import { addTodo, listTodos, toggleTodo } from "../../server/todos.server";
 import { Button } from "../_ui/button";
 import { Card, CardBody, CardTitle } from "../_ui/card";
 import { inputClass } from "../_ui/input";
@@ -26,8 +26,8 @@ const draft = form({
 });
 
 export default function TodosPage() {
-  async function toggle(todo: Todo): Promise<void> {
-    await toggleTodo(todo.id);
+  async function toggle(id: string): Promise<void> {
+    await toggleTodo(id);
     todos.refetch();
   }
 
@@ -56,10 +56,10 @@ export default function TodosPage() {
           </Show>
           <ul className="mt-4 space-y-2">
             <For each={compute(() => todos.data.value ?? [])}>
-              {(todo: Todo) => (
+              {(todo) => (
                 <li key={todo.id}>
                   <label className="flex items-center gap-2 text-sm">
-                    <input type="checkbox" checked={todo.done} onChange={() => toggle(todo)} />
+                    <input type="checkbox" checked={todo.done} onChange={() => toggle(todo.id)} />
                     {todo.title}
                   </label>
                 </li>

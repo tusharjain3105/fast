@@ -22,16 +22,17 @@ export default async function seed(db: Database): Promise<void> {
     slug: string,
     title: string,
     body: string,
-    status: string,
+    status: "draft" | "published",
     author: string,
-  ): void => {
-    db.run(
-      "INSERT INTO articles (slug, title, body, status, author, likes, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      [slug, title, body, status, author, 0, now],
+  ): number =>
+    Number(
+      db.run(
+        "INSERT INTO articles (slug, title, body, status, author, likes, createdAt) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [slug, title, body, status, author, 0, now],
+      ).lastInsertRowid,
     );
-  };
 
-  article(
+  const hello = article(
     "hello-fast",
     "Hello, Fast",
     "Fast is a fine-grained reactive framework on Bun. This blog is built with it - articles, comments, and likes are all backed by SQLite.",
@@ -53,8 +54,9 @@ export default async function seed(db: Database): Promise<void> {
     "Ada",
   );
 
+  // Foreign keys are enforced, so a comment names an article that exists.
   db.run("INSERT INTO comments (articleId, author, body, createdAt) VALUES (?, ?, ?, ?)", [
-    1,
+    hello,
     "Linus",
     "Nice - love that it's just the platform.",
     now,

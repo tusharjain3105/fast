@@ -1,13 +1,12 @@
-import { compute, For, routes, Show, state } from "@fast/core";
+import { For, routes, Show, state } from "@fast/core";
 
-import { draftsForRequest } from "../../lib/articles.server";
-import type { Article } from "../index";
+import { type Article, draftsForRequest } from "../../lib/articles.server";
 import type { LoaderArgs, PageProps } from "./$types";
 
 // Drafts are per user: the loader reads the session from this request, so the
 // server renders the right list and the browser fetches nothing on load.
 export async function loader({ request }: LoaderArgs): Promise<{ articles: Article[] }> {
-  return { articles: (await draftsForRequest(request)) as Article[] };
+  return { articles: await draftsForRequest(request) };
 }
 
 export const title = "Drafts";
@@ -21,7 +20,7 @@ export default function Drafts({ data }: PageProps<typeof loader>) {
     <div className="space-y-6">
       <h1 className="text-3xl font-bold tracking-tight">Drafts</h1>
 
-      <Show when={compute(() => drafts.value.length === 0)}>
+      <Show when={drafts.value.length === 0}>
         <p className="text-muted-foreground" data-testid="empty-drafts">
           No drafts.{" "}
           <a href={routes.new.index} className="underline">
@@ -31,23 +30,21 @@ export default function Drafts({ data }: PageProps<typeof loader>) {
       </Show>
 
       <For each={drafts}>
-        {(a: Article) =>
-          (
-            <div
-              key={a.slug}
-              className="rounded-md border border-border p-4"
-              data-testid="draft-item"
+        {(a) => (
+          <div
+            key={a.slug}
+            className="rounded-md border border-border p-4"
+            data-testid="draft-item"
+          >
+            <a
+              href={routes.articles.slug.index({ slug: a.slug })}
+              className="font-medium hover:underline"
             >
-              <a
-                href={routes.articles.slug.index({ slug: a.slug })}
-                className="font-medium hover:underline"
-              >
-                {a.title}
-              </a>
-              <p className="mt-1 text-sm text-muted-foreground">by {a.author}</p>
-            </div>
-          ) as Node
-        }
+              {a.title}
+            </a>
+            <p className="mt-1 text-sm text-muted-foreground">by {a.author}</p>
+          </div>
+        )}
       </For>
     </div>
   );

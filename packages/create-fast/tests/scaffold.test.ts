@@ -415,6 +415,9 @@ describe("create-fast: --db wires a todos page to the database", () => {
       expect(layout).not.toContain("fast:nav");
       // An unkeyed For matches rows by index; the docs say always key a row.
       expect(page).toContain("key={todo.id}");
+      // For types each row from `each`, so the row function needs no annotation.
+      expect(page).toContain("{(todo) => (");
+      expect(page).not.toContain("(todo: Todo)");
       // PRD-162: the schema uses the typed columns, and the server module the table API.
       const schema = readFileSync(join(appDir, "db/index.ts"), "utf8");
       expect(schema).toContain("column.uuid().primaryKey()");

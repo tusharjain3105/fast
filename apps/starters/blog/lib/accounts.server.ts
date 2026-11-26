@@ -19,7 +19,7 @@ function toAccount(row: RowOf<typeof db.users> | null): Account | null {
   return {
     id: row.id,
     email: row.email,
-    prefersCode: row.prefersCode === 1,
+    prefersCode: row.prefersCode,
     locked: row.lockedAt !== null,
   };
 }

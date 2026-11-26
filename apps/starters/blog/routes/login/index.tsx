@@ -197,6 +197,12 @@ export default function Login({ data }: PageProps<typeof loader>) {
           That did not work. Reload the page and try again.
         </p>
       </Show>
+      {/* A step that fails the same way every time is not resent. */}
+      <Show when={run.error === "server-error"}>
+        <p className="text-sm text-red-500" data-testid="login-server-error">
+          Something went wrong on our side. Try again in a moment.
+        </p>
+      </Show>
     </div>
   );
 }

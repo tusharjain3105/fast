@@ -1,8 +1,20 @@
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
+import type { TableDef } from "@fast/core/server";
+
+import { applySchema } from "../../cli/src/db";
 import { bundleStarters, copyStarter, isExcluded, listStarters, startersRoot } from "../starters";
 import { writeStarter } from "./starter-fixture";
 
@@ -205,5 +217,176 @@ describe("starters - blog layout", () => {
 
   it("styles the current page's nav link through aria-current (PRD-133)", () => {
     expect(layout).toContain("aria-[current=page]:");
+  });
+});
+
+describe("starters - blog pages use the v0.4 idioms", () => {
+  const routesDir = join(REPO_ROOT, "apps/starters/blog/routes");
+  const pages = [
+    "index.tsx",
+    "drafts/index.tsx",
+    "articles/[slug]/index.tsx",
+    "new/index.tsx",
+    "login/index.tsx",
+    "_layout.tsx",
+  ].map((file) => ({ file, source: readFileSync(join(routesDir, file), "utf8") }));
+
+  it("a For row takes its type from each: no annotation and no `as Node`", () => {
+    for (const { file, source } of pages) {
+      expect({ file, annotated: /\{\(\w+: \w+\) =>/.test(source) }).toEqual({
+        file,
+        annotated: false,
+      });
+      expect({ file, cast: source.includes("as Node") }).toEqual({ file, cast: false });
+    }
+  });
+
+  it("Show takes the expression itself, and JSX reads signals without compute()", () => {
+    for (const { file, source } of pages) {
+      expect({ file, wrapped: source.includes("when={compute(") }).toEqual({
+        file,
+        wrapped: false,
+      });
+      expect({ file, wrapped: source.includes("{compute(() =>") }).toEqual({
+        file,
+        wrapped: false,
+      });
+    }
+  });
+
+  it("the comment form binds its inputs two way, with no hand-written handler", () => {
+    const article = readFileSync(join(routesDir, "articles/[slug]/index.tsx"), "utf8");
+    expect(article).toContain("bind:value={commentAuthor}");
+    expect(article).toContain("bind:value={commentBody}");
+    expect(article).not.toContain("onInput");
+  });
+
+  it("the sign-in page says something for every flow error, server-error included", () => {
+    const login = readFileSync(join(routesDir, "login/index.tsx"), "utf8");
+    for (const error of ["offline", "refused", "unauthorized", "server-error"]) {
+      expect(login).toContain(`run.error === "${error}"`);
+    }
+  });
+
+  it("pages take row types from the schema instead of restating them", () => {
+    for (const { file, source } of pages) {
+      expect({ file, restated: /interface \w*(Row|Article)\b/.test(source) }).toEqual({
+        file,
+        restated: false,
+      });
+    }
+  });
+});
+
+describe("starters - blog schema matches its migrations", () => {
+  const blogDir = join(REPO_ROOT, "apps/starters/blog");
+  const migrationsDir = join(blogDir, "db/migrations");
+
+  function migrate(database: Database, upTo = Number.POSITIVE_INFINITY): void {
+    const files = readdirSync(migrationsDir)
+      .filter((f) => f.endsWith(".sql") && !f.endsWith(".down.sql"))
+      .sort()
+      .filter((f) => Number.parseInt(f, 10) <= upTo);
+    for (const file of files) database.exec(readFileSync(join(migrationsDir, file), "utf8"));
+  }
+
+  async function blogSchema(): Promise<Record<string, TableDef>> {
+    const previous = process.env.DATABASE_URL;
+    process.env.DATABASE_URL = ":memory:";
+    try {
+      const mod = (await import(join(blogDir, "db/index.ts"))) as {
+        default: { _config: { schema: Record<string, TableDef> } };
+      };
+      return mod.default._config.schema;
+    } finally {
+      if (previous === undefined) delete process.env.DATABASE_URL;
+      else process.env.DATABASE_URL = previous;
+    }
+  }
+
+  it("declares status as an enum, prefersCode as a boolean, and references for relations", async () => {
+    const schema = await blogSchema();
+    expect(schema.articles?.columns.status?.kind).toBe("enum");
+    expect(schema.users?.columns.prefersCode?.kind).toBe("boolean");
+    expect(schema.comments?.columns.articleId?.references?.table).toBe("articles");
+    expect(schema.devices?.columns.userId?.references?.table).toBe("users");
+  });
+
+  it("db:push after every migration has nothing to add, refuse or warn about", async () => {
+    const schema = await blogSchema();
+    const database = new Database(":memory:");
+    migrate(database);
+    const before = database.query("SELECT sql FROM sqlite_master ORDER BY name").all();
+    expect(applySchema(database, schema)).toEqual([]);
+    expect(database.query("SELECT sql FROM sqlite_master ORDER BY name").all()).toEqual(before);
+  });
+
+  it("the typed-columns migration keeps every row, and its down file undoes it", () => {
+    const database = new Database(":memory:");
+    migrate(database, 4);
+    const now = new Date().toISOString();
+    database.run(
+      "INSERT INTO users (email, passwordHash, createdAt, prefersCode) VALUES ('a@x.dev', 'h', ?, 1)",
+      [now],
+    );
+    database.run(
+      "INSERT INTO articles (slug, title, body, status, author, likes, createdAt) VALUES ('s', 't', 'b', 'published', 'A', 3, ?)",
+      [now],
+    );
+    // A deleted article leaves its id used: AUTOINCREMENT never hands it out again.
+    database.run(
+      "INSERT INTO articles (slug, title, body, status, author, likes, createdAt) VALUES ('gone', 't', 'b', 'draft', 'A', 0, ?)",
+      [now],
+    );
+    database.run("DELETE FROM articles WHERE slug = 'gone'");
+    database.run(
+      "INSERT INTO comments (articleId, author, body, createdAt) VALUES (1, 'L', 'c', ?)",
+      [now],
+    );
+    database.run(
+      "INSERT INTO devices (userId, deviceHash, label, createdAt, lastSeenAt) VALUES (1, 'd', NULL, ?, ?)",
+      [now, now],
+    );
+    const tables = ["users", "articles", "comments", "devices"];
+    const rows = tables.map((t) => database.query(`SELECT * FROM ${t}`).all());
+    // Columns, keys and unique indexes: what a rebuild must give back, whatever its SQL text.
+    function shape(): unknown[] {
+      return tables.map((t) => ({
+        columns: database.query(`PRAGMA table_info(${t})`).all(),
+        foreignKeys: database.query(`PRAGMA foreign_key_list(${t})`).all(),
+        indexes: (
+          database.query(`PRAGMA index_list(${t})`).all() as { name: string; unique: number }[]
+        ).map((index) => ({
+          unique: index.unique,
+          columns: database.query(`PRAGMA index_info("${index.name}")`).all(),
+        })),
+        checks: /CHECK/i.test(
+          (
+            database.query("SELECT sql FROM sqlite_master WHERE name = ?").get(t) as {
+              sql: string;
+            }
+          ).sql,
+        ),
+      }));
+    }
+    const shapes = shape();
+
+    database.exec(readFileSync(join(migrationsDir, "0005_typed_columns.sql"), "utf8"));
+    expect(tables.map((t) => database.query(`SELECT * FROM ${t}`).all())).toEqual(rows);
+    expect(database.query("PRAGMA foreign_key_check").all()).toEqual([]);
+    expect(() => database.run("UPDATE articles SET status = 'archived'")).toThrow(
+      /CHECK constraint failed/,
+    );
+    // A new article keeps counting from where the old table stopped.
+    database.run(
+      "INSERT INTO articles (slug, title, body, status, author, likes, createdAt) VALUES ('s2', 't', 'b', 'draft', 'A', 0, ?)",
+      [now],
+    );
+    expect(database.query("SELECT max(id) AS id FROM articles").get()).toEqual({ id: 3 });
+    database.run("DELETE FROM articles WHERE id = 3");
+
+    database.exec(readFileSync(join(migrationsDir, "0005_typed_columns.down.sql"), "utf8"));
+    expect(tables.map((t) => database.query(`SELECT * FROM ${t}`).all())).toEqual(rows);
+    expect(shape()).toEqual(shapes);
   });
 });

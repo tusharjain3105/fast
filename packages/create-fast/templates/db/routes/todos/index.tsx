@@ -1,6 +1,6 @@
 import { compute, For, Form, form, query, Show } from "@fast/core";
 
-import { addTodo, listTodos, type Todo, toggleTodo } from "../../server/todos.server";
+import { addTodo, listTodos, toggleTodo } from "../../server/todos.server";
 
 // Reads and writes the database through rpc(). On the server the calls run
 // directly; in the browser each one is a POST to /__fast/rpc. The `key` hands
@@ -23,8 +23,8 @@ const draft = form({
 });
 
 export default function TodosPage() {
-  async function toggle(todo: Todo): Promise<void> {
-    await toggleTodo(todo.id);
+  async function toggle(id: string): Promise<void> {
+    await toggleTodo(id);
     todos.refetch();
   }
 
@@ -58,10 +58,10 @@ export default function TodosPage() {
       </Show>
       <ul style={{ listStyle: "none", padding: 0 }}>
         <For each={compute(() => todos.data.value ?? [])}>
-          {(todo: Todo) => (
+          {(todo) => (
             <li key={todo.id} style={{ padding: "0.25rem 0" }}>
               <label>
-                <input type="checkbox" checked={todo.done} onChange={() => toggle(todo)} />{" "}
+                <input type="checkbox" checked={todo.done} onChange={() => toggle(todo.id)} />{" "}
                 {todo.title}
               </label>
             </li>
