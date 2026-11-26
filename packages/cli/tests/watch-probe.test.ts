@@ -41,6 +41,20 @@ describe("createWatchProbe(): waiting for a watcher to be armed", () => {
     expect(readdirSync(dir)).toEqual([]);
   });
 
+  it("remove() on exit: a process that exits mid-probe leaves no probe behind", () => {
+    const dir = tempDir();
+    const probeModule = join(import.meta.dir, "..", "src", "watch-probe.ts");
+    const script = `import { createWatchProbe } from ${JSON.stringify(probeModule)};
+const probe = createWatchProbe(${JSON.stringify(dir)}, "exit");
+process.once("exit", () => probe.remove());
+void probe.armed(10_000);
+setTimeout(() => process.exit(0), 150);
+`;
+    const run = Bun.spawnSync(["bun", "-e", script]);
+    expect(run.exitCode).toBe(0);
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
   it("creates the directory it probes, as .fast/ may not exist yet", async () => {
     const dir = join(tempDir(), ".fast");
     await createWatchProbe(dir, "none").armed(50);

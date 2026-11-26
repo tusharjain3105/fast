@@ -6312,6 +6312,8 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
       }
       process.once("exit", () => {
         for (const watcher of devWatchers) watcher.close();
+        routesProbe.remove();
+        projectProbe.remove();
       });
       // Unconfirmed after the limit, dev starts anyway: a slow watcher beats no server.
       await Promise.all([routesProbe.armed(), projectProbe.armed()]);

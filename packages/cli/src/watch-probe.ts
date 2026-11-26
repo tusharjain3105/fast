@@ -18,6 +18,8 @@ export interface WatchProbe {
   claim(filename: string): boolean;
   /** Writes the probe until the watcher reports it or `limitMs` passes; true once seen. */
   armed(limitMs?: number): Promise<boolean>;
+  /** Deletes the probe file now: an exit during armed() skips its finally. */
+  remove(): void;
 }
 
 /** A probe for a watcher over `dir`; `label` keeps two watchers' probes apart. */
@@ -41,19 +43,25 @@ export function createWatchProbe(dir: string, label: string): WatchProbe {
       // Rewritten until seen: a write before the stream starts is lost, not queued.
       while (!seen && Date.now() < deadline) {
         writeFileSync(file, String(Date.now()));
+        let timer: ReturnType<typeof setTimeout> | undefined;
         await new Promise<void>((resolve) => {
           wake = resolve;
-          setTimeout(resolve, 100);
+          timer = setTimeout(resolve, 100);
         });
+        clearTimeout(timer);
         wake = null;
       }
     } catch {
       // A directory that cannot be written to cannot be probed: carry on unconfirmed.
     } finally {
-      rmSync(file, { force: true });
+      remove();
     }
     return seen;
   }
 
-  return { claim, armed };
+  function remove(): void {
+    rmSync(file, { force: true });
+  }
+
+  return { claim, armed, remove };
 }

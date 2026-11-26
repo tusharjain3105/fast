@@ -699,8 +699,9 @@ function checkRouteTable(app: string, combo: Combo, output: string): void {
   );
   record(app, "build prints the route table", modes.size > 0);
   // The templates' Home and About read nothing and load nothing; every other page
-  // (login, admin, todos, the blog's) loads data. A starter's pages all load data.
-  const expectedStatic = new Set(combo.starter === undefined ? ["/", "/about"] : []);
+  // (login, admin, todos, the blog's) loads data. The blog starter's About is Markdown
+  // under a layout that fetches only in onMount, so it is static; its other pages load data.
+  const expectedStatic = new Set(combo.starter === undefined ? ["/", "/about"] : ["/about"]);
   const wrong = [...modes]
     .filter(([route, mode]) => (mode === "static") !== expectedStatic.has(route))
     .map(([route, mode]) => `${route} ${mode}`);
