@@ -8,6 +8,18 @@ in a collapsed Commits list. `bun run release` turns the Unreleased section into
 
 ## Unreleased
 
+## v0.4.1 (2026-11-26)
+
+<details><summary>Commits</summary>
+
+- docs(prds): PRD-160 follow-up, browser-only loads
+- fix(cli): no probe file left on exit; docs and scaffold check follow the load rule
+- test(core): sanitizer timing tests hold under load
+- fix(cli): fast dev prints Server active only once its watchers are armed
+- fix(cli): a load only the browser runs does not make a page ssr
+
+</details>
+
 ## v0.4.0 (2026-11-25)
 
 <details><summary>Commits</summary>
