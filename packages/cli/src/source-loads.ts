@@ -6,6 +6,8 @@
 
 import { dirname, relative, resolve as resolvePath, sep } from "node:path";
 
+import { serverSkippedRanges } from "./server-skipped";
+
 export type StripServerExports = (filename: string, source: string) => { code: string };
 
 // Each kind of load, by what the reason calls it. `query(` preceded by a dot is a
@@ -77,8 +79,8 @@ export function importSpecifiers(code: string): { specifier: string; index: numb
 
 /** Any data load in `code`: what Studio's suggestion and the resolver both refuse. */
 export const LOADS_DATA = {
-  test(code: string): boolean {
-    return firstLoad(code) !== null;
+  test(code: string, filename?: string): boolean {
+    return firstLoad(code, filename) !== null;
   },
 };
 
@@ -89,23 +91,29 @@ export interface SourceLoad {
   line: number;
 }
 
-/** The first data load in `code`, by position, or null. */
-export function firstLoad(code: string): SourceLoad | null {
-  let best: { what: string; index: number } | null = null;
-  const consider = (what: string, index: number): void => {
-    if (best === null || index < best.index) best = { what, index };
-  };
+/**
+ * The first data load in `code`, by position, or null. A match in a comment, or in
+ * code only the browser reaches (an element's onMount or event handler, or a local
+ * function only they call), is skipped: the server never runs it.
+ */
+export function firstLoad(code: string, filename = "source.tsx"): SourceLoad | null {
+  const candidates: { what: string; index: number }[] = [];
   for (const { what, pattern } of LOAD_PATTERNS) {
-    const match = pattern.exec(code);
-    if (match !== null) consider(what, match.index);
+    const every = new RegExp(pattern.source, `${pattern.flags}g`);
+    for (const match of code.matchAll(every)) candidates.push({ what, index: match.index ?? 0 });
   }
   for (const { specifier, index } of importSpecifiers(code)) {
     const name = ioPackage(specifier);
-    if (name !== null) consider(`import "${name}"`, index);
+    if (name !== null) candidates.push({ what: `import "${name}"`, index });
   }
-  if (best === null) return null;
-  const found: { what: string; index: number } = best;
-  return { what: found.what, line: lineAt(code, found.index) };
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => a.index - b.index);
+  // Parsed only once there is a load to judge: most modules have none.
+  const skipped = serverSkippedRanges(code, filename);
+  const found = candidates.find(
+    ({ index }) => !skipped.some(([start, end]) => index >= start && index < end),
+  );
+  return found === undefined ? null : { what: found.what, line: lineAt(code, found.index) };
 }
 
 /** The 1-based line of character `index` in `text`. */
@@ -141,7 +149,7 @@ export function findSourceLoad(
 ): { what: string; at: string } | null {
   for (const entry of files) {
     const code = codeOf(entry.file, entry.source, entry.strip === true ? strip : null);
-    const load = firstLoad(code);
+    const load = firstLoad(code, entry.file);
     if (load !== null) return { what: load.what, at: `${appPath(root, entry.file)}:${load.line}` };
   }
   const seen = new Set(files.map((entry) => entry.file));
@@ -149,7 +157,7 @@ export function findSourceLoad(
     for (const dependency of localImports(entry.file, entry.source, read)) {
       if (seen.has(dependency.file)) continue;
       seen.add(dependency.file);
-      const load = firstLoad(dependency.source);
+      const load = firstLoad(dependency.source, dependency.file);
       if (load !== null) {
         return { what: load.what, at: `${appPath(root, dependency.file)}:${load.line}` };
       }

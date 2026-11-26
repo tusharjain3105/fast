@@ -112,6 +112,15 @@ const FILES: Record<string, string> = {
     `  return h("p", null, String(server?.cookies.get("theme")));`,
     `${imports.server}\nexport const renderMode = "isr";`,
   ),
+  "routes/members/_layout.tsx": `${imports.h}
+export default function Layout(props: { children?: unknown }): Node {
+  async function loadUser(): Promise<void> {
+    await fetch("/api/auth/me");
+  }
+  return h("div", { onMount: () => void loadUser() }, props.children);
+}
+`,
+  "routes/members/index.tsx": page(`  return h("p", null, "members");`),
   "routes/shop/_layout.tsx": layout(`  void server?.cookies.get("cart");`, imports.server),
   "routes/shop/index.tsx": page(`  return h("p", null, "shop");`),
   "routes/admin/_middleware.ts": `export default async function middleware(ctx: { cookies: { get(n: string): unknown } }, next: () => Promise<Response>): Promise<Response> {
@@ -252,6 +261,13 @@ describe("resolveRenderMode(): static", () => {
 
   it("a cors() middleware keeps its pages static", async () => {
     expect((await resolvePage("routes/open/index.tsx", "/open")).mode).toBe("static");
+  });
+
+  it("a layout that fetches only in onMount keeps its pages static", async () => {
+    expect(await resolvePage("routes/members/index.tsx", "/members")).toEqual({
+      mode: "static",
+      source: "auto",
+    });
   });
 
   it("an es-toolkit import stays static", async () => {
