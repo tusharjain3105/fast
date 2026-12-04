@@ -5,6 +5,7 @@
   "description": "PRD-79 benchmarks. Outside the root workspaces on purpose: competitor dependencies install here, each with its own lockfile, and never enter the workspace bun.lock.",
   "scripts": {
     "bench": "bun harness/src/cli.ts",
+    "guard": "bun suites/server/ledger/ledger.ts --guard",
     "test": "bun test harness/tests/ suites/",
     "format": "bun fmt 'harness/**/*.ts' 'suites/**/*.{ts,tsx}'",
     "format:check": "bun fmt --check 'harness/**/*.ts' 'suites/**/*.{ts,tsx}'",

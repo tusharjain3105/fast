@@ -10,6 +10,7 @@
   "scripts": {
     "test": "bun test packages/ bench/harness/tests/ --parallel --timeout 20000",
     "bench": "bun bench/harness/src/cli.ts",
+    "bench:guard": "bun bench/suites/server/ledger/ledger.ts --guard",
     "prds:index": "bun run prds/build-index.ts",
     "prds:check": "bun run prds/check-consistency.ts && bun run prds/build-index.ts --check",
     "release": "bun run scripts/release.ts",

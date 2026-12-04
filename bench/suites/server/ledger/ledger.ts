@@ -5,16 +5,16 @@
 //     [--routes json,params,...] [--variants aa,...] [--before <git ref>] [--skip-build]
 //     [--out file.json] [--guard | --write-budget] [--budget file.json]
 //
-// `--guard` measures the base build, the floor and Elysia only and exits 1 when a route's
-// Fast/Elysia CPU ratio is more than 5% over its budget in budget.json; `--write-budget`
-// records the run's ratios as the new budget.
+// `--guard` (`bun run bench:guard`) measures the base build and Elysia only and exits 1 when
+// a route's Fast/Elysia CPU ratio is more than 5% over its budget in budget.json, naming it;
+// `--write-budget` records the measured routes' ratios in the budget.
 //
 // `--before main` adds a build of the same apps on that ref's packages to every route: its
 // column is this tree's saving against it, paired by round (negative is a regression).
 //
 // A route's stage cost is the paired saving of its ablation against the base build (cpu.ts).
 // The `aa` build is an identical copy: its saving is the method's noise on that route.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -244,6 +244,11 @@ export function budgetFrom(rows: readonly LedgerRow[]): Budget {
   return budget;
 }
 
+/** `--write-budget`: the routes measured take the run's ratio, the others keep theirs. */
+export function mergeBudget(existing: Budget, rows: readonly LedgerRow[]): Budget {
+  return { ...existing, ...budgetFrom(rows) };
+}
+
 export function checkBudget(
   rows: readonly LedgerRow[],
   budget: Budget,
@@ -305,8 +310,72 @@ export function formatBudget(
       `  ${check.route.padEnd(width)}  ${Number.isFinite(check.measured) ? check.measured.toFixed(3) : "-"}  budget ${budget}  ${verdict}`,
     );
   }
-  lines.push(`  ${guardFailed(checks) ? "FAIL" : "pass"}`);
+  lines.push(`  ${guardVerdict(checks)}`);
   return lines;
+}
+
+/** `pass`, or `FAIL:` and every route that failed, so the last line says which. */
+function guardVerdict(checks: readonly BudgetCheck[]): string {
+  if (checks.length === 0) return "FAIL: no route measured";
+  const failing = checks.flatMap((check) => {
+    if (check.status === "over") return [`${check.route} over budget`];
+    if (check.status === "unmeasured") return [`${check.route} not measured`];
+    return [];
+  });
+  return failing.length === 0 ? "pass" : `FAIL: ${failing.join(", ")}`;
+}
+
+export function guardExitCode(checks: readonly BudgetCheck[]): 0 | 1 {
+  return guardFailed(checks) ? 1 : 0;
+}
+
+export interface RoutePlanOptions {
+  /** `--routes`: comma-separated route names, empty for every route. */
+  routes: string;
+  /** `--variants`: empty for each route's own list, `none`, or comma-separated ids. */
+  variants: string;
+  before?: string;
+  /** `--guard` or `--write-budget`: the base build, Elysia and nothing else. */
+  guard: boolean;
+}
+
+/** The routes a run measures, each with the ablations it builds. */
+export function planRoutes(options: RoutePlanOptions): LedgerRoute[] {
+  const { before, guard } = options;
+  if (guard && (options.variants !== "" || before !== undefined)) {
+    throw new Error("--guard measures the base build only; drop --variants and --before");
+  }
+  const only = options.routes.split(",").filter((name) => name !== "");
+  const unknown = only.filter((name) => !LEDGER_ROUTES.some((route) => route.name === name));
+  if (unknown.length > 0) throw new Error(`Unknown routes: ${unknown.join(", ")}`);
+  const noVariants = options.variants === "none" || guard;
+  const chosen = noVariants ? [] : options.variants.split(",").filter((id) => id !== "");
+  return LEDGER_ROUTES.filter((route) => only.length === 0 || only.includes(route.name))
+    .map((route) =>
+      chosen.length === 0
+        ? { ...route, variants: noVariants ? [] : route.variants }
+        : {
+            ...route,
+            variants: chosen.filter((id) =>
+              ablationFor(buildIdFor(id, route.app), before).apps.includes(route.app),
+            ),
+          },
+    )
+    .map((route) =>
+      before === undefined ? route : { ...route, variants: [...route.variants, BEFORE_ID] },
+    );
+}
+
+/** The targets a route drives: a guard run needs Fast and Elysia only. */
+export function targetIdsFor(route: LedgerRoute, guard: boolean): Set<string> {
+  if (guard) return new Set(["fast", "elysia"]);
+  return new Set([
+    "fast",
+    "floor",
+    "elysia",
+    "elysia-secure",
+    ...route.variants.map((variant) => `fast@${buildIdFor(variant, route.app)}`),
+  ]);
 }
 
 // ---------------------------------------------------------------------------
@@ -438,33 +507,18 @@ async function main(): Promise<void> {
       "write-budget": { type: "boolean", default: false },
     },
   });
-  if (values.guard && (values.variants !== "" || values.before !== undefined)) {
-    throw new Error("--guard measures the base build only; drop --variants and --before");
-  }
   const before = values.before;
   const rounds = Number(values.rounds);
   const requests = Number(values.requests);
   const warmup = Number(values.warmup);
-  const only = values.routes.split(",").filter((name) => name !== "");
-  // `none`: the base build, the floor and Elysia only (with --before, that build too).
-  const noVariants = values.variants === "none" || values.guard || values["write-budget"];
-  const chosen = noVariants ? [] : values.variants.split(",").filter((id) => id !== "");
-  const routes = LEDGER_ROUTES.filter((route) => only.length === 0 || only.includes(route.name))
-    .map((route) =>
-      chosen.length === 0
-        ? { ...route, variants: noVariants ? [] : route.variants }
-        : {
-            ...route,
-            variants: chosen.filter((id) =>
-              ablationFor(buildIdFor(id, route.app), before).apps.includes(route.app),
-            ),
-          },
-    )
-    .map((route) =>
-      before === undefined ? route : { ...route, variants: [...route.variants, BEFORE_ID] },
-    );
-  const unknown = only.filter((name) => !LEDGER_ROUTES.some((route) => route.name === name));
-  if (unknown.length > 0) throw new Error(`Unknown routes: ${unknown.join(", ")}`);
+  // Only the ratio to Elysia is budgeted, so a guard run drives nothing else.
+  const guard = values.guard || values["write-budget"];
+  const routes = planRoutes({
+    routes: values.routes,
+    variants: values.variants,
+    before,
+    guard,
+  });
 
   // Every build the chosen routes need.
   const builds = new Map<string, Set<AppKind>>([["base", new Set()]]);
@@ -486,7 +540,9 @@ async function main(): Promise<void> {
     for (const app of apps)
       targets.push(fastTarget(id === "base" ? "fast" : `fast@${id}`, root, app));
   }
-  for (const app of new Set(routes.map((route) => route.app))) targets.push(...otherTargets(app));
+  for (const app of new Set(routes.map((route) => route.app))) {
+    targets.push(...otherTargets(app).filter((target) => !guard || target.id === "elysia"));
+  }
 
   const running: Running[] = [];
   let port = 42100;
@@ -514,13 +570,7 @@ async function main(): Promise<void> {
     const samples: Samples = {};
     const loads: number[] = [loadAverage()];
     for (const route of routes) {
-      const wanted = new Set([
-        "fast",
-        "floor",
-        "elysia",
-        "elysia-secure",
-        ...route.variants.map((v) => `fast@${buildIdFor(v, route.app)}`),
-      ]);
+      const wanted = targetIdsFor(route, guard);
       const servers = running.filter(
         (server) =>
           server.target.app === route.app && wanted.has(server.target.id) && !excluded.has(server),
@@ -566,14 +616,17 @@ async function main(): Promise<void> {
       `\n${ledgerTable(rows)}\n\nloads ${loads.map((l) => l.toFixed(1)).join(" ")}\nsaved ${out}`,
     );
     if (values["write-budget"]) {
-      writeFileSync(values.budget, `${JSON.stringify(budgetFrom(rows), null, 2)}\n`);
+      const existing = existsSync(values.budget)
+        ? (JSON.parse(readFileSync(values.budget, "utf8")) as Budget)
+        : {};
+      writeFileSync(values.budget, `${JSON.stringify(mergeBudget(existing, rows), null, 2)}\n`);
       console.log(`budget written to ${values.budget}`);
     }
     if (values.guard) {
       const budget = JSON.parse(readFileSync(values.budget, "utf8")) as Budget;
       const checks = checkBudget(rows, budget);
       console.log(`\n${formatBudget(checks).join("\n")}`);
-      if (guardFailed(checks)) process.exitCode = 1;
+      process.exitCode = guardExitCode(checks);
     }
   } finally {
     for (const server of running) server.child.kill();

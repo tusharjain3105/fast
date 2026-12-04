@@ -168,8 +168,8 @@ happy-dom's own cost. Its version is recorded in each result's `environment`.
 ```bash
 bun bench/suites/server/ledger/ledger.ts [--rounds 5] [--requests 100000] [--routes json,params]
   [--variants aa,pipeline,defaults,all|none] [--before <git ref>] [--skip-build] [--out file.json]
-bun bench/suites/server/ledger/ledger.ts --guard [--budget file.json]
-bun bench/suites/server/ledger/ledger.ts --write-budget [--before <git ref>]
+bun bench/suites/server/ledger/ledger.ts --guard [--routes json,params] [--budget file.json]
+bun bench/suites/server/ledger/ledger.ts --write-budget [--routes json,params]
 bun bench/suites/server/ledger/profile.ts <scratch build> <bare|batteries> <path> [--post]
 ```
 
@@ -189,21 +189,48 @@ is a proxy for throughput, not a result. Output is saved to `bench/results/ledge
 #### The CPU guard: `--guard`
 
 ```bash
-bun bench/suites/server/ledger/ledger.ts --guard
+bun run bench:guard                      # from the repository root; `bun run guard` in bench/
+bun run bench:guard --routes json,params # only the routes named
 #   CPU per request, fast/elysia, against the budget (fails above it by more than 5%):
 #     json              1.098  budget 1.102  ok
 #     params            1.301  budget 1.226  OVER
-#     FAIL
+#     FAIL: params over budget
 ```
 
-`--guard` measures every ledger route for the base build, the floor and Elysia, interleaved
-as above, and compares each route's Fast/Elysia CPU ratio with its budget in
-`suites/server/ledger/budget.json`. A route more than 5% over its budget fails the guard, as
-does one that could not be measured, and it exits 1; a route with no budget yet is printed
-and passes. The budget is a ratio to Elysia measured in the same run, not microseconds,
-because absolute CPU per request moves with the machine and its load while the ratio holds.
-`--write-budget` records the run's ratios as the new budget; commit it with the change that
-earned it. Like `--against`, it is run by hand before merging a request-path PRD, not in CI.
+What it measures: server CPU per request (process tree CPU from `ps`, as the ledger reads it)
+for Fast's base build (this tree's `packages/` and the unchanged Fast bench apps) and plain
+Elysia, on every ledger route (bare and batteries) or those `--routes` names, the two
+interleaved and their order rotated each round, median of the rounds (5 rounds of 100k
+requests at 50 connections by default; `--rounds` and `--requests` change it). Nothing else
+is started: no floor, no Elysia-secure, no ablation. Fast must still pass the body and
+security conformance first, and every request must answer 200.
+
+The verdict: each route's Fast/Elysia CPU ratio against its budget. A route more than 5% over
+its budget (ratio above budget times 1.05) is `OVER`; a route whose Fast or Elysia side could
+not be measured (excluded by conformance, no samples) is `NOT MEASURED`. Either fails the
+guard: the last line is `FAIL:` with every such route named, and it exits 1. A route with
+no budget yet is printed as `no budget` and passes. Bad arguments (an unknown route,
+`--variants` or `--before` with `--guard`) exit non-zero before anything is built.
+
+**The budget file** is `suites/server/ledger/budget.json`: one Fast/Elysia CPU ratio per
+route name, three decimals. It is a ratio to Elysia measured in the same run, not
+microseconds, because absolute CPU per request moves with the machine and its load (the
+ledger idles at a load of 6 to 9 on the dev machine) while the ratio holds within about
+0.5 us on either side.
+
+**Updating budgets.** After a change that makes a route cheaper (or a deliberate one that
+makes it dearer), run `bun bench/suites/server/ledger/ledger.ts --write-budget` (optionally
+with `--routes` and more `--rounds`): it measures as `--guard` does and writes the run's
+ratios to the budget file: each route it measured gets the run's ratio, every other route
+keeps its budget. Commit the file with the
+change that earned it, and put the before and after ratios in the commit message. A budget
+is never raised to make a regression pass without the commit saying why.
+
+Like `--against elysia`, the guard is run by hand before merging a PRD that touches the
+request path, not in CI. The two answer different questions: `--against elysia --quick`
+says whether Fast's throughput is at least Elysia's (it needs a quiet machine, load under
+half the cores); the guard says whether a route got more expensive than it was, and works
+at the load the dev machine usually has.
 
 ## The load guard
 

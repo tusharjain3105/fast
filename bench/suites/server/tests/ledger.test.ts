@@ -31,11 +31,15 @@ import {
   buildIdFor,
   checkBudget,
   formatBudget,
+  guardExitCode,
   guardFailed,
   LEDGER_ROUTES,
   type LedgerRow,
   ledgerTable,
+  mergeBudget,
+  planRoutes,
   summarize,
+  targetIdsFor,
 } from "../ledger/ledger";
 import { hotFunctions, parseDuration, perRequest } from "../ledger/profile";
 import {
@@ -405,6 +409,12 @@ describe("ledger guard: CPU per request against the budget", () => {
     });
   });
 
+  it("writes the measured routes into the budget and keeps every other route's", () => {
+    expect(
+      mergeBudget({ json: 1.2, ssr: 1.05 }, [row("json", 11, 10), row("params", 12, 10)]),
+    ).toEqual({ json: 1.1, ssr: 1.05, params: 1.2 });
+  });
+
   it("passes within 5% of the budget and fails beyond it", () => {
     expect(BUDGET_TOLERANCE).toBe(0.05);
     const budget = { json: 1.1, params: 1.2 };
@@ -426,11 +436,73 @@ describe("ledger guard: CPU per request against the budget", () => {
     expect(guardFailed([])).toBe(true);
   });
 
-  it("prints one line per route and the verdict", () => {
-    const lines = formatBudget(checkBudget([row("json", 12, 10)], { json: 1.1 }));
+  it("prints one line per route and a verdict naming every failing route", () => {
+    const lines = formatBudget(
+      checkBudget([row("json", 12, 10), row("params", 11, 10), row("ssr", 12, Number.NaN)], {
+        json: 1.1,
+        params: 1.1,
+        ssr: 1,
+      }),
+    );
     expect(lines[0]).toContain("more than 5%");
     expect(lines[1]).toMatch(/json\s+1\.200\s+budget 1\.100\s+OVER/);
-    expect(lines.at(-1)).toBe("  FAIL");
+    expect(lines[2]).toMatch(/params\s+1\.100\s+budget 1\.100\s+ok/);
+    expect(lines.at(-1)).toBe("  FAIL: json over budget, ssr not measured");
+    expect(formatBudget(checkBudget([row("json", 11, 10)], { json: 1.1 })).at(-1)).toBe("  pass");
+    expect(formatBudget([]).at(-1)).toBe("  FAIL: no route measured");
+  });
+
+  it("exits 1 on a route over budget or not measured, 0 otherwise", () => {
+    const budget = { json: 1.1, params: 1.2 };
+    expect(guardExitCode(checkBudget([row("json", 11.5, 10)], budget))).toBe(0);
+    expect(guardExitCode(checkBudget([row("json", 11.6, 10)], budget))).toBe(1);
+    expect(guardExitCode(checkBudget([row("me", 50, 10)], budget))).toBe(0);
+    expect(guardExitCode(checkBudget([row("params", 12, Number.NaN)], budget))).toBe(1);
+    expect(guardExitCode([])).toBe(1);
+  });
+
+  it("measures the base build on every route, or on the routes named, and nothing else", () => {
+    const all = planRoutes({ routes: "", variants: "", guard: true });
+    expect(all.map((route) => route.name)).toEqual(LEDGER_ROUTES.map((route) => route.name));
+    for (const route of all) expect(route.variants).toEqual([]);
+    const some = planRoutes({ routes: "params,json", variants: "", guard: true });
+    expect(some.map((route) => route.name)).toEqual(["json", "params"]);
+    expect(() => planRoutes({ routes: "json,nope", variants: "", guard: true })).toThrow(
+      "Unknown routes: nope",
+    );
+  });
+
+  it("refuses ablations or a before build with the guard", () => {
+    expect(() => planRoutes({ routes: "", variants: "aa", guard: true })).toThrow("--guard");
+    expect(() => planRoutes({ routes: "", variants: "", before: "main", guard: true })).toThrow(
+      "--guard",
+    );
+  });
+
+  it("drives only Fast and Elysia in a guard run, every target otherwise", () => {
+    const [json] = planRoutes({ routes: "json", variants: "", guard: false });
+    if (json === undefined) throw new Error("json route missing");
+    expect([...targetIdsFor(json, true)].sort()).toEqual(["elysia", "fast"]);
+    expect([...targetIdsFor(json, false)]).toEqual(
+      expect.arrayContaining(["fast", "floor", "elysia", "elysia-secure", "fast@aa"]),
+    );
+  });
+
+  it("exits non-zero from the command line before measuring anything it cannot", () => {
+    const script = join(repo, "bench/suites/server/ledger/ledger.ts");
+    const run = Bun.spawnSync([process.execPath, script, "--guard", "--routes", "nope"], {
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    expect(run.exitCode).not.toBe(0);
+    expect(run.stderr.toString()).toContain("Unknown routes: nope");
+  });
+
+  it("runs by hand as `bun run bench:guard` from the repository root", () => {
+    const pkg = JSON.parse(readFileSync(join(repo, "package.json"), "utf8")) as {
+      scripts: Record<string, string>;
+    };
+    expect(pkg.scripts["bench:guard"]).toBe("bun bench/suites/server/ledger/ledger.ts --guard");
   });
 
   it("the committed budget names every ledger route with a positive ratio", () => {
