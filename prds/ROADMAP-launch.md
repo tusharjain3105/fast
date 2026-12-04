@@ -29,6 +29,7 @@ Other sessions report to it rather than editing this file. Last updated 2026-11-
 | PRD-40 search modal fix | merged `c449e14` | Done: 8 of 8 | Follow-ups in PRD-40 task 4 |
 | PRD-85: Studio Live canvas and mini studio | branch `feat/prd-85-live-canvas` | Done 2026-11-22: all five tasks pass, re-baselined onto `fast studio` | Merge to main |
 | PRD-54: one database layer, `fast db:new` | branch `feat/prd-54-db-new` | Done 2026-12-04: all four tasks pass; verify:scaffold add-a-column round trip | |
+| PRD-153: server speed against Elysia | branch `feat/prd-153-finish` | Done 2026-12-04: pattern params from Bun's match, `bench:guard` CPU budget; cheaper than Elysia with equal security on every bare route, plain-Elysia parity on json and params not reached (accepted) | |
 
 ### Next, in order
 

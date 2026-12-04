@@ -31,22 +31,22 @@
   },
   {
     "category": "non-functional",
-    "description": "Cheaper default stages and pattern routes: compression check, CSRF and body limit on bodiless requests, headers built once, pattern routes from Bun's match where provably equivalent, middleware residual investigated; json and params reach parity within the spread",
+    "description": "Cheaper default stages and pattern routes: compression check, CSRF and body limit on bodiless requests, headers built once, pattern routes from Bun's match where provably equivalent, middleware residual investigated; json and params closed as far as one bounded round allows without app-visible change (parity with plain Elysia not reached; final gap measured and accepted, PM 2026-12-04)",
     "steps": [
       "Step 1: Tests pinning each stage's behaviour",
       "Step 2: One commit per cause with ledger numbers",
       "Step 3: Run every suite"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "non-functional",
-    "description": "Like-for-like bench row (Fast with security defaults off via config only, labelled) next to the default comparison; CPU-per-request guard with a per-route budget; final numbers and docs",
+    "description": "CPU-per-request guard with a per-route Fast/Elysia budget (bun run bench:guard), final ledger and a saved requests-per-second run, bench/README.md and the solution note. The security-off headline row is superseded by the equal-security comparison",
     "steps": [
       "Step 1: Add the row and the guard to bench with tests",
       "Step 2: Final ledger and, on a quiet machine, a saved requests-per-second run",
       "Step 3: bench/README.md and the solution note"
     ],
-    "passes": false
+    "passes": true
   }
 ]

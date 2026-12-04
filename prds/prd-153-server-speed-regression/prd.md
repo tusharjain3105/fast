@@ -133,3 +133,11 @@ spread. `--quick` uses shorter runs and one level and finishes in under 10 minut
 - Static files, where Fast already leads.
 - 1000 connections (PRD-79 keeps them off by default on macOS).
 - A CI performance gate.
+
+## Review log (closing)
+
+| Date | Comment | Decision |
+|---|---|---|
+| 2026-12-04 | Tasks 4 and 5 still open after the targeted fixes; json 1.6 us and params 3.6 us behind plain Elysia, the rest spread over sub-microsecond header traffic | One bounded round: ship only fixes worth at least 0.3 us that change nothing an app can see; stop when none is left, and close task 4 with the measured gap (PM, not asked) |
+| 2026-12-04 | The lazy middleware context (0.1 to 0.55 us) changes what `Fast.server.headers` shows after a middleware edits `request.headers` | Rejected: app-visible (PM, not asked) |
+| 2026-12-04 | Review of the pattern-params fix: a static segment the URL parser encodes (`/a^b/:id`) became reachable on the fast path | Fixed before merge: the fast path is chosen per route only when every static segment is kept as written by the URL parser |

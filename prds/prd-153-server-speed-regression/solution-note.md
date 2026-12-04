@@ -396,3 +396,58 @@ routes, 0.4 to 1.3 on batteries.
 - Task 4: json (1.4 us) and params (3.1 us) are not at parity with plain Elysia by CPU.
 - Task 5: no saved requests-per-second run; the load guard cannot pass on this machine as it
   is. The `--against elysia --quick` check was not run (load above 5 at the end).
+
+## Finish (tasks 4 and 5, branch `feat/prd-153-finish`, 2026-12-04)
+
+Commits: `22dc8815` (pattern params from Bun's match), `525b4049` (CPU guard), `b0e163d4` (budget),
+`6bcf7003` (review fix: static segments the URL parser encodes keep the old path).
+
+### What shipped
+
+- A pattern route takes its params from Bun's own match when that is provably what Fast's matcher
+  reads: a plain Host, every param value of unreserved characters (not `.` or `..`), and every static
+  segment one the URL parser keeps as written (decided once per route). Everything else takes the
+  old path. params: 17.2 to 15.9 us per request (Elysia 13.7); batteries-params 29.5 to 29.0.
+- `bun run bench:guard`: server CPU per request for Fast and plain Elysia only, interleaved with the
+  order rotated, median of rounds, against a Fast/Elysia ratio budget per route in
+  `bench/suites/server/ledger/budget.json`. A route more than 5% over budget, or unmeasured, fails
+  and is named; `--write-budget` updates only the routes measured. Documented in `bench/README.md`
+  (which now also states the `--before` sign correctly: negative means this tree is cheaper).
+
+### Final ledger (CPU us per request, 7 rounds of 100k, load 5 to 9.7)
+
+| Route | Fast | Elysia | Gap | Elysia-secure | Gap (equal security) |
+|---|---|---|---|---|---|
+| plaintext | 10.7 | 12.7 | -2.0 | 16.9 | -6.2 |
+| json | 14.9 | 13.4 | 1.5 | 17.1 | -2.2 |
+| params | 15.9 | 13.9 | 2.0 | 17.5 | -1.6 |
+| post-json | 20.7 | 17.5 | 3.2 | 21.2 | -0.5 |
+| ssr | 34.7 | 33.7 | 1.0 | 40.1 | -5.4 |
+| batteries-plaintext | 28.8 | 24.0 | 4.8 | 26.0 | 2.8 |
+| batteries-json | 27.8 | 24.1 | 3.7 | 26.1 | 1.7 |
+| batteries-params | 28.8 | 24.6 | 4.2 | 26.5 | 2.3 |
+| batteries-post-json | 34.5 | 27.6 | 6.9 | 30.5 | 4.0 |
+| batteries-ssr | 47.5 | 46.8 | 0.7 | 50.2 | -2.7 |
+| batteries-me | 28.1 | 24.3 | 3.8 | 26.4 | 1.7 |
+
+With equal security, Fast is cheaper on every bare route and on batteries-ssr. Requests per second
+(`--against elysia --quick`, load 4.2 to 4.9, saved locally): equal security, Fast leads plaintext
+1.38, json 1.16, params 1.12, post-json 1.03, ssr 1.14, batteries-ssr 1.04 and both static routes,
+and trails the other five batteries routes at 0.90 to 0.93; out of the box it trails json 0.94,
+params 0.92, ssr 0.97.
+
+### What running it found
+
+- What is left on json is bounded by ablation: request scope 0.5 us, response scope 0.1,
+  compression 0.1; cutting the scope further means app-visible shapes (prototype accessors, one
+  AsyncLocalStorage scope). Params over json is about 0.8 us against Elysia's 0.4, in pieces under
+  0.1 us each. Three such pieces were tried together and measured 0.0, so were reverted.
+- Bun decodes params itself (`%2F` to `/`, loose decoding of bad escapes), keeps `..` and `#`, and
+  builds a relative `req.url` for an invalid Host; hence the narrow conditions. A probe of 6970 raw
+  segments found no accepted value where Bun and Fast disagree; the review found the static-segment
+  case, fixed in `6bcf7003`.
+
+### Not met (accepted)
+
+- Parity with plain Elysia on json (1.5 us) and params (2.0 us) and the batteries routes (2 to 4 us
+  with equal security). Closing them needs app-visible changes, which the PRD rules out.
