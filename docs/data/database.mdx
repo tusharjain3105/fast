@@ -118,11 +118,14 @@ The message names the table and column: `db.users.insert(): "users"."email" alre
 The CLI reads the default export of `db/index.ts`. There are two ways to change the database, and they do not overlap:
 
 ```bash
-fast db:push       # apply db/index.ts: create missing tables and add missing columns (development only)
-fast db:migrate    # run pending db/migrations/*.sql files, recorded in _migrations. Nothing else.
-fast db:rollback   # revert the most recent migration with its .down.sql
-fast db:seed       # run db/seed.ts, --reset to clear first
+fast db:new <name>  # create the next empty migration pair: db/migrations/NNNN_<name>.sql and .down.sql
+fast db:push        # apply db/index.ts: create missing tables and add missing columns (development only)
+fast db:migrate     # run pending db/migrations/*.sql files, recorded in _migrations. Nothing else.
+fast db:rollback    # revert the most recent migration with its .down.sql
+fast db:seed        # run db/seed.ts, --reset to clear first
 ```
+
+**`db:new` writes files and nothing else.** It numbers the pair one past the highest `NNNN_` already in `db/migrations/` (four digits), creates the folder if `db/` has none, and prints both paths. Each file holds one comment line; the SQL is yours to write. It refuses a name that is not kebab-case (`add-due-date`, not `addDueDate`) and an app with no `db/` folder. Until the SQL is written, `db:migrate` refuses the new file by name rather than record an empty migration as applied, and `db:rollback` does the same for an empty `.down.sql`.
 
 **`db:migrate` never reads your schema to change the database.** It runs only the SQL files in `db/migrations/`. A table or column you add to `db/index.ts` reaches the database through `db:push`, or through a migration you write. When `db/index.ts` declares a table or column the database lacks, `db:migrate` says so after migrating:
 
@@ -217,7 +220,52 @@ The `.server.ts` marker is not decoration. A database handle in a module the bro
 
 ### Changing the schema
 
-In development, edit `db/index.ts` and run `bun run db:push`. For a database other people or production use, write the change as a migration in `db/migrations/` and apply it with `bun run db:migrate`; keep `db/index.ts` in step with it so the types match the tables. `db:migrate` tells you when they drift apart.
+In development, edit `db/index.ts` and run `bun run db:push`. For a database other people or production use, write the change as a migration and apply it with `bun run db:migrate`, keeping `db/index.ts` in step with it so the types match the tables. `db:migrate` tells you when they drift apart.
+
+### Add a column
+
+A due date on the todos of an app made by `bun create fast --db`:
+
+1. Add the column to the table in `db/index.ts`:
+
+   ```ts
+   todos: table("todos", {
+     id: column.uuid().primaryKey(),
+     title: column.text().notNull(),
+     done: column.boolean().notNull().default(false),
+     createdAt: column.timestamp().notNull().defaultNow(),
+     dueDate: column.text(), // the new column
+   }),
+   ```
+
+2. Create the migration pair:
+
+   ```bash
+   bun run db:new add-due-date
+   # ✓ Created db/migrations/0002_add-due-date.sql
+   # ✓ Created db/migrations/0002_add-due-date.down.sql
+   ```
+
+3. Write the change in the `.sql` file and its reverse in the `.down.sql` file. The column name in SQL is the key in `db/index.ts`:
+
+   ```sql
+   -- db/migrations/0002_add-due-date.sql
+   ALTER TABLE todos ADD COLUMN dueDate TEXT;
+   ```
+
+   ```sql
+   -- db/migrations/0002_add-due-date.down.sql
+   ALTER TABLE todos DROP COLUMN dueDate;
+   ```
+
+4. Apply it:
+
+   ```bash
+   bun run db:migrate
+   # ✓ Applied: 0002_add-due-date.sql
+   ```
+
+`db.todos.insert({ title: "File taxes", dueDate: "2027-04-15" })` now type-checks, and `RowOf<typeof db.todos>` has `dueDate: string | null`. Use the new field in `server/todos.server.ts` and the page that shows todos. `bunx fast db:rollback` runs the `.down.sql` if you need to undo it.
 
 ### Using an ORM
 
@@ -245,7 +293,7 @@ Fast does not know about the ORM: its migrations, its studio and its types are t
 | Bundled ORM | No. `createDb` on `bun:sqlite` with a typed table API, bring an ORM if you want one | No, bring your own | Astro DB (Drizzle on libSQL), or bring your own | No, bring your own |
 | Row types | Inferred from the schema, no codegen | Your ORM's | Inferred from `db/config.ts` | Your ORM's |
 | Dialects | SQLite built in, anything else by your driver | Whatever you install | libSQL / Turso | Whatever you install |
-| Migrations | `fast db:migrate`, plain SQL files; `fast db:push` in development | Your ORM's CLI | `astro db push` | Your ORM's CLI |
+| Migrations | Plain SQL files: `fast db:new` creates the pair, `fast db:migrate` applies them; `fast db:push` in development | Your ORM's CLI | `astro db push` | Your ORM's CLI |
 | Database UI | Studio database panel, built into `fast dev` | Separate | Astro Studio | Separate |
 
 Next and TanStack Start take no position on the database. Fast takes a small one: SQLite through Bun, a schema that knows what each column holds, plain SQL migrations and a built-in browser for them, with no query builder in the way. Astro DB is closer: a single schema file and typed queries, through Drizzle, with a hosted counterpart.
@@ -263,7 +311,7 @@ export default function seed(db: Database): void {
 }
 ```
 
-A migration pair, applied by `fast db:migrate` and reverted by `fast db:rollback`:
+A migration pair, created by `fast db:new tags`, applied by `fast db:migrate` and reverted by `fast db:rollback`:
 
 ```sql
 -- db/migrations/0002_tags.sql

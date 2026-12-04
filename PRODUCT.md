@@ -632,6 +632,7 @@ come later as its own PRD.
 
 ### CLI
 ```bash
+bun fast db:new <name> # create the next db/migrations/NNNN_<name>.sql and .down.sql pair
 bun fast db:push       # dev: apply db/index.ts, creating missing tables and columns
 bun fast db:migrate    # run pending db/migrations/*.sql, and nothing else
 bun fast db:rollback   # revert last migration with its .down.sql

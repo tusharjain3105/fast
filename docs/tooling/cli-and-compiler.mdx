@@ -24,9 +24,10 @@ fast patch [--dry-run] [--force]   # security advisories for the installed @fast
 fast patch --status [--port <n>]   # a running server's patch level and shields
 fast --version           # print the CLI version
 
-fast db:push             # apply schema directly, development only
-fast db:migrate          # generate and apply pending migrations
-fast db:rollback         # revert the most recent migration
+fast db:new <name>       # create the next db/migrations/NNNN_<name>.sql and .down.sql pair
+fast db:push             # apply db/index.ts directly, development only
+fast db:migrate          # apply pending db/migrations/*.sql files; generates nothing
+fast db:rollback         # revert the most recent migration with its .down.sql
 fast db:seed [--reset]   # run db/seed.ts
 
 fast flows [--db <path>] [--json]            # flows, live runs per state, failing effects

@@ -1926,10 +1926,52 @@ db.todos.update({ id }, { done: true });`}</Code>
           CLI Commands
         </h3>
 
-        <Code>{`bun fast db:push       # Apply db/index.ts: create missing tables and columns (dev)
+        <Code>{`bun fast db:new <name> # Create the next db/migrations/NNNN_<name>.sql and .down.sql, empty
+bun fast db:push       # Apply db/index.ts: create missing tables and columns (dev)
 bun fast db:migrate    # Run pending db/migrations/*.sql, and nothing else
-bun fast db:rollback   # Revert the last migration
+bun fast db:rollback   # Revert the last migration with its .down.sql
 bun fast db:seed       # Run db/seed.ts`}</Code>
+
+        <h3
+          style={{
+            fontSize: "1.125rem",
+            fontWeight: 600,
+            color: themeStore.dark ? "#e2e8f0" : "#1e293b",
+            margin: "1.5rem 0 0.75rem",
+          }}
+        >
+          Adding a column
+        </h3>
+
+        <p
+          style={{
+            color: themeStore.dark ? "#cbd5e1" : "#334155",
+            lineHeight: 1.7,
+            margin: "0.75rem 0",
+          }}
+        >
+          db:push is enough in development. For a database other people use, the change is a
+          migration: add the column to db/index.ts, create the migration pair, write the ALTER TABLE
+          and its reverse, and apply it. db:migrate says when db/index.ts and the database drift
+          apart.
+        </p>
+
+        <Code>{`// 1. db/index.ts: add the column to the table
+dueDate: column.text(),
+
+# 2. create the pair
+bun run db:new add-due-date
+# ✓ Created db/migrations/0002_add-due-date.sql
+# ✓ Created db/migrations/0002_add-due-date.down.sql
+
+-- 3. write db/migrations/0002_add-due-date.sql
+ALTER TABLE todos ADD COLUMN dueDate TEXT;
+-- and its reverse, db/migrations/0002_add-due-date.down.sql
+ALTER TABLE todos DROP COLUMN dueDate;
+
+# 4. apply it
+bun run db:migrate
+# ✓ Applied: 0002_add-due-date.sql`}</Code>
 
         <h3
           style={{
