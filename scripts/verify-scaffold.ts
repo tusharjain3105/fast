@@ -638,6 +638,7 @@ async function verify(mode: string, combo: Combo, port: number, home: string): P
     if (combo.db) {
       await expectCommand(app, "db:migrate", ["bun", fast, "db:migrate"], appDir, env);
       await expectCommand(app, "db:seed", ["bun", fast, "db:seed"], appDir, env);
+      await checkAddColumn(app, combo, appDir, fast, env);
     }
     await serveAndCheck(app, "dev", appDir, ["dev"], port, combo, env);
     // Again after `fast dev`, which rewrites .fast/ from the routes it served.
@@ -675,6 +676,89 @@ async function verify(mode: string, combo: Combo, port: number, home: string): P
       console.log(`  kept ${appDir}`);
     }
   }
+}
+
+// PRD-54 FR4: the add-a-column steps the README and docs give, run as a developer would.
+// The column goes in after `after`, a line every app of that kind has in db/index.ts.
+const ADD_COLUMN = {
+  template: {
+    table: "todos",
+    after: "title: column.text().notNull(),",
+    insert: '{ title: "Verify the walkthrough", dueDate: "2027-04-15" }',
+  },
+  blog: {
+    table: "articles",
+    after: "body: column.text().notNull(),",
+    insert:
+      '{ slug: "verify-walkthrough", title: "Verify", body: "b", status: "draft", author: "A", ' +
+      'likes: 0, createdAt: new Date(), dueDate: "2027-04-15" }',
+  },
+};
+
+async function checkAddColumn(
+  app: string,
+  combo: Combo,
+  appDir: string,
+  fast: string,
+  env: Record<string, string>,
+): Promise<void> {
+  const spec = combo.starter === "blog" ? ADD_COLUMN.blog : ADD_COLUMN.template;
+  const step = (name: string): string => `add a column: ${name}`;
+  const indexPath = join(appDir, "db", "index.ts");
+  const source = readFileSync(indexPath, "utf8");
+  const lines = source.split("\n");
+  const at = lines.findIndex((line) => line.trim() === spec.after);
+  if (!record(app, step(`db/index.ts declares ${spec.table}`), at !== -1)) return;
+  const indent = /^\s*/.exec(lines[at] ?? "")?.[0] ?? "";
+  lines.splice(at + 1, 0, `${indent}dueDate: column.text(),`);
+  writeFileSync(indexPath, lines.join("\n"));
+
+  const migrationsDir = join(appDir, "db", "migrations");
+  const highest = Math.max(
+    0,
+    ...readdirSync(migrationsDir).map((file) => Number(/^(\d+)_/.exec(file)?.[1] ?? 0)),
+  );
+  const stem = `${String(highest + 1).padStart(4, "0")}_add-due-date`;
+  const created = await sh(["bun", fast, "db:new", "add-due-date"], appDir, env);
+  const upPath = join(migrationsDir, `${stem}.sql`);
+  const downPath = join(migrationsDir, `${stem}.down.sql`);
+  const madePair =
+    created.code === 0 &&
+    created.output.includes(`db/migrations/${stem}.sql`) &&
+    created.output.includes(`db/migrations/${stem}.down.sql`) &&
+    existsSync(upPath) &&
+    existsSync(downPath);
+  if (!record(app, step(`db:new creates ${stem}`), madePair, madePair ? "" : created.output.trim()))
+    return;
+
+  writeFileSync(
+    upPath,
+    `${readFileSync(upPath, "utf8")}ALTER TABLE ${spec.table} ADD COLUMN dueDate TEXT;\n`,
+  );
+  writeFileSync(
+    downPath,
+    `${readFileSync(downPath, "utf8")}ALTER TABLE ${spec.table} DROP COLUMN dueDate;\n`,
+  );
+  const migrated = await sh(["bun", fast, "db:migrate"], appDir, env);
+  const applied =
+    migrated.code === 0 &&
+    migrated.output.includes(`Applied: ${stem}.sql`) &&
+    !migrated.output.includes("has changes the database does not");
+  if (!record(app, step("db:migrate applies it"), applied, applied ? "" : migrated.output.trim()))
+    return;
+
+  const script =
+    'import db from "./db/index.ts";' +
+    `const row = db.${spec.table}.insert(${spec.insert});` +
+    `console.log(JSON.stringify(db.${spec.table}.findOne({ id: row.id })?.dueDate));`;
+  const readBack = await sh(["bun", "-e", script], appDir, env);
+  const value = readBack.output.trim().split("\n").at(-1) ?? "";
+  record(
+    app,
+    step("insert through the app's db and read it back"),
+    readBack.code === 0 && value === '"2027-04-15"',
+    readBack.code === 0 ? `read ${value}` : readBack.output.trim(),
+  );
 }
 
 /** The modes `fast build`'s route table gives, by route. */

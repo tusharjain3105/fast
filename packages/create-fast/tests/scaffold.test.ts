@@ -348,6 +348,23 @@ describe("create-fast: --db", () => {
     // Uses the @fast/core createDb shape (Studio + `fast db:*` compatible).
     expect(readFileSync(join(appDir, "db/index.ts"), "utf8")).toContain("createDb");
   });
+
+  // PRD-54 FR4: the add-a-column steps are where a developer changing the schema looks.
+  it("db/index.ts points to the add-a-column steps in the README", () => {
+    const index = readFileSync(join(appDir, "db/index.ts"), "utf8");
+    expect(index).toContain("bun run db:new");
+    expect(index).toContain("README.md");
+  });
+
+  it("the README walks through adding a column with db:new and db:migrate", () => {
+    const readme = readFileSync(join(appDir, "README.md"), "utf8");
+    const section = readme.slice(readme.indexOf("### Add a column"));
+    expect(section).toContain("db/index.ts");
+    expect(section).toContain("bun run db:new add-due-date");
+    expect(section).toContain("ALTER TABLE todos ADD COLUMN dueDate TEXT;");
+    expect(section).toContain("ALTER TABLE todos DROP COLUMN dueDate;");
+    expect(section).toContain("bun run db:migrate");
+  });
 });
 
 // ---------------------------------------------------------------------------

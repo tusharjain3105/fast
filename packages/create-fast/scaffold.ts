@@ -265,6 +265,15 @@ function readme(
         "```bash\nbun run db:migrate     # apply pending db/migrations/*.sql files\nbun run db:new <name>  # create the next migration pair: NNNN_<name>.sql and .down.sql\nbun run db:push        # add tables and columns declared in db/index.ts (development)\nbun run db:seed        # run db/seed.ts\n```",
         "`db:migrate` runs only the SQL files in `db/migrations/`. `db:push` applies `db/index.ts` itself: after adding a table or column there, run it, or write a migration.",
         "`/todos` reads and writes the database through server functions in `server/todos.server.ts`, with the typed table API (`db.todos.find()`, `db.todos.insert()`) that `db/index.ts` declares. Explore the schema and run queries in Studio's Database panel.",
+        [
+          "### Add a column",
+          "For a database other people or production use, the change is a migration. A due date on todos, for example:",
+          "1. Add the column to the table in `db/index.ts`: `dueDate: column.text(),`",
+          "2. Create the migration pair:\n\n   ```bash\n   bun run db:new add-due-date   # db/migrations/0002_add-due-date.sql and .down.sql\n   ```",
+          "3. Write the change in the `.sql` file and its reverse in the `.down.sql` file:\n\n   ```sql\n   ALTER TABLE todos ADD COLUMN dueDate TEXT;\n   ```\n\n   ```sql\n   ALTER TABLE todos DROP COLUMN dueDate;\n   ```",
+          "4. Apply it:\n\n   ```bash\n   bun run db:migrate\n   ```",
+          "`db/index.ts` and the migrations describe the same tables: change both, and `db:migrate` says when they drift apart. `db.todos.insert({ title, dueDate })` then type-checks, and `bunx fast db:rollback` runs the `.down.sql`.",
+        ].join("\n\n"),
       ].join("\n\n"),
     );
   }
