@@ -993,11 +993,13 @@ export default function Page() {
       await import("../../core/src/ssr/render");
     const {
       apiResponse,
+      bunMatchFor,
       bunRoutePattern,
       decideApi,
       isStaticPattern,
       isThenable,
       listFiles,
+      paramsFromBun,
       patternsOverlap,
       plainPathname,
       planPath,
@@ -5153,6 +5155,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
         if (get !== undefined && entry.methods.HEAD === undefined) handlers.set("HEAD", get);
         if (handlers.size === 0) return null;
         const planned = routeFor(null, null);
+        const bunMatch = bunMatchFor(entry.path);
         // A request with no body to read, its pathname read straight from the URL where the
         // parser would give the same one: the context parses the URL only if the handler
         // reads it, as a static path's does (PRD-153).
@@ -5165,6 +5168,13 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
           const segments = pathSegments(pathname);
           const params = segments === null ? null : matchSegments(entry.path, segments);
           if (params === null) return null;
+          return answerMatched(req, params, handler);
+        }
+        function answerMatched(
+          req: Request,
+          params: RouteParams,
+          handler: ApiHandler,
+        ): Response | Promise<Response> {
           const run = (): Response | Promise<Response> => {
             try {
               return settleApi(
@@ -5184,6 +5194,18 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
           if (direct === undefined || routes !== pages) return planned(req, server);
           const bodiless =
             !direct[3] || Object.is(req.method, "GET") || Object.is(req.method, "HEAD");
+          // Bun's own params, where they are provably Fast's: no URL read at all (PRD-153).
+          const fromBun =
+            bodiless && bunMatch !== null
+              ? paramsFromBun(
+                  bunMatch,
+                  (req as Request & { params?: Record<string, string> }).params,
+                  req.headers.get("host"),
+                )
+              : null;
+          if (fromBun !== null && !isFrameworkPath(fromBun.pathname)) {
+            return answerMatched(req, fromBun.params, direct[2]);
+          }
           const plain = bodiless ? plainPathname(req.url) : null;
           if (plain !== null) return answerUnparsed(req, plain, direct[2]) ?? planned(req, server);
           const url = new URL(req.url);

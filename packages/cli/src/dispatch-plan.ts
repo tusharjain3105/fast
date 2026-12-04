@@ -194,7 +194,18 @@ const NAMED_HOST = /^(?:[a-z0-9-]+\.)*[a-z][a-z0-9-]*$/i;
 const DOTTED_QUAD =
   /^(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/;
 
+// A server sees the same Host on nearly every request: the last verdict is kept for it.
+let lastAuthority: string | undefined;
+let lastAuthorityPlain = false;
+
 function isPlainAuthority(authority: string): boolean {
+  if (Object.is(authority, lastAuthority)) return lastAuthorityPlain;
+  lastAuthorityPlain = checkAuthority(authority);
+  lastAuthority = authority;
+  return lastAuthorityPlain;
+}
+
+function checkAuthority(authority: string): boolean {
   const colon = authority.lastIndexOf(":");
   const host = colon === -1 ? authority : authority.slice(0, colon);
   if (colon !== -1) {
@@ -219,4 +230,63 @@ export function plainPathname(url: string): string | null {
   const path = query === -1 ? url.slice(start) : url.slice(start, query);
   if (!PLAIN_PATH.test(path) || DOT_SEGMENT.test(path)) return null;
   return path;
+}
+
+/** How a `:param` pattern's params are read from Bun's match of its bunRoutePattern key. */
+export interface BunMatch {
+  /** Each param's name in the pattern and its key in Bun's `req.params`. */
+  names: readonly (readonly [string, string])[];
+  /** The pattern's segments; a param's is null. */
+  segments: readonly (string | null)[];
+}
+
+/** Null for a pattern with a catch-all or no param, which Bun's params cannot stand for. */
+export function bunMatchFor(pattern: string): BunMatch | null {
+  if (bunRoutePattern(pattern) === null) return null;
+  const names: [string, string][] = [];
+  const segments: (string | null)[] = [];
+  for (const [index, segment] of pattern.split("/").filter(Boolean).entries()) {
+    if (segment.startsWith("*")) return null;
+    if (segment.startsWith(":")) {
+      names.push([segment.slice(1), `p${index}`]);
+      segments.push(null);
+      continue;
+    }
+    segments.push(segment);
+  }
+  return names.length === 0 ? null : { names, segments };
+}
+
+// RFC 3986 unreserved characters: a value of only these decodes from nothing the URL parser
+// encodes, rewrites or cuts off, so Bun's decoding and Fast's agree on it.
+const UNRESERVED_VALUE = /^[A-Za-z0-9\-._~]+$/;
+
+/**
+ * The params (and pathname) Fast's matcher reads for a request Bun routed to this match's
+ * pattern, taken from Bun's own `req.params` without reading the URL (PRD-153). Null where
+ * they could differ, which the caller answers by parsing the URL as before: a Host the URL
+ * parser could refuse (Bun's `req.url` is then not absolute), and any value with a character
+ * outside the unreserved set or a dot segment (Bun keeps `..`, the parser resolves it). Bun
+ * matches static segments as written, so with every value unreserved the raw path is the
+ * pathname the parser gives.
+ */
+export function paramsFromBun(
+  match: BunMatch,
+  bunParams: Record<string, string> | undefined,
+  host: string | null,
+): { params: RouteParams; pathname: string } | null {
+  if (bunParams === undefined || host === null || !isPlainAuthority(host)) return null;
+  const params: RouteParams = {};
+  for (const [name, key] of match.names) {
+    const value = bunParams[key];
+    if (value === undefined || !UNRESERVED_VALUE.test(value)) return null;
+    if (Object.is(value, ".") || Object.is(value, "..")) return null;
+    params[name] = value;
+  }
+  let pathname = "";
+  let param = 0;
+  for (const segment of match.segments) {
+    pathname += `/${segment ?? (params[match.names[param++]?.[0] ?? ""] as string)}`;
+  }
+  return { params, pathname };
 }

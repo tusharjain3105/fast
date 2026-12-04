@@ -5,11 +5,13 @@ import { join } from "node:path";
 import { matchPath } from "../../core/src/router/match-path";
 import {
   apiResponse,
+  bunMatchFor,
   bunRoutePattern,
   decideApi,
   isStaticPattern,
   isThenable,
   listFiles,
+  paramsFromBun,
   patternsOverlap,
   plainPathname,
   planPath,
@@ -424,5 +426,85 @@ describe("plainPathname(): the URL parser's pathname, or null when it could diff
       }
     }
     expect(checked).toBeGreaterThan(300);
+  });
+});
+
+describe("paramsFromBun(): Bun's own match, where Fast's matcher would give the same params", () => {
+  const users = bunMatchFor("/users/:id");
+  const nested = bunMatchFor("/a/:x/b/:y");
+
+  it("names each param by the key bunRoutePattern gives Bun; a catch-all has none", () => {
+    expect(bunRoutePattern("/a/:x/b/:y")).toBe("/a/:p1/b/:p3");
+    expect(nested?.names).toEqual([
+      ["x", "p1"],
+      ["y", "p3"],
+    ]);
+    expect(bunMatchFor("/docs/*rest")).toBeNull();
+    expect(bunMatchFor("/docs/:id/*")).toBeNull();
+  });
+
+  it("reads unreserved values under a plain Host, fresh per call, with the pathname", () => {
+    if (users === null || nested === null) throw new Error("no match");
+    const first = paramsFromBun(users, { p1: "42" }, "localhost:3000");
+    expect(first).toEqual({ params: { id: "42" }, pathname: "/users/42" });
+    expect(paramsFromBun(users, { p1: "42" }, "localhost:3000")?.params).not.toBe(first?.params);
+    expect(paramsFromBun(nested, { p1: "A-z_0.9~", p3: "2" }, "127.0.0.1")).toEqual({
+      params: { x: "A-z_0.9~", y: "2" },
+      pathname: "/a/A-z_0.9~/b/2",
+    });
+  });
+
+  it("refuses any value the URL parser or Fast's decoding could read otherwise", () => {
+    if (users === null) throw new Error("no match");
+    const values = ["", ".", "..", "a/b", "%", "%41", "a b", "a#b", "a+b", "a\\b", "é", "a?b"];
+    for (const value of values) {
+      expect([value, paramsFromBun(users, { p1: value }, "localhost")]).toEqual([value, null]);
+    }
+    expect(paramsFromBun(users, undefined, "localhost")).toBeNull();
+    expect(paramsFromBun(users, {}, "localhost")).toBeNull();
+  });
+
+  it("refuses a Host the URL parser could refuse or rewrite", () => {
+    if (users === null) throw new Error("no match");
+    const hosts = [
+      null,
+      "",
+      "ex ample",
+      "localhost, a",
+      "a/b",
+      "user@a",
+      "a:99999",
+      "[::1]",
+      "999.1.1.1",
+      "xn--a",
+    ];
+    for (const host of hosts) {
+      expect([host, paramsFromBun(users, { p1: "7" }, host)]).toEqual([host, null]);
+    }
+    // The last Host's verdict is kept: alternating Hosts still get their own.
+    expect(paramsFromBun(users, { p1: "7" }, "localhost")).not.toBeNull();
+    expect(paramsFromBun(users, { p1: "7" }, "ex ample")).toBeNull();
+    expect(paramsFromBun(users, { p1: "7" }, "localhost")).not.toBeNull();
+  });
+
+  it("never disagrees with the URL parser and matchPath over generated values", () => {
+    const pieces = ["a", "Z", "7", ".", "-", "_", "~", "%", "/", "#", "?", " ", "+", "é", "\\"];
+    const pattern = "/users/:id/posts/:post";
+    const match = bunMatchFor(pattern);
+    if (match === null) throw new Error("no match");
+    let accepted = 0;
+    for (const a of pieces) {
+      for (const b of pieces) {
+        for (const c of ["", ".", "x"]) {
+          const value = a + b + c;
+          const read = paramsFromBun(match, { p1: value, p3: `${c}q` }, "localhost");
+          if (read === null) continue;
+          accepted++;
+          const { pathname } = new URL(`http://localhost${read.pathname}`);
+          expect(matchPath(pattern, pathname)).toEqual(read.params);
+        }
+      }
+    }
+    expect(accepted).toBeGreaterThan(100);
   });
 });

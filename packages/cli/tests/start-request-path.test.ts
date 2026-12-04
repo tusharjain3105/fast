@@ -244,7 +244,8 @@ async function raw(
   headers: Record<string, string> = {},
   body?: string,
 ): Promise<Wire> {
-  const lines = [`${method} ${path} HTTP/1.1`, "Host: localhost", "Connection: close"];
+  const host = "Host" in headers ? [] : ["Host: localhost"];
+  const lines = [`${method} ${path} HTTP/1.1`, ...host, "Connection: close"];
   for (const [name, value] of Object.entries(headers)) lines.push(`${name}: ${value}`);
   // A chunked body is framed by the caller and carries no length.
   if (body !== undefined && !("Transfer-Encoding" in headers))
@@ -413,6 +414,36 @@ for (const kind of ["bare", "batteries", "sockets"] as const) {
       }
       const odd = await raw(server.port, "GET", "/q/a%20b?z=1", { Host: "LocalHost:80" });
       expect(odd.body).toBe('{"id":"a b","query":{"z":"1"},"path":"/q/a%20b"}');
+    });
+
+    it("GET /users/:id: where Bun's own match decodes differently, Fast's answer stands", async () => {
+      // Bun routes each of these to /users/:id with a param the URL parser and Fast's
+      // matcher read otherwise: a dot segment, an escaped slash or percent, a fragment.
+      const cases: [string, number, string | null][] = [
+        ["/users/..", 404, null],
+        ["/users/.", 404, null],
+        ["/users/%2e%2e", 404, null],
+        ["/users/a%2Fb", 200, '{"id":"a/b!"}'],
+        ["/users/%25", 200, '{"id":"%!"}'],
+        ["/users/%7e", 200, '{"id":"~!"}'],
+        ["/users/a+b", 200, '{"id":"a+b!"}'],
+        ["/users/a#b", 200, '{"id":"a!"}'],
+        ["/users/A-z_0.9~", 200, '{"id":"A-z_0.9~!"}'],
+      ];
+      for (const [path, status, body] of cases) {
+        const res = await raw(server.port, "GET", path);
+        expect([path, res.status]).toEqual([path, status]);
+        if (body !== null) expect([path, res.body]).toEqual([path, body]);
+      }
+    });
+
+    it("GET /users/:id: the Host decides the URL a handler reads, not the request target", async () => {
+      const absolute = await raw(server.port, "GET", "http://elsewhere.test/q/7");
+      expect(absolute.body).toBe('{"id":"7","query":{},"path":"/q/7"}');
+      expect((await raw(server.port, "GET", "/users/7", { Host: "a_b" })).body).toBe('{"id":"7!"}');
+      // A Host the URL parser refuses: the URL cannot be built, a 500 as before.
+      const refused = await raw(server.port, "GET", "/users/7", { Host: "ex ample" });
+      expect(refused.status).toBe(500);
     });
 
     it("GET /shop/*: of two patterns matching one path, the table's first answers", async () => {
