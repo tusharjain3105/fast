@@ -3,7 +3,7 @@ import { join } from "node:path";
 // SQLite database for the blog - @fast/core createDb ({ _db, _config }), the shape
 // Fast Studio's Database panel and the `fast db:*` commands understand. Each table is also
 // a typed API (db.articles.find(), db.users.insert()); the tables come from db/migrations/,
-// so a change here goes in a new migration too.
+// so a change here goes in a new migration too (`bun run db:new <name>` creates the pair).
 // The times are column.timestamp(): stored as ISO 8601 text, as before, and a Date is
 // accepted on write.
 import { column, createDb, table } from "@fast/core/server";

@@ -220,6 +220,18 @@ describe("starters - blog layout", () => {
   });
 });
 
+// PRD-54: every db command the CLI has runs as `bun run db:<name>` in the blog too.
+describe("starters - blog db scripts", () => {
+  it("lists db:new beside db:migrate and db:seed, and names it in the README", () => {
+    const blogDir = join(REPO_ROOT, "apps/starters/blog");
+    const { scripts } = JSON.parse(readFileSync(join(blogDir, "package.json"), "utf8")) as {
+      scripts: Record<string, string>;
+    };
+    expect(scripts["db:new"]).toBe("fast db:new");
+    expect(readFileSync(join(blogDir, "README.md"), "utf8")).toContain("bun run db:new");
+  });
+});
+
 describe("starters - blog pages use the v0.4 idioms", () => {
   const routesDir = join(REPO_ROOT, "apps/starters/blog/routes");
   const pages = [

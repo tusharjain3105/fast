@@ -1,6 +1,14 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -9,6 +17,7 @@ import {
   applySchema,
   CLIError,
   dbMigrate,
+  dbNew,
   dbPush,
   dbRollback,
   dbSeed,
@@ -868,9 +877,9 @@ export default function(db: Database) {
 // ---------------------------------------------------------------------------
 const CLI_ENTRY = join(import.meta.dir, "..", "src", "index.ts");
 
-function runCli(args: string[]): { exitCode: number; stdout: string } {
-  const proc = Bun.spawnSync(["bun", CLI_ENTRY, ...args], { cwd: tmpDir });
-  return { exitCode: proc.exitCode, stdout: proc.stdout.toString() };
+function runCli(args: string[], cwd = tmpDir): { exitCode: number; stdout: string } {
+  const proc = Bun.spawnSync(["bun", CLI_ENTRY, ...args], { cwd });
+  return { exitCode: proc.exitCode, stdout: `${proc.stdout.toString()}${proc.stderr.toString()}` };
 }
 
 describe("db:studio: removed", () => {
@@ -883,9 +892,161 @@ describe("db:studio: removed", () => {
   it("db help lists the remaining commands and not db:studio", () => {
     const result = runCli(["db"]);
     expect(result.exitCode).toBe(0);
-    for (const name of ["db:push", "db:migrate", "db:rollback", "db:seed"]) {
+    for (const name of ["db:new", "db:push", "db:migrate", "db:rollback", "db:seed"]) {
       expect(result.stdout).toContain(name);
     }
     expect(result.stdout).not.toContain("db:studio");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// PRD-54 FR2: db:new creates the next numbered migration pair
+// ---------------------------------------------------------------------------
+describe("db:new: the next migration pair", () => {
+  function migrationsDir(): string {
+    return join(tmpDir, "db", "migrations");
+  }
+
+  function quietly<T>(fn: () => T): T {
+    const original = console.log;
+    console.log = () => {};
+    try {
+      return fn();
+    } finally {
+      console.log = original;
+    }
+  }
+
+  it("starts at 0001 when db/migrations has no migrations", () => {
+    mkdirSync(migrationsDir());
+    const created = quietly(() => dbNew({ projectRoot: tmpDir, name: "create-todos" }));
+    expect(created).toEqual({
+      up: join(migrationsDir(), "0001_create-todos.sql"),
+      down: join(migrationsDir(), "0001_create-todos.down.sql"),
+    });
+    expect(readdirSync(migrationsDir()).sort()).toEqual([
+      "0001_create-todos.down.sql",
+      "0001_create-todos.sql",
+    ]);
+  });
+
+  it("numbers after the highest existing migration, not the count of files", () => {
+    mkdirSync(migrationsDir());
+    for (const file of ["0001_init.sql", "0001_init.down.sql", "0007_tags.sql", "notes.txt"]) {
+      writeFileSync(join(migrationsDir(), file), "");
+    }
+    const created = quietly(() => dbNew({ projectRoot: tmpDir, name: "add-due-date" }));
+    expect(created.up).toBe(join(migrationsDir(), "0008_add-due-date.sql"));
+    expect(created.down).toBe(join(migrationsDir(), "0008_add-due-date.down.sql"));
+  });
+
+  it("reads numbers with fewer than four digits and still writes four", () => {
+    mkdirSync(migrationsDir());
+    writeFileSync(join(migrationsDir(), "002_add_posts.sql"), "");
+    const created = quietly(() => dbNew({ projectRoot: tmpDir, name: "x" }));
+    expect(created.up).toBe(join(migrationsDir(), "0003_x.sql"));
+  });
+
+  it("creates db/migrations when db/ exists without it", () => {
+    const created = quietly(() => dbNew({ projectRoot: tmpDir, name: "init" }));
+    expect(existsSync(created.up)).toBe(true);
+    expect(existsSync(created.down)).toBe(true);
+  });
+
+  it("writes one comment line in each file and nothing else", () => {
+    const created = quietly(() => dbNew({ projectRoot: tmpDir, name: "add-due-date" }));
+    for (const path of [created.up, created.down]) {
+      const lines = readFileSync(path, "utf8").trimEnd().split("\n");
+      expect(lines).toHaveLength(1);
+      expect(lines[0]?.startsWith("-- ")).toBe(true);
+    }
+  });
+
+  it("prints both paths", () => {
+    const lines: string[] = [];
+    const original = console.log;
+    console.log = (...args: unknown[]) => lines.push(args.join(" "));
+    try {
+      dbNew({ projectRoot: tmpDir, name: "add-due-date" });
+    } finally {
+      console.log = original;
+    }
+    const output = lines.join("\n");
+    expect(output).toContain(join("db", "migrations", "0001_add-due-date.sql"));
+    expect(output).toContain(join("db", "migrations", "0001_add-due-date.down.sql"));
+  });
+
+  // Recording an unwritten migration as applied would skip the SQL written into it later.
+  it("db:migrate refuses the new migration until it has SQL, and records nothing", async () => {
+    quietly(() => dbNew({ projectRoot: tmpDir, name: "add-due-date" }));
+    const dbPath = join(tmpDir, "test.db");
+    await expect(dbMigrate({ dbPath, migrationsDir: migrationsDir() })).rejects.toThrow(
+      "0001_add-due-date.sql has no SQL yet",
+    );
+    expect(getAppliedMigrations(new Database(dbPath))).toEqual([]);
+  });
+
+  it("the pair applies and rolls back once the SQL is written", async () => {
+    const created = quietly(() => dbNew({ projectRoot: tmpDir, name: "create-tags" }));
+    writeFileSync(
+      created.up,
+      `${readFileSync(created.up, "utf8")}CREATE TABLE tags (id INTEGER);\n`,
+    );
+    const dbPath = join(tmpDir, "test.db");
+    await dbMigrate({ dbPath, migrationsDir: migrationsDir() });
+    expect(getAppliedMigrations(new Database(dbPath))).toEqual(["0001_create-tags.sql"]);
+    await expect(dbRollback({ dbPath, migrationsDir: migrationsDir() })).rejects.toThrow(
+      "0001_create-tags.down.sql has no SQL yet",
+    );
+    writeFileSync(created.down, "DROP TABLE tags;\n");
+    await dbRollback({ dbPath, migrationsDir: migrationsDir() });
+    expect(getAppliedMigrations(new Database(dbPath))).toEqual([]);
+  });
+
+  for (const name of ["AddDueDate", "add_due_date", "add due date", "-add", "add-", "add--date"]) {
+    it(`refuses "${name}": not kebab-case`, () => {
+      expect(() => dbNew({ projectRoot: tmpDir, name })).toThrow(/kebab-case/);
+      expect(existsSync(migrationsDir())).toBe(false);
+    });
+  }
+
+  it("refuses a missing name with the usage", () => {
+    expect(() => dbNew({ projectRoot: tmpDir, name: undefined })).toThrow(/fast db:new <name>/);
+  });
+
+  it("refuses an app with no db/ folder and creates nothing", () => {
+    rmSync(join(tmpDir, "db"), { recursive: true });
+    expect(() => dbNew({ projectRoot: tmpDir, name: "add-due-date" })).toThrow(CLIError);
+    expect(() => dbNew({ projectRoot: tmpDir, name: "add-due-date" })).toThrow(/no db\/ folder/);
+    expect(existsSync(join(tmpDir, "db"))).toBe(false);
+  });
+});
+
+describe("db:new: the command", () => {
+  it("creates the pair and prints both paths", () => {
+    const result = runCli(["db:new", "add-due-date"]);
+    expect(result.exitCode).toBe(0);
+    expect(result.stdout).toContain(join("db", "migrations", "0001_add-due-date.sql"));
+    expect(result.stdout).toContain(join("db", "migrations", "0001_add-due-date.down.sql"));
+    expect(existsSync(join(tmpDir, "db", "migrations", "0001_add-due-date.sql"))).toBe(true);
+  });
+
+  it("exits 1 on a name that is not kebab-case", () => {
+    const result = runCli(["db:new", "AddDueDate"]);
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout).toContain("kebab-case");
+  });
+
+  it("exits 1 without a name", () => {
+    const result = runCli(["db:new"]);
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout).toContain("fast db:new <name>");
+  });
+
+  it("exits 1 in an app with no db/ folder", () => {
+    rmSync(join(tmpDir, "db"), { recursive: true });
+    const result = runCli(["db:new", "add-due-date"]);
+    expect(result.exitCode).toBe(1);
+    expect(result.stdout).toContain("no db/ folder");
   });
 });

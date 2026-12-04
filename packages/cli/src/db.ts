@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
-import { existsSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { join, relative } from "node:path";
 
 import type { ColumnReference, DbInstance, TableDef } from "@fast/core/server";
 import kleur from "kleur";
@@ -274,6 +274,14 @@ export async function dbMigrate(opts: {
   }
 }
 
+// A file fresh from db:new holds only a comment. SQLite refuses it with "no valid SQL
+// statement"; worse, recording it as applied would skip the SQL written into it later.
+function requireStatements(filename: string, sql: string): void {
+  const withoutComments = sql.replace(/--[^\n]*/g, "").replace(/\/\*[\s\S]*?\*\//g, "");
+  if (withoutComments.replace(/[\s;]/g, "") !== "") return;
+  throw new CLIError(`${filename} has no SQL yet: write the change in it, then run this again`);
+}
+
 async function applyPendingMigrations(db: Database, migrationsDir: string): Promise<void> {
   const applied = new Set(getAppliedMigrations(db));
 
@@ -291,6 +299,7 @@ async function applyPendingMigrations(db: Database, migrationsDir: string): Prom
 
   for (const filename of pending) {
     const sql = await Bun.file(join(migrationsDir, filename)).text();
+    requireStatements(filename, sql);
     // Apply migration and record it inside a single transaction for atomicity.
     db.transaction(() => {
       db.exec(sql);
@@ -301,6 +310,55 @@ async function applyPendingMigrations(db: Database, migrationsDir: string): Prom
     })();
     console.log(kleur.green(`✓ Applied: ${filename}`));
   }
+}
+
+// ---------------------------------------------------------------------------
+// db:new
+// ---------------------------------------------------------------------------
+
+const KEBAB_CASE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+// The highest NNNN_ prefix in the folder, not the file count: numbers can have gaps, and
+// a .down.sql shares its up migration's number.
+function nextMigrationNumber(migrationsDir: string): string {
+  let highest = 0;
+  for (const file of readdirSync(migrationsDir)) {
+    const match = /^(\d+)_.*\.sql$/.exec(file);
+    if (match !== null) highest = Math.max(highest, Number(match[1]));
+  }
+  return String(highest + 1).padStart(4, "0");
+}
+
+export function dbNew(opts: { projectRoot: string; name: string | undefined }): {
+  up: string;
+  down: string;
+} {
+  const { projectRoot, name } = opts;
+  if (name === undefined || name === "") {
+    throw new CLIError("Usage: fast db:new <name>, a kebab-case name such as add-due-date");
+  }
+  if (!KEBAB_CASE.test(name)) {
+    throw new CLIError(
+      `"${name}" is not kebab-case: use lowercase letters, digits and single hyphens, ` +
+        "such as add-due-date",
+    );
+  }
+  const dbDir = join(projectRoot, "db");
+  if (!existsSync(dbDir)) {
+    throw new CLIError(
+      `There is no db/ folder in ${projectRoot}: run db:new from an app with a database`,
+    );
+  }
+  const migrationsDir = join(dbDir, "migrations");
+  mkdirSync(migrationsDir, { recursive: true });
+  const stem = `${nextMigrationNumber(migrationsDir)}_${name}`;
+  const up = join(migrationsDir, `${stem}.sql`);
+  const down = join(migrationsDir, `${stem}.down.sql`);
+  writeFileSync(up, `-- ${stem}: applied by \`fast db:migrate\`. Keep db/index.ts in step.\n`);
+  writeFileSync(down, `-- ${stem}: run by \`fast db:rollback\` to undo ${stem}.sql.\n`);
+  console.log(kleur.green(`✓ Created ${relative(projectRoot, up)}`));
+  console.log(kleur.green(`✓ Created ${relative(projectRoot, down)}`));
+  return { up, down };
 }
 
 // ---------------------------------------------------------------------------
@@ -326,6 +384,7 @@ export async function dbRollback(opts: { dbPath: string; migrationsDir: string }
   }
 
   const sql = await Bun.file(downPath).text();
+  requireStatements(downFile, sql);
   db.transaction(() => {
     db.exec(sql);
     db.run("DELETE FROM _migrations WHERE filename = ?", [last]);

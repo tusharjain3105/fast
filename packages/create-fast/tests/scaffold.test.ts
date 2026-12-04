@@ -1067,6 +1067,7 @@ describe("create-fast: the commands it prints are runnable", () => {
       build: "fast build",
       start: "fast start",
       "db:migrate": "fast db:migrate",
+      "db:new": "fast db:new",
       "db:push": "fast db:push",
       "db:seed": "fast db:seed",
       upgrade: "fast upgrade",
@@ -1087,6 +1088,7 @@ describe("create-fast: the commands it prints are runnable", () => {
     await runScaffold(dir, "app");
     const { scripts } = JSON.parse(readFileSync(join(dir, "app", "package.json"), "utf8"));
     expect(scripts["db:migrate"]).toBeUndefined();
+    expect(scripts["db:new"]).toBeUndefined();
     expect(scripts["db:push"]).toBeUndefined();
     expect(scripts["db:seed"]).toBeUndefined();
   });

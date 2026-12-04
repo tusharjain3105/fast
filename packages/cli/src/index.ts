@@ -7476,7 +7476,7 @@ ${embeddedAppSource({
     break;
   }
   // -----------------------------------------------------------------------
-  // fast db:push / db:migrate / db:rollback / db:seed
+  // fast db:new / db:push / db:migrate / db:rollback / db:seed
   // -----------------------------------------------------------------------
   case "upgrade": {
     await runUpgrade(positionals[1] ?? process.cwd());
@@ -7608,6 +7608,20 @@ ${embeddedAppSource({
     break;
   }
 
+  case "db:new": {
+    const { dbNew, CLIError } = await import("./db");
+    try {
+      dbNew({ projectRoot: process.cwd(), name: positionals[1] });
+    } catch (err) {
+      if (err instanceof CLIError) {
+        console.log(kleur.red(`Error: ${err.message}`));
+        process.exit(err.exitCode);
+      }
+      throw err;
+    }
+    break;
+  }
+
   case "db:push": {
     const { dbPush, CLIError } = await import("./db");
     try {
@@ -7684,6 +7698,7 @@ ${embeddedAppSource({
   case "db":
     console.log(kleur.magenta("\n🗄 Fast Database CLI\n"));
     console.log("Commands:");
+    console.log("  db:new       Create the next db/migrations/NNNN_<name>.sql and .down.sql pair");
     console.log("  db:push      Create missing tables and columns from db/index.ts (dev only)");
     console.log("  db:migrate   Apply pending db/migrations/*.sql files");
     console.log("  db:rollback  Revert the most recent migration");

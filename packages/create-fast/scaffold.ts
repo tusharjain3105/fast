@@ -83,7 +83,12 @@ export async function scaffoldBlank(o: BlankOptions): Promise<void> {
     build: "fast build",
     start: "fast start",
     ...(o.useDb
-      ? { "db:migrate": "fast db:migrate", "db:push": "fast db:push", "db:seed": "fast db:seed" }
+      ? {
+          "db:migrate": "fast db:migrate",
+          "db:new": "fast db:new",
+          "db:push": "fast db:push",
+          "db:seed": "fast db:seed",
+        }
       : {}),
     ...(o.release !== null ? { upgrade: "fast upgrade" } : {}),
   };
@@ -257,7 +262,7 @@ function readme(
     sections.push(
       [
         "## Database",
-        "```bash\nbun run db:migrate   # apply db/migrations/*.sql\nbun run db:push      # add tables and columns declared in db/index.ts (development)\nbun run db:seed      # seed data\n```",
+        "```bash\nbun run db:migrate     # apply pending db/migrations/*.sql files\nbun run db:new <name>  # create the next migration pair: NNNN_<name>.sql and .down.sql\nbun run db:push        # add tables and columns declared in db/index.ts (development)\nbun run db:seed        # run db/seed.ts\n```",
         "`db:migrate` runs only the SQL files in `db/migrations/`. `db:push` applies `db/index.ts` itself: after adding a table or column there, run it, or write a migration.",
         "`/todos` reads and writes the database through server functions in `server/todos.server.ts`, with the typed table API (`db.todos.find()`, `db.todos.insert()`) that `db/index.ts` declares. Explore the schema and run queries in Studio's Database panel.",
       ].join("\n\n"),

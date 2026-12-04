@@ -11,6 +11,10 @@ bun run db:seed      # an author and a few articles
 bun run dev          # http://localhost:3000, Studio at /__studio
 ```
 
+To change a table, add the column in `db/index.ts`, run `bun run db:new <name>` for the next
+`db/migrations/NNNN_<name>.sql` and `.down.sql` pair, write the `ALTER TABLE` and its reverse in
+them, and run `bun run db:migrate`.
+
 The seed creates a demo author: sign in with `demo@fast.dev` / `password123`. The first
 sign-in from a browser asks for a code emailed to that address; in development every email is
 printed in the terminal and saved in `.fast/outbox/`. `codes@fast.dev` and `otp@fast.dev` always sign in with a

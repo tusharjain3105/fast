@@ -9,6 +9,7 @@
     "start": "fast start",
     "types": "fast types",
     "db:migrate": "fast db:migrate",
+    "db:new": "fast db:new",
     "db:seed": "fast db:seed",
     "lint": "oxlint",
     "format": "bun fmt"
