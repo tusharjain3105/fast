@@ -8,6 +8,14 @@ in a collapsed Commits list. `bun run release` turns the Unreleased section into
 
 ## Unreleased
 
+## v0.4.4 (2026-12-04)
+
+<details><summary>Commits</summary>
+
+- feat(create-fast): sync templates with v0.4.3
+
+</details>
+
 ## v0.4.3 (2026-12-04)
 
 <details><summary>Commits</summary>
