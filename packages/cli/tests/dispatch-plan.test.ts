@@ -443,6 +443,17 @@ describe("paramsFromBun(): Bun's own match, where Fast's matcher would give the 
     expect(bunMatchFor("/docs/:id/*")).toBeNull();
   });
 
+  it("has none for a static segment the URL parser would encode or resolve", () => {
+    for (const pattern of ["/a^b/:id", "/{c}/:id", '/a"b/:id', "/a<b>/:id", "/a|b/:id"]) {
+      expect([pattern, bunMatchFor(pattern)]).toEqual([pattern, null]);
+    }
+    for (const pattern of ["/a`b/:id", "/./:id", "/../:id", "/é/:id", "/a\\b/:id"]) {
+      expect([pattern, bunMatchFor(pattern)]).toEqual([pattern, null]);
+    }
+    // "*" and ":" never reach here: bunRoutePattern leaves them out as Bun's route syntax.
+    expect(bunMatchFor("/a-b_c.d~e!$&'()+,;=@/:id")).not.toBeNull();
+  });
+
   it("reads unreserved values under a plain Host, fresh per call, with the pathname", () => {
     if (users === null || nested === null) throw new Error("no match");
     const first = paramsFromBun(users, { p1: "42" }, "localhost:3000");

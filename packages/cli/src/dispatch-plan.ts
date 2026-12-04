@@ -252,10 +252,22 @@ export function bunMatchFor(pattern: string): BunMatch | null {
       segments.push(null);
       continue;
     }
+    // Bun matches a static segment against the raw path, Fast against the parsed one: they
+    // agree only on a segment the URL parser leaves as written.
+    if (
+      !PARSER_KEEPS_SEGMENT.test(segment) ||
+      Object.is(segment, ".") ||
+      Object.is(segment, "..")
+    ) {
+      return null;
+    }
     segments.push(segment);
   }
   return names.length === 0 ? null : { names, segments };
 }
+
+// What the URL parser keeps unencoded in a path segment: unreserved and sub-delims, ":", "@".
+const PARSER_KEEPS_SEGMENT = /^[A-Za-z0-9\-._~!$&'()*+,;=:@]+$/;
 
 // RFC 3986 unreserved characters: a value of only these decodes from nothing the URL parser
 // encodes, rewrites or cuts off, so Bun's decoding and Fast's agree on it.

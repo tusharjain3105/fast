@@ -10,7 +10,7 @@
 // `--write-budget` records the measured routes' ratios in the budget.
 //
 // `--before main` adds a build of the same apps on that ref's packages to every route: its
-// column is this tree's saving against it, paired by round (negative is a regression).
+// column is this tree's CPU minus the ref's, paired by round (negative: this tree is cheaper).
 //
 // A route's stage cost is the paired saving of its ablation against the base build (cpu.ts).
 // The `aa` build is an identical copy: its saving is the method's noise on that route.

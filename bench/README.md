@@ -182,9 +182,10 @@ is a proxy for throughput, not a result. Output is saved to `bench/results/ledge
 
 - `--variants none`: the base build, the floor and Elysia only.
 - `--before <ref>`: adds a build of the same two apps on that git ref's `packages/` (for
-  example `main`), measured next to this tree in every round. Its column is this tree's saving
-  against it, paired by round: positive is faster than the ref, negative a regression. A perf
-  commit records this run, Elysia alongside.
+  example `main`), measured next to this tree in every round. Its column is this tree's CPU
+  per request minus the ref's, the median of the per-round differences: negative means this
+  tree is cheaper than the ref (-1.3 is 1.3 us saved), positive a regression. A perf commit
+  records this run, Elysia alongside.
 
 #### The CPU guard: `--guard`
 

@@ -25,6 +25,9 @@ const BARE: Record<string, string> = {
   "routes/q/[id].ts": `export function GET({ params, query, url }) { return { id: params.id, query, path: url.pathname }; }\n`,
   "routes/shop/[item].ts": `export function GET({ params }) { return { item: params.item }; }\n`,
   "routes/shop/[...rest].ts": `export function GET({ params }) { return { rest: params.rest }; }\n`,
+  // Static segments the URL parser percent-encodes: a raw request never matches them.
+  "routes/a^b/[id].ts": `export function GET({ params }) { return { caret: params.id }; }\n`,
+  "routes/{c}/[id].ts": `export function GET({ params }) { return { brace: params.id }; }\n`,
   "routes/echo.ts": `export function POST({ body }) { return body ?? { none: true }; }\n`,
   // Every unsafe method on one handler, and a pattern handler taking a body.
   "routes/item.ts":
@@ -434,6 +437,14 @@ for (const kind of ["bare", "batteries", "sockets"] as const) {
         const res = await raw(server.port, "GET", path);
         expect([path, res.status]).toEqual([path, status]);
         if (body !== null) expect([path, res.body]).toEqual([path, body]);
+      }
+    });
+
+    it("a static segment the URL parser encodes (^, {}) is matched against the parsed path", async () => {
+      // The parser reads /a^b/5 as /a%5Eb/5, which the pattern /a^b/:id does not match.
+      for (const path of ["/a^b/5", "/{c}/5", "/a%5Eb/5", "/%7Bc%7D/5"]) {
+        const res = await raw(server.port, "GET", path);
+        expect([path, res.status]).toEqual([path, 404]);
       }
     });
 
