@@ -16,6 +16,7 @@ import { column, createDb, sql, table, type TableDef } from "../../core/src/db";
 import {
   applySchema,
   CLIError,
+  compareMigrations,
   dbMigrate,
   dbNew,
   dbPush,
@@ -475,6 +476,31 @@ describe("db:migrate: pending migration application", () => {
     mkdirSync(migrationsDir, { recursive: true });
   });
 
+  // A string sort puts 0002_x before 001_init, so a new four-digit migration ran before the
+  // table it alters existed.
+  it("orders by number, so a four-digit migration runs after a legacy three-digit one", async () => {
+    writeFileSync(
+      join(migrationsDir, "001_init.sql"),
+      "CREATE TABLE users (id INTEGER PRIMARY KEY);",
+    );
+    writeFileSync(
+      join(migrationsDir, "0002_add-email.sql"),
+      "ALTER TABLE users ADD COLUMN email TEXT;",
+    );
+    writeFileSync(
+      join(migrationsDir, "10_add-name.sql"),
+      "ALTER TABLE users ADD COLUMN name TEXT;",
+    );
+
+    await dbMigrate({ dbPath, migrationsDir });
+
+    expect(getAppliedMigrations(new Database(dbPath))).toEqual([
+      "001_init.sql",
+      "0002_add-email.sql",
+      "10_add-name.sql",
+    ]);
+  });
+
   it("applies pending migrations in lexicographic order", async () => {
     writeFileSync(
       join(migrationsDir, "002_add_email.sql"),
@@ -899,6 +925,24 @@ describe("db:studio: removed", () => {
   });
 });
 
+describe("compareMigrations()", () => {
+  it("sorts by numeric prefix, then by the whole name", () => {
+    const names = ["0002_b.sql", "001_init.sql", "0002_a.sql", "notes.sql", "10_c.sql"];
+    expect(names.sort(compareMigrations)).toEqual([
+      "notes.sql",
+      "001_init.sql",
+      "0002_a.sql",
+      "0002_b.sql",
+      "10_c.sql",
+    ]);
+  });
+
+  it("matches a string sort for names of the same width", () => {
+    const names = ["0003_c.sql", "0001_a.sql", "0002_b.sql"];
+    expect([...names].sort(compareMigrations)).toEqual([...names].sort());
+  });
+});
+
 // ---------------------------------------------------------------------------
 // PRD-54 FR2: db:new creates the next numbered migration pair
 // ---------------------------------------------------------------------------
@@ -974,6 +1018,29 @@ describe("db:new: the next migration pair", () => {
     const output = lines.join("\n");
     expect(output).toContain(join("db", "migrations", "0001_add-due-date.sql"));
     expect(output).toContain(join("db", "migrations", "0001_add-due-date.down.sql"));
+  });
+
+  // A "--" inside a block comment is not a line comment: stripped in the wrong order, the
+  // block comment's closer is lost and its text counts as SQL.
+  for (const body of ["/* -- */\n", "/* a\n -- b */ ;\n", "-- one\n/* two */\n"]) {
+    it(`db:migrate refuses a migration of comments only: ${JSON.stringify(body)}`, async () => {
+      mkdirSync(migrationsDir());
+      writeFileSync(join(migrationsDir(), "0001_x.sql"), body);
+      const dbPath = join(tmpDir, "test.db");
+      await expect(dbMigrate({ dbPath, migrationsDir: migrationsDir() })).rejects.toThrow(
+        "0001_x.sql has no SQL yet",
+      );
+    });
+  }
+
+  it("a leftover .down.sql keeps its number, and nothing is overwritten", () => {
+    mkdirSync(migrationsDir());
+    writeFileSync(join(migrationsDir(), "0001_add-due-date.down.sql"), "DROP TABLE kept;\n");
+    const created = quietly(() => dbNew({ projectRoot: tmpDir, name: "add-due-date" }));
+    expect(created.up).toBe(join(migrationsDir(), "0002_add-due-date.sql"));
+    expect(readFileSync(join(migrationsDir(), "0001_add-due-date.down.sql"), "utf8")).toBe(
+      "DROP TABLE kept;\n",
+    );
   });
 
   // Recording an unwritten migration as applied would skip the SQL written into it later.

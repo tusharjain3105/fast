@@ -6,6 +6,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { parseSync } from "../../../compiler/src/oxc";
+import { compareMigrations } from "../db";
 
 export const DB_MODULE = "db/index.ts";
 
@@ -418,7 +419,7 @@ export function listMigrations(root: string): string[] {
   if (!existsSync(dir)) return [];
   return readdirSync(dir)
     .filter((name) => name.endsWith(".sql") && !name.endsWith(".down.sql"))
-    .sort()
+    .sort(compareMigrations)
     .map((name) => `db/migrations/${name}`);
 }
 

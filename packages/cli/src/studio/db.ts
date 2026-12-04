@@ -10,7 +10,7 @@ import type { ColumnDef, ColumnReference, DbInstance } from "@fast/core/server";
 
 import { columnDefault, NOW_SQL, UUID_SQL } from "../../../core/src/server/db-ddl";
 import { isSqlFragment } from "../../../core/src/server/sql-fragment";
-import { getAppliedMigrations } from "../db";
+import { compareMigrations, getAppliedMigrations } from "../db";
 
 // Tables Studio never surfaces — internal bookkeeping, not developer data.
 function isInternalTable(name: string): boolean {
@@ -140,7 +140,7 @@ export function listMigrations(migrationsDir: string, dbInstance: DbInstance): M
 
   const files = readdirSync(migrationsDir)
     .filter((f) => f.endsWith(".sql") && !f.endsWith(".down.sql"))
-    .sort();
+    .sort(compareMigrations);
 
   // Build a filename → applied_at map from the _migrations table (if present).
   const appliedAt = new Map<string, string>();

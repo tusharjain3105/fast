@@ -136,6 +136,15 @@ describe("listMigrations()", () => {
     expect(more).toMatchObject({ status: "pending", hasDown: false });
   });
 
+  it("lists migrations in the order db:migrate applies them, by number", () => {
+    writeFileSync(join(dir, "0002_add-x.sql"), "SELECT 1;");
+    writeFileSync(join(dir, "001_init.sql"), "SELECT 1;");
+    expect(listMigrations(dir, makeDb()).map((m) => m.filename)).toEqual([
+      "001_init.sql",
+      "0002_add-x.sql",
+    ]);
+  });
+
   it("returns an empty list when the migrations dir does not exist", () => {
     expect(listMigrations(join(dir, "nope"), makeDb())).toEqual([]);
   });

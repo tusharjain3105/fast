@@ -229,6 +229,15 @@ export function ensureMigrationsTable(db: Database): void {
   `);
 }
 
+// By numeric prefix, then by name: a string sort runs 0002_x before a legacy 001_init.
+// For names of the same width it is the same order as a string sort.
+export function compareMigrations(a: string, b: string): number {
+  const numberA = Number(/^(\d+)_/.exec(a)?.[1] ?? -1);
+  const numberB = Number(/^(\d+)_/.exec(b)?.[1] ?? -1);
+  if (numberA !== numberB) return numberA - numberB;
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
 export function getAppliedMigrations(db: Database): string[] {
   const rows = db
     .query("SELECT filename FROM _migrations ORDER BY applied_at ASC, id ASC")
@@ -277,7 +286,8 @@ export async function dbMigrate(opts: {
 // A file fresh from db:new holds only a comment. SQLite refuses it with "no valid SQL
 // statement"; worse, recording it as applied would skip the SQL written into it later.
 function requireStatements(filename: string, sql: string): void {
-  const withoutComments = sql.replace(/--[^\n]*/g, "").replace(/\/\*[\s\S]*?\*\//g, "");
+  // Block comments first: a "--" inside one is not a line comment.
+  const withoutComments = sql.replace(/\/\*[\s\S]*?\*\//g, "").replace(/--[^\n]*/g, "");
   if (withoutComments.replace(/[\s;]/g, "") !== "") return;
   throw new CLIError(`${filename} has no SQL yet: write the change in it, then run this again`);
 }
@@ -285,10 +295,9 @@ function requireStatements(filename: string, sql: string): void {
 async function applyPendingMigrations(db: Database, migrationsDir: string): Promise<void> {
   const applied = new Set(getAppliedMigrations(db));
 
-  // Read all up-migration SQL files, sorted lexicographically (ascending filename).
   const files = readdirSync(migrationsDir)
     .filter((f) => f.endsWith(".sql") && !f.endsWith(".down.sql"))
-    .sort();
+    .sort(compareMigrations);
 
   const pending = files.filter((f) => !applied.has(f));
 
@@ -354,8 +363,13 @@ export function dbNew(opts: { projectRoot: string; name: string | undefined }): 
   const stem = `${nextMigrationNumber(migrationsDir)}_${name}`;
   const up = join(migrationsDir, `${stem}.sql`);
   const down = join(migrationsDir, `${stem}.down.sql`);
-  writeFileSync(up, `-- ${stem}: applied by \`fast db:migrate\`. Keep db/index.ts in step.\n`);
-  writeFileSync(down, `-- ${stem}: run by \`fast db:rollback\` to undo ${stem}.sql.\n`);
+  // "wx": an existing file is never overwritten, whatever the numbering decided.
+  writeFileSync(up, `-- ${stem}: applied by \`fast db:migrate\`. Keep db/index.ts in step.\n`, {
+    flag: "wx",
+  });
+  writeFileSync(down, `-- ${stem}: run by \`fast db:rollback\` to undo ${stem}.sql.\n`, {
+    flag: "wx",
+  });
   console.log(kleur.green(`✓ Created ${relative(projectRoot, up)}`));
   console.log(kleur.green(`✓ Created ${relative(projectRoot, down)}`));
   return { up, down };
