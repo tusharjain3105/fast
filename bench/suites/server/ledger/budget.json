@@ -1,13 +1,13 @@
 {
-  "plaintext": 0.829,
-  "json": 1.105,
-  "params": 1.226,
-  "post-json": 1.167,
-  "ssr": 1.04,
-  "batteries-plaintext": 1.176,
+  "plaintext": 0.844,
+  "json": 1.1,
+  "params": 1.149,
+  "post-json": 1.172,
+  "ssr": 1.044,
+  "batteries-plaintext": 1.183,
   "batteries-json": 1.165,
-  "batteries-params": 1.172,
-  "batteries-post-json": 1.243,
-  "batteries-ssr": 1.009,
-  "batteries-me": 1.142
+  "batteries-params": 1.176,
+  "batteries-post-json": 1.242,
+  "batteries-ssr": 1.037,
+  "batteries-me": 1.172
 }
