@@ -8,6 +8,23 @@ in a collapsed Commits list. `bun run release` turns the Unreleased section into
 
 ## Unreleased
 
+## v0.4.3 (2026-12-04)
+
+<details><summary>Commits</summary>
+
+- docs(prds): PRD-153 done, tasks 4 and 5 closed
+- fix(cli): Bun's params only for patterns whose static segments the URL parser keeps (PRD-153)
+- chore(bench): CPU budget from the run after the pattern params fix (PRD-153)
+- feat(bench): the CPU guard names failing routes, drives Fast and Elysia only, runs as bench:guard (PRD-153)
+- perf(cli): a pattern route takes its params from Bun's match where they are Fast's (PRD-153)
+- docs(prds): PRD-54 done, tasks 1, 3 and 4 pass
+- fix(cli): order migrations by number; db:new never overwrites (PRD-54)
+- feat(create-fast): the db template teaches adding a column (PRD-54)
+- docs(db): document db:new and the add-a-column walkthrough (PRD-54)
+- feat(cli): fast db:new creates the next numbered migration pair (PRD-54)
+
+</details>
+
 ## v0.4.2 (2026-11-26)
 
 <details><summary>Commits</summary>
