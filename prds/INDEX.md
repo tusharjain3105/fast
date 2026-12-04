@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**122 of 145 PRDs complete**, 491 of 551 tasks ticked.
+**123 of 145 PRDs complete**, 494 of 551 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (23)
+## Open (22)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -29,7 +29,6 @@ its own commits and solution note saying the old number.
 | 42 | [docs-page](./prd-42-docs-page/) | Website docs page | In progress (2/5) |
 | 43 | [examples](./prd-43-examples/) | Website interactive examples | Not started |
 | 44 | [comparison](./prd-44-comparison/) | Website React comparison page | Not started |
-| 54 | [one-database-layer](./prd-54-one-database-layer/) | A user changes their database by following one documented layer | In progress (1/4) |
 | 68 | [own-server](./prd-68-own-server/) | Fast's own server, no Elysia, proven faster | In progress (1/4) |
 | 70 | [server-parity](./prd-70-server-parity/) | Server code style and feature parity with Express and Elysia | Not started |
 | 79 | [benchmarks](./prd-79-benchmarks/) | Fast is measured against the frameworks people would pick instead | In progress (3/5) |
@@ -48,7 +47,7 @@ its own commits and solution note saying the old number.
 | 153 | [server-speed-regression](./prd-153-server-speed-regression/) | Fast's server beats Elysia on every route again, and a check keeps it there | In progress (3/5) |
 | 159 | [security-patches](./prd-159-security-patches/) | Autopatch: security fixes reach running apps without a redeploy | In progress (4/5) |
 
-## Complete (122)
+## Complete (123)
 
 | # | PRD | Title | Tasks | Solution note |
 |---|-----|-------|-------|---------------|
@@ -99,6 +98,7 @@ its own commits and solution note saying the old number.
 | 47 | [server-functions](./prd-47-server-functions/) | Server functions | 7 | yes |
 | 48 | [middleware](./prd-48-middleware/) | Middleware | 5 | yes |
 | 49 | [form-progressive-enhancement](./prd-49-form-progressive-enhancement/) | A `form()` submits, validates and shows its errors with JavaScript off | 3 | yes |
+| 54 | [one-database-layer](./prd-54-one-database-layer/) | A user changes their database by following one documented layer | 4 | yes |
 | 59 | [reactive-binding](./prd-59-reactive-binding/) | Reactive reads and two-way input binding | 5 | yes |
 | 61 | [local-releases](./prd-61-local-releases/) | Local releases, update warnings and scaffold sync | 5 | yes |
 | 62 | [starters](./prd-62-starters/) | Starters (tutorial and templates in create-fast) | 5 | yes |

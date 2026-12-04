@@ -138,3 +138,11 @@ interface.
 - Postgres or MySQL: a later PRD, on demand.
 - A query builder.
 - Data migrations (moving rows), as opposed to schema migrations.
+
+## Review log
+
+| Date | Comment | Decision |
+|---|---|---|
+| 2026-12-04 | Re-scope before building the open tasks: PRD-162 already rewrote `docs/data/database.mdx` and the website's database section around the one layer, and FR5 moved there | Tasks 1, 3 and 4 shrink to `db:new`, its walkthrough in the docs, the template pointer and the verify:scaffold round trip (PM, not asked) |
+| 2026-12-04 | A fresh `db:new` file holds only a comment, which SQLite rejects; applying it would also record it as done | `db:migrate` and `db:rollback` refuse a migration with no SQL yet and name the file (PM, not asked) |
+| 2026-12-04 | The walkthrough wrote `due_date`, but SQL column names are the `db/index.ts` keys as written | The walkthrough uses `dueDate` (PM, not asked) |

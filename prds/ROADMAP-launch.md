@@ -28,6 +28,7 @@ Other sessions report to it rather than editing this file. Last updated 2026-11-
 | PRD-87 task 1: `onMount` after hydration | merged `73bff86` | Done: unit 2210, e2e 102 + 15 + 18 + 21 | Task 2 queued |
 | PRD-40 search modal fix | merged `c449e14` | Done: 8 of 8 | Follow-ups in PRD-40 task 4 |
 | PRD-85: Studio Live canvas and mini studio | branch `feat/prd-85-live-canvas` | Done 2026-11-22: all five tasks pass, re-baselined onto `fast studio` | Merge to main |
+| PRD-54: one database layer, `fast db:new` | branch `feat/prd-54-db-new` | Done 2026-12-04: all four tasks pass; verify:scaffold add-a-column round trip | |
 
 ### Next, in order
 
@@ -381,7 +382,7 @@ route and server surface that PRD-56's hygiene pass then freezes.
 | PRD-79 tasks 1 to 3 | The `bench/` harness, the `self` suite (PRD-55), and the client and `server` suites, which PRD-68's gate reads | Medium |
 | PRD-68 | Fast's own server: Elysia removed from every package, proven faster | Medium, breaking |
 | PRD-70 | Server parity: context, body parsing, response helpers, errors, crash safety, request id and timeline | Large |
-| PRD-54 | One database layer: `@fast/core/server` stays (`@fast/db` already removed by PRD-108), plus `db:new` and typed rows | Small, breaking |
+| PRD-54 | One database layer: `@fast/core/server` stays (`@fast/db` already removed by PRD-108), plus `db:new` (typed rows moved to PRD-162). Done 2026-12-04 | Small, breaking |
 | PRD-80 | Fresh data after a change: route data reloads on navigation, `invalidate(key)` | Medium, after the route loader |
 | PRD-92 | The production server bundle ships no compiler, dev server, HMR or Studio code | Small |
 | PRD-56 + PRD-60 | Public API hygiene (every underscore export promoted, hidden or removed) merged with production preflight, since both own "`fast start` serves a stale build" | Medium |

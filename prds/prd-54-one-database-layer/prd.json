@@ -7,7 +7,7 @@
       "Step 2: Implement db:new in @fast/cli and add it to the scaffolded package.json scripts",
       "Step 3: Run the CLI tests and bun run check"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
@@ -27,7 +27,7 @@
       "Step 2: Rewrite docs/data/database.mdx and the website database section around the walkthrough; delete the two-layers Known gaps line",
       "Step 3: Update the db template's README pointer and run /sync-create-fast"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "non-functional",
@@ -37,6 +37,6 @@
       "Step 2: Log any friction in the runbook findings table and fix what blocks",
       "Step 3: Write solution-note.md"
     ],
-    "passes": false
+    "passes": true
   }
 ]

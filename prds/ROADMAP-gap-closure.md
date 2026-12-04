@@ -289,7 +289,7 @@ Specified in [prd-54-one-database-layer](./prd-54-one-database-layer/prd.md), ap
 The sketch here assumed Drizzle (`@fast/db`) would win. Running the user-test runbook showed the
 opposite: every app, the scaffold, the CLI and Studio run on `@fast/core/server`, and only the docs
 pointed at `@fast/db`. So `@fast/core/server` stays, `@fast/db` is removed, and the work adds
-`fast db:new`, typed rows and docs that match the CLI.
+`fast db:new`, typed rows and docs that match the CLI. Done 2026-12-04 (typed rows shipped in PRD-162).
 
 **Size.** Small, but breaking. Do it before publishing, never after.
 
