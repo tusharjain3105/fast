@@ -28,13 +28,14 @@ export function escapeHtml(s: string): string {
   return last < length ? out + s.slice(last) : out;
 }
 
-// Attribute values are always double quoted, so only & and " need escaping.
+// Attribute values are always double quoted. < and > are escaped too: several whole-page
+// regex passes (flow forms, PPR holes) would otherwise read tag-shaped text in a value as markup.
 export function escapeAttr(s: string): string {
   const length = s.length;
   let index = 0;
   for (; index < length; index++) {
     const code = s.charCodeAt(index);
-    if (code === 38 || code === 34) break;
+    if (code === 38 || code === 34 || code === 60 || code === 62) break;
   }
   if (index === length) return s;
 
@@ -45,6 +46,8 @@ export function escapeAttr(s: string): string {
     let entity: string;
     if (code === 38) entity = "&amp;";
     else if (code === 34) entity = "&quot;";
+    else if (code === 60) entity = "&lt;";
+    else if (code === 62) entity = "&gt;";
     else continue;
     if (index > last) out += s.slice(last, index);
     out += entity;

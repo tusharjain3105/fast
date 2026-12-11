@@ -8,7 +8,7 @@ import { type AppServer, buildApp, serveApp, writeApp } from "./helpers/app-serv
 // mode, and in the server-navigation partial.
 
 const EVIL = `"><script>alert(1)</script>`;
-const EVIL_ATTR = `&quot;><script>alert(1)</script>`;
+const EVIL_ATTR = `&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;`;
 
 const FILES: Record<string, string> = {
   "fast.config.ts": `export default {
@@ -107,10 +107,7 @@ function expectEvilInert(head: string): void {
   expect(head).toContain(`<meta name="description" content="${EVIL_ATTR}">`);
   expect(head).toContain(`<meta property="og:title" content="${EVIL_ATTR} | My App">`);
   expect(head).not.toContain("javascript:");
-  // Every "<script>alert" sits inside a quoted attribute value, behind an escaped quote.
-  const inside = head.match(/content="&quot;><script>alert/g)?.length ?? 0;
-  expect(head.match(/<script>alert/g)?.length).toBe(inside);
-  expect(head).not.toMatch(/[^;]"><script>alert/);
+  expect(head).not.toContain("<script>alert");
   expect(meta(head, "twitter:card")).toBe("summary");
 }
 

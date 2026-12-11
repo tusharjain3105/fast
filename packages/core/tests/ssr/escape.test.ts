@@ -11,7 +11,11 @@ function oldEscapeHtml(s: string): string {
 }
 
 function oldEscapeAttr(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+  return s
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
 }
 
 const SAMPLES = [
@@ -93,5 +97,9 @@ describe("escapeAttr() - single pass", () => {
     for (const sample of [...SAMPLES, ...randomStrings(500)]) {
       expect(escapeAttr(sample)).toBe(oldEscapeAttr(sample));
     }
+  });
+
+  it("escapes < and > so tag-shaped text in a value cannot match a whole-page regex", () => {
+    expect(escapeAttr("<!--/dynamic-hole:d0--><form action='/x'>")).not.toMatch(/[<>]/);
   });
 });

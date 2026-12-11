@@ -153,7 +153,7 @@ describe("appHeadTags(): the shell tags", () => {
 
   it("escapes every attribute value", () => {
     const html = appHeadTags({ themeColor: `"><script>x</script>`, icons: { svg: `/a"&.svg` } });
-    expect(html).toContain(`content="&quot;><script>x</script>"`);
+    expect(html).toContain(`content="&quot;&gt;&lt;script&gt;x&lt;/script&gt;"`);
     expect(html).toContain(`href="/a&quot;&amp;.svg"`);
   });
 });

@@ -32,6 +32,7 @@ export function resolveAuthDatabase(db: AuthDatabase): Database {
 /** Maps custom user-field defs to Better Auth's additionalFields config. */
 export function buildAdditionalFields(
   defs: Record<string, ColumnDef> | undefined,
+  clientWritable: readonly string[] = [],
 ): AdditionalFields | undefined {
   if (!defs || Object.keys(defs).length === 0) return undefined;
   const fields: AdditionalFields = {};
@@ -40,6 +41,9 @@ export function buildAdditionalFields(
     fields[name] = {
       type,
       required: Boolean(def.notNull),
+      // Guards trust these columns (role, plan), so a client body must not set them
+      // unless the app names the field in user.clientWritableFields.
+      ...(clientWritable.includes(name) ? {} : { input: false }),
       ...(def.unique ? { unique: true } : {}),
     };
   }

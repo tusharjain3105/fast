@@ -10,7 +10,7 @@ import { emailPassword } from "../src/providers";
 const SECRET = "user-fields-test-secret-long-enough";
 const BASE_URL = "http://localhost:3000";
 
-function makeApp() {
+function makeApp(clientWritableFields?: string[]) {
   const client = new Database(":memory:");
   const auth = createAuth({
     providers: [emailPassword()],
@@ -21,6 +21,7 @@ function makeApp() {
         plan: column.text(),
         companyId: column.text(),
       },
+      ...(clientWritableFields ? { clientWritableFields } : {}),
     },
     db: client,
   });
@@ -67,8 +68,8 @@ describe("user.fields: migration", () => {
 });
 
 describe("user.fields: persistence on sign-up", () => {
-  it("persists a custom field provided at sign-up", async () => {
-    const { app, client } = makeApp();
+  it("persists a custom field the app lists in clientWritableFields", async () => {
+    const { app, client } = makeApp(["role"]);
     const status = await appFetch(app, "/auth/sign-up/email", {
       email: "cf@example.com",
       password: "Password123!",
@@ -81,5 +82,20 @@ describe("user.fields: persistence on sign-up", () => {
       role: string;
     } | null;
     expect(row?.role).toBe("admin");
+  });
+
+  it("refuses a custom field at sign-up by default: guards trust role and plan", async () => {
+    const { app, client } = makeApp();
+    const status = await appFetch(app, "/auth/sign-up/email", {
+      email: "evil@example.com",
+      password: "Password123!",
+      name: "Evil",
+      role: "admin",
+    });
+    expect(status).not.toBe(200);
+    const row = client.query('SELECT role FROM "user" WHERE email = ?').get("evil@example.com") as {
+      role: string | null;
+    } | null;
+    expect(row?.role ?? null).not.toBe("admin");
   });
 });

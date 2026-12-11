@@ -159,7 +159,10 @@ function buildBetterAuthOptions(config: CreateAuthConfig): BetterAuthOptions {
   const socialProviders = collectSocialProviders(config.providers);
   const plugins = collectAuthPlugins(config.providers);
   const customFieldDefs = extractCustomFieldDefs(config);
-  const additionalFields = buildAdditionalFields(customFieldDefs);
+  const additionalFields = buildAdditionalFields(
+    customFieldDefs,
+    config.user?.clientWritableFields,
+  );
 
   return {
     // Off by default. Better Auth's telemetry is opt-out, and a framework must
