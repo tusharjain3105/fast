@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { beforeAll, describe, expect, it } from "bun:test";
 
-import { column } from "@fast/core/server";
+import { column, type ColumnBuilder } from "@fast/core/server";
 import { Elysia } from "elysia";
 
 import { createAuth } from "../src/create-auth";
@@ -10,7 +10,7 @@ import { emailPassword } from "../src/providers";
 const SECRET = "user-fields-test-secret-long-enough";
 const BASE_URL = "http://localhost:3000";
 
-function makeApp(clientWritableFields?: string[]) {
+function makeApp(clientWritableFields?: string[], plan: ColumnBuilder = column.text()) {
   const client = new Database(":memory:");
   const auth = createAuth({
     providers: [emailPassword()],
@@ -18,7 +18,7 @@ function makeApp(clientWritableFields?: string[]) {
     user: {
       fields: {
         role: column.text(),
-        plan: column.text(),
+        plan,
         companyId: column.text(),
       },
       ...(clientWritableFields ? { clientWritableFields } : {}),
@@ -68,6 +68,36 @@ describe("user.fields: migration", () => {
 });
 
 describe("user.fields: persistence on sign-up", () => {
+  it("persists the configured default for a required server-owned field", async () => {
+    const { app, client } = makeApp(undefined, column.text().notNull().default("standard"));
+    const account = { name: "Test User", password: "Password123!" };
+    const email = "default@example.com";
+    expect(await appFetch(app, "/auth/sign-up/email", { ...account, email })).toBe(200);
+    const saved = client.query('SELECT plan FROM "user" WHERE email = ?');
+    expect(saved.get(email)).toEqual({ plan: "standard" });
+
+    const second = "second@example.com";
+    const status = await appFetch(app, "/auth/sign-up/email", {
+      ...account,
+      email: second,
+      plan: "client-value",
+    });
+    expect(status).toBe(200);
+    expect(saved.get(second)).toEqual({ plan: "standard" });
+  });
+
+  it("requires app provisioning when a required server-owned field has no default", async () => {
+    const { app, client } = makeApp(undefined, column.text().notNull());
+    const email = "unprovisioned@example.com";
+    const status = await appFetch(app, "/auth/sign-up/email", {
+      email,
+      name: "Test User",
+      password: "Password123!",
+    });
+    expect(status).toBe(400);
+    expect(client.query('SELECT plan FROM "user" WHERE email = ?').get(email)).toBeNull();
+  });
+
   it("persists a custom field the app lists in clientWritableFields", async () => {
     const { app, client } = makeApp(["role"]);
     const status = await appFetch(app, "/auth/sign-up/email", {
