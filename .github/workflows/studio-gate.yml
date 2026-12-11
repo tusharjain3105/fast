@@ -1,0 +1,66 @@
+name: Studio release gate
+
+on:
+  push:
+    branches: [fix/audit-run1-hardening]
+
+permissions:
+  contents: read
+
+jobs:
+  studio:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      TERM: xterm-256color
+    steps:
+      - name: Check out the reviewed push anonymously
+        run: |
+          git init -q .
+          git fetch --depth=1 https://github.com/tusharjain3105/fast.git "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - name: Install Bun and Studio prerequisites
+        run: |
+          brew install socat ripgrep
+          command -v sandbox-exec
+          command -v socat
+          command -v rg
+          npm install --prefix "$RUNNER_TEMP/tools" --no-audit --no-fund bun@1.4.5
+          mkdir "$RUNNER_TEMP/bin"
+          cp "$("$RUNNER_TEMP/tools/node_modules/.bin/bun" -p 'process.execPath')" "$RUNNER_TEMP/bin/bun"
+          ln -s bun "$RUNNER_TEMP/bin/bunx"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          test "$("$RUNNER_TEMP/bin/bun" --version)" = 1.4.5
+
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Require the host capabilities used by Studio tests
+        run: |
+          bun --eval '
+            import { networkInterfaces } from "node:os";
+            import { checkSandbox, devSandbox } from "./packages/cli/src/studio/check-sandbox.ts";
+            if (!Object.values(networkInterfaces()).flat().some(i => i?.family === "IPv4" && !i.internal)) {
+              throw new Error("The loopback-only test requires a non-loopback IPv4 interface");
+            }
+            for (const [name, probe] of [
+              ["check", () => checkSandbox(process.cwd())],
+              ["dev", () => devSandbox(process.cwd(), { name: "ci" })],
+            ]) {
+              const sandbox = await probe();
+              try {
+                if (sandbox.kind !== "srt") throw new Error(name + ": " + sandbox.reason);
+                console.log(name + " sandbox verified");
+              } finally {
+                sandbox.cleanup();
+              }
+            }
+          '
+
+      - name: Check project
+        run: bun run check
+
+      - name: Run the full unit gate and report pass, skip and failure counts
+        run: bun test packages/ bench/harness/tests/ --parallel=4 --timeout 20000
