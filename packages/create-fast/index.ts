@@ -195,6 +195,21 @@ async function resolveWhere(): Promise<"studio" | "terminal"> {
   return where as "studio" | "terminal";
 }
 
+async function installAndGenerateTypes(): Promise<void> {
+  console.log(kleur.dim("Installing dependencies...\n"));
+  for (const command of [
+    ["bun", "install"],
+    ["bun", "run", "types"],
+  ]) {
+    const code = await Bun.spawn(command, { cwd: targetDir, stdout: "inherit", stderr: "inherit" })
+      .exited;
+    if (code !== 0) {
+      console.error(kleur.red(`${command.join(" ")} failed (exit ${code}).`));
+      process.exit(code);
+    }
+  }
+}
+
 /** The Studio path: the base app Studio builds on, installed and committed, and how to open it. */
 async function createForStudio(): Promise<void> {
   const doInstall = flag("install") !== false;
@@ -204,16 +219,7 @@ async function createForStudio(): Promise<void> {
   try {
     await mkdir(targetDir, { recursive: true });
     await scaffoldStudioApp({ targetDir, name, ...STUDIO_BASE, release });
-    if (doInstall) {
-      console.log(kleur.dim("Installing dependencies...\n"));
-      await Bun.spawn(["bun", "install"], { cwd: targetDir, stdout: "inherit", stderr: "inherit" })
-        .exited;
-      await Bun.spawn(["bun", "run", "types"], {
-        cwd: targetDir,
-        stdout: "inherit",
-        stderr: "inherit",
-      }).exited;
-    }
+    if (doInstall) await installAndGenerateTypes();
     await initRepoWithCommit(targetDir, STUDIO_BASE_COMMIT);
   } catch (err) {
     console.error(kleur.red("\nFailed to create project:"), err);
@@ -402,17 +408,7 @@ try {
   if (useGit) {
     await initRepo(targetDir);
   }
-  if (doInstall) {
-    console.log(kleur.dim("Installing dependencies...\n"));
-    await Bun.spawn(["bun", "install"], { cwd: targetDir, stdout: "inherit", stderr: "inherit" })
-      .exited;
-    // So the app type-checks before its first dev or build run.
-    await Bun.spawn(["bun", "run", "types"], {
-      cwd: targetDir,
-      stdout: "inherit",
-      stderr: "inherit",
-    }).exited;
-  }
+  if (doInstall) await installAndGenerateTypes();
 
   // Summary
   console.log(kleur.green("\n✨ Project created!\n"));

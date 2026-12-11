@@ -3,7 +3,7 @@
 // takes the terminal path, unchanged.
 
 import { afterAll, describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -41,7 +41,7 @@ function gitOut(dir: string, args: string[]): string {
 
 async function runIn(
   args: string[],
-  input: { pty?: boolean; answers?: Answer[] } = {},
+  input: { pty?: boolean; answers?: Answer[]; failStep?: string } = {},
 ): Promise<{ code: number; output: string; app: string }> {
   const work = mkdtempSync(join(tmpdir(), "fast-entry-"));
   dirs.push(work);
@@ -53,7 +53,19 @@ async function runIn(
     FAST_STARTERS_DIR: fixtureStarters(work),
     NO_COLOR: "1",
   };
-  const command = ["bun", CREATE_FAST, "app", ...args];
+  if (input.failStep) {
+    writeFileSync(
+      join(work, "bun"),
+      [
+        "#!/bin/sh",
+        'echo "setup step: $*"',
+        'if [ "$*" = "$FAIL_STEP" ]; then exit 23; fi',
+        "exit 0",
+      ].join("\n"),
+      { mode: 0o755 },
+    );
+  }
+  const command = [process.execPath, CREATE_FAST, "app", ...args];
   // A pseudo-terminal, so create-fast sees an interactive session. Python's pty works with a
   // piped stdin on macOS and Linux alike, where `script` wants a terminal of its own.
   const argv = input.pty
@@ -64,7 +76,15 @@ async function runIn(
         ...command,
       ]
     : command;
-  const proc = Bun.spawn(argv, { cwd, env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+  const proc = Bun.spawn(argv, {
+    cwd,
+    env: input.failStep
+      ? { ...env, PATH: work + ":" + process.env.PATH, FAIL_STEP: input.failStep }
+      : env,
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
   const timer = setTimeout(() => proc.kill(), 50_000);
   // Under the pty, stdin stays open until the run exits, as it did before answers waited.
   const [out, err] = await Promise.all([
@@ -76,6 +96,22 @@ async function runIn(
   if (input.pty) await proc.stdin.end();
   return { code, output: `${out}${err}`, app: join(cwd, "app") };
 }
+
+describe("create-fast setup failures", () => {
+  for (const mode of ["--studio", "--terminal"]) {
+    for (const step of ["install", "run types"]) {
+      it(`${mode} stops when bun ${step} fails`, async () => {
+        const args = mode === "--studio" ? [mode] : [mode, "--yes", "--no-git"];
+        const { code, output, app } = await runIn(args, { failStep: step });
+        expect(code).toBe(23);
+        expect(output).toContain(`bun ${step} failed`);
+        expect(output).not.toContain("Project created!");
+        if (step === "install") expect(output).not.toContain("setup step: run types");
+        if (mode === "--studio") expect(existsSync(join(app, ".git"))).toBe(false);
+      });
+    }
+  }
+});
 
 // ---------------------------------------------------------------------------
 // The terminal path is today's, byte for byte
