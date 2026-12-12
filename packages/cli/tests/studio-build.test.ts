@@ -93,6 +93,7 @@ interface BuildBody {
     roles: string[];
     error: string | null;
     turns: number;
+    turnStatus: string | null;
   } | null;
 }
 
@@ -187,6 +188,8 @@ describe("fast studio: Build it", () => {
     expect(git(dir, ["log", "--format=%s", "main"]).split("\n").at(-1)).toBe("New Fast app");
     expect(state.branch?.base).toBe("main");
     expect(git(dir, ["symbolic-ref", "--short", "HEAD"])).toBe(state.branch?.branch ?? "");
+    expect(state.error).toBeNull();
+    expect(state.turnStatus).toBe("done");
     expect(git(dir, ["log", "-1", "--format=%s"])).toBe('fast studio: build "Build Team Todos"');
 
     // Each step under its section, labelled Fast tool or Claude.
