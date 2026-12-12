@@ -1,0 +1,1231 @@
+import { SIGNAL_FACTORIES, STORE_FACTORIES } from "./index";
+import { parseSync } from "./oxc";
+import { isFlowModuleSpecifier } from "./route-exports";
+
+// PRD-166 task 1: which components never need their code in the browser.
+//
+// Every component in the app's local import graph is labelled `static` or `ships`, with the
+// first reason it ships. This only classifies: nothing here changes output code. A wrong
+// "ships" costs bytes and a wrong "static" breaks the page, so anything the analysis cannot
+// prove ships.
+
+/** Why a component ships. A stable vocabulary: later tasks and tooling match on these strings. */
+export type ShipsReason =
+  // A primitive or feature that is reactive or runs in the browser.
+  | "state"
+  | "store"
+  | "compute"
+  | "query"
+  | "form"
+  | "channel"
+  | "live"
+  | "searchParam"
+  | "preference"
+  | "flow"
+  | "handler"
+  | "lifecycle"
+  | "ref"
+  | "directive"
+  | "show"
+  | "for"
+  | "switch"
+  | "error-boundary"
+  | "dynamic"
+  | "lazy"
+  | "inner-html"
+  | "active-link"
+  // Something the analysis cannot see through.
+  | "dynamic-import"
+  | "spread"
+  | "variable-component"
+  | "package-component"
+  | "package-hook"
+  | "framework-import"
+  | "unresolved-import"
+  // A prop the markup reads that some call site does not pass as a constant.
+  | "prop"
+  // Inherited from something this component renders or reads.
+  | "child-ships"
+  | "reactive-expression"
+  | "helper-ships";
+
+export type ComponentReason = "pure" | ShipsReason;
+
+export interface ComponentClassification {
+  /** The file the component is declared in, as given in `files`. */
+  file: string;
+  /** The declared name, or `default` for an anonymous default export. */
+  name: string;
+  kind: "static" | "ships";
+  /** `pure` for a static component, otherwise the first reason it ships. */
+  reason: ComponentReason;
+  /** A human sentence about the reason (the primitive, the child, the prop); null when static. */
+  detail: string | null;
+}
+
+export interface SourceFile {
+  file: string;
+  source: string;
+}
+
+/**
+ * What the caller's resolver says an import specifier is. `local` names a file of the app; a
+ * `local` file that is not in `files` cannot be analysed and ships, except an asset (css, svg).
+ */
+export type ImportResolution =
+  { kind: "local"; file: string } | { kind: "package" } | { kind: "unresolved" };
+
+/**
+ * Resolves `specifier` as imported from `fromFile`: relative imports, aliases and tsconfig
+ * `paths` belong to the caller, who already has them (the compiler cannot import from the cli).
+ */
+export type ImportResolver = (specifier: string, fromFile: string) => ImportResolution;
+
+// ---------------------------------------------------------------------------
+// Vocabulary tables
+// ---------------------------------------------------------------------------
+
+type AstNode = { type: string; start: number; end: number } & Record<string, unknown>;
+
+// Names that are reactive or browser-only when called (or, from @fast, when referenced at all).
+// Built on first use: this module and index.ts import each other, so the factory sets are not
+// defined yet while modules evaluate.
+let reactiveNames: ReadonlyMap<string, ShipsReason> | null = null;
+
+function reactiveReasonOf(name: string): ShipsReason | undefined {
+  if (reactiveNames === null) {
+    const names = new Map<string, ShipsReason>();
+    for (const factory of [...SIGNAL_FACTORIES, ...STORE_FACTORIES]) {
+      names.set(
+        factory,
+        factory === "searchParam.array" ? "searchParam" : (factory as ShipsReason),
+      );
+    }
+    names.set("preference", "preference");
+    names.set("lazy", "lazy");
+    for (const hook of ["onMount", "onUnmount", "onCleanup"]) names.set(hook, "lifecycle");
+    reactiveNames = names;
+  }
+  return reactiveNames.get(name);
+}
+
+// Framework components that run in the browser, by the reason they force.
+const FRAMEWORK_COMPONENTS: ReadonlyMap<string, ShipsReason> = new Map([
+  ["Show", "show"],
+  ["For", "for"],
+  ["Switch", "switch"],
+  ["Match", "switch"],
+  ["ErrorBoundary", "error-boundary"],
+  ["Dynamic", "dynamic"],
+  ["Lazy", "lazy"],
+  ["ActiveLink", "active-link"],
+  ["Form", "form"],
+]);
+
+// What a component may take from @fast without needing the browser. Everything else from a
+// @fast package ships: it is reactive (url, navigate, routes...) or mounts something.
+const PURE_FRAMEWORK_NAMES: ReadonlySet<string> = new Set([
+  "Fragment",
+  "trustedHtml",
+  "sanitizeHtml",
+]);
+
+const LIFECYCLE_PROPS: ReadonlySet<string> = new Set([
+  "onMount",
+  "onUnmount",
+  "onRender",
+  "onBeforeRender",
+]);
+
+// A JSX namespace that is plain markup (svg), not a Fast directive such as `bind:`.
+const MARKUP_NAMESPACES: ReadonlySet<string> = new Set(["xlink", "xml", "xmlns"]);
+
+const CODE_EXTENSION = /\.(?:[cm]?[jt]sx?|mdx?|flow|svelte|vue)$/;
+
+const FRAMEWORK_PACKAGE = /^@fast\//;
+
+// Reasons that mean "reactive", for naming a dependency a reactive expression.
+const REACTIVE_ROOTS: ReadonlySet<ShipsReason> = new Set([
+  "state",
+  "store",
+  "compute",
+  "query",
+  "form",
+  "flow",
+  "channel",
+  "live",
+  "searchParam",
+  "preference",
+]);
+
+const TYPE_WRAPPERS: ReadonlySet<string> = new Set([
+  "TSAsExpression",
+  "TSNonNullExpression",
+  "TSSatisfiesExpression",
+  "TSTypeAssertion",
+  "TSInstantiationExpression",
+]);
+
+// ---------------------------------------------------------------------------
+// Model
+// ---------------------------------------------------------------------------
+
+interface ImportBinding {
+  kind: "named" | "default" | "namespace";
+  imported: string;
+  specifier: string;
+}
+
+type ExportTarget =
+  { kind: "local"; name: string } | { kind: "reexport"; specifier: string; imported: string };
+
+interface FileInfo {
+  file: string;
+  imports: Map<string, ImportBinding>;
+  symbols: Map<string, Sym>;
+  exports: Map<string, ExportTarget>;
+  stars: string[];
+}
+
+type PropValue =
+  { kind: "const" } | { kind: "forward"; from: Sym; prop: string } | { kind: "unknown" };
+
+interface CallSite {
+  target: Sym;
+  props: Map<string, PropValue>;
+  spreadUnknown: boolean;
+}
+
+type Finding =
+  | { kind: "ship"; at: number; reason: ShipsReason; detail: string }
+  | { kind: "dep"; at: number; target: Sym; via: "child" | "helper" }
+  | { kind: "prop"; at: number; prop: string };
+
+interface Sym {
+  file: string;
+  name: string;
+  isComponent: boolean;
+  // What to scan: the function when there is one, otherwise the declaration's value.
+  root: AstNode;
+  fn: AstNode | null;
+  findings: Finding[];
+  escaped: boolean;
+  // Set once the symbol is known to ship; `rootReason` is the cause at the end of the chain.
+  reason: ShipsReason | null;
+  rootReason: ShipsReason | null;
+  detail: string | null;
+}
+
+interface PropShape {
+  // local binding name -> the prop it holds, or "*" for a rest object
+  locals: Map<string, string>;
+  // the whole-props parameter, `props` in `function C(props)`
+  propsName: string | null;
+  // a parameter shape the analysis cannot read: every prop may be read
+  unknownShape: boolean;
+}
+
+type Binding =
+  | { kind: "none" }
+  | { kind: "sym"; sym: Sym }
+  | { kind: "package"; imported: string; local: string; fast: boolean }
+  | { kind: "flow" }
+  | { kind: "asset" }
+  | { kind: "unresolved"; detail: string };
+
+interface World {
+  files: Map<string, FileInfo>;
+  resolver: ImportResolver;
+  resolutions: Map<string, ImportResolution>;
+  callSites: CallSite[];
+}
+
+interface ScanContext {
+  world: World;
+  info: FileInfo;
+  sym: Sym;
+  props: PropShape | null;
+}
+
+// ---------------------------------------------------------------------------
+// AST helpers
+// ---------------------------------------------------------------------------
+
+function isNode(value: unknown): value is AstNode {
+  return typeof value === "object" && value !== null && typeof (value as AstNode).type === "string";
+}
+
+function nodeAt(node: AstNode, key: string): AstNode | null {
+  const value = node[key];
+  return isNode(value) ? value : null;
+}
+
+function nodesAt(node: AstNode, key: string): AstNode[] {
+  const value = node[key];
+  return Array.isArray(value) ? value.filter(isNode) : [];
+}
+
+function nameOf(node: AstNode | null): string {
+  return typeof node?.name === "string" ? node.name : "";
+}
+
+function stringValue(node: AstNode | null): string | null {
+  return node?.type === "Literal" && typeof node.value === "string" ? node.value : null;
+}
+
+function unwrap(node: AstNode): AstNode {
+  let current = node;
+  while (current.type === "ParenthesizedExpression" || TYPE_WRAPPERS.has(current.type)) {
+    const inner = nodeAt(current, "expression");
+    if (inner === null) break;
+    current = inner;
+  }
+  return current;
+}
+
+function isFunctionNode(node: AstNode | null): node is AstNode {
+  return (
+    node !== null &&
+    (node.type === "FunctionDeclaration" ||
+      node.type === "FunctionExpression" ||
+      node.type === "ArrowFunctionExpression")
+  );
+}
+
+// A route file's GET and POST are capitalised handlers, not components.
+const HTTP_METHODS: ReadonlySet<string> = new Set([
+  "GET",
+  "POST",
+  "PUT",
+  "PATCH",
+  "DELETE",
+  "HEAD",
+  "OPTIONS",
+]);
+
+function isComponentName(name: string): boolean {
+  return /^[A-Z]/.test(name) && !HTTP_METHODS.has(name);
+}
+
+// Identifiers a pattern binds, for `const { a, b: [c] } = ...` at module level.
+function boundNames(pattern: AstNode | null, out: string[]): void {
+  if (pattern === null) return;
+  switch (pattern.type) {
+    case "Identifier":
+      out.push(nameOf(pattern));
+      return;
+    case "ObjectPattern":
+      for (const property of nodesAt(pattern, "properties")) {
+        boundNames(
+          property.type === "RestElement"
+            ? nodeAt(property, "argument")
+            : nodeAt(property, "value"),
+          out,
+        );
+      }
+      return;
+    case "ArrayPattern":
+      for (const element of nodesAt(pattern, "elements")) boundNames(element, out);
+      return;
+    case "AssignmentPattern":
+      boundNames(nodeAt(pattern, "left"), out);
+      return;
+    case "RestElement":
+      boundNames(nodeAt(pattern, "argument"), out);
+      return;
+  }
+}
+
+// A value that is the same on every render of every call site.
+function isConstant(node: AstNode | null): boolean {
+  if (node === null) return true;
+  const expr = unwrap(node);
+  switch (expr.type) {
+    case "Literal":
+      return true;
+    case "Identifier":
+      return nameOf(expr) === "undefined" || nameOf(expr) === "NaN" || nameOf(expr) === "Infinity";
+    case "TemplateLiteral":
+      return nodesAt(expr, "expressions").every((part) => isConstant(part));
+    case "UnaryExpression":
+      return isConstant(nodeAt(expr, "argument"));
+    case "BinaryExpression":
+    case "LogicalExpression":
+      return isConstant(nodeAt(expr, "left")) && isConstant(nodeAt(expr, "right"));
+    case "ConditionalExpression":
+      return (
+        isConstant(nodeAt(expr, "test")) &&
+        isConstant(nodeAt(expr, "consequent")) &&
+        isConstant(nodeAt(expr, "alternate"))
+      );
+    case "ArrayExpression":
+      return nodesAt(expr, "elements").every((element) => isConstant(element));
+    case "ObjectExpression":
+      return nodesAt(expr, "properties").every((property) => {
+        if (property.type === "SpreadElement") return isConstant(nodeAt(property, "argument"));
+        if (property.type !== "Property" || property.kind !== "init") return false;
+        if (property.computed === true && !isConstant(nodeAt(property, "key"))) return false;
+        return isConstant(nodeAt(property, "value"));
+      });
+    default:
+      return false;
+  }
+}
+
+function isConstantHtml(value: AstNode | null): boolean {
+  if (value === null) return true;
+  const expr = value.type === "JSXExpressionContainer" ? nodeAt(value, "expression") : value;
+  if (expr === null) return true;
+  if (isConstant(expr)) return true;
+  const call = unwrap(expr);
+  if (call.type !== "CallExpression") return false;
+  const callee = nodeAt(call, "callee");
+  return (
+    callee?.type === "Identifier" &&
+    (nameOf(callee) === "trustedHtml" || nameOf(callee) === "sanitizeHtml") &&
+    nodesAt(call, "arguments").every((argument) => isConstant(argument))
+  );
+}
+
+// `state` for state(...), `searchParam.array` for searchParam.array(...), "" otherwise.
+function calleeName(callee: AstNode | null): string {
+  if (callee === null) return "";
+  if (callee.type === "Identifier") return nameOf(callee);
+  if (callee.type !== "MemberExpression" || callee.computed === true) return "";
+  const object = nodeAt(callee, "object");
+  if (object?.type !== "Identifier") return "";
+  return `${nameOf(object)}.${nameOf(nodeAt(callee, "property"))}`;
+}
+
+function isComponentTag(name: AstNode | null): boolean {
+  if (name === null) return false;
+  if (name.type === "JSXMemberExpression") return true;
+  return name.type === "JSXIdentifier" && /^[A-Z_$]/.test(nameOf(name));
+}
+
+// ---------------------------------------------------------------------------
+// Building the model
+// ---------------------------------------------------------------------------
+
+function langOf(file: string): "ts" | "tsx" | "js" | "jsx" {
+  if (/\.[cm]?ts$/.test(file)) return "ts";
+  if (/\.[cm]?js$/.test(file)) return "js";
+  if (/\.jsx$/.test(file)) return "jsx";
+  return "tsx";
+}
+
+function newSym(file: string, name: string, root: AstNode, isComponentCandidate: boolean): Sym {
+  const fn = isFunctionNode(unwrap(root)) ? unwrap(root) : null;
+  return {
+    file,
+    name,
+    isComponent: isComponentCandidate && fn !== null,
+    root,
+    fn,
+    findings: [],
+    escaped: false,
+    reason: null,
+    rootReason: null,
+    detail: null,
+  };
+}
+
+function buildFileInfo(source: SourceFile): FileInfo | null {
+  let body: AstNode[];
+  try {
+    const parsed = parseSync(source.file, source.source, {
+      sourceType: "module",
+      lang: langOf(source.file),
+    });
+    if (parsed.errors.length > 0) return null;
+    body = parsed.program.body as unknown as AstNode[];
+  } catch {
+    return null;
+  }
+
+  const info: FileInfo = {
+    file: source.file,
+    imports: new Map(),
+    symbols: new Map(),
+    exports: new Map(),
+    stars: [],
+  };
+
+  const addDeclaration = (declaration: AstNode | null, exported: boolean): void => {
+    if (declaration === null) return;
+    if (declaration.type === "FunctionDeclaration" || declaration.type === "ClassDeclaration") {
+      const name = nameOf(nodeAt(declaration, "id"));
+      if (name === "") return;
+      const isFn = declaration.type === "FunctionDeclaration";
+      info.symbols.set(name, newSym(info.file, name, declaration, isFn && isComponentName(name)));
+      if (exported) info.exports.set(name, { kind: "local", name });
+      return;
+    }
+    if (declaration.type !== "VariableDeclaration") return;
+    for (const declarator of nodesAt(declaration, "declarations")) {
+      const init = nodeAt(declarator, "init");
+      if (init === null) continue;
+      const names: string[] = [];
+      boundNames(nodeAt(declarator, "id"), names);
+      for (const name of names) {
+        info.symbols.set(name, newSym(info.file, name, init, isComponentName(name)));
+        if (exported) info.exports.set(name, { kind: "local", name });
+      }
+    }
+  };
+
+  for (const node of body) {
+    switch (node.type) {
+      case "ImportDeclaration": {
+        if (node.importKind === "type") break;
+        const specifier = stringValue(nodeAt(node, "source")) ?? "";
+        for (const item of nodesAt(node, "specifiers")) {
+          if (item.importKind === "type") continue;
+          const local = nameOf(nodeAt(item, "local"));
+          if (item.type === "ImportNamespaceSpecifier") {
+            info.imports.set(local, { kind: "namespace", imported: "*", specifier });
+          } else if (item.type === "ImportDefaultSpecifier") {
+            info.imports.set(local, { kind: "default", imported: "default", specifier });
+          } else {
+            const imported = nodeAt(item, "imported");
+            const importedName =
+              imported?.type === "Literal" ? stringValue(imported) : nameOf(imported);
+            info.imports.set(local, {
+              kind: "named",
+              imported: importedName ?? local,
+              specifier,
+            });
+          }
+        }
+        break;
+      }
+      case "ExportNamedDeclaration": {
+        if (node.exportKind === "type") break;
+        const declaration = nodeAt(node, "declaration");
+        if (declaration !== null) {
+          addDeclaration(declaration, true);
+          break;
+        }
+        const from = stringValue(nodeAt(node, "source"));
+        for (const item of nodesAt(node, "specifiers")) {
+          if (item.exportKind === "type") continue;
+          const local = nameOf(nodeAt(item, "local")) || (stringValue(nodeAt(item, "local")) ?? "");
+          const exported =
+            nameOf(nodeAt(item, "exported")) || (stringValue(nodeAt(item, "exported")) ?? "");
+          info.exports.set(
+            exported,
+            from === null
+              ? { kind: "local", name: local }
+              : { kind: "reexport", specifier: from, imported: local },
+          );
+        }
+        break;
+      }
+      case "ExportAllDeclaration": {
+        const from = stringValue(nodeAt(node, "source"));
+        if (from !== null && node.exported === null) info.stars.push(from);
+        break;
+      }
+      case "ExportDefaultDeclaration": {
+        const declaration = nodeAt(node, "declaration");
+        if (declaration === null) break;
+        const name = nameOf(nodeAt(declaration, "id"));
+        const isDeclaration =
+          declaration.type === "FunctionDeclaration" || declaration.type === "ClassDeclaration";
+        if (isDeclaration && name !== "") {
+          addDeclaration(declaration, false);
+          info.exports.set("default", { kind: "local", name });
+        } else if (declaration.type === "Identifier") {
+          info.exports.set("default", { kind: "local", name: nameOf(declaration) });
+        } else {
+          // Anonymous: a default function is a component whatever it is called.
+          const sym = newSym(info.file, "default", declaration, true);
+          info.symbols.set("default", sym);
+          info.exports.set("default", { kind: "local", name: "default" });
+        }
+        break;
+      }
+      default:
+        addDeclaration(node, false);
+    }
+  }
+  return info;
+}
+
+// ---------------------------------------------------------------------------
+// Resolving names
+// ---------------------------------------------------------------------------
+
+function resolveSpecifier(world: World, fromFile: string, specifier: string): ImportResolution {
+  const key = `${fromFile}\u0000${specifier}`;
+  let found = world.resolutions.get(key);
+  if (found === undefined) {
+    found = world.resolver(specifier, fromFile);
+    world.resolutions.set(key, found);
+  }
+  return found;
+}
+
+// The binding an export of `info` resolves to. `seen` ends a re-export loop.
+function lookupExport(
+  world: World,
+  info: FileInfo,
+  name: string,
+  seen: Set<string>,
+): Binding | null {
+  const key = `${info.file}\u0000${name}`;
+  if (seen.has(key)) return null;
+  seen.add(key);
+  const target = info.exports.get(name);
+  if (target?.kind === "local") {
+    const sym = info.symbols.get(target.name);
+    if (sym !== undefined) return { kind: "sym", sym };
+    // `export { Imported }` of a name that was imported rather than declared.
+    const through = bindingOfName(world, info, target.name, null, seen);
+    return through.kind === "none" ? null : through;
+  }
+  if (target?.kind === "reexport") {
+    return resolveImported(world, info, target.specifier, target.imported, target.imported, seen);
+  }
+  if (name === "default") return null;
+  for (const specifier of info.stars) {
+    const resolution = resolveSpecifier(world, info.file, specifier);
+    if (resolution.kind !== "local") continue;
+    const next = world.files.get(resolution.file);
+    if (next === undefined) continue;
+    const found = lookupExport(world, next, name, seen);
+    if (found !== null) return found;
+  }
+  return null;
+}
+
+function resolveImported(
+  world: World,
+  from: FileInfo,
+  specifier: string,
+  imported: string,
+  local: string,
+  seen: Set<string>,
+): Binding {
+  if (isFlowModuleSpecifier(specifier)) return { kind: "flow" };
+  const resolution = resolveSpecifier(world, from.file, specifier);
+  if (resolution.kind === "package") {
+    return { kind: "package", imported, local, fast: FRAMEWORK_PACKAGE.test(specifier) };
+  }
+  if (resolution.kind === "unresolved") {
+    return { kind: "unresolved", detail: `"${specifier}" cannot be resolved` };
+  }
+  const target = world.files.get(resolution.file);
+  if (target === undefined) {
+    // An extension that is not code (css, svg, png) is inert; a bare path is a missing file.
+    const isAsset = /\.\w+$/.test(resolution.file) && !CODE_EXTENSION.test(resolution.file);
+    if (isAsset) return { kind: "asset" };
+    return { kind: "unresolved", detail: `"${specifier}" is not in the app's import graph` };
+  }
+  const found = lookupExport(world, target, imported, seen);
+  return found ?? { kind: "unresolved", detail: `"${specifier}" has no export "${imported}"` };
+}
+
+/** What `name` means inside `info`: a local symbol, an import, or nothing bound at module level. */
+function bindingOfName(
+  world: World,
+  info: FileInfo,
+  name: string,
+  member: string | null,
+  seen: Set<string> = new Set(),
+): Binding {
+  const imported = info.imports.get(name);
+  if (imported === undefined) {
+    const sym = info.symbols.get(name);
+    return sym === undefined ? { kind: "none" } : { kind: "sym", sym };
+  }
+  if (imported.kind === "namespace") {
+    if (member === null) {
+      if (isFlowModuleSpecifier(imported.specifier)) return { kind: "flow" };
+      const resolution = resolveSpecifier(world, info.file, imported.specifier);
+      if (resolution.kind === "package") {
+        return {
+          kind: "package",
+          imported: "*",
+          local: name,
+          fast: FRAMEWORK_PACKAGE.test(imported.specifier),
+        };
+      }
+      return { kind: "unresolved", detail: `namespace "${name}" is used as a value` };
+    }
+    return resolveImported(world, info, imported.specifier, member, member, seen);
+  }
+  return resolveImported(world, info, imported.specifier, imported.imported, name, seen);
+}
+
+// ---------------------------------------------------------------------------
+// Scanning one symbol
+// ---------------------------------------------------------------------------
+
+function propShapeOf(fn: AstNode): PropShape {
+  const shape: PropShape = { locals: new Map(), propsName: null, unknownShape: false };
+  let param: AstNode | null = nodesAt(fn, "params")[0] ?? null;
+  if (param === null) return shape;
+  if (param.type === "AssignmentPattern") param = nodeAt(param, "left");
+  if (param?.type === "Identifier") {
+    shape.propsName = nameOf(param);
+    return shape;
+  }
+  if (param?.type !== "ObjectPattern") {
+    shape.unknownShape = true;
+    return shape;
+  }
+  for (const property of nodesAt(param, "properties")) {
+    if (property.type === "RestElement") {
+      const names: string[] = [];
+      boundNames(property, names);
+      for (const name of names) shape.locals.set(name, "*");
+      continue;
+    }
+    const key = nodeAt(property, "key");
+    const propName =
+      property.computed === true
+        ? null
+        : key?.type === "Identifier"
+          ? nameOf(key)
+          : stringValue(key);
+    if (propName === null) {
+      shape.unknownShape = true;
+      continue;
+    }
+    const names: string[] = [];
+    boundNames(nodeAt(property, "value"), names);
+    for (const name of names) shape.locals.set(name, propName);
+  }
+  return shape;
+}
+
+function push(ctx: ScanContext, finding: Finding): void {
+  ctx.sym.findings.push(finding);
+}
+
+function ship(ctx: ScanContext, at: number, reason: ShipsReason, detail: string): void {
+  push(ctx, { kind: "ship", at, reason, detail });
+}
+
+// Is `stack[depth - 1]` a JSX attribute value of a component, holding exactly the expression?
+function isForwardedAt(stack: readonly AstNode[], depth: number): boolean {
+  const container = stack[depth - 1];
+  const attribute = stack[depth - 2];
+  const opening = stack[depth - 3];
+  return (
+    container?.type === "JSXExpressionContainer" &&
+    attribute?.type === "JSXAttribute" &&
+    opening?.type === "JSXOpeningElement" &&
+    isComponentTag(nodeAt(opening, "name"))
+  );
+}
+
+// The prop an expression reads off the component's own props, or null when it is not a prop.
+function propOfExpression(expr: AstNode, props: PropShape | null): string | null {
+  if (props === null) return null;
+  const node = unwrap(expr);
+  if (node.type === "Identifier") {
+    const prop = props.locals.get(nameOf(node));
+    return prop === undefined || prop === "*" ? null : prop;
+  }
+  if (node.type !== "MemberExpression" || nameOf(nodeAt(node, "object")) !== props.propsName) {
+    return null;
+  }
+  return node.computed === true
+    ? stringValue(nodeAt(node, "property"))
+    : nameOf(nodeAt(node, "property"));
+}
+
+function notePropRead(ctx: ScanContext, node: AstNode, stack: readonly AstNode[]): void {
+  const props = ctx.props;
+  if (props === null) return;
+  const name = nameOf(node);
+  const parent = stack[stack.length - 1];
+  if (props.locals.has(name)) {
+    const prop = props.locals.get(name) as string;
+    if (prop === "children") return;
+    if (isForwardedAt(stack, stack.length)) return;
+    push(ctx, { kind: "prop", at: node.start, prop });
+    return;
+  }
+  if (name !== props.propsName) return;
+  if (parent?.type === "JSXSpreadAttribute") return;
+  if (parent?.type === "MemberExpression" && parent.object === node) {
+    const prop =
+      parent.computed === true
+        ? stringValue(nodeAt(parent, "property"))
+        : nameOf(nodeAt(parent, "property"));
+    if (prop === "children") return;
+    if (prop !== null && isForwardedAt(stack, stack.length - 1)) return;
+    push(ctx, { kind: "prop", at: node.start, prop: prop ?? "*" });
+    return;
+  }
+  push(ctx, { kind: "prop", at: node.start, prop: "*" });
+}
+
+function describeFrameworkReference(
+  ctx: ScanContext,
+  at: number,
+  imported: string,
+  local: string,
+): void {
+  const reason = reactiveReasonOf(imported);
+  if (reason !== undefined) {
+    ship(ctx, at, reason, `${local} from @fast is ${reason}`);
+    return;
+  }
+  if (PURE_FRAMEWORK_NAMES.has(imported)) return;
+  ship(ctx, at, "framework-import", `${imported} from a @fast package is not known to be pure`);
+}
+
+function onBinding(ctx: ScanContext, at: number, binding: Binding, label: string): void {
+  switch (binding.kind) {
+    case "none":
+    case "asset":
+      return;
+    case "flow":
+      ship(ctx, at, "flow", `${label} comes from a .flow module`);
+      return;
+    case "unresolved":
+      ship(ctx, at, "unresolved-import", `${label}: ${binding.detail}`);
+      return;
+    case "package":
+      if (binding.fast) {
+        describeFrameworkReference(ctx, at, binding.imported, binding.local);
+      } else if (/^use[A-Z]/.test(binding.imported) || /^use[A-Z]/.test(binding.local)) {
+        ship(ctx, at, "package-hook", `${label} is a hook from a package`);
+      }
+      return;
+    case "sym": {
+      if (binding.sym === ctx.sym) return;
+      if (binding.sym.isComponent) binding.sym.escaped = true;
+      push(ctx, {
+        kind: "dep",
+        at,
+        target: binding.sym,
+        via: binding.sym.isComponent ? "child" : "helper",
+      });
+      return;
+    }
+  }
+}
+
+function isNonReference(node: AstNode, parent: AstNode | undefined): boolean {
+  if (parent === undefined) return false;
+  switch (parent.type) {
+    case "MemberExpression":
+      return parent.property === node && parent.computed !== true;
+    case "Property":
+    case "PropertyDefinition":
+    case "MethodDefinition":
+      return parent.key === node && parent.computed !== true;
+    case "FunctionDeclaration":
+    case "FunctionExpression":
+    case "ClassDeclaration":
+    case "ClassExpression":
+    case "VariableDeclarator":
+      return parent.id === node;
+    case "LabeledStatement":
+    case "BreakStatement":
+    case "ContinueStatement":
+      return true;
+    default:
+      return false;
+  }
+}
+
+function onIdentifier(
+  ctx: ScanContext,
+  node: AstNode,
+  stack: readonly AstNode[],
+  inParams: boolean,
+): void {
+  const parent = stack[stack.length - 1];
+  if (isNonReference(node, parent)) return;
+  if (!inParams) notePropRead(ctx, node, stack);
+  const name = nameOf(node);
+  const member =
+    parent?.type === "MemberExpression" && parent.object === node
+      ? parent.computed === true
+        ? stringValue(nodeAt(parent, "property"))
+        : nameOf(nodeAt(parent, "property"))
+      : null;
+  onBinding(ctx, node.start, bindingOfName(ctx.world, ctx.info, name, member), name);
+}
+
+function onCall(ctx: ScanContext, node: AstNode): void {
+  const callee = nodeAt(node, "callee");
+  const name = calleeName(callee);
+  if (name === "") return;
+  const root = name.split(".")[0] as string;
+  // Only an unbound name is judged by its spelling; an import was judged when it was read.
+  if (bindingOfName(ctx.world, ctx.info, root, null).kind !== "none") return;
+  const reason = reactiveReasonOf(name);
+  if (reason !== undefined) ship(ctx, node.start, reason, `${name}() runs in the browser`);
+}
+
+function classifyArgument(ctx: ScanContext, value: AstNode | null): PropValue {
+  if (value === null) return { kind: "const" };
+  if (value.type === "Literal") return { kind: "const" };
+  if (value.type !== "JSXExpressionContainer") return { kind: "unknown" };
+  const expr = nodeAt(value, "expression");
+  if (expr === null || isConstant(expr)) return { kind: "const" };
+  const prop = ctx.sym.isComponent ? propOfExpression(expr, ctx.props) : null;
+  return prop === null ? { kind: "unknown" } : { kind: "forward", from: ctx.sym, prop };
+}
+
+function recordCallSite(ctx: ScanContext, target: Sym, opening: AstNode): void {
+  const site: CallSite = { target, props: new Map(), spreadUnknown: false };
+  for (const attribute of nodesAt(opening, "attributes")) {
+    if (attribute.type === "JSXSpreadAttribute") {
+      const argument = nodeAt(attribute, "argument");
+      if (
+        argument !== null &&
+        unwrap(argument).type === "ObjectExpression" &&
+        isConstant(argument)
+      ) {
+        for (const property of nodesAt(unwrap(argument), "properties")) {
+          const key = nodeAt(property, "key");
+          if (property.type === "Property" && key !== null && property.computed !== true) {
+            site.props.set(nameOf(key) || (stringValue(key) ?? ""), { kind: "const" });
+          }
+        }
+      } else {
+        site.spreadUnknown = true;
+      }
+      continue;
+    }
+    const attributeName = nodeAt(attribute, "name");
+    if (attributeName?.type !== "JSXIdentifier") continue;
+    const prop = nameOf(attributeName);
+    if (prop === "key" || prop === "children") continue;
+    site.props.set(prop, classifyArgument(ctx, nodeAt(attribute, "value")));
+  }
+  ctx.world.callSites.push(site);
+}
+
+function onOpeningElement(ctx: ScanContext, node: AstNode): void {
+  const nameNode = nodeAt(node, "name");
+  if (nameNode === null || !isComponentTag(nameNode)) return;
+  let root: string;
+  let member: string | null = null;
+  if (nameNode.type === "JSXIdentifier") {
+    root = nameOf(nameNode);
+  } else {
+    const object = nodeAt(nameNode, "object");
+    // <a.b.c>: only a namespace import has a chance of being a known component.
+    root = object?.type === "JSXIdentifier" ? nameOf(object) : "";
+    member = nameOf(nodeAt(nameNode, "property"));
+  }
+  const label = nameNode.type === "JSXIdentifier" ? root : `${root}.${member ?? ""}`;
+  const at = nameNode.start;
+  const info = ctx.info.imports.get(root);
+  if (nameNode.type === "JSXMemberExpression" && info?.kind !== "namespace") {
+    ship(ctx, at, "variable-component", `<${label}> is reached through a variable`);
+    return;
+  }
+  const binding = bindingOfName(ctx.world, ctx.info, root, member);
+  switch (binding.kind) {
+    case "sym":
+      if (!binding.sym.isComponent) {
+        ship(ctx, at, "variable-component", `<${label}> is not a function component`);
+        return;
+      }
+      push(ctx, { kind: "dep", at, target: binding.sym, via: "child" });
+      recordCallSite(ctx, binding.sym, node);
+      return;
+    case "package": {
+      const used = member ?? binding.imported;
+      const reason = binding.fast ? FRAMEWORK_COMPONENTS.get(used) : undefined;
+      if (reason !== undefined) {
+        ship(ctx, at, reason, `<${label}> runs in the browser`);
+      } else if (binding.fast) {
+        if (!PURE_FRAMEWORK_NAMES.has(used)) {
+          ship(
+            ctx,
+            at,
+            "framework-import",
+            `<${label}> from a @fast package is not known to be pure`,
+          );
+        }
+      } else {
+        ship(ctx, at, "package-component", `<${label}> comes from a package`);
+      }
+      return;
+    }
+    case "none": {
+      const reason = FRAMEWORK_COMPONENTS.get(root);
+      if (reason !== undefined && member === null) {
+        ship(ctx, at, reason, `<${label}> runs in the browser`);
+      } else {
+        ship(ctx, at, "variable-component", `<${label}> is not a local component or an import`);
+      }
+      return;
+    }
+    default:
+      onBinding(ctx, at, binding, label);
+      if (binding.kind === "asset") {
+        ship(ctx, at, "unresolved-import", `<${label}> comes from a file the analysis cannot read`);
+      }
+  }
+}
+
+function onAttribute(ctx: ScanContext, node: AstNode): void {
+  const name = nodeAt(node, "name");
+  if (name?.type === "JSXNamespacedName") {
+    const namespace = nameOf(nodeAt(name, "namespace"));
+    if (!MARKUP_NAMESPACES.has(namespace)) {
+      ship(
+        ctx,
+        node.start,
+        "directive",
+        `${namespace}:${nameOf(nodeAt(name, "name"))} is a directive`,
+      );
+    }
+    return;
+  }
+  const attribute = nameOf(name);
+  if (attribute === "ref") {
+    ship(ctx, node.start, "ref", "ref runs in the browser");
+  } else if (attribute === "innerHTML") {
+    if (!isConstantHtml(nodeAt(node, "value"))) {
+      ship(ctx, node.start, "inner-html", "innerHTML is not a constant string");
+    }
+  } else if (attribute === "activeClass") {
+    ship(ctx, node.start, "active-link", "activeClass follows the current page");
+  } else if (/^on[A-Z]/.test(attribute)) {
+    if (LIFECYCLE_PROPS.has(attribute)) {
+      ship(ctx, node.start, "lifecycle", `${attribute} runs in the browser`);
+    } else {
+      ship(ctx, node.start, "handler", `${attribute} is an event handler`);
+    }
+  }
+}
+
+function onSpread(ctx: ScanContext, node: AstNode): void {
+  const argument = nodeAt(node, "argument");
+  if (argument !== null && unwrap(argument).type === "ObjectExpression" && isConstant(argument)) {
+    return;
+  }
+  ship(ctx, node.start, "spread", "spreads props the analysis cannot see");
+}
+
+function walk(ctx: ScanContext, node: AstNode, stack: AstNode[], inParams: boolean): void {
+  // A type annotation is not code; an `as` wrapper still holds an expression.
+  if (node.type.startsWith("TS") && !TYPE_WRAPPERS.has(node.type)) return;
+  switch (node.type) {
+    case "Identifier":
+      onIdentifier(ctx, node, stack, inParams);
+      return;
+    case "CallExpression":
+      onCall(ctx, node);
+      break;
+    case "ImportExpression":
+      ship(ctx, node.start, "dynamic-import", "a dynamic import() loads code at runtime");
+      break;
+    case "JSXOpeningElement":
+      onOpeningElement(ctx, node);
+      break;
+    case "JSXAttribute":
+      onAttribute(ctx, node);
+      break;
+    case "JSXSpreadAttribute":
+      onSpread(ctx, node);
+      break;
+  }
+  stack.push(node);
+  for (const key of Object.keys(node)) {
+    if (key === "typeAnnotation" || key === "returnType" || key === "typeParameters") continue;
+    if (key === "typeArguments" || key === "decorators") continue;
+    const value = node[key];
+    if (Array.isArray(value)) {
+      for (const item of value) if (isNode(item)) walk(ctx, item, stack, inParams);
+    } else if (isNode(value)) {
+      walk(ctx, value, stack, inParams);
+    }
+  }
+  stack.pop();
+}
+
+function scanSymbol(world: World, info: FileInfo, sym: Sym): void {
+  const props = sym.isComponent && sym.fn !== null ? propShapeOf(sym.fn) : null;
+  const ctx: ScanContext = { world, info, sym, props };
+  if (sym.fn !== null) {
+    for (const param of nodesAt(sym.fn, "params")) walk(ctx, param, [sym.fn], true);
+    const body = nodeAt(sym.fn, "body");
+    if (body !== null) walk(ctx, body, [sym.fn], false);
+  } else {
+    walk(ctx, sym.root, [], false);
+  }
+  if (props?.unknownShape === true) {
+    sym.findings.push({ kind: "prop", at: sym.root.start, prop: "*" });
+  }
+  sym.findings.sort((a, b) => a.at - b.at);
+}
+
+// ---------------------------------------------------------------------------
+// Props: which props are constant at every call site
+// ---------------------------------------------------------------------------
+
+interface PropFacts {
+  // Components with a prop (or "*") that some call site does not pass as a constant.
+  blocked: Map<Sym, Set<string>>;
+}
+
+function isBlocked(facts: PropFacts, sym: Sym, prop: string): boolean {
+  const set = facts.blocked.get(sym);
+  if (set === undefined) return false;
+  if (set.has("*")) return true;
+  if (prop === "*") return set.size > 0;
+  return set.has(prop);
+}
+
+function block(facts: PropFacts, sym: Sym, prop: string): boolean {
+  let set = facts.blocked.get(sym);
+  if (set === undefined) {
+    set = new Set();
+    facts.blocked.set(sym, set);
+  }
+  if (set.has(prop)) return false;
+  set.add(prop);
+  return true;
+}
+
+// The greatest fixed point: a prop is constant until some call site proves otherwise, and a
+// prop forwarded from another component is constant only while that one is.
+function solveProps(world: World, components: readonly Sym[]): PropFacts {
+  const facts: PropFacts = { blocked: new Map() };
+  const sited = new Set<Sym>();
+  for (const site of world.callSites) {
+    sited.add(site.target);
+    if (site.spreadUnknown) block(facts, site.target, "*");
+    for (const [prop, value] of site.props) {
+      if (value.kind === "unknown") block(facts, site.target, prop);
+    }
+  }
+  // Props arrive from outside the analysis when nothing in the graph renders the component, or
+  // when it is passed around as a value.
+  for (const sym of components) {
+    if (!sited.has(sym) || sym.escaped) block(facts, sym, "*");
+  }
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const site of world.callSites) {
+      for (const [prop, value] of site.props) {
+        if (value.kind !== "forward") continue;
+        if (isBlocked(facts, value.from, value.prop) && block(facts, site.target, prop)) {
+          changed = true;
+        }
+      }
+    }
+  }
+  return facts;
+}
+
+// ---------------------------------------------------------------------------
+// Deciding
+// ---------------------------------------------------------------------------
+
+function shipsDirectly(sym: Sym, facts: PropFacts): void {
+  for (const finding of sym.findings) {
+    if (finding.kind === "ship") {
+      sym.reason = finding.reason;
+      sym.rootReason = finding.reason;
+      sym.detail = finding.detail;
+      return;
+    }
+    if (finding.kind === "prop" && sym.isComponent && isBlocked(facts, sym, finding.prop)) {
+      const reason = sym.escaped
+        ? "it is passed around as a value"
+        : "some call site does not pass a constant (or none exists)";
+      sym.reason = "prop";
+      sym.rootReason = "prop";
+      sym.detail =
+        finding.prop === "*"
+          ? `reads its props as a whole and ${reason}`
+          : `reads prop "${finding.prop}" and ${reason}`;
+      return;
+    }
+  }
+}
+
+function inherit(sym: Sym): void {
+  for (const finding of sym.findings) {
+    if (finding.kind !== "dep" || finding.target.reason === null) continue;
+    const target = finding.target;
+    const root = target.rootReason as ShipsReason;
+    if (finding.via === "child") {
+      sym.reason = "child-ships";
+      sym.detail = `renders ${target.name}, which ships (${target.reason})`;
+    } else {
+      sym.reason = REACTIVE_ROOTS.has(root) ? "reactive-expression" : "helper-ships";
+      sym.detail = `uses ${target.name}, which ships (${target.reason})`;
+    }
+    sym.rootReason = root;
+    return;
+  }
+}
+
+/**
+ * Labels every component in `files` (the app's local import graph: every file that can render
+ * or be rendered, route files included) as `static` or `ships`.
+ *
+ * A component is static when it is pure: none of state, store, compute, query, form, flow
+ * `use()`, channel, live, an event handler or lifecycle prop, a `ref` or directive, `<Show>`,
+ * `<For>`, `<Switch>`, `<ErrorBoundary>`, `<Dynamic>`, `<Lazy>`, a non-constant `innerHTML`,
+ * an `activeClass` or a `preference()` read; every component it renders is static (children it
+ * is handed do not count); and every prop its markup reads is a constant at every call site.
+ * Anything it cannot prove ships. Results come in file order, then source order.
+ */
+export function classifyComponents(
+  files: readonly SourceFile[],
+  resolver: ImportResolver,
+): ComponentClassification[] {
+  const world: World = { files: new Map(), resolver, resolutions: new Map(), callSites: [] };
+  const order: FileInfo[] = [];
+  for (const source of files) {
+    const info = buildFileInfo(source);
+    if (info === null) continue;
+    world.files.set(source.file, info);
+    order.push(info);
+  }
+
+  const all: Sym[] = [];
+  for (const info of order) for (const sym of info.symbols.values()) all.push(sym);
+  for (const info of order) for (const sym of info.symbols.values()) scanSymbol(world, info, sym);
+
+  const facts = solveProps(
+    world,
+    all.filter((sym) => sym.isComponent),
+  );
+  for (const sym of all) shipsDirectly(sym, facts);
+
+  // A symbol ships when anything it renders or reads ships; a loop is settled by never
+  // revisiting a symbol that already ships, so every round either marks one or ends.
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const sym of all) {
+      if (sym.reason !== null) continue;
+      inherit(sym);
+      if (sym.reason !== null) changed = true;
+    }
+  }
+
+  const out: ComponentClassification[] = [];
+  for (const info of order) {
+    for (const sym of info.symbols.values()) {
+      if (!sym.isComponent) continue;
+      out.push({
+        file: info.file,
+        name: sym.name,
+        kind: sym.reason === null ? "static" : "ships",
+        reason: sym.reason ?? "pure",
+        detail: sym.detail,
+      });
+    }
+  }
+  return out;
+}
