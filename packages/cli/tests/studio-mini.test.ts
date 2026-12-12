@@ -77,7 +77,10 @@ describe("fast dev: the mini studio by default", () => {
     for (const path of ["/", "/still"]) {
       const page = await html(server(), path);
       expect(page).toContain(MINI_MARKER);
-      expect(page).toContain('startMiniStudio({"mount":"/__studio"})');
+      const init = 'startMiniStudio({"mount":"/__studio"})';
+      // Hash-sealed pages carry the inline module as a JSON string in a script loader.
+      const encodedInit = JSON.stringify(init).slice(1, -1);
+      expect(page.includes(init) || page.includes(encodedInit)).toBe(true);
       expect(page).not.toContain("__fast-studio-launcher");
       expect(page).not.toContain("__FAST_STUDIO_LAUNCHER__");
     }
