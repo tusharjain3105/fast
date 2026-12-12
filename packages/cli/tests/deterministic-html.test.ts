@@ -325,8 +325,20 @@ describe("fast build and fast start: byte-stable pages", () => {
 
   it("fast dev: a page's document, with every inline block, is the same bytes on every request", async () => {
     const dev = await start("dev");
+    // An undeclared page is served ssr, "resolving", until the background resolver lands
+    // (PRD-160); that one-way change is intended, so the bytes are compared once it has.
+    async function resolved(path: string): Promise<void> {
+      const deadline = Date.now() + 15_000;
+      while (Date.now() < deadline) {
+        const html = await (await fetch(dev.origin + path)).text();
+        if (!html.includes('data-mode-source="resolving"')) return;
+        await Bun.sleep(25);
+      }
+      throw new Error(`${path} never left "resolving"`);
+    }
     try {
       for (const path of ["/still", "/fresh", "/partial", "/live?who=ada"]) {
+        await resolved(path);
         const first = withoutNonces(await (await fetch(dev.origin + path)).text());
         const second = withoutNonces(await (await fetch(dev.origin + path)).text());
         expect(first).toContain("<script>");
