@@ -298,11 +298,26 @@ async function browserFlow(app: string, label: string, base: string, combo: Comb
     if (combo.auth) {
       await page.goto(`${base}/admin`);
       record(app, step("admin redirects anonymous"), page.url().endsWith("/login"));
-      await page.getByRole("button", { name: /Log in/ }).click();
-      await page.waitForTimeout(800);
-      record(app, step("login reaches admin"), page.url().endsWith("/admin"));
+      const email = `starter-${crypto.randomUUID()}@example.test`;
+      const password = crypto.randomUUID();
+      await page.getByRole("link", { name: "Create an account" }).click();
+      await page.getByLabel("Name", { exact: true }).fill("Starter");
+      await page.getByLabel("Email").fill(email);
+      await page.getByLabel("Password", { exact: true }).fill(password);
+      await page.getByLabel("Confirm password").fill(password);
+      await page.getByRole("button", { name: "Sign up" }).click();
+      await page.waitForURL("**/admin");
+      record(app, step("signup reaches admin"), true);
       await page.getByRole("button", { name: /Log out/ }).click();
-      await page.waitForTimeout(800);
+      await page.waitForURL(base + "/");
+      await page.goto(base + "/admin");
+      await page.getByLabel("Email").fill(email);
+      await page.getByLabel("Password", { exact: true }).fill(password);
+      await page.getByRole("button", { name: "Sign in" }).click();
+      await page.waitForURL("**/admin");
+      record(app, step("login reaches admin"), true);
+      await page.getByRole("button", { name: /Log out/ }).click();
+      await page.waitForURL(base + "/");
       await page.goto(`${base}/admin`);
       record(app, step("logout guards again"), page.url().endsWith("/login"));
     }
@@ -335,7 +350,13 @@ async function serveAndCheck(
       cwd: appDir,
       stdout: "pipe",
       stderr: "pipe",
-      env: { ...process.env, ...env },
+      env: {
+        ...process.env,
+        ...env,
+        ...(combo.auth
+          ? { SESSION_SECRET: crypto.randomUUID(), BETTER_AUTH_URL: `http://localhost:${port}` }
+          : {}),
+      },
     },
   );
   try {

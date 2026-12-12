@@ -209,3 +209,16 @@ import * as stores from "./stores";
     expect(transform("page.tsx", src).code).not.toContain("compute(");
   });
 });
+
+it("adds reactive helpers to the core import when another named import precedes it", () => {
+  const { code } = transform(
+    "test.tsx",
+    `
+    import { Widget } from "./widget";
+    import { routes } from "@fast/core";
+    export function Page() { return <Widget href={routes.home} />; }
+  `,
+  );
+  expect(code).toContain('import { Widget } from "./widget"');
+  expect(code).toMatch(/import \{[^}]*_readImported[^}]*\} from "@fast\/core"/);
+});

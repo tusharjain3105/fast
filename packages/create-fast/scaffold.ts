@@ -71,6 +71,10 @@ export async function scaffoldBlank(o: BlankOptions): Promise<void> {
   const pkgPath = join(o.targetDir, "package.json");
   const pkg = JSON.parse(await Bun.file(pkgPath).text());
   pkg.name = o.name;
+  if (o.useAuth) {
+    pkg.dependencies["@fast/auth"] = "workspace:*";
+    pkg.dependencies["@fast/session"] = "workspace:*";
+  }
   const pinned = pinFastDeps(pkg, o.release);
   pkg.dependencies = pinned.dependencies;
   pkg.devDependencies = pinned.devDependencies;
@@ -279,7 +283,7 @@ function readme(
   }
   if (o.useAuth) {
     sections.push(
-      "## Protected area\n\n`routes/admin/_middleware.ts` guards everything under `/admin` on the server. `/login` sets a demo cookie; swap it for `@fast/session` before shipping.",
+      "## Protected area\n\n`routes/admin/_middleware.ts` guards everything under `/admin` on the server. `/login` and `/signup` use email and password with `@fast/auth`. Before starting, set `SESSION_SECRET` in .env to the output of `openssl rand -base64 48`. Set `BETTER_AUTH_URL` to your app origin when it differs from http://localhost:3000.",
     );
   }
   if (o.useTailwind) {

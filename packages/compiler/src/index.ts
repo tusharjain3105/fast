@@ -1885,7 +1885,7 @@ export function transform(
     }
 
     // Filter out symbols already imported from @fast/core
-    const existingImportMatch = source.match(/import\s*{([\s\S]*?)}\s*from\s*['"]@fast\/core['"]/);
+    const existingImportMatch = source.match(/import\s*{([^{}]*)}\s*from\s*['"]@fast\/core['"]/);
     let symbolsToInject = symbols;
 
     if (existingImportMatch) {

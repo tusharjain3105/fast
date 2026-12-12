@@ -135,3 +135,39 @@ describe("auth.plugin: end-to-end sign-up + sign-in", () => {
     expect(result.status).toBe(401);
   });
 });
+
+describe("auth on a Fetch server", () => {
+  it("shares persisted signup, signin and signout with server-side session reads", async () => {
+    const db = new Database(":memory:");
+    try {
+      const auth = createAuth({
+        providers: [emailPassword({ verification: false })],
+        session: { adapter: "cookie", secret: VALID_SECRET },
+        db,
+      });
+      const credentials = { email: "starter@example.test", password: crypto.randomUUID() };
+      const post = (path: string, body: object, cookie = "") =>
+        auth.handler(
+          new Request(BASE_URL + "/auth/" + path, {
+            method: "POST",
+            headers: { "content-type": "application/json", origin: BASE_URL, cookie },
+            body: JSON.stringify(body),
+          }),
+        );
+      const signup = await post("sign-up/email", { ...credentials, name: "Starter" });
+      expect(signup.status).toBe(200);
+      const signin = await post("sign-in/email", credentials);
+      expect(signin.status).toBe(200);
+      const cookie = signin.headers
+        .getSetCookie()
+        .map((entry) => entry.split(";")[0])
+        .join("; ");
+      const request = new Request(BASE_URL + "/admin", { headers: { cookie } });
+      expect((await auth.getSession(request))?.user.email).toBe(credentials.email);
+      expect((await post("sign-out", {}, cookie)).status).toBe(200);
+      expect(await auth.getSession(request)).toBeNull();
+    } finally {
+      db.close();
+    }
+  });
+});

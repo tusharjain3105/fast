@@ -1,13 +1,7 @@
 import { expect, type Page, test } from "@playwright/test";
 
-// PRD-69: the browser loads only the visited route's modules, so a route's module-level
-// query() runs on that route's pages and no other. Before, the boot script imported every
-// route module, and loading /login fired the home page's articles query.
-//
-// The home page's `articlesQuery` is the module-level query here: it fetches
-// /api/articles?status=published in the browser.
-
-const HOME_QUERY = "/api/articles?status=published";
+// Unrelated routes must not fetch the home loader. Navigating home must fetch it.
+const HOME_QUERY = "home loader";
 
 interface Seen {
   api: string[];
@@ -19,6 +13,7 @@ function watch(page: Page): Seen {
   const seen: Seen = { api: [], pages: [] };
   page.on("request", (request) => {
     const url = new URL(request.url());
+    if (url.pathname === "/__fast/data/") seen.api.push(HOME_QUERY);
     if (url.pathname.startsWith("/api/")) seen.api.push(url.pathname + url.search);
     // Dev serves each module at its source path; a page module is a routes/ file not under _ui.
     if (/^\/routes\/(?!_)[^?]*\.tsx$/.test(url.pathname) && !url.pathname.endsWith("_layout.tsx")) {
