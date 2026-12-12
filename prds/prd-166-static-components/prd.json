@@ -6,7 +6,7 @@
       "Step 1: Write compiler tests for each feature that forces ships, each unknown, and the props cases; they fail",
       "Step 2: Implement the classification on the existing import graph, listing the reason per component"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
