@@ -32,6 +32,7 @@ export {
   type ComponentClassification,
   type ComponentReason,
   classifyComponents,
+  type ClassifyOptions,
   type ImportResolution,
   type ImportResolver,
   type ShipsReason,

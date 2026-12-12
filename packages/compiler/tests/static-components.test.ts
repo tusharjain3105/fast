@@ -149,11 +149,37 @@ describe("classifyComponents(): features that force ships", () => {
     ["ActiveLink component", `return <ActiveLink href="/x">x</ActiveLink>;`, "active-link"],
     ["ref", `return <p ref={(el) => el}>x</p>;`, "ref"],
     ["bind directive", `return <input bind:value={v} />;`, "directive"],
+    ["lowercase onclick", `return <button onclick={() => 1}>x</button>;`, "handler"],
+    ["lowercase onmount", `return <p onmount={() => 1}>x</p>;`, "lifecycle"],
+    ["window call", `window.addEventListener("x", () => 1); return <p>x</p>;`, "side-effect"],
+    [
+      "window method",
+      `const m = window.matchMedia("(a)"); return <p>{String(m)}</p>;`,
+      "side-effect",
+    ],
+    ["document assignment", `document.title = "x"; return <p>x</p>;`, "side-effect"],
+    ["document member update", `document.count++; return <p>x</p>;`, "side-effect"],
+    ["document call", `document.querySelector("a"); return <p>x</p>;`, "side-effect"],
+    ["setTimeout", `setTimeout(() => 1, 1); return <p>x</p>;`, "side-effect"],
+    ["setInterval", `setInterval(() => 1, 1); return <p>x</p>;`, "side-effect"],
+    ["requestAnimationFrame", `requestAnimationFrame(() => 1); return <p>x</p>;`, "side-effect"],
+    ["addEventListener", `addEventListener("x", () => 1); return <p>x</p>;`, "side-effect"],
+    ["localStorage write", `localStorage.setItem("a", "b"); return <p>x</p>;`, "side-effect"],
+    ["children twice", `return <p>{children}{children}</p>;`, "children-misuse"],
+    ["children map", `return <ul>{children.map((c) => <li>{c}</li>)}</ul>;`, "children-misuse"],
+    ["children called", `return <p>{children()}</p>;`, "children-misuse"],
+    ["children transformed", `return <p>{children ?? <b>none</b>}</p>;`, "children-misuse"],
+    [
+      "children in a callback",
+      `return <ul>{[1, 2].map(() => <li>{children}</li>)}</ul>;`,
+      "children-misuse",
+    ],
+    ["children as a plain attribute", `return <p class={children}>x</p>;`, "children-misuse"],
   ];
 
   for (const [label, body, reason] of cases) {
     it(`${label}: ships with reason ${reason}`, () => {
-      expectShips(`export function C() { ${body} }`, reason);
+      expectShips(`export function C({ children }) { ${body} }`, reason);
     });
   }
 
@@ -261,16 +287,12 @@ export function C() { return <UI.Button>x</UI.Button>; }`,
     );
   });
 
-  it("a package hook ships, a plain package function does not", () => {
+  it("a package hook ships", () => {
     expectShips(
       `import { useThing } from "some-lib";
 export function C() { const t = useThing(); return <p>{t}</p>; }`,
       "package-hook",
     );
-    expect(
-      one(`import { clsx } from "some-lib";
-export function C() { return <p class={clsx("a", "b")}>x</p>; }`).kind,
-    ).toBe("static");
   });
 
   it("a local import that cannot be resolved ships", () => {
@@ -624,5 +646,271 @@ describe("classifyComponents(): result shape", () => {
     ]);
     expect(result[0]?.detail).toBeNull();
     expect(result[1]?.detail).toContain("state");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Review round: holes that made a component falsely static
+// ---------------------------------------------------------------------------
+
+describe("classifyComponents(): handlers in any case", () => {
+  it("a string-valued onclick is plain markup, not an event", () => {
+    expect(one(`export function C() { return <button onclick="go()">x</button>; }`).kind).toBe(
+      "static",
+    );
+  });
+
+  it("an on* attribute with modifier syntax is a handler", () => {
+    expectShips(
+      `export function C() { return <input onDebouncedChange:300={() => 1} />; }`,
+      "handler",
+    );
+  });
+});
+
+describe("classifyComponents(): scope shadowing", () => {
+  const icon = `export function Icon() { return <i>i</i>; }`;
+
+  it("a prop that shadows an import and is rendered as a tag ships", () => {
+    const found = classify({
+      "/app/icon.tsx": icon,
+      "/app/c.tsx": `import { Icon } from "./icon";
+export function C({ Icon }) { return <Icon />; }`,
+      "/app/page.tsx": `import { C } from "./c";
+import { Stateful } from "./stateful";
+export function P() { return <C Icon={Stateful} />; }`,
+      "/app/stateful.tsx": `export function Stateful() { const n = state(0); return <b>{n}</b>; }`,
+    });
+    expect(found.get("c.tsx#C")).toMatchObject({ kind: "ships", reason: "variable-component" });
+  });
+
+  it("a local variable or inner function that shadows an import ships when rendered", () => {
+    const found = classify({
+      "/app/icon.tsx": icon,
+      "/app/a.tsx": `import { Icon } from "./icon";
+export function A() { const Icon = pick(); return <Icon />; }`,
+      "/app/b.tsx": `import { Icon } from "./icon";
+export function B() { function Icon() { return <i />; } return <Icon />; }`,
+      "/app/c.tsx": `import { Icon } from "./icon";
+export function C() { return [1].map((Icon) => <Icon />); }`,
+    });
+    for (const key of ["a.tsx#A", "b.tsx#B", "c.tsx#C"]) {
+      expect(found.get(key)).toMatchObject({ kind: "ships", reason: "variable-component" });
+    }
+  });
+
+  it("an unshadowed import still resolves", () => {
+    const found = classify({
+      "/app/icon.tsx": icon,
+      "/app/c.tsx": `import { Icon } from "./icon";
+export function C() { return <Icon />; }`,
+    });
+    expect(found.get("c.tsx#C")?.kind).toBe("static");
+  });
+});
+
+describe("classifyComponents(): route pages and layouts have outside callers", () => {
+  const page = `export default function Page({ params }) { return <p>{params.id}</p>; }`;
+
+  it("a route page that reads a prop ships even with one constant call site", () => {
+    const found = classify({
+      "/app/routes/page.tsx": page,
+      "/app/routes/other.tsx": `import Page from "./page";
+export default function Other() { return <Page params={{ id: 1 }} />; }`,
+    });
+    expect(found.get("routes/page.tsx#Page")).toMatchObject({ kind: "ships", reason: "prop" });
+  });
+
+  it("a layout that reads a prop ships; one that only takes children stays static", () => {
+    const found = classify({
+      "/app/routes/_layout.tsx": `export default function Layout({ data }) { return <main>{data.title}</main>; }`,
+      "/app/routes/a/_layout.tsx": `export default function Inner({ children }) { return <main>{children}</main>; }`,
+    });
+    expect(found.get("routes/_layout.tsx#Layout")).toMatchObject({ kind: "ships", reason: "prop" });
+    expect(found.get("routes/a/_layout.tsx#Inner")?.kind).toBe("static");
+  });
+
+  it("a default export outside routes is an ordinary component", () => {
+    const found = classify({
+      "/app/ui/price.tsx": `export default function Price({ n }) { return <b>{n}</b>; }`,
+      "/app/ui/use.tsx": `import Price from "./price";
+export function Use() { return <Price n={1} />; }`,
+    });
+    expect(found.get("ui/price.tsx#Price")?.kind).toBe("static");
+  });
+
+  it("the caller can say which files are entries", () => {
+    const files = { "/app/ui/page.tsx": page };
+    const sources: SourceFile[] = Object.entries(files).map(([file, source]) => ({ file, source }));
+    const result = classifyComponents(sources, resolverFor(files), {
+      isEntryFile: (file) => file.startsWith("/app/ui/"),
+    });
+    expect(result[0]).toMatchObject({ kind: "ships", reason: "prop" });
+  });
+});
+
+describe("classifyComponents(): children must be placed exactly once", () => {
+  it("a bare {children} stays static, so does children={children}", () => {
+    const found = classify({
+      "/app/a.tsx": `export function A({ children }) { return <section>{children}</section>; }`,
+      "/app/b.tsx": `import { A } from "./a";
+export function B({ children }) { return <A children={children} />; }`,
+      "/app/page.tsx": `import { B } from "./b";
+export function P({ n }) { return <B>{n}</B>; }`,
+    });
+    expect(found.get("a.tsx#A")?.kind).toBe("static");
+    expect(found.get("b.tsx#B")?.kind).toBe("static");
+  });
+
+  it("forwarding children to a component that places them twice ships both", () => {
+    const found = classify({
+      "/app/twice.tsx": `export function Twice({ children }) { return <p>{children}{children}</p>; }`,
+      "/app/wrap.tsx": `import { Twice } from "./twice";
+export function Wrap({ children }) { return <Twice>{children}</Twice>; }`,
+    });
+    expect(found.get("twice.tsx#Twice")).toMatchObject({
+      kind: "ships",
+      reason: "children-misuse",
+    });
+    expect(found.get("wrap.tsx#Wrap")).toMatchObject({ kind: "ships", reason: "child-ships" });
+  });
+
+  it("props.children twice ships", () => {
+    expectShips(
+      `export function C(props) { return <p>{props.children}{props.children}</p>; }`,
+      "children-misuse",
+    );
+  });
+});
+
+describe("classifyComponents(): package values", () => {
+  const cases: [string, string, string][] = [
+    [
+      "nanostores",
+      `import { atom } from "nanostores";`,
+      `const s = atom(0); return <p>{s.get()}</p>;`,
+    ],
+    [
+      "zustand",
+      `import { create } from "zustand";`,
+      `const s = create(() => ({})); return <p>{String(s)}</p>;`,
+    ],
+    [
+      "solid-js",
+      `import { createSignal } from "solid-js";`,
+      `const [a] = createSignal(0); return <p>{a()}</p>;`,
+    ],
+    ["a workspace package", `import { cart } from "@acme/store";`, `return <p>{cart.count}</p>;`],
+    [
+      "a plain package function",
+      `import { sortBy } from "lodash";`,
+      `return <p>{String(sortBy([1]))}</p>;`,
+    ],
+  ];
+  for (const [label, imports, body] of cases) {
+    it(`${label}: ships with package-value`, () => {
+      expectShips(`${imports}\nexport function C() { ${body} }`, "package-value");
+    });
+  }
+
+  it("clsx, on the pure allowlist, stays static", () => {
+    expect(
+      one(`import clsx from "clsx";
+export function C() { return <p class={clsx("a", "b")}>x</p>; }`).kind,
+    ).toBe("static");
+  });
+
+  it("a local hook that calls into a package ships its users", () => {
+    const found = classify({
+      "/app/hook.ts": `import { create } from "zustand";
+export function useCart() { return create(() => ({})); }`,
+      "/app/c.tsx": `import { useCart } from "./hook";
+export function C() { const c = useCart(); return <p>{String(c)}</p>; }`,
+    });
+    expect(found.get("c.tsx#C")).toMatchObject({ kind: "ships", reason: "helper-ships" });
+  });
+});
+
+describe("classifyComponents(): side effects outside the component", () => {
+  it("a side-effect-only import ships every component in the file", () => {
+    const found = classify({
+      "/app/polyfill.ts": `window.shim = 1;`,
+      "/app/a.tsx": `import "./polyfill";
+export function A() { return <p>x</p>; }`,
+      "/app/b.tsx": `import "reflect-metadata";
+export function B() { return <p>x</p>; }`,
+    });
+    expect(found.get("a.tsx#A")).toMatchObject({ kind: "ships", reason: "side-effect" });
+    expect(found.get("b.tsx#B")).toMatchObject({ kind: "ships", reason: "side-effect" });
+  });
+
+  it("a stylesheet or asset import is not a side effect", () => {
+    const found = classify({
+      "/app/a.tsx": `import "./a.css";\nimport "./a.svg";\nexport function A() { return <p>x</p>; }`,
+    });
+    expect(found.get("a.tsx#A")?.kind).toBe("static");
+  });
+
+  it("a module-level statement ships the components in that file", () => {
+    for (const top of [
+      `register();`,
+      `window.addEventListener("x", () => 1);`,
+      `if (a) { b(); }`,
+    ]) {
+      const found = classify({ "/app/a.tsx": `${top}\nexport function A() { return <p>x</p>; }` });
+      expect(found.get("a.tsx#A")).toMatchObject({ kind: "ships", reason: "side-effect" });
+    }
+  });
+
+  it("a module-level declaration that runs browser code ships the file", () => {
+    const found = classify({
+      "/app/a.tsx": `const m = window.matchMedia("(a)");
+export function A() { return <p>x</p>; }`,
+    });
+    expect(found.get("a.tsx#A")).toMatchObject({ kind: "ships", reason: "side-effect" });
+  });
+
+  it("a directive is not a statement with an effect", () => {
+    const found = classify({
+      "/app/a.tsx": `"use strict";\nexport function A() { return <p>x</p>; }`,
+    });
+    expect(found.get("a.tsx#A")?.kind).toBe("static");
+  });
+
+  it("a module-level let that something reassigns ships its readers", () => {
+    const found = classify({
+      "/app/m.tsx": `let count = 0;
+export function inc(): void { count++; }
+export function C() { return <p>{count}</p>; }
+let fixed = 1;
+export function D() { return <p>{fixed}</p>; }`,
+    });
+    expect(found.get("m.tsx#C")).toMatchObject({ kind: "ships", reason: "helper-ships" });
+    expect(found.get("m.tsx#D")?.kind).toBe("static");
+  });
+});
+
+describe("classifyComponents(): async and generator components", () => {
+  it("ship until PRD-102", () => {
+    expectShips(`export async function C() { return <p>x</p>; }`, "async-component");
+    expectShips(`export const C = async () => <p>x</p>;`, "async-component");
+    expectShips(`export function* C() { yield <p>x</p>; }`, "async-component");
+  });
+});
+
+describe("classifyComponents(): reads that stay static", () => {
+  it("Math.random() and window.location reads in markup do not ship", () => {
+    expect(
+      one(`export function C() { return <p>{Math.random()}{window.location.href}</p>; }`).kind,
+    ).toBe("static");
+  });
+
+  it("a destructured default with a constant call site stays static", () => {
+    const found = classify({
+      "/app/b.tsx": `export function B({ size = "md" }) { return <b class={size}>x</b>; }`,
+      "/app/p.tsx": `import { B } from "./b";
+export function P() { return <B size="lg" />; }`,
+    });
+    expect(found.get("b.tsx#B")?.kind).toBe("static");
   });
 });
