@@ -1,0 +1,48 @@
+[
+  {
+    "category": "functional",
+    "description": "Classify every component in the local import graph as static or ships, with the first reason, conservative on every unknown, including the props rule and dynamic children",
+    "steps": [
+      "Step 1: Write compiler tests for each feature that forces ships, each unknown, and the props cases; they fail",
+      "Step 2: Implement the classification on the existing import graph, listing the reason per component"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Client output: a static component becomes a children-returning stub in fast build and fast dev, and its imports leave the client chunks",
+    "steps": [
+      "Step 1: Write tests that the stub, the dropped imports and the toClientSource output are right, and that a page with no static components is byte-identical",
+      "Step 2: Implement the transform in build and dev"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Alignment and safety net: counters match with stubs inside Show, For, Dynamic holes, ErrorBoundary and Outlet; a stripped component that allocated ids is reported in dev and hydrates as if not stripped; fast-state and HMR/Studio handling",
+    "steps": [
+      "Step 1: Write ssrThenHydrate tests for each wrapper and for dynamic children inside a static wrapper",
+      "Step 2: Implement the server confirmation, the dev warning and the fast-state and HMR handling"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Feature interplay: forms with no JS, flows, markdown pages, trusted innerHTML, PPR holes, Lazy, preferences, active links and CSP nonces all keep working; production e2e proves the text and imports are absent from client chunks and navigation still works",
+    "steps": [
+      "Step 1: Write the Playwright specs and the per-feature tests",
+      "Step 2: Fix what they find"
+    ],
+    "passes": false
+  },
+  {
+    "category": "non-functional",
+    "description": "Off switch hydration: { auto: false }, docs, PRODUCT.md, portfolio adoption, bundle bench before and after, every suite green",
+    "steps": [
+      "Step 1: Write tests for the off switch",
+      "Step 2: Implement it, write the docs, adopt it in apps/portfolio and record the bench numbers",
+      "Step 3: Run bun run check, bun run test and the e2e configs, and record what running it found in the solution note"
+    ],
+    "passes": false
+  }
+]

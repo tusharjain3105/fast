@@ -1,0 +1,50 @@
+[
+  {
+    "category": "functional",
+    "description": "Native .md routes served raw: /x.md and Accept: text/markdown negotiation with q-values, text/markdown content type, Vary: Accept, 404 when there is no twin, and the markdown: false config off switch",
+    "steps": [
+      "Step 1: Write tests for the negotiation table (suffix, Accept order and q-values, browser navigation, no twin), the headers, and the off switch; they fail",
+      "Step 2: Implement the negotiation function and serve .md routes raw in dev and start",
+      "Step 3: Verify /docs/introduction.md in apps/portfolio returns the file with Vary: Accept"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "export const markdown on page routes (string, function after the loader, or false), with the function's params, data and url",
+    "steps": [
+      "Step 1: Write tests for each form, the 404 for false, and the function running after the loader",
+      "Step 2: Extend the route scan and handler to read and serve the export"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Auto-convert pages without the export by rendering in a markdown mode, with Component.markdown and markdown={false}, skipping layout chrome",
+    "steps": [
+      "Step 1: Write tests mapping each element to markdown, skipped chrome, and both component hooks",
+      "Step 2: Spike and implement the markdown render mode in the SSR renderer",
+      "Step 3: Add the escaping tests for loader, param and user text (FR7)"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "markdown settings in fast.config.ts and layout-scoped export, with front matter fields, exclude and base URL",
+    "steps": [
+      "Step 1: Write tests for config merging, layout override and exclude",
+      "Step 2: Implement the settings and front matter output"
+    ],
+    "passes": false
+  },
+  {
+    "category": "non-functional",
+    "description": "Discovery and docs: /llms.txt, the Link alternate header, the docs page, PRODUCT.md, and the apps/portfolio docs using it; every suite green",
+    "steps": [
+      "Step 1: Write tests for llms.txt and the Link header, and a Playwright spec on apps/portfolio",
+      "Step 2: Implement both and write the docs page and PRODUCT.md section",
+      "Step 3: Run bun run check, bun run test and the e2e configs, and record what running it found in the solution note"
+    ],
+    "passes": false
+  }
+]
