@@ -8,6 +8,11 @@ import { isFlowModuleSpecifier } from "./route-exports";
 // first reason it ships. This only classifies: nothing here changes output code. A wrong
 // "ships" costs bytes and a wrong "static" breaks the page, so anything the analysis cannot
 // prove ships.
+//
+// The caller supplies the import graph's files and a resolver, and may pass
+// `ClassifyOptions.isEntryFile` to say which files' default exports the framework calls (route
+// pages and layouts). The default guesses from the path; the build task (PRD-166 task 2) wires
+// it to the real route set.
 
 /** Why a component ships. A stable vocabulary: later tasks and tooling match on these strings. */
 export type ShipsReason =
@@ -46,6 +51,7 @@ export type ShipsReason =
   | "mutable-module-state"
   | "async-component"
   | "children-misuse"
+  | "unresolved-identifier"
   | "unresolved-import"
   // A prop the markup reads that some call site does not pass as a constant.
   | "prop"
@@ -175,6 +181,199 @@ const EFFECT_CALLS: ReadonlySet<string> = new Set([
   "fetch",
 ]);
 
+// Browser-only constructors and the like: reaching one at all (bar a member read) ships.
+const BROWSER_ONLY: ReadonlySet<string> = new Set([
+  "WebSocket",
+  "EventSource",
+  "IntersectionObserver",
+  "MutationObserver",
+  "ResizeObserver",
+  "XMLHttpRequest",
+  "Worker",
+  "BroadcastChannel",
+  "Audio",
+  "Image",
+]);
+
+// Names that are known without a declaration: the language's own and a few runtime ones.
+const KNOWN_GLOBALS: ReadonlySet<string> = new Set([
+  "undefined",
+  "NaN",
+  "Infinity",
+  "arguments",
+  "Math",
+  "JSON",
+  "Object",
+  "Array",
+  "String",
+  "Number",
+  "Boolean",
+  "Symbol",
+  "BigInt",
+  "Date",
+  "RegExp",
+  "Map",
+  "Set",
+  "WeakMap",
+  "WeakSet",
+  "Promise",
+  "Error",
+  "TypeError",
+  "RangeError",
+  "SyntaxError",
+  "Intl",
+  "Reflect",
+  "Proxy",
+  "parseInt",
+  "parseFloat",
+  "isNaN",
+  "isFinite",
+  "encodeURIComponent",
+  "decodeURIComponent",
+  "encodeURI",
+  "decodeURI",
+  "console",
+  "process",
+  "structuredClone",
+  "URL",
+  "URLSearchParams",
+  "TextEncoder",
+  "TextDecoder",
+  "AbortController",
+  "Response",
+  "Request",
+  "Headers",
+  "FormData",
+  "Blob",
+  "File",
+  "ArrayBuffer",
+  "Uint8Array",
+]);
+
+// Methods that change the object they are called on.
+const MUTATORS: ReadonlySet<string> = new Set([
+  "push",
+  "pop",
+  "shift",
+  "unshift",
+  "splice",
+  "sort",
+  "reverse",
+  "fill",
+  "copyWithin",
+  "add",
+  "delete",
+  "clear",
+  "set",
+  "append",
+  "prepend",
+  "remove",
+]);
+const MUTATING_STATICS: ReadonlySet<string> = new Set([
+  "Object.assign",
+  "Object.defineProperty",
+  "Object.defineProperties",
+  "Object.setPrototypeOf",
+  "Reflect.set",
+  "Reflect.defineProperty",
+  "Reflect.deleteProperty",
+  "Reflect.setPrototypeOf",
+]);
+
+// Calls that run at module load and do nothing outside their result: pure namespaces, a few
+// conversions and non-mutating methods. Anything else a module calls when it loads is an effect.
+const PURE_NAMESPACES: ReadonlySet<string> = new Set(["Math", "JSON", "Number", "String", "Intl"]);
+const PURE_STATICS: ReadonlySet<string> = new Set([
+  "Array.from",
+  "Array.of",
+  "Array.isArray",
+  "Object.keys",
+  "Object.values",
+  "Object.entries",
+  "Object.fromEntries",
+  "Object.freeze",
+  "Object.isFrozen",
+  "Object.getOwnPropertyNames",
+  "Symbol.for",
+  "Date.now",
+  "Promise.resolve",
+]);
+const PURE_FUNCTIONS: ReadonlySet<string> = new Set([
+  "String",
+  "Number",
+  "Boolean",
+  "Symbol",
+  "BigInt",
+  "parseInt",
+  "parseFloat",
+  "isNaN",
+  "isFinite",
+  "encodeURIComponent",
+  "decodeURIComponent",
+  "encodeURI",
+  "decodeURI",
+]);
+const PURE_CONSTRUCTORS: ReadonlySet<string> = new Set([
+  "Map",
+  "Set",
+  "WeakMap",
+  "WeakSet",
+  "RegExp",
+  "Date",
+  "URL",
+  "URLSearchParams",
+  "Error",
+  "TypeError",
+  "RangeError",
+  "Array",
+  "Object",
+]);
+const PURE_METHODS: ReadonlySet<string> = new Set([
+  "map",
+  "filter",
+  "join",
+  "concat",
+  "slice",
+  "split",
+  "replace",
+  "replaceAll",
+  "includes",
+  "indexOf",
+  "toString",
+  "toFixed",
+  "toLowerCase",
+  "toUpperCase",
+  "trim",
+  "trimStart",
+  "trimEnd",
+  "padStart",
+  "padEnd",
+  "repeat",
+  "flat",
+  "flatMap",
+  "reduce",
+  "find",
+  "findIndex",
+  "some",
+  "every",
+  "keys",
+  "values",
+  "entries",
+  "at",
+  "startsWith",
+  "endsWith",
+  "get",
+  "has",
+  "toSorted",
+  "toReversed",
+]);
+
+const EFFECT_NAMES: ReadonlySet<string> = new Set([
+  ...EFFECT_ROOTS,
+  ...EFFECT_CALLS,
+  ...BROWSER_ONLY,
+]);
+
 // Imports that bring no code: a stylesheet or an asset.
 const ASSET_SPECIFIER =
   /\.(?:css|scss|sass|less|styl|svg|png|jpe?g|gif|webp|avif|ico|woff2?|ttf|otf|eot|json|txt)(?:\?.*)?$/i;
@@ -260,6 +459,9 @@ interface Sym {
   escaped: boolean;
   // A route page or layout: the framework calls it, so its props are never known.
   entry: boolean;
+  // Importing its file does something. Only the reason of last resort: a symbol's own reason, or
+  // one it inherits, says more.
+  fileEffect: string | null;
   // Set once the symbol is known to ship; `rootReason` is the cause at the end of the chain.
   reason: ShipsReason | null;
   rootReason: ShipsReason | null;
@@ -273,6 +475,14 @@ interface PropShape {
   propsName: string | null;
   // a parameter shape the analysis cannot read: every prop may be read
   unknownShape: boolean;
+  // `const { a, b } = props` declarators in the body whose names were added to `locals`
+  handled: Set<AstNode>;
+}
+
+// What one function declares: its parameters apart from the variables of its body.
+interface Scope {
+  params: Set<string>;
+  vars: Set<string>;
 }
 
 type Binding =
@@ -295,8 +505,8 @@ interface ScanContext {
   info: FileInfo;
   sym: Sym;
   props: PropShape | null;
-  // Names declared by each function the walk is inside, innermost last.
-  scopes: Set<string>[];
+  // What each function the walk is inside declares, innermost last.
+  scopes: Scope[];
   // Every place the component's `children` is used.
   childrenUses: { at: number; once: boolean }[];
 }
@@ -476,24 +686,27 @@ function forEachNode(node: AstNode, visit: (node: AstNode) => void): void {
   }
 }
 
-// What a function declares for its own body: parameters and every var, let, const, function,
-// class and catch binding in it, blocks included, nested functions excluded. A name declared in
-// any block counts for the whole function: that can only make a name look local, never miss one.
-function declaredIn(fn: AstNode): Set<string> {
-  const names: string[] = [];
-  for (const param of nodesAt(fn, "params")) boundNames(param, names);
+// What a function declares: parameters, and every var, let, const, function, class and catch
+// binding in its body, blocks included, nested functions excluded. A name declared in any block
+// counts for the whole function: that can only make a name look local, never miss one.
+// `handled` are declarators whose names are really props (`const { a } = props`).
+function declaredIn(fn: AstNode, handled: ReadonlySet<AstNode> = new Set()): Scope {
+  const params: string[] = [];
+  for (const param of nodesAt(fn, "params")) boundNames(param, params);
+  const vars: string[] = [];
+  if (fn.type === "FunctionExpression") vars.push(nameOf(nodeAt(fn, "id")));
   const collect = (node: AstNode): void => {
     if (node.type.startsWith("TS") && !TYPE_WRAPPERS.has(node.type)) return;
     switch (node.type) {
       case "VariableDeclarator":
-        boundNames(nodeAt(node, "id"), names);
+        if (!handled.has(node)) boundNames(nodeAt(node, "id"), vars);
         break;
       case "CatchClause":
-        boundNames(nodeAt(node, "param"), names);
+        boundNames(nodeAt(node, "param"), vars);
         break;
       case "FunctionDeclaration":
       case "ClassDeclaration":
-        names.push(nameOf(nodeAt(node, "id")));
+        vars.push(nameOf(nodeAt(node, "id")));
         return;
       case "FunctionExpression":
       case "ArrowFunctionExpression":
@@ -511,7 +724,7 @@ function declaredIn(fn: AstNode): Set<string> {
   };
   const body = nodeAt(fn, "body");
   if (body !== null) collect(body);
-  return new Set(names);
+  return { params: new Set(params), vars: new Set(vars) };
 }
 
 // `window` in `window.a.b` and `document` in `document.querySelector(x).y`; null for anything else.
@@ -544,10 +757,107 @@ function newSym(file: string, name: string, root: AstNode, isComponentCandidate:
     findings: [],
     escaped: false,
     entry: false,
+    fileEffect: null,
     reason: null,
     rootReason: null,
     detail: null,
   };
+}
+
+// Does this call do nothing but compute its result? Pure namespaces (Math, JSON), conversions,
+// non-mutating methods and a pure package's own function are the only calls a module may make
+// when it loads and still be left alone. A method is judged by its name, whoever owns it.
+function isPureCall(node: AstNode, imports: ReadonlyMap<string, ImportBinding>): boolean {
+  const callee = nodeAt(node, "callee");
+  if (callee === null) return false;
+  const target = unwrap(callee);
+  if (node.type === "NewExpression") {
+    return target.type === "Identifier" && PURE_CONSTRUCTORS.has(nameOf(target));
+  }
+  if (target.type === "Identifier") {
+    const name = nameOf(target);
+    const imported = imports.get(name);
+    if (imported !== undefined) return PURE_PACKAGES.has(imported.specifier);
+    return PURE_FUNCTIONS.has(name);
+  }
+  if (target.type !== "MemberExpression" || target.computed === true) return false;
+  const method = nameOf(nodeAt(target, "property"));
+  const object = nodeAt(target, "object");
+  const owner = object?.type === "Identifier" ? nameOf(object) : "";
+  if (PURE_NAMESPACES.has(owner) || PURE_STATICS.has(`${owner}.${method}`)) return true;
+  return PURE_METHODS.has(method);
+}
+
+// What running `node` as the module loads does beyond making values, or null. Function bodies
+// do not run; a class's static blocks and static fields do.
+function loadEffect(node: AstNode, imports: ReadonlyMap<string, ImportBinding>): string | null {
+  switch (node.type) {
+    case "FunctionDeclaration":
+    case "FunctionExpression":
+    case "ArrowFunctionExpression":
+      return null;
+    case "ImportExpression":
+      return "runs import() when the module loads";
+    case "AwaitExpression":
+      return "awaits at the top level";
+    case "TaggedTemplateExpression":
+      return "calls a template tag when the module loads";
+    case "CallExpression":
+    case "NewExpression":
+      if (!isPureCall(node, imports)) return "calls code when the module loads";
+      break;
+    case "ClassDeclaration":
+    case "ClassExpression": {
+      const parent = nodeAt(node, "superClass");
+      const inherited = parent === null ? null : loadEffect(parent, imports);
+      if (inherited !== null) return inherited;
+      const body = nodeAt(node, "body");
+      for (const member of body === null ? [] : nodesAt(body, "body")) {
+        if (member.type === "StaticBlock") return "runs a static block when the module loads";
+        if (member.type !== "PropertyDefinition" || member.static !== true) continue;
+        const value = nodeAt(member, "value");
+        const found = value === null ? null : loadEffect(value, imports);
+        if (found !== null) return found;
+      }
+      return null;
+    }
+  }
+  for (const key of Object.keys(node)) {
+    if (key === "typeAnnotation" || key === "returnType" || key === "typeParameters") continue;
+    const value = node[key];
+    const children = Array.isArray(value) ? value : [value];
+    for (const child of children) {
+      if (!isNode(child) || (child.type.startsWith("TS") && !TYPE_WRAPPERS.has(child.type)))
+        continue;
+      const found = loadEffect(child, imports);
+      if (found !== null) return found;
+    }
+  }
+  return null;
+}
+
+// A module-level declaration or default export, with the export wrapper taken off.
+function loadEffectOfStatement(
+  node: AstNode,
+  imports: ReadonlyMap<string, ImportBinding>,
+): string | null {
+  if (node.type === "ExportNamedDeclaration" || node.type === "ExportDefaultDeclaration") {
+    const declaration = nodeAt(node, "declaration");
+    return declaration === null ? null : loadEffectOfStatement(declaration, imports);
+  }
+  if (node.type === "VariableDeclaration") {
+    for (const declarator of nodesAt(node, "declarations")) {
+      const init = nodeAt(declarator, "init");
+      const found = init === null ? null : loadEffect(init, imports);
+      if (found !== null) return found;
+    }
+    return null;
+  }
+  if (node.type === "ClassDeclaration") return loadEffect(node, imports);
+  if (node.type === "FunctionDeclaration" || node.type.startsWith("TS")) return null;
+  if (node.type === "ImportDeclaration" || node.type === "ExportAllDeclaration") return null;
+  // An anonymous default export is an expression.
+  return loadEffect(node, imports);
 }
 
 function buildFileInfo(source: SourceFile): FileInfo | null {
@@ -697,6 +1007,10 @@ function buildFileInfo(source: SourceFile): FileInfo | null {
         addDeclaration(node, false);
     }
   }
+  for (const node of body) {
+    if (info.sideEffect !== null) break;
+    info.sideEffect = loadEffectOfStatement(node, info.imports);
+  }
   // Only a module-level `let` that something reassigns is mutable state.
   forEachNode({ type: "Program", start: 0, end: 0, body } as AstNode, (node) => {
     if (node.type === "AssignmentExpression") {
@@ -823,12 +1137,18 @@ function bindingOfName(
 // ---------------------------------------------------------------------------
 
 function propShapeOf(fn: AstNode): PropShape {
-  const shape: PropShape = { locals: new Map(), propsName: null, unknownShape: false };
+  const shape: PropShape = {
+    locals: new Map(),
+    propsName: null,
+    unknownShape: false,
+    handled: new Set(),
+  };
   let param: AstNode | null = nodesAt(fn, "params")[0] ?? null;
   if (param === null) return shape;
   if (param.type === "AssignmentPattern") param = nodeAt(param, "left");
   if (param?.type === "Identifier") {
     shape.propsName = nameOf(param);
+    readBodyDestructures(fn, shape);
     return shape;
   }
   if (param?.type !== "ObjectPattern") {
@@ -858,6 +1178,36 @@ function propShapeOf(fn: AstNode): PropShape {
     for (const name of names) shape.locals.set(name, propName);
   }
   return shape;
+}
+
+// `const { title, children } = props` reads those props by name, like a destructured parameter.
+// A pattern with a rest element or a computed key is left alone: it reads the whole object.
+function readBodyDestructures(fn: AstNode, shape: PropShape): void {
+  const body = nodeAt(fn, "body");
+  if (body === null) return;
+  forEachNode(body, (node) => {
+    if (node.type !== "VariableDeclarator") return;
+    const init = nodeAt(node, "init");
+    const id = nodeAt(node, "id");
+    if (init?.type !== "Identifier" || nameOf(init) !== shape.propsName) return;
+    if (id?.type !== "ObjectPattern") return;
+    const entries: [string, string][] = [];
+    for (const property of nodesAt(id, "properties")) {
+      const key = nodeAt(property, "key");
+      const propName =
+        property.type !== "Property" || property.computed === true
+          ? null
+          : key?.type === "Identifier"
+            ? nameOf(key)
+            : stringValue(key);
+      if (propName === null) return;
+      const names: string[] = [];
+      boundNames(nodeAt(property, "value"), names);
+      for (const name of names) entries.push([name, propName]);
+    }
+    for (const [name, propName] of entries) shape.locals.set(name, propName);
+    shape.handled.add(node);
+  });
 }
 
 function push(ctx: ScanContext, finding: Finding): void {
@@ -892,7 +1242,10 @@ const LOOPS: ReadonlySet<string> = new Set([
 // Is the `children` at `stack[depth]` placed exactly where it was handed in: a bare {children}
 // as a child of an element, or `children={children}` on a component, and not inside a callback
 // or loop that would place it more than once? Whether it is used only once is checked apart.
-function isPlacedOnce(stack: readonly AstNode[], depth: number): boolean {
+function isPlacedOnce(stack: readonly AstNode[], start: number): boolean {
+  // `props?.children` is the same placement with an optional chain around it.
+  let depth = start;
+  while (stack[depth - 1]?.type === "ChainExpression") depth -= 1;
   for (let index = 1; index < depth; index += 1) {
     const ancestor = stack[index] as AstNode;
     if (isFunctionNode(ancestor) || LOOPS.has(ancestor.type)) return false;
@@ -910,20 +1263,35 @@ function isPlacedOnce(stack: readonly AstNode[], depth: number): boolean {
   );
 }
 
-// The prop an expression reads off the component's own props, or null when it is not a prop.
-function propOfExpression(expr: AstNode, props: PropShape | null): string | null {
+// Is `name`, in the body, a different variable from the component's own prop of that name? A
+// parameter or variable of a function inside the component, or a `var` of its own body.
+function shadowsProp(ctx: ScanContext, name: string): boolean {
+  const own = ctx.scopes[0];
+  if (own?.vars.has(name) === true) return true;
+  return ctx.scopes.slice(1).some((scope) => scope.params.has(name) || scope.vars.has(name));
+}
+
+// The prop an expression reads off the component's own props, or null when it is not a prop it
+// can vouch for: a shadowed name, and `children`, which is never a constant to hand on.
+function propOfExpression(ctx: ScanContext, expr: AstNode): string | null {
+  const props = ctx.props;
   if (props === null) return null;
   const node = unwrap(expr);
+  let prop: string | null = null;
   if (node.type === "Identifier") {
-    const prop = props.locals.get(nameOf(node));
-    return prop === undefined || prop === "*" ? null : prop;
+    const name = nameOf(node);
+    const found = props.locals.get(name);
+    if (found !== undefined && found !== "*" && !shadowsProp(ctx, name)) prop = found;
+  } else if (node.type === "MemberExpression") {
+    const object = nameOf(nodeAt(node, "object"));
+    if (object === props.propsName && !shadowsProp(ctx, object)) {
+      prop =
+        node.computed === true
+          ? stringValue(nodeAt(node, "property"))
+          : nameOf(nodeAt(node, "property"));
+    }
   }
-  if (node.type !== "MemberExpression" || nameOf(nodeAt(node, "object")) !== props.propsName) {
-    return null;
-  }
-  return node.computed === true
-    ? stringValue(nodeAt(node, "property"))
-    : nameOf(nodeAt(node, "property"));
+  return prop === "children" ? null : prop;
 }
 
 function notePropRead(ctx: ScanContext, node: AstNode, stack: readonly AstNode[]): void {
@@ -931,32 +1299,47 @@ function notePropRead(ctx: ScanContext, node: AstNode, stack: readonly AstNode[]
   if (props === null) return;
   const name = nameOf(node);
   const parent = stack[stack.length - 1];
+  const anyChildren = (): void => {
+    ctx.childrenUses.push({ at: node.start, once: false });
+  };
   if (props.locals.has(name)) {
     const prop = props.locals.get(name) as string;
+    const shadowed = shadowsProp(ctx, name);
     if (prop === "children") {
-      ctx.childrenUses.push({ at: node.start, once: isPlacedOnce(stack, stack.length) });
+      const once = !shadowed && isPlacedOnce(stack, stack.length);
+      ctx.childrenUses.push({ at: node.start, once });
       return;
     }
-    if (isForwardedAt(stack, stack.length)) return;
+    if (prop === "*") {
+      push(ctx, { kind: "prop", at: node.start, prop });
+      anyChildren();
+      return;
+    }
+    if (!shadowed && isForwardedAt(stack, stack.length)) return;
     push(ctx, { kind: "prop", at: node.start, prop });
     return;
   }
   if (name !== props.propsName) return;
   if (parent?.type === "JSXSpreadAttribute") return;
+  if (parent?.type === "VariableDeclarator" && props.handled.has(parent)) return;
   if (parent?.type === "MemberExpression" && parent.object === node) {
     const prop =
       parent.computed === true
         ? stringValue(nodeAt(parent, "property"))
         : nameOf(nodeAt(parent, "property"));
+    const shadowed = shadowsProp(ctx, name);
     if (prop === "children") {
-      ctx.childrenUses.push({ at: node.start, once: isPlacedOnce(stack, stack.length - 1) });
+      const once = !shadowed && isPlacedOnce(stack, stack.length - 1);
+      ctx.childrenUses.push({ at: node.start, once });
       return;
     }
-    if (prop !== null && isForwardedAt(stack, stack.length - 1)) return;
+    if (prop !== null && !shadowed && isForwardedAt(stack, stack.length - 1)) return;
     push(ctx, { kind: "prop", at: node.start, prop: prop ?? "*" });
+    if (prop === null) anyChildren();
     return;
   }
   push(ctx, { kind: "prop", at: node.start, prop: "*" });
+  anyChildren();
 }
 
 function describeFrameworkReference(
@@ -1003,6 +1386,10 @@ function onBinding(ctx: ScanContext, at: number, binding: Binding, label: string
     case "sym": {
       if (binding.sym === ctx.sym) return;
       if (binding.sym.isComponent) binding.sym.escaped = true;
+      const target = binding.sym.fn;
+      if (!binding.sym.isComponent && (target?.async === true || target?.generator === true)) {
+        ship(ctx, at, "async-component", `${label} is async: its promise reaches the markup`);
+      }
       push(ctx, {
         kind: "dep",
         at,
@@ -1056,34 +1443,99 @@ function onIdentifier(
         ? stringValue(nodeAt(parent, "property"))
         : nameOf(nodeAt(parent, "property"))
       : null;
-  onBinding(ctx, node.start, bindingOfName(ctx.world, ctx.info, name, member), name);
+  const binding = bindingOfName(ctx.world, ctx.info, name, member);
+  if (binding.kind === "none") {
+    onUnbound(ctx, node, parent, name);
+    return;
+  }
+  onBinding(ctx, node.start, binding, name);
+}
+
+// A name nothing in the file or its imports declares: a browser global, a language global, or
+// an unknown. Only the language's own names are safe.
+function onUnbound(
+  ctx: ScanContext,
+  node: AstNode,
+  parent: AstNode | undefined,
+  name: string,
+): void {
+  if (EFFECT_NAMES.has(name)) {
+    // Reading a member (`window.location`) or testing `typeof window` does nothing; calls and
+    // writes through the name are caught where they happen. Any other use hands the global on.
+    const reads =
+      (parent?.type === "MemberExpression" && parent.object === node) ||
+      (parent?.type === "UnaryExpression" && parent.operator === "typeof");
+    if (!reads) ship(ctx, node.start, "side-effect", `${name} is a browser global used directly`);
+    return;
+  }
+  if (name === "Promise") {
+    ship(ctx, node.start, "async-component", "a promise made in the body can reach the markup");
+    return;
+  }
+  if (KNOWN_GLOBALS.has(name)) return;
+  ship(ctx, node.start, "unresolved-identifier", `${name} is not declared or imported here`);
 }
 
 function isLocal(ctx: ScanContext, name: string): boolean {
-  return ctx.scopes.some((scope) => scope.has(name));
+  return (
+    ctx.scopes.some((scope) => scope.params.has(name) || scope.vars.has(name)) ||
+    ctx.props?.locals.has(name) === true
+  );
 }
 
-// A global the component reaches out to: `window.x()`, `document.title = ...`, `setTimeout(...)`.
-function onGlobalEffect(
-  ctx: ScanContext,
-  node: AstNode,
-  target: AstNode | null,
-  isCall: boolean,
-): void {
-  const root = leftmostName(target);
-  if (root === null || isLocal(ctx, root)) return;
-  if (bindingOfName(ctx.world, ctx.info, root, null).kind !== "none") return;
-  const direct = target?.type === "Identifier";
-  const hit = direct ? isCall && EFFECT_CALLS.has(root) : EFFECT_ROOTS.has(root);
-  if (hit) ship(ctx, node.start, "side-effect", `${root} is reached from the component body`);
+// Is `name` a variable the component declared for itself, so that changing what it holds
+// changes nothing outside? A parameter is not: it is the caller's value. An alias of outside
+// state (`const o = imported`) is not told apart from a fresh object: an accepted gap.
+function isFreshLocal(ctx: ScanContext, name: string): boolean {
+  for (let index = ctx.scopes.length - 1; index >= 0; index -= 1) {
+    const scope = ctx.scopes[index] as Scope;
+    if (scope.params.has(name)) return false;
+    if (scope.vars.has(name)) return true;
+  }
+  return false;
 }
 
+// `o.n = 2`, `o.n++` and `delete o.n` where `o` is not the component's own.
+function onWrite(ctx: ScanContext, node: AstNode, target: AstNode | null): void {
+  const member = target === null ? null : unwrap(target);
+  if (member?.type !== "MemberExpression") return;
+  const root = leftmostName(member);
+  if (root !== null && isFreshLocal(ctx, root)) return;
+  ship(ctx, node.start, "side-effect", `writes to ${root ?? "an object"}, which is not its own`);
+}
+
+// A call that changes what it is called on, or reaches a browser global through a member.
 function onCall(ctx: ScanContext, node: AstNode): void {
   const callee = nodeAt(node, "callee");
-  onGlobalEffect(ctx, node, callee, true);
+  const target = callee === null ? null : unwrap(callee);
+  if (target?.type === "MemberExpression") {
+    const root = leftmostName(target);
+    if (root !== null && !isLocal(ctx, root)) {
+      if (
+        EFFECT_ROOTS.has(root) &&
+        bindingOfName(ctx.world, ctx.info, root, null).kind === "none"
+      ) {
+        ship(ctx, node.start, "side-effect", `${root} is reached from the component body`);
+      }
+    }
+    const method = target.computed === true ? "" : nameOf(nodeAt(target, "property"));
+    if (MUTATORS.has(method)) {
+      const owner = leftmostName(nodeAt(target, "object"));
+      if (owner !== null && !isFreshLocal(ctx, owner)) {
+        ship(ctx, node.start, "side-effect", `${method}() changes ${owner}, which is not its own`);
+      }
+    }
+  }
   const name = calleeName(callee);
   if (name === "") return;
   const root = name.split(".")[0] as string;
+  if (MUTATING_STATICS.has(name) && !isLocal(ctx, root)) {
+    const first = nodesAt(node, "arguments")[0];
+    const owner = first === undefined ? null : leftmostName(unwrap(first));
+    if (owner !== null && !isFreshLocal(ctx, owner)) {
+      ship(ctx, node.start, "side-effect", `${name}() changes ${owner}, which is not its own`);
+    }
+  }
   // Only an unbound name is judged by its spelling; an import was judged when it was read.
   if (bindingOfName(ctx.world, ctx.info, root, null).kind !== "none") return;
   const reason = reactiveReasonOf(name);
@@ -1096,7 +1548,7 @@ function classifyArgument(ctx: ScanContext, value: AstNode | null): PropValue {
   if (value.type !== "JSXExpressionContainer") return { kind: "unknown" };
   const expr = nodeAt(value, "expression");
   if (expr === null || isConstant(expr)) return { kind: "const" };
-  const prop = ctx.sym.isComponent ? propOfExpression(expr, ctx.props) : null;
+  const prop = ctx.sym.isComponent ? propOfExpression(ctx, expr) : null;
   return prop === null ? { kind: "unknown" } : { kind: "forward", from: ctx.sym, prop };
 }
 
@@ -1259,9 +1711,40 @@ function onSpread(ctx: ScanContext, node: AstNode): void {
   ship(ctx, node.start, "spread", "spreads props the analysis cannot see");
 }
 
+// The binding names of a `const { a = 1 } = props` pattern are not reads; its defaults are code.
+function walkPatternDefaults(ctx: ScanContext, pattern: AstNode, stack: AstNode[]): void {
+  switch (pattern.type) {
+    case "ObjectPattern":
+      for (const property of nodesAt(pattern, "properties")) {
+        const value = property.type === "Property" ? nodeAt(property, "value") : property;
+        if (value !== null) walkPatternDefaults(ctx, value, stack);
+      }
+      return;
+    case "ArrayPattern":
+      for (const element of nodesAt(pattern, "elements")) walkPatternDefaults(ctx, element, stack);
+      return;
+    case "RestElement": {
+      const argument = nodeAt(pattern, "argument");
+      if (argument !== null) walkPatternDefaults(ctx, argument, stack);
+      return;
+    }
+    case "AssignmentPattern": {
+      const left = nodeAt(pattern, "left");
+      if (left !== null) walkPatternDefaults(ctx, left, stack);
+      const right = nodeAt(pattern, "right");
+      if (right !== null) walk(ctx, right, stack, false);
+    }
+  }
+}
+
 function walk(ctx: ScanContext, node: AstNode, stack: AstNode[], inParams: boolean): void {
   // A type annotation is not code; an `as` wrapper still holds an expression.
   if (node.type.startsWith("TS") && !TYPE_WRAPPERS.has(node.type)) return;
+  if (node.type === "VariableDeclarator" && ctx.props?.handled.has(node) === true) {
+    const id = nodeAt(node, "id");
+    if (id !== null) walkPatternDefaults(ctx, id, stack);
+    return;
+  }
   switch (node.type) {
     case "Identifier":
       onIdentifier(ctx, node, stack, inParams);
@@ -1270,10 +1753,13 @@ function walk(ctx: ScanContext, node: AstNode, stack: AstNode[], inParams: boole
       onCall(ctx, node);
       break;
     case "AssignmentExpression":
-      onGlobalEffect(ctx, node, nodeAt(node, "left"), false);
+      onWrite(ctx, node, nodeAt(node, "left"));
       break;
     case "UpdateExpression":
-      onGlobalEffect(ctx, node, nodeAt(node, "argument"), false);
+      onWrite(ctx, node, nodeAt(node, "argument"));
+      break;
+    case "UnaryExpression":
+      if (node.operator === "delete") onWrite(ctx, node, nodeAt(node, "argument"));
       break;
     case "ImportExpression":
       ship(ctx, node.start, "dynamic-import", "a dynamic import() loads code at runtime");
@@ -1289,7 +1775,13 @@ function walk(ctx: ScanContext, node: AstNode, stack: AstNode[], inParams: boole
       break;
   }
   const scoped = isFunctionNode(node);
-  if (scoped) ctx.scopes.push(declaredIn(node));
+  if (scoped) {
+    ctx.scopes.push(declaredIn(node));
+    // A promise made in the body can reach the markup: wait for PRD-102.
+    if (node !== ctx.sym.fn && (node.async === true || node.generator === true)) {
+      ship(ctx, node.start, "async-component", "an async or generator function inside it");
+    }
+  }
   stack.push(node);
   for (const key of Object.keys(node)) {
     if (key === "typeAnnotation" || key === "returnType" || key === "typeParameters") continue;
@@ -1309,7 +1801,7 @@ function scanSymbol(world: World, info: FileInfo, sym: Sym): void {
   const props = sym.isComponent && sym.fn !== null ? propShapeOf(sym.fn) : null;
   const ctx: ScanContext = { world, info, sym, props, scopes: [], childrenUses: [] };
   if (sym.fn !== null) {
-    ctx.scopes.push(declaredIn(sym.fn));
+    ctx.scopes.push(declaredIn(sym.fn, props?.handled));
     for (const param of nodesAt(sym.fn, "params")) walk(ctx, param, [sym.fn], true);
     const body = nodeAt(sym.fn, "body");
     if (body !== null) walk(ctx, body, [sym.fn], false);
@@ -1318,6 +1810,7 @@ function scanSymbol(world: World, info: FileInfo, sym: Sym): void {
   }
   if (props?.unknownShape === true) {
     sym.findings.push({ kind: "prop", at: sym.root.start, prop: "*" });
+    ctx.childrenUses.push({ at: sym.root.start, once: false });
   }
   // `children` is the one prop that never blocks, because it is handed on untouched. That
   // holds only while it is placed once, as it came: twice, mapped or called is a read.
@@ -1336,7 +1829,10 @@ function scanSymbol(world: World, info: FileInfo, sym: Sym): void {
       `${sym.name} is reassigned after it is created`,
     );
   }
-  sym.findings.sort((a, b) => a.at - b.at);
+  // At one position a firm reason outranks a prop that may or may not turn out to block.
+  const rank = (finding: Finding): number =>
+    finding.kind === "ship" ? 0 : finding.kind === "dep" ? 1 : 2;
+  sym.findings.sort((a, b) => a.at - b.at || rank(a) - rank(b));
 }
 
 // A module-level declaration that runs browser code makes importing the file do something, so
@@ -1354,7 +1850,7 @@ function spreadFileEffects(info: FileInfo): void {
   const detail = info.sideEffect;
   if (detail === null) return;
   for (const sym of info.symbols.values()) {
-    sym.findings.unshift({ kind: "ship", at: -1, reason: "side-effect", detail });
+    sym.fileEffect = detail;
   }
 }
 
@@ -1480,6 +1976,18 @@ function isRouteEntryFile(file: string): boolean {
   );
 }
 
+function propagate(all: readonly Sym[]): void {
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const sym of all) {
+      if (sym.reason !== null) continue;
+      inherit(sym);
+      if (sym.reason !== null) changed = true;
+    }
+  }
+}
+
 /**
  * Labels every component in `files` (the app's local import graph: every file that can render
  * or be rendered, route files included) as `static` or `ships`.
@@ -1492,7 +2000,8 @@ function isRouteEntryFile(file: string): boolean {
  * route page or layout has outside callers, so its read props never are); and `children` is
  * placed exactly once, as it came. It also ships for a value from a package (bar a short pure
  * list), a call or write on `window`/`document`/timers, a module that does something when it is
- * imported, a module-level `let` that is reassigned, and an async or generator component.
+ * imported, a module-level `let` that is reassigned, writes to state it does not own, any
+ * undeclared name, and an async or generator component.
  * Anything it cannot prove ships. Results come in file order, then source order.
  */
 export function classifyComponents(
@@ -1530,15 +2039,14 @@ export function classifyComponents(
 
   // A symbol ships when anything it renders or reads ships; a loop is settled by never
   // revisiting a symbol that already ships, so every round either marks one or ends.
-  let changed = true;
-  while (changed) {
-    changed = false;
-    for (const sym of all) {
-      if (sym.reason !== null) continue;
-      inherit(sym);
-      if (sym.reason !== null) changed = true;
-    }
+  propagate(all);
+  for (const sym of all) {
+    if (sym.reason !== null || sym.fileEffect === null) continue;
+    sym.reason = "side-effect";
+    sym.rootReason = "side-effect";
+    sym.detail = sym.fileEffect;
   }
+  propagate(all);
 
   const out: ComponentClassification[] = [];
   for (const info of order) {
