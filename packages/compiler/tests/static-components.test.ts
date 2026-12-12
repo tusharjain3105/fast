@@ -1193,3 +1193,149 @@ export function C() { const f = function inner(n: number): number { return n ? i
     ).toBe("static");
   });
 });
+
+// ---------------------------------------------------------------------------
+// Third review round
+// ---------------------------------------------------------------------------
+
+describe("classifyComponents(): a component loaded by import() ships", () => {
+  const x = `export function X() { return <p>x</p>; }`;
+
+  it("lazy(() => import()) ships the file's components", () => {
+    const found = classify({
+      "/app/x.tsx": x,
+      "/app/p.tsx": `import { lazy } from "@fast/core";
+const L = lazy(() => import("./x"));
+export function P() { return <L />; }`,
+    });
+    expect(found.get("x.tsx#X")).toMatchObject({ kind: "ships", reason: "lazy" });
+  });
+
+  it("<Lazy> with an import() ships it too, through a barrel", () => {
+    const found = classify({
+      "/app/ui/x.tsx": x,
+      "/app/ui/index.ts": `export * from "./x";`,
+      "/app/p.tsx": `import { Lazy } from "@fast/core";
+export function P() { return <Lazy component={() => import("./ui")} />; }`,
+    });
+    expect(found.get("ui/x.tsx#X")).toMatchObject({ kind: "ships", reason: "lazy" });
+  });
+
+  it("a component only imported statically stays static", () => {
+    const found = classify({
+      "/app/x.tsx": x,
+      "/app/p.tsx": `import { X } from "./x";
+export function P() { return <X />; }`,
+    });
+    expect(found.get("x.tsx#X")?.kind).toBe("static");
+  });
+});
+
+describe("classifyComponents(): a component referenced as a value ships", () => {
+  const uses = [
+    `<Dynamic component={H} />`,
+    `<p>{H()}</p>`,
+    `<p>{String(({ a: H }).a)}</p>`,
+    `<Wrapper as={H} />`,
+    `<ul>{[1].map(H)}</ul>`,
+    `<p>{String(run(H))}</p>`,
+  ];
+  for (const use of uses) {
+    it(`${use}: H ships with variable-component`, () => {
+      const found = classify({
+        "/app/h.tsx": `export function H() { return <i>h</i>; }`,
+        "/app/p.tsx": `import { H } from "./h";
+import { Dynamic } from "@fast/core";
+function run(f: unknown): unknown { return f; }
+function Wrapper(_p: unknown) { return <b>w</b>; }
+export function P() { return ${use}; }`,
+      });
+      expect(found.get("h.tsx#H")).toMatchObject({ kind: "ships", reason: "variable-component" });
+    });
+  }
+
+  it("a plain function used only as a tag stays static", () => {
+    const found = classify({
+      "/app/h.tsx": `export function H() { return <i>h</i>; }`,
+      "/app/p.tsx": `import { H } from "./h";
+export function P() { return <H />; }`,
+    });
+    expect(found.get("h.tsx#H")?.kind).toBe("static");
+  });
+});
+
+describe("classifyComponents(): throwing and arguments", () => {
+  it("a throw in the body ships, a body without one does not", () => {
+    expectShips(
+      `export function C() { if (Math.random() > 2) throw new Error("x"); return <p>x</p>; }`,
+      "throws",
+    );
+    expectShips(`export function C() { const f = () => { throw 1; }; return <p>x</p>; }`, "throws");
+    expect(one(`export function C() { return <p>x</p>; }`).kind).toBe("static");
+  });
+
+  it("arguments in the body ships", () => {
+    expectShips(
+      `export function C() { return <p>{arguments.length}</p>; }`,
+      "unresolved-identifier",
+    );
+  });
+});
+
+describe("classifyComponents(): only a fresh const is the component's own", () => {
+  const module = `const cfg = { n: 1 };\n`;
+  const aliases: [string, string][] = [
+    ["an alias of a module object", `const c = cfg; c.n++; return <p>x</p>;`],
+    ["an alias of a call result", `const c = pick(); c.n = 1; return <p>x</p>;`],
+    ["a let reassigned to an alias", `let c = {}; c = cfg; c.n = 1; return <p>x</p>;`],
+  ];
+  for (const [label, body] of aliases) {
+    it(`${label}: ships with side-effect`, () => {
+      expectShips(
+        `${module}function pick(): { n: number } { return cfg; }
+export function C({ plan }) { ${body} }`,
+        "side-effect",
+      );
+    });
+  }
+
+  it("an alias of a prop with a constant call site still ships", () => {
+    const found = classify({
+      "/app/c.tsx": `export function C({ plan }) { const c = plan; c.price = 1; return <p>x</p>; }`,
+      "/app/p.tsx": `import { C } from "./c";
+export function P() { return <C plan={{ price: 2 }} />; }`,
+    });
+    expect(found.get("c.tsx#C")).toMatchObject({ kind: "ships", reason: "side-effect" });
+  });
+
+  it("a const built from a literal, array, object or pure new stays static", () => {
+    expect(
+      one(
+        `export function C() { const o = { a: 1 }; const l = [1]; const m = new Map(); const s = "x"; o.a = 2; l.push(2); m.set("k", 1); return <p>{o.a}{l}{String(m)}{s}</p>; }`,
+      ).kind,
+    ).toBe("static");
+  });
+});
+
+describe("classifyComponents(): writes through patterns and loops", () => {
+  const module = `const cfg = { n: 1, x: 0, k: "" };\n`;
+  const writes: [string, string][] = [
+    ["an array pattern", `[cfg.n] = [2]; return <p>x</p>;`],
+    ["an object pattern", `({ a: cfg.n } = { a: 1 }); return <p>x</p>;`],
+    ["a for-of target", `for (cfg.x of [1]) {} return <p>x</p>;`],
+    ["a for-in target", `for (cfg.k in { a: 1 }) {} return <p>x</p>;`],
+  ];
+  for (const [label, body] of writes) {
+    it(`${label} writes to module state: ships with side-effect`, () => {
+      expectShips(`${module}export function C() { ${body} }`, "side-effect");
+    });
+  }
+
+  it("a loop that binds its own variable stays static", () => {
+    expect(
+      one(
+        `export function C() { const out = []; for (const n of [1, 2]) out.push(n); return <p>{out}</p>; }`,
+      ).kind,
+    ).toBe("static");
+  });
+});

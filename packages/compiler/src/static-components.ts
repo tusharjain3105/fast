@@ -51,6 +51,7 @@ export type ShipsReason =
   | "mutable-module-state"
   | "async-component"
   | "children-misuse"
+  | "throws"
   | "unresolved-identifier"
   | "unresolved-import"
   // A prop the markup reads that some call site does not pass as a constant.
@@ -200,7 +201,6 @@ const KNOWN_GLOBALS: ReadonlySet<string> = new Set([
   "undefined",
   "NaN",
   "Infinity",
-  "arguments",
   "Math",
   "JSON",
   "Object",
@@ -432,6 +432,8 @@ interface FileInfo {
   // Module-level `let`/`var` names, and every name assigned anywhere in the file.
   mutable: Set<string>;
   assigned: Set<string>;
+  // Specifiers of every `import("...")` in the file.
+  lazy: string[];
 }
 
 type PropValue =
@@ -483,6 +485,9 @@ interface PropShape {
 interface Scope {
   params: Set<string>;
   vars: Set<string>;
+  // The variables whose value the component made itself: a constant, or a `new` of a plain
+  // built-in. A variable that holds anything else may be someone else's object.
+  fresh: Set<string>;
 }
 
 type Binding =
@@ -686,6 +691,17 @@ function forEachNode(node: AstNode, visit: (node: AstNode) => void): void {
   }
 }
 
+// A value the component itself makes: a constant, a function, or a plain built-in `new`.
+function isFreshValue(init: AstNode): boolean {
+  const value = unwrap(init);
+  if (value.type === "ArrowFunctionExpression" || value.type === "FunctionExpression") return true;
+  if (value.type === "NewExpression") {
+    const callee = nodeAt(value, "callee");
+    return callee?.type === "Identifier" && PURE_CONSTRUCTORS.has(nameOf(callee));
+  }
+  return isConstant(value);
+}
+
 // What a function declares: parameters, and every var, let, const, function, class and catch
 // binding in its body, blocks included, nested functions excluded. A name declared in any block
 // counts for the whole function: that can only make a name look local, never miss one.
@@ -694,13 +710,32 @@ function declaredIn(fn: AstNode, handled: ReadonlySet<AstNode> = new Set()): Sco
   const params: string[] = [];
   for (const param of nodesAt(fn, "params")) boundNames(param, params);
   const vars: string[] = [];
+  const fresh: string[] = [];
   if (fn.type === "FunctionExpression") vars.push(nameOf(nodeAt(fn, "id")));
+  // A `let` that is assigned again may end up holding an alias.
+  const reassigned = new Set<string>();
+  const body = nodeAt(fn, "body");
+  if (body !== null) {
+    forEachNode(body, (node) => {
+      const names: string[] = [];
+      if (node.type === "AssignmentExpression") boundNames(nodeAt(node, "left"), names);
+      else if (node.type === "UpdateExpression") boundNames(nodeAt(node, "argument"), names);
+      for (const name of names) reassigned.add(name);
+    });
+  }
   const collect = (node: AstNode): void => {
     if (node.type.startsWith("TS") && !TYPE_WRAPPERS.has(node.type)) return;
     switch (node.type) {
-      case "VariableDeclarator":
-        if (!handled.has(node)) boundNames(nodeAt(node, "id"), vars);
+      case "VariableDeclarator": {
+        if (handled.has(node)) break;
+        const id = nodeAt(node, "id");
+        boundNames(id, vars);
+        const init = nodeAt(node, "init");
+        if (id?.type === "Identifier" && init !== null && isFreshValue(init)) {
+          if (!reassigned.has(nameOf(id))) fresh.push(nameOf(id));
+        }
         break;
+      }
       case "CatchClause":
         boundNames(nodeAt(node, "param"), vars);
         break;
@@ -722,9 +757,8 @@ function declaredIn(fn: AstNode, handled: ReadonlySet<AstNode> = new Set()): Sco
       }
     }
   };
-  const body = nodeAt(fn, "body");
   if (body !== null) collect(body);
-  return { params: new Set(params), vars: new Set(vars) };
+  return { params: new Set(params), vars: new Set(vars), fresh: new Set(fresh) };
 }
 
 // `window` in `window.a.b` and `document` in `document.querySelector(x).y`; null for anything else.
@@ -884,6 +918,7 @@ function buildFileInfo(source: SourceFile): FileInfo | null {
     sideEffect: null,
     mutable: new Set(),
     assigned: new Set(),
+    lazy: [],
   };
 
   const addDeclaration = (declaration: AstNode | null, exported: boolean): void => {
@@ -1020,6 +1055,9 @@ function buildFileInfo(source: SourceFile): FileInfo | null {
     } else if (node.type === "UpdateExpression") {
       const argument = nodeAt(node, "argument");
       if (argument?.type === "Identifier") info.assigned.add(nameOf(argument));
+    } else if (node.type === "ImportExpression") {
+      const target = stringValue(nodeAt(node, "source"));
+      if (target !== null) info.lazy.push(target);
     }
   });
   return info;
@@ -1468,6 +1506,10 @@ function onUnbound(
     if (!reads) ship(ctx, node.start, "side-effect", `${name} is a browser global used directly`);
     return;
   }
+  if (name === "arguments") {
+    ship(ctx, node.start, "unresolved-identifier", "arguments reads the caller's props");
+    return;
+  }
   if (name === "Promise") {
     ship(ctx, node.start, "async-component", "a promise made in the body can reach the markup");
     return;
@@ -1490,9 +1532,39 @@ function isFreshLocal(ctx: ScanContext, name: string): boolean {
   for (let index = ctx.scopes.length - 1; index >= 0; index -= 1) {
     const scope = ctx.scopes[index] as Scope;
     if (scope.params.has(name)) return false;
-    if (scope.vars.has(name)) return true;
+    if (scope.vars.has(name)) return scope.fresh.has(name);
   }
   return false;
+}
+
+// The members an assignment target writes: the target itself, or the ones inside a pattern.
+function writtenMembers(target: AstNode | null, out: AstNode[]): void {
+  if (target === null) return;
+  const node = unwrap(target);
+  switch (node.type) {
+    case "MemberExpression":
+      out.push(node);
+      return;
+    case "ArrayPattern":
+      for (const element of nodesAt(node, "elements")) writtenMembers(element, out);
+      return;
+    case "ObjectPattern":
+      for (const property of nodesAt(node, "properties")) {
+        writtenMembers(property.type === "Property" ? nodeAt(property, "value") : property, out);
+      }
+      return;
+    case "AssignmentPattern":
+      writtenMembers(nodeAt(node, "left"), out);
+      return;
+    case "RestElement":
+      writtenMembers(nodeAt(node, "argument"), out);
+  }
+}
+
+function onWrites(ctx: ScanContext, node: AstNode, target: AstNode | null): void {
+  const members: AstNode[] = [];
+  writtenMembers(target, members);
+  for (const member of members) onWrite(ctx, node, member);
 }
 
 // `o.n = 2`, `o.n++` and `delete o.n` where `o` is not the component's own.
@@ -1753,10 +1825,20 @@ function walk(ctx: ScanContext, node: AstNode, stack: AstNode[], inParams: boole
       onCall(ctx, node);
       break;
     case "AssignmentExpression":
-      onWrite(ctx, node, nodeAt(node, "left"));
+      onWrites(ctx, node, nodeAt(node, "left"));
       break;
     case "UpdateExpression":
-      onWrite(ctx, node, nodeAt(node, "argument"));
+      onWrites(ctx, node, nodeAt(node, "argument"));
+      break;
+    case "ForInStatement":
+    case "ForOfStatement": {
+      const left = nodeAt(node, "left");
+      if (left?.type !== "VariableDeclaration") onWrites(ctx, node, left);
+      break;
+    }
+    case "ThrowStatement":
+      // Under an ErrorBoundary the server renders the fallback; a stub would never throw.
+      ship(ctx, node.start, "throws", "a throw can be caught by an ErrorBoundary around it");
       break;
     case "UnaryExpression":
       if (node.operator === "delete") onWrite(ctx, node, nodeAt(node, "argument"));
@@ -1976,6 +2058,42 @@ function isRouteEntryFile(file: string): boolean {
   );
 }
 
+// A file loaded with `import()` runs in the browser when something asks for it: a stub there
+// would load, render nothing over the server's markup, and nothing would notice. Its
+// components, and those it re-exports, ship.
+function shipLazyFiles(world: World, order: readonly FileInfo[]): void {
+  const seen = new Set<string>();
+  const shipFile = (info: FileInfo, from: string): void => {
+    if (seen.has(info.file)) return;
+    seen.add(info.file);
+    for (const sym of info.symbols.values()) {
+      if (!sym.isComponent) continue;
+      sym.findings.push({
+        kind: "ship",
+        at: Number.MAX_SAFE_INTEGER,
+        reason: "lazy",
+        detail: `${sym.name} is loaded with import() from ${from}`,
+      });
+    }
+    const reached = [...info.stars];
+    for (const target of info.exports.values()) {
+      if (target.kind === "reexport") reached.push(target.specifier);
+    }
+    for (const specifier of reached) {
+      const resolution = resolveSpecifier(world, info.file, specifier);
+      const next = resolution.kind === "local" ? world.files.get(resolution.file) : undefined;
+      if (next !== undefined) shipFile(next, from);
+    }
+  };
+  for (const info of order) {
+    for (const specifier of info.lazy) {
+      const resolution = resolveSpecifier(world, info.file, specifier);
+      const target = resolution.kind === "local" ? world.files.get(resolution.file) : undefined;
+      if (target !== undefined) shipFile(target, info.file);
+    }
+  }
+}
+
 function propagate(all: readonly Sym[]): void {
   let changed = true;
   while (changed) {
@@ -2022,6 +2140,17 @@ export function classifyComponents(
   for (const info of order) for (const sym of info.symbols.values()) all.push(sym);
   for (const info of order) for (const sym of info.symbols.values()) scanSymbol(world, info, sym);
   for (const info of order) spreadFileEffects(info);
+  shipLazyFiles(world, order);
+  for (const sym of all) {
+    if (!sym.isComponent || !sym.escaped) continue;
+    // Handed around as a value, it renders where the analysis cannot see.
+    sym.findings.push({
+      kind: "ship",
+      at: Number.MAX_SAFE_INTEGER,
+      reason: "variable-component",
+      detail: `${sym.name} is referenced as a value, so where it renders is not known`,
+    });
+  }
 
   const isEntry = options.isEntryFile ?? isRouteEntryFile;
   for (const info of order) {
