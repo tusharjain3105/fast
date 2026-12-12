@@ -6339,6 +6339,16 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
       });
       // Unconfirmed after the limit, dev starts anyway: a slow watcher beats no server.
       await Promise.all([routesProbe.armed(), projectProbe.armed()]);
+      // Studio can create pages while this server imports app modules, before the
+      // recursive watcher is listening. Reconcile the on-disk tree at handoff.
+      if (routeIndex !== null) {
+        routeIndex.update(routesDir);
+        await reloadMiddleware();
+        routes = pageRoutesFrom(routeIndex.entries());
+        writeRouteMap(projectPath, routeIndex.files(), { typedObject });
+        refreshRoutesMap();
+        refreshEndpointIssues(true);
+      }
       announceReady();
     }
     break;

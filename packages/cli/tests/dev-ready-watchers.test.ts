@@ -5,7 +5,8 @@ import { afterAll, describe, expect, it } from "bun:test";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { CLI, writeApp } from "./helpers/app-server";
+import { smokeRoutes } from "../src/studio/build-checks";
+import { CLI, serveApp, writeApp } from "./helpers/app-server";
 
 const FILES: Record<string, string> = {
   "routes/index.tsx": `export default function Home() {
@@ -88,3 +89,35 @@ describe("fast dev: the ready line", () => {
     }
   }, 60_000);
 });
+
+it("serves a nested route created between the initial scan and watcher installation", async () => {
+  const dir = writeApp("dev-startup-route", {
+    "routes/index.tsx": "export default function Home() { return <p>home</p>; }",
+    // Server modules are registered after route discovery and before dev arms its watchers.
+    "setup.server.ts": `
+      import { mkdirSync, writeFileSync } from "node:fs";
+      import { join } from "node:path";
+      const team = join(import.meta.dir, "routes/team");
+      mkdirSync(team, { recursive: true });
+      writeFileSync(join(team, "index.tsx"), "export default function Team() { return <p>Team roster</p>; }");
+    `,
+  });
+  dirs.push(dir);
+  const dev = await serveApp(dir, "dev");
+  try {
+    const smoke = await smokeRoutes(dev.origin, [{ pattern: "/team", kind: "page" }], {
+      roles: ["owner", "member"],
+      firstIds: {},
+    });
+    expect(smoke.hits.map(({ role, status }) => [role, status])).toEqual([
+      [null, 200],
+      ["owner", 200],
+      ["member", 200],
+    ]);
+    const response = await fetch(dev.origin + "/team");
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain("Team roster");
+  } finally {
+    await dev.stop();
+  }
+}, 30_000);
