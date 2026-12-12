@@ -345,6 +345,8 @@ describe("fast studio: Build it", () => {
     }
     expect(ran.checksWaiting ?? null).toBeNull();
     expect(ran.checks.map((c) => c.name)).toEqual(["check", "build", "test"]);
+    const typeCheck = ran.checks.find((c) => c.name === "check");
+    expect(typeCheck?.ok, typeCheck?.output).toBe(true);
     expect(JSON.stringify(ran)).not.toContain(secret);
     expect(JSON.stringify(ran)).toContain("[redacted]");
     expect(readFileSync(buildFile(dir), "utf8")).not.toContain(secret);

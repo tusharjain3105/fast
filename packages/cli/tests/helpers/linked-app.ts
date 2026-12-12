@@ -21,7 +21,7 @@ export function linkAppModules(dir: string, repo: string): void {
   mkdirSync(join(modules, "@fast"), { recursive: true });
   mkdirSync(join(modules, "@types"), { recursive: true });
   mkdirSync(join(modules, ".bin"), { recursive: true });
-  for (const pkg of ["core", "compiler", "cli"]) {
+  for (const pkg of ["core", "compiler", "cli", "auth", "session"]) {
     symlinkSync(join(REPO, "packages", pkg), join(modules, "@fast", pkg));
   }
   symlinkSync(
