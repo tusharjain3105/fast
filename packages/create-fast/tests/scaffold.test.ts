@@ -108,7 +108,7 @@ async function runScaffoldInteractive(cwd: string, name: string): Promise<void> 
 function linkWorkspacePackages(appDir: string): void {
   const fastModules = join(appDir, "node_modules", "@fast");
   mkdirSync(fastModules, { recursive: true });
-  for (const pkg of ["core", "cli", "compiler"]) {
+  for (const pkg of ["core", "cli", "compiler", "auth", "session"]) {
     symlinkSync(join(REPO_ROOT, "packages", pkg), join(fastModules, pkg));
   }
   // The template's tsconfig names "bun" in types, which an install would provide.
@@ -492,9 +492,11 @@ describe("create-fast: --auth adds a protected admin area", () => {
       expect(existsSync(join(appDir, "routes/admin/index.tsx"))).toBe(true);
       const login = readFileSync(join(appDir, "routes/login.tsx"), "utf8");
       expect(login).toContain("export default");
-      expect(login).toContain("export function POST");
+      expect(login).toContain("@fast/auth/client");
+      expect(middleware).toContain("getAuth().getSession(ctx.request)");
+      expect(existsSync(join(appDir, "routes/signup.tsx"))).toBe(true);
       expect(readFileSync(join(appDir, "routes/logout.ts"), "utf8")).toContain(
-        "export function POST",
+        "export async function POST",
       );
       const layout = readFileSync(join(appDir, "routes/_layout.tsx"), "utf8");
       expect(layout).toContain("href={routes.admin.index}");
@@ -725,6 +727,7 @@ describe("create-fast: fast dev serves the db and auth overlays", () => {
     const base = `http://localhost:${port}`;
 
     const server = Bun.spawn(["bun", CLI, "dev", appDir, "--port", String(port)], {
+      env: { ...process.env, SESSION_SECRET: crypto.randomUUID(), BETTER_AUTH_URL: base },
       cwd: REPO_ROOT,
       stdout: "pipe",
       stderr: "pipe",
@@ -744,23 +747,26 @@ describe("create-fast: fast dev serves the db and auth overlays", () => {
       expect(anonymous.status).toBe(302);
       expect(anonymous.headers.get("location")).toBe("/login");
 
-      // The login form carries the visitor's CSRF token (PRD-78); a post must too.
-      const form = await fetch(`${base}/login`);
-      const csrfCookie = (form.headers.getSetCookie()[0] ?? "").split(";")[0] ?? "";
-      const token = /name="_csrf" value="([^"]+)"/.exec(await form.text())?.[1] ?? "";
-      expect(token).not.toBe("");
-      const refused = await fetch(`${base}/login`, { method: "POST", redirect: "manual" });
-      expect(refused.status).toBe(403);
-      const login = await fetch(`${base}/login`, {
+      const signup = await fetch(base + "/api/auth/sign-up/email", {
         method: "POST",
-        redirect: "manual",
-        headers: { "content-type": "application/x-www-form-urlencoded", cookie: csrfCookie },
-        body: `_csrf=${token}`,
+        headers: { "content-type": "application/json", origin: base },
+        body: JSON.stringify({
+          name: "Starter",
+          email: "reader@example.test",
+          password: crypto.randomUUID(),
+        }),
       });
-      expect(login.status).toBe(303);
-      const cookie = (login.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
-      expect(cookie).toContain("user=");
-
+      expect(signup.status).toBe(200);
+      const cookie = signup.headers
+        .getSetCookie()
+        .map((entry) => entry.split(";")[0])
+        .join("; ");
+      const refused = await fetch(base + "/logout", {
+        method: "POST",
+        headers: { cookie },
+        redirect: "manual",
+      });
+      expect(refused.status).toBe(403);
       const admin = await fetch(`${base}/admin`, { headers: { cookie }, redirect: "manual" });
       expect(admin.status).toBe(200);
 
@@ -1402,6 +1408,10 @@ describe("create-fast - blank file lists are unchanged", () => {
     "routes/_ui/button.tsx",
     "routes/_ui/card.tsx",
     "routes/_ui/input.tsx",
+    "lib/auth.server.ts",
+    "routes/api/auth/sign-in/email.ts",
+    "routes/api/auth/sign-up/email.ts",
+    "routes/signup.tsx",
     "routes/admin/_middleware.ts",
     "routes/admin/index.tsx",
     "routes/global.css",
@@ -1437,7 +1447,7 @@ describe("create-fast: env.ts and .env.example (PRD-129)", () => {
   const COMBINATIONS: { flags: string[]; keys: string[] }[] = [
     { flags: ["--no-db", "--no-auth"], keys: [] },
     { flags: ["--db", "--no-auth"], keys: ["DATABASE_URL"] },
-    { flags: ["--no-db", "--auth"], keys: ["SESSION_SECRET"] },
+    { flags: ["--no-db", "--auth"], keys: ["DATABASE_URL", "SESSION_SECRET"] },
     { flags: ["--db", "--auth"], keys: ["DATABASE_URL", "SESSION_SECRET"] },
   ];
 

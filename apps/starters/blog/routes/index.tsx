@@ -1,38 +1,22 @@
-import { compute, For, query, routes, Show } from "@fast/core";
+import { For, routes, Show } from "@fast/core";
 
-import { articleListChanged } from "../lib/article-list";
-import type { Article } from "../lib/articles.server";
+import { listArticles } from "../lib/articles.server";
+import type { PageProps } from "./$types";
 
-// Server reads the DB directly; the client fetches the API route. This avoids both
-// SSR self-fetch (relative URLs don't resolve server-side) and the client blanking
-// hydrated data (the browser bun:sqlite stub returns []).
-export function loadArticles(status: "published" | "draft"): Promise<{ articles: Article[] }> {
-  if (typeof window === "undefined") {
-    // Dynamic, and behind the .server marker: a static import would carry the
-    // query and the schema it names into the browser bundle.
-    return import("../lib/articles.server").then((m) => ({ articles: m.listArticles(status) }));
-  }
-  return fetch(`/api/articles?status=${status}`).then((r) => r.json());
+export function loader() {
+  return { articles: listArticles("published") };
 }
-
-// Exported so the SSR pipeline awaits its _ssrPromise and serializes the data for
-// hydration - without this the client For double-renders the list.
-export const articlesQuery = query(() => {
-  // Read so a like on an article page refetches this list.
-  void articleListChanged.value;
-  return loadArticles("published");
-});
 
 export const title = "Articles";
 
-export default function Home() {
-  const articles = compute<readonly Article[]>(() => articlesQuery.data.value?.articles ?? []);
+export default function Home({ data }: PageProps<typeof loader>) {
+  const articles = data.articles;
 
   return (
     <div className="space-y-6">
       <h1 className="text-3xl font-bold tracking-tight">Articles</h1>
 
-      <Show when={articles.value.length === 0 && !articlesQuery.loading.value}>
+      <Show when={articles.length === 0}>
         <p className="text-muted-foreground" data-testid="empty">
           No articles yet.{" "}
           <a href={routes.new.index} className="underline">
@@ -41,7 +25,7 @@ export default function Home() {
         </p>
       </Show>
 
-      <Show when={articles.value.length > 0}>
+      <Show when={articles.length > 0}>
         <For each={articles}>
           {(a) => (
             <a

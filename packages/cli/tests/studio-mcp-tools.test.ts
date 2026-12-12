@@ -993,7 +993,9 @@ describe("add_auth(): the create-fast auth overlay", () => {
     const dir = baseApp();
     const result = await call(context(dir), "add_auth");
     const files = overlayFiles("auth").map((path) => ({ path, action: "created" }));
-    expect(result.data.files).toEqual(files);
+    expect(result.data.files).toEqual(expect.arrayContaining(files));
+    expect(read(dir, "db/index.ts")).toContain("createDb");
+    expect(JSON.parse(read(dir, "package.json")).dependencies["@fast/auth"]).toBe("latest");
     for (const { path } of files) {
       expect(read(dir, path)).toBe(readFileSync(join(TEMPLATES_DIR, "auth", path), "utf8"));
     }
@@ -1001,7 +1003,7 @@ describe("add_auth(): the create-fast auth overlay", () => {
     const styled = baseApp("styled", ["tailwind"]);
     await call(context(styled), "add_auth");
     expect(read(styled, "routes/login.tsx")).toBe(
-      readFileSync(join(TEMPLATES_DIR, "auth-tailwind", "routes/login.tsx"), "utf8"),
+      readFileSync(join(TEMPLATES_DIR, "auth", "routes/login.tsx"), "utf8"),
     );
   });
 

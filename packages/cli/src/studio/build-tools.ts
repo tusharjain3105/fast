@@ -544,12 +544,37 @@ async function addAuth(ctx: ToolContext, input: Record<string, unknown>): Promis
   const app = requireApp(ctx);
   const g = await loadGenerators();
   const overlays = usesTailwind(ctx.root) ? ["auth", "auth-tailwind"] : ["auth"];
-  const files = apply(ctx, "add_auth", overlayChanges(g, overlays), {
+  const changes = overlayChanges(g, overlays);
+  if (readAppFile(ctx.root, DB_MODULE) === null) {
+    changes.push({
+      kind: "create",
+      path: DB_MODULE,
+      content:
+        'import { join } from "node:path";\nimport { createDb } from "@fast/core/server";\n\nexport default createDb({ url: Bun.env.DATABASE_URL ?? join(import.meta.dir, "app.db"), schema: {} });\n',
+    });
+  }
+  const pkg = JSON.parse(readAppFile(ctx.root, "package.json") ?? "{}");
+  const dependencies = { ...pkg.dependencies };
+  for (const name of ["@fast/auth", "@fast/session"]) {
+    if (dependencies[name] !== undefined) continue;
+    const core = dependencies["@fast/core"];
+    const target = pkg.overrides?.[name] ?? core;
+    if (typeof target !== "string" || (target.startsWith("file:") && target === core)) {
+      throw refuse(`Add ${name} from the same Fast release to package.json before adding auth.`);
+    }
+    dependencies[name] = target;
+  }
+  changes.push({
+    kind: "edit",
+    path: "package.json",
+    content: JSON.stringify({ ...pkg, dependencies }, null, 2) + "\n",
+  });
+  const files = apply(ctx, "add_auth", changes, {
     overwrite: input.overwrite,
     verify: verifyRoutes(ctx, app.routesDir),
   });
   const notes = [
-    "The demo login sets a plain cookie; move it to @fast/session before shipping.",
+    "Run bun install, set SESSION_SECRET to the output of openssl rand -base64 48, and set BETTER_AUTH_URL to your app origin.",
     "Link /admin and /login from your layout's navigation.",
   ];
   await writeTypes(ctx, notes);

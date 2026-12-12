@@ -2,7 +2,6 @@ import type { Database } from "bun:sqlite";
 
 import type { Computed, State } from "@fast/core";
 import type { ColumnBuilder, DbInstance } from "@fast/core/server";
-import type { Elysia } from "elysia";
 
 // ---------------------------------------------------------------------------
 // Provider types
@@ -115,6 +114,8 @@ export interface UserModelConfig {
 export type AuthDatabase = Database | DbInstance;
 
 export interface CreateAuthConfig {
+  /** HTTP mount point. Defaults to /auth for existing applications. */
+  basePath?: string;
   providers: AuthProvider[];
   session: AuthSessionConfig;
   callbacks?: CreateAuthCallbacks;
@@ -186,9 +187,22 @@ export interface AuthSession {
 // Returned instance
 // ---------------------------------------------------------------------------
 
+export type AuthFormClient = Pick<AuthInstance, "providers" | "user" | "session" | "basePath">;
+
+/** Route registration used by the optional Elysia adapter. */
+export interface AuthRouteHost {
+  all(
+    path: string,
+    handler: (ctx: { request: Request }) => Promise<Response>,
+    options: {},
+  ): unknown;
+}
+
 export interface AuthInstance {
+  /** HTTP path used by the client forms. Defaults to /auth. */
+  basePath?: string;
   /** Elysia plugin — mount with app.use(auth.plugin) to register all auth routes. */
-  plugin: (app: Elysia) => Elysia;
+  plugin: <T extends AuthRouteHost>(app: T) => T;
   /** Configured provider ids ("email", "google", "magicLink", "otp", ...) for UI filtering. */
   providers: string[];
   /** Reactive current user — null when not signed in. Client-only. */

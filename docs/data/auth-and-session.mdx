@@ -2,6 +2,12 @@
 
 `@fast/auth` wraps Better Auth with providers, guards and UI components. `@fast/session` is the lower-level signed-cookie primitive.
 
+## Start with email accounts
+
+Choose auth when creating a blank app, or pass `--auth`. The starter includes SQLite, `@fast/auth`, and `@fast/session`. Set `SESSION_SECRET` in the app environment to the output of `openssl rand -base64 48`. For an origin other than `http://localhost:3000`, set `BETTER_AUTH_URL` to that origin.
+
+Open `/signup` to create an account. The server reads the session before serving `/admin`, and logging out revokes it. The generated pages import the email forms from `@fast/auth/client`. The database and the auth secret stay in the server module.
+
 ## API
 
 **`@fast/session`**:
