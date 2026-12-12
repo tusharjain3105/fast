@@ -1231,6 +1231,71 @@ export function P() { return <X />; }`,
   });
 });
 
+describe("classifyComponents(): everything a lazy file imports ships", () => {
+  const lazyPage = `import { lazy } from "@fast/core";
+const H = lazy(() => import("./heavy"));
+export function P() { return <H />; }`;
+  const leaf = (name: string): string => `export function ${name}() { return <i>${name}</i>; }`;
+
+  it("a component the lazy file renders ships, so does one two levels down", () => {
+    const found = classify({
+      "/app/p.tsx": lazyPage,
+      "/app/heavy.tsx": `import { K } from "./k";
+export function Heavy() { return <K />; }`,
+      "/app/k.tsx": `import { Deep } from "./deep";
+export function K() { return <Deep />; }`,
+      "/app/deep.tsx": leaf("Deep"),
+    });
+    for (const key of ["heavy.tsx#Heavy", "k.tsx#K", "deep.tsx#Deep"]) {
+      expect(found.get(key)).toMatchObject({ kind: "ships", reason: "lazy" });
+    }
+  });
+
+  it("an import cycle through the lazy file terminates", () => {
+    const found = classify({
+      "/app/p.tsx": lazyPage,
+      "/app/heavy.tsx": `import { K } from "./k";
+export function Heavy() { return <K />; }`,
+      "/app/k.tsx": `import { Heavy } from "./heavy";
+export function K() { return <i>{String(Heavy)}</i>; }`,
+    });
+    expect(found.get("k.tsx#K")).toMatchObject({ kind: "ships", reason: "lazy" });
+  });
+
+  it("a side-effect import of the lazy file is followed too", () => {
+    const found = classify({
+      "/app/p.tsx": lazyPage,
+      "/app/heavy.tsx": `import "./k";
+export function Heavy() { return <p>h</p>; }`,
+      "/app/k.tsx": leaf("K"),
+    });
+    expect(found.get("k.tsx#K")).toMatchObject({ kind: "ships", reason: "lazy" });
+  });
+
+  it("a component reachable both statically and from a lazy file ships", () => {
+    const found = classify({
+      "/app/p.tsx": `${lazyPage}
+import { K } from "./k";
+export function Q() { return <K />; }`,
+      "/app/heavy.tsx": `import { K } from "./k";
+export function Heavy() { return <K />; }`,
+      "/app/k.tsx": leaf("K"),
+    });
+    expect(found.get("k.tsx#K")).toMatchObject({ kind: "ships", reason: "lazy" });
+  });
+
+  it("a file no lazy file reaches stays static", () => {
+    const found = classify({
+      "/app/p.tsx": `${lazyPage}
+import { Other } from "./other";
+export function Q() { return <Other />; }`,
+      "/app/heavy.tsx": `export function Heavy() { return <p>h</p>; }`,
+      "/app/other.tsx": leaf("Other"),
+    });
+    expect(found.get("other.tsx#Other")?.kind).toBe("static");
+  });
+});
+
 describe("classifyComponents(): a component referenced as a value ships", () => {
   const uses = [
     `<Dynamic component={H} />`,

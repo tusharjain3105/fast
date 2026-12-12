@@ -13,6 +13,15 @@ import { isFlowModuleSpecifier } from "./route-exports";
 // `ClassifyOptions.isEntryFile` to say which files' default exports the framework calls (route
 // pages and layouts). The default guesses from the path; the build task (PRD-166 task 2) wires
 // it to the real route set.
+//
+// Accepted gaps, all on the safe side or documented for the caller:
+// - A mutated copy of a prop or module value (`const o = { ...props }; o.x = 1`) ships through
+//   conservative over-shipping; a fresh container that holds a shared object is not tracked.
+// - A non-literal `import(p)` target is not followed, so what it loads is not marked `lazy`.
+// - A namespace import used as a value (`const m = ns`) is not followed past the alias.
+// - A bare-identifier `for (x of moduleLet)` is not treated as a write to the module `let`.
+// Aliases of outside state through a call or destructure, effects of imported modules that are
+// not propagated to their importers, and non-constant default values are also not tracked.
 
 /** Why a component ships. A stable vocabulary: later tasks and tooling match on these strings. */
 export type ShipsReason =
@@ -434,6 +443,8 @@ interface FileInfo {
   assigned: Set<string>;
   // Specifiers of every `import("...")` in the file.
   lazy: string[];
+  // Specifiers of every static import, side-effect imports included.
+  imported: string[];
 }
 
 type PropValue =
@@ -919,6 +930,7 @@ function buildFileInfo(source: SourceFile): FileInfo | null {
     mutable: new Set(),
     assigned: new Set(),
     lazy: [],
+    imported: [],
   };
 
   const addDeclaration = (declaration: AstNode | null, exported: boolean): void => {
@@ -950,6 +962,7 @@ function buildFileInfo(source: SourceFile): FileInfo | null {
       case "ImportDeclaration": {
         if (node.importKind === "type") break;
         const specifier = stringValue(nodeAt(node, "source")) ?? "";
+        info.imported.push(specifier);
         if (nodesAt(node, "specifiers").length === 0 && !ASSET_SPECIFIER.test(specifier)) {
           info.sideEffect ??= `imports "${specifier}" for its side effects`;
         }
@@ -2060,7 +2073,8 @@ function isRouteEntryFile(file: string): boolean {
 
 // A file loaded with `import()` runs in the browser when something asks for it: a stub there
 // would load, render nothing over the server's markup, and nothing would notice. Its
-// components, and those it re-exports, ship.
+// components ship, and so does everything it imports, to any depth: the server never rendered
+// any of it, so a stub would be blank.
 function shipLazyFiles(world: World, order: readonly FileInfo[]): void {
   const seen = new Set<string>();
   const shipFile = (info: FileInfo, from: string): void => {
@@ -2075,7 +2089,7 @@ function shipLazyFiles(world: World, order: readonly FileInfo[]): void {
         detail: `${sym.name} is loaded with import() from ${from}`,
       });
     }
-    const reached = [...info.stars];
+    const reached = [...info.imported, ...info.stars];
     for (const target of info.exports.values()) {
       if (target.kind === "reexport") reached.push(target.specifier);
     }
