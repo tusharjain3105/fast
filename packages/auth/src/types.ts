@@ -102,7 +102,13 @@ export interface AuthPages {
 
 /** Extends the user table with custom columns (e.g. role, plan, companyId). */
 export interface UserModelConfig {
+  /** For email signup, a required server-owned field needs a string or numeric literal default. */
   fields?: Record<string, ColumnBuilder>;
+  /**
+   * Custom fields a client may set through sign-up and update-user. Every other custom
+   * field is server-only, because requireRole and requirePlan trust these columns.
+   */
+  clientWritableFields?: string[];
 }
 
 /** A bun:sqlite Database, or the handle `createDb` from @fast/core/server returns. */

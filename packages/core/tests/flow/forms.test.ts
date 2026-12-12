@@ -144,9 +144,24 @@ describe("run.event() as a form action: the rendered form", () => {
       h("form", { method: "get", action: login.use().event("submit"), class: "a>b" }),
     );
     expect(page.html).toContain(
-      '<form action="/_fast/flow/login/submit" class="a>b" method="post">',
+      '<form action="/_fast/flow/login/submit" class="a&gt;b" method="post">',
     );
     expect(page.html).not.toContain('method="get"');
+  });
+
+  it("a form-shaped string inside another attribute's value is not rewritten", async () => {
+    const login = loginFlow();
+    const payload = "<form action='/_fast/flow/login/submit'><meta http-equiv=refresh content=0>";
+    const page = await render(() =>
+      h(
+        "div",
+        null,
+        h("input", { value: payload }),
+        h("form", { action: login.use().event("submit") }),
+      ),
+    );
+    expect(page.html).not.toContain("<meta http-equiv");
+    expect(page.html).toContain("value=\"&lt;form action='/_fast/flow/login/submit'&gt;");
   });
 
   it("an attribute's quoted value naming method or action is not an attribute", async () => {

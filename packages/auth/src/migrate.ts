@@ -17,7 +17,13 @@ import type { AuthDatabase } from "./types";
 
 type AdditionalFields = Record<
   string,
-  { type: "string" | "number"; required: boolean; unique?: boolean }
+  {
+    type: "string" | "number";
+    required: boolean;
+    input?: false;
+    defaultValue?: string | number;
+    unique?: boolean;
+  }
 >;
 
 /** Accepts a bun:sqlite Database or the handle `createDb` returns. */
@@ -32,14 +38,22 @@ export function resolveAuthDatabase(db: AuthDatabase): Database {
 /** Maps custom user-field defs to Better Auth's additionalFields config. */
 export function buildAdditionalFields(
   defs: Record<string, ColumnDef> | undefined,
+  clientWritable: readonly string[] = [],
 ): AdditionalFields | undefined {
   if (!defs || Object.keys(defs).length === 0) return undefined;
   const fields: AdditionalFields = {};
   for (const [name, def] of Object.entries(defs)) {
     const type = def.type === "integer" || def.type === "real" ? "number" : "string";
+    const serverOwned = !clientWritable.includes(name);
+    const defaultValue = def.default;
+    const literalDefault = typeof defaultValue === "string" || typeof defaultValue === "number";
     fields[name] = {
       type,
       required: Boolean(def.notNull),
+      // Guards trust these columns (role, plan), so a client body must not set them
+      // unless the app names the field in user.clientWritableFields.
+      ...(serverOwned ? { input: false as const } : {}),
+      ...(serverOwned && def.notNull && literalDefault ? { defaultValue } : {}),
       ...(def.unique ? { unique: true } : {}),
     };
   }
@@ -70,8 +84,7 @@ export function runAuthMigrations(options: BetterAuthOptions): Promise<void> {
  * custom user fields (PRD-23) that a previous run did not know about.
  *
  * A field added to a table that already has rows must be nullable: SQLite
- * cannot add a NOT NULL column without a default, and `ColumnBuilder` has no
- * default. Such a migration fails and names the column.
+ * cannot add a NOT NULL column without a database default.
  *
  * Only the base tables and custom fields are known here, not the Better Auth
  * plugins behind Fast's providers. Those add no tables today; a mounted

@@ -454,7 +454,7 @@ for (const command of ["dev", "start"] as const) {
           },
         })
         .transform(html);
-      expect(emailValue).toBe(attack);
+      expect(emailValue?.replaceAll("&lt;", "<").replaceAll("&gt;", ">")).toBe(attack);
       // No script element came from the value: the page's own scripts only.
       expect(scripts.filter((s) => s === "inline").length).toBe(
         (signup.html.match(/<script(?![^>]*\bsrc=)(?![^>]*id="fast-state")[^>]*>/g) ?? []).length,

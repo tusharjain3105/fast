@@ -41,7 +41,7 @@ const FILES: Record<string, string> = {
   "routes/a/_layout.tsx": layout("a-layout"),
   "routes/a/b/_layout.tsx": layout("b-layout"),
   "routes/a/index.tsx": page("page-a"),
-  "routes/a/b/index.tsx": page("page-ssr"),
+  "routes/a/b/index.tsx": page("page-ssr", 'export const renderMode = "ssr";'),
   "routes/a/b/static.tsx": page("page-static", `export const renderMode = "static";`),
   "routes/a/b/isr.tsx": page("page-isr", `export const renderMode = "isr";`),
   "routes/a/b/ppr.tsx": page("page-ppr", `export const renderMode = "ppr";`),

@@ -47,7 +47,8 @@ export function limitBody(
     const method = req.method;
     if (Object.is(method, "GET") || Object.is(method, "HEAD")) return req;
     if (!req.headers.has("transfer-encoding")) return req;
-  } else if (DECIMAL.test(declared)) {
+  } else if (DECIMAL.test(declared) && !req.headers.has("transfer-encoding")) {
+    // With both headers present the framing is ambiguous, so the body is counted as it arrives.
     return Number(declared) > limit ? tooLarge() : req;
   }
   const body = req.body;
@@ -66,7 +67,9 @@ export function passesUnread(req: Request, limit: number): boolean {
     if (Object.is(method, "GET") || Object.is(method, "HEAD")) return true;
     return !req.headers.has("transfer-encoding");
   }
-  return DECIMAL.test(declared) && Number(declared) <= limit;
+  return (
+    DECIMAL.test(declared) && Number(declared) <= limit && !req.headers.has("transfer-encoding")
+  );
 }
 
 /**

@@ -99,3 +99,17 @@ describe("passesUnread(): limitBody hands the request back without reading it", 
     expect(passesUnread(request("POST", { "content-length": "1, 1" }, "x"), LIMIT)).toBe(false);
   });
 });
+
+describe("limitBody(): a Content-Length that arrives with Transfer-Encoding", () => {
+  it("is counted as it arrives, so a small declared length cannot hide a larger body", async () => {
+    const req = request(
+      "POST",
+      { "content-length": "3", "transfer-encoding": "chunked" },
+      "x".repeat(LIMIT * 2),
+    );
+    expect(passesUnread(req, LIMIT)).toBe(false);
+    const answer = await limitBody(req, LIMIT);
+    expect(answer).toBeInstanceOf(Response);
+    expect((answer as Response).status).toBe(413);
+  });
+});

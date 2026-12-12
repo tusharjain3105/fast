@@ -197,7 +197,9 @@ describe("seoHeadHtml(): the head tags", () => {
 
   it("escapes values, so a quote cannot end the attribute", () => {
     const html = seoHeadHtml({ title: `A & "B"`, description: `"><script>alert(1)</script>` });
-    expect(html).toContain('<meta name="description" content="&quot;><script>alert(1)</script>">');
+    expect(html).toContain(
+      '<meta name="description" content="&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;">',
+    );
     expect(html).toContain('<meta property="og:title" content="A &amp; &quot;B&quot;">');
     // The only quotes left are the attribute delimiters: nothing broke out.
     for (const line of html.trim().split("\n")) {

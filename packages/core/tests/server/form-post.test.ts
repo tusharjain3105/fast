@@ -380,7 +380,7 @@ describe("answerFormPost(): a no-JS post", () => {
     expect(res.headers.get("x-fresh")).toBe("true");
     const html = await res.text();
     expect(html).toContain('value="ad" name="handle"');
-    expect(html).toContain('value="ada<script>" name="email"');
+    expect(html).toContain('value="ada&lt;script&gt;" name="email"');
     expect(html).toMatch(/<p class="handle-error"[^>]*>(<!--[^>]*-->)?At least 3 characters\./);
     expect(html).toMatch(/<p class="email-error"[^>]*>(<!--[^>]*-->)?Not an email\./);
     expect(html).toContain(`"form:${id}"`);
