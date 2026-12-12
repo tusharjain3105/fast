@@ -1,8 +1,10 @@
 name: Studio release gate
 
 on:
+  pull_request:
+    branches: [main]
   push:
-    branches: [fix/audit-run1-hardening]
+    branches: [main]
 
 permissions:
   contents: read
@@ -14,7 +16,7 @@ jobs:
     env:
       TERM: xterm-256color
     steps:
-      - name: Check out the reviewed push anonymously
+      - name: Check out the exact event commit anonymously
         run: |
           git init -q .
           git fetch --depth=1 https://github.com/tusharjain3105/fast.git "$GITHUB_SHA"
