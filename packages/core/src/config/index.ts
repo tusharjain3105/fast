@@ -794,6 +794,13 @@ export interface FastConfig<P extends FastPreferencesConfig = FastPreferencesCon
    */
   publicDir?: string | false;
   /**
+   * Serves each page backed by a `.md` file as markdown, at `/x.md` and at `/x` for
+   * `Accept: text/markdown`. `false` removes both.
+   *
+   * Default: on
+   */
+  markdown?: false;
+  /**
    * The folder route files live in, inside the app.
    *
    * Default: "routes"

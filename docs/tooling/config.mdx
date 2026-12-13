@@ -21,6 +21,7 @@ Every key Fast reads:
 | `lang` | string or false | "en" | The `<html lang>` attribute. `false` leaves it out. |
 | `viewport` | string or false | "width=device-width, initial-scale=1" | The `<meta name="viewport">` content. `false` leaves the tag out. |
 | `publicDir` | string or false | "public" | The folder of static files served at the site root. `false` serves none. |
+| `markdown` | false | on | Every page with a `.md` file serves it at `/x.md` and for `Accept: text/markdown`. `false` turns both off. |
 | `routesDir` | string | "routes" | The folder route files live in. |
 | `publicMaxMemoryBytes` | number or object | 256 KB per file, 32 MB in all | How much of the public folder `fast start` holds in memory. A number is the per-file limit. |
 | `publicMaxMemoryBytes.file` | number | 262144 | A file larger than this many bytes stays a file response. |
