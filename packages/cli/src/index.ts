@@ -2689,9 +2689,10 @@ startMiniStudio(${JSON.stringify({ mount: studioCfg.mountPath })});</script>`
           registerRoutes(routes);
           registered = true;
         }
+        // A dotfile is never served as a page, so it has no twin either.
+        if (pathname.split("/").some((segment) => segment.startsWith("."))) return null;
         const match = matchRoute(pathname);
-        // A flow step's URL is not the page's document.
-        if (match === null || match.step !== undefined) return null;
+        if (match === null) return null;
         return markdownFileOf(match.route as LoadableRoute);
       };
       const found: { file: string | null } = { file: null };
@@ -2704,7 +2705,10 @@ startMiniStudio(${JSON.stringify({ mount: studioCfg.mountPath })});</script>`
       });
       if (Object.is(decision.format, "html")) return null;
       if (Object.is(decision.format, "not-found")) {
-        if (matchRoute(url.pathname) === null) return null;
+        // Only a param or catch-all page would have rendered this URL as html; an exact route
+        // (a handler, feed.md.ts, or a page, y.md.tsx) owns its URL and is answered as before.
+        const claimed = matchRoute(url.pathname);
+        if (claimed === null || isStaticPattern(claimed.route.path)) return null;
         return afterChain(withMiddleware(req, () => new Response("Not Found", { status: 404 })));
       }
       const file = found.file as string;

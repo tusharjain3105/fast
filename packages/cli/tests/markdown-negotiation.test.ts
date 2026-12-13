@@ -30,6 +30,8 @@ description: Who we are.
 We build **quiet** tools.
 `;
 
+const NOTE = "# A note\n\nSome words.\n";
+
 const FILES: Record<string, string> = {
   "package.json": JSON.stringify({ name: "markdown-negotiation", type: "module" }),
   "tsconfig.json": JSON.stringify({
@@ -65,6 +67,14 @@ const FILES: Record<string, string> = {
 `,
   "routes/(members)/vault.md": "# Vault\n",
   "public/notes.md": "# Public note\n",
+  // Exact routes whose URL ends in .md: nothing here is a markdown twin, so they are untouched.
+  "routes/feed.md.ts": `export function GET(): Response { return new Response("feed handler"); }\n`,
+  "routes/y.md.tsx": `export default function Y(): Node { return <h1>Y page</h1>; }\n`,
+  "routes/dbl.md.md": "# Dbl page\n",
+  // A dynamic .md page: one file behind many URLs.
+  "routes/notes/[id].md": NOTE,
+  // A dotfile is never served, so it has no markdown twin either.
+  "routes/.dot.md": "# Dot\n",
 };
 
 let root: string;
@@ -252,6 +262,43 @@ function describeServed(label: string, start: () => Promise<Server>): void {
       expect(await accept.text()).toContain("docs catch-all");
       const twin = await server.get("/docs/intro.md");
       expect(await twin.text()).toBe("# Intro\n\nStart here.\n");
+    });
+
+    it("an exact route whose URL ends in .md is left to the normal dispatch", async () => {
+      const handler = await server.get("/feed.md");
+      expect(handler.status).toBe(200);
+      expect(await handler.text()).toBe("feed handler");
+      const page = await server.get("/y.md");
+      expectHtml(page);
+      expect(await page.text()).toContain("Y page");
+      const both = await server.get("/dbl.md");
+      expectHtml(both);
+      expect(await both.text()).toContain("Dbl page");
+      // Accept does not turn them into anything else.
+      expect(await (await server.get("/feed.md", ASK)).text()).toBe("feed handler");
+    });
+
+    it("a dynamic .md page: markdown as written for every param, html with Vary: Accept", async () => {
+      const suffix = await server.get("/notes/7.md");
+      expectMarkdown(suffix);
+      expect(await suffix.text()).toBe(NOTE);
+      const accept = await server.get("/notes/7", ASK);
+      expectMarkdown(accept);
+      const page = await server.get("/notes/7", { "Sec-Fetch-Dest": "document" });
+      expectHtml(page);
+      expect(variesByAccept(page)).toBe(true);
+      expect(await page.text()).toContain("A note");
+    });
+
+    it("a dotfile .md route has no twin: never markdown, however it is asked for", async () => {
+      // fast dev answers a dotfile page 404 and fast start renders it, as before: the twin
+      // follows the html page rather than adding a way in.
+      const html = await server.get("/.dot");
+      expect((await server.get("/.dot.md")).status).toBe(404);
+      const accept = await server.get("/.dot", ASK);
+      expect(accept.status).toBe(html.status);
+      expect(accept.headers.get("content-type")).toBe(html.headers.get("content-type"));
+      expect(accept.headers.get("content-type")).not.toContain("markdown");
     });
 
     it("a path no route claims is still a 404", async () => {
