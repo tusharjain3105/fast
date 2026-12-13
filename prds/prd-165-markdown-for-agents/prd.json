@@ -7,7 +7,7 @@
       "Step 2: Implement the negotiation function and serve .md routes raw in dev and start",
       "Step 3: Verify /docs/introduction.md in apps/portfolio returns the file with Vary: Accept"
     ],
-    "passes": false
+    "passes": true
   },
   {
     "category": "functional",
