@@ -16,10 +16,11 @@ import { emailPassword } from "../src/providers";
 const VALID_SECRET = "plugin-test-secret-long-enough-to-pass";
 const BASE_URL = "http://localhost:3000";
 
-function makeAppWithAuth() {
+function makeAppWithAuth(basePath?: string) {
   const db = new Database(":memory:");
 
   const auth = createAuth({
+    basePath,
     providers: [emailPassword({ verification: false })],
     session: { adapter: "cookie", secret: VALID_SECRET },
     db,
@@ -85,6 +86,16 @@ describe("auth.plugin: route registration", () => {
   it("GET /auth/get-session is registered (not 404)", async () => {
     const result = await appFetch(app, "/auth/get-session");
     expect(result.status).not.toBe(404);
+  });
+
+  it.each([
+    ["/", "/get-session"],
+    ["/api/auth/", "/api/auth/get-session"],
+  ])("mounts the session route with base path %s", async (basePath, path) => {
+    const mounted = makeAppWithAuth(basePath);
+    const result = await appFetch(mounted.app, path);
+    expect(result.status).toBe(200);
+    expect(result.body).toBeNull();
   });
 });
 

@@ -30,21 +30,23 @@ const submit = (el: HTMLElement) =>
   (el.querySelector('button[type="submit"]') as HTMLButtonElement).click();
 
 describe("<MagicLinkForm>", () => {
-  it.each(["/auth", "/api/auth"])(
-    "posts to %s and shows a confirmation state",
-    async (basePath) => {
-      setupAuth(basePath);
-      const calls = installFetchMock(() => ({ body: { status: true } }));
-      const el = MagicLinkForm({ redirectTo: "/dash" }) as HTMLElement;
-      document.body.appendChild(el);
-      typeInto(el.querySelector('input[type="email"]') as HTMLInputElement, "a@b.com");
-      submit(el);
-      await flush();
-      expect(calls[0].url).toBe(basePath + "/sign-in/magic-link");
-      expect(calls[0].body).toEqual({ email: "a@b.com", callbackURL: "/dash" });
-      expect(el.textContent?.toLowerCase()).toContain("check your email");
-    },
-  );
+  it.each([
+    ["/auth", "/auth"],
+    ["/api/auth", "/api/auth"],
+    ["/api/auth/", "/api/auth"],
+    ["/", ""],
+  ])("posts to %s and shows a confirmation state", async (basePath, prefix) => {
+    setupAuth(basePath);
+    const calls = installFetchMock(() => ({ body: { status: true } }));
+    const el = MagicLinkForm({ redirectTo: "/dash" }) as HTMLElement;
+    document.body.appendChild(el);
+    typeInto(el.querySelector('input[type="email"]') as HTMLInputElement, "a@b.com");
+    submit(el);
+    await flush();
+    expect(calls[0].url).toBe(prefix + "/sign-in/magic-link");
+    expect(calls[0].body).toEqual({ email: "a@b.com", callbackURL: "/dash" });
+    expect(el.textContent?.toLowerCase()).toContain("check your email");
+  });
 });
 
 describe("<OTPForm>", () => {
@@ -61,30 +63,32 @@ describe("<OTPForm>", () => {
     expect(el.querySelector('input[name="otp"]')).not.toBeNull();
   });
 
-  it.each(["/auth", "/api/auth"])(
-    "verifies the code at %s and updates auth state",
-    async (basePath) => {
-      const auth = setupAuth(basePath);
-      const calls = installFetchMock((c) =>
-        c.url.includes("sign-in/email-otp")
-          ? { body: { user: { id: "u1", email: "a@b.com", name: "A" }, session: { id: "s1" } } }
-          : { body: { success: true } },
-      );
-      const el = OTPForm({ redirectTo: "/dash" }) as HTMLElement;
-      document.body.appendChild(el);
-      typeInto(el.querySelector('input[type="email"]') as HTMLInputElement, "a@b.com");
-      submit(el);
-      await flush();
-      typeInto(el.querySelector('input[name="otp"]') as HTMLInputElement, "123456");
-      submit(el);
-      await flush();
-      const verify = calls.find((c) => c.url.includes("sign-in/email-otp"));
-      expect(calls[0].url).toBe(basePath + "/email-otp/send-verification-otp");
-      expect(verify?.url).toBe(basePath + "/sign-in/email-otp");
-      expect(verify?.body).toEqual({ email: "a@b.com", otp: "123456" });
-      expect(auth.user.value?.email).toBe("a@b.com");
-    },
-  );
+  it.each([
+    ["/auth", "/auth"],
+    ["/api/auth", "/api/auth"],
+    ["/api/auth/", "/api/auth"],
+    ["/", ""],
+  ])("verifies the code at %s and updates auth state", async (basePath, prefix) => {
+    const auth = setupAuth(basePath);
+    const calls = installFetchMock((c) =>
+      c.url.includes("sign-in/email-otp")
+        ? { body: { user: { id: "u1", email: "a@b.com", name: "A" }, session: { id: "s1" } } }
+        : { body: { success: true } },
+    );
+    const el = OTPForm({ redirectTo: "/dash" }) as HTMLElement;
+    document.body.appendChild(el);
+    typeInto(el.querySelector('input[type="email"]') as HTMLInputElement, "a@b.com");
+    submit(el);
+    await flush();
+    typeInto(el.querySelector('input[name="otp"]') as HTMLInputElement, "123456");
+    submit(el);
+    await flush();
+    const verify = calls.find((c) => c.url.includes("sign-in/email-otp"));
+    expect(calls[0].url).toBe(prefix + "/email-otp/send-verification-otp");
+    expect(verify?.url).toBe(prefix + "/sign-in/email-otp");
+    expect(verify?.body).toEqual({ email: "a@b.com", otp: "123456" });
+    expect(auth.user.value?.email).toBe("a@b.com");
+  });
 
   it("locks after 3 failed verify attempts", async () => {
     setupAuth();

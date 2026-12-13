@@ -18,8 +18,9 @@ afterEach(() => {
   document.body.innerHTML = "";
 });
 
-function setupAuth() {
+function setupAuth(basePath?: string) {
   return createAuth({
+    basePath,
     providers: [emailPassword()],
     session: { adapter: "cookie", secret: SECRET },
   });
@@ -81,8 +82,12 @@ describe("<UserName>", () => {
 });
 
 describe("<SignOutButton>", () => {
-  it("posts to /auth/sign-out and clears auth state", async () => {
-    const auth = setupAuth();
+  it.each([
+    [undefined, "/auth/sign-out"],
+    ["/", "/sign-out"],
+    ["/api/auth/", "/api/auth/sign-out"],
+  ])("posts with base path %s and clears auth state", async (basePath, url) => {
+    const auth = setupAuth(basePath);
     signIn(auth);
     auth.session.value = { id: "s1", userId: "u1", expiresAt: new Date(), createdAt: new Date() };
     const calls = installFetchMock(() => ({ body: {} }));
@@ -90,7 +95,7 @@ describe("<SignOutButton>", () => {
     document.body.appendChild(el);
     el.click();
     await flush();
-    expect(calls[0].url).toBe("/auth/sign-out");
+    expect(calls[0].url).toBe(url);
     expect(auth.user.value).toBeNull();
     expect(auth.session.value).toBeNull();
   });

@@ -3,7 +3,7 @@ import { betterAuth, type BetterAuthOptions } from "better-auth";
 import { emailOTP } from "better-auth/plugins/email-otp";
 import { magicLink as betterMagicLink } from "better-auth/plugins/magic-link";
 
-import { setActiveAuth } from "./active-auth";
+import { authEndpoint, normalizeAuthBasePath, setActiveAuth } from "./active-auth";
 import { createAuthState } from "./auth-state";
 import { ConfigError } from "./errors";
 import { createGuards } from "./guards";
@@ -243,6 +243,7 @@ export function createAuth(config: CreateAuthConfig): ServerAuthInstance {
   // Resolve the secret into the config so internal code always reads from one place.
   const resolvedConfig: CreateAuthConfig = {
     ...config,
+    basePath: normalizeAuthBasePath(config.basePath),
     session: { ...config.session, secret },
   };
 
@@ -300,7 +301,7 @@ export function createAuth(config: CreateAuthConfig): ServerAuthInstance {
     // parser still fires (`if (body === void 0) switch(contentType)`), draining the
     // stream before our clone reaches Better Auth.
     app.all(
-      `${resolvedConfig.basePath ?? "/auth"}/*`,
+      authEndpoint(resolvedConfig.basePath, "/*"),
       // Clone the request so Elysia's internals don't drain the body stream
       // before Better Auth reads it.
       async ({ request }: { request: Request }) => {
@@ -314,7 +315,7 @@ export function createAuth(config: CreateAuthConfig): ServerAuthInstance {
   }
 
   const instance = {
-    basePath: config.basePath ?? "/auth",
+    basePath: resolvedConfig.basePath,
     async handler(request: Request): Promise<Response> {
       await ready();
       return getBetterAuth().handler(request);

@@ -1,6 +1,6 @@
 import { compute, form, navigate, Show, state } from "@fast/core";
 
-import { activeAuthBasePath, getActiveAuth } from "../active-auth";
+import { activeAuthBasePath, authEndpoint, getActiveAuth } from "../active-auth";
 import type { AuthInstance } from "../types";
 
 const MAX_OTP_ATTEMPTS = 3;
@@ -30,7 +30,7 @@ export function MagicLinkForm(props: PasswordlessProps): Node {
   const f = form({
     fields: { email: { value: "" } },
     onSubmit: async (values) => {
-      const res = await fetch(`${basePath}/sign-in/magic-link`, {
+      const res = await fetch(authEndpoint(basePath, "/sign-in/magic-link"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: String(values.email), callbackURL: redirectTo }),
@@ -99,7 +99,7 @@ export function OTPForm(props: OTPFormProps): Node {
     fields: { email: { value: "" } },
     onSubmit: async (values) => {
       const target = String(values.email);
-      const res = await fetch(`${auth.basePath ?? "/auth"}/email-otp/send-verification-otp`, {
+      const res = await fetch(authEndpoint(auth.basePath, "/email-otp/send-verification-otp"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: target, type: "sign-in" }),
@@ -114,7 +114,7 @@ export function OTPForm(props: OTPFormProps): Node {
   const verifyForm = form({
     fields: { otp: { value: "" } },
     onSubmit: async (values) => {
-      const res = await fetch(`${auth.basePath ?? "/auth"}/sign-in/email-otp`, {
+      const res = await fetch(authEndpoint(auth.basePath, "/sign-in/email-otp"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: email.value, otp: String(values.otp) }),

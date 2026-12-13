@@ -2106,8 +2106,21 @@ startMiniStudio(${JSON.stringify({ mount: studioCfg.mountPath })});</script>`
     }
 
     let middlewareRevision = 0;
-    async function reloadMiddleware(): Promise<void> {
-      const revision = ++middlewareRevision;
+    let activeMiddlewareReload = Promise.resolve();
+    function reloadMiddleware(): Promise<void> {
+      activeMiddlewareReload = applyMiddlewareReload(++middlewareRevision);
+      return activeMiddlewareReload;
+    }
+
+    async function waitForMiddlewareReload(): Promise<void> {
+      let current: Promise<void>;
+      do {
+        current = activeMiddlewareReload;
+        await current;
+      } while (current !== activeMiddlewareReload);
+    }
+
+    async function applyMiddlewareReload(revision: number): Promise<void> {
       try {
         const entries = await loadMiddleware();
         if (revision !== middlewareRevision) return;
@@ -6354,6 +6367,8 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
         refreshRoutesMap();
         devModes.changedAll();
         refreshEndpointIssues(true);
+        // A watcher can supersede the handoff reload while its imports are pending.
+        await waitForMiddlewareReload();
       }
       announceReady();
     }

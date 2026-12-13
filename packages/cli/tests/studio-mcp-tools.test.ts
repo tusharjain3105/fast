@@ -1003,9 +1003,13 @@ describe("add_auth(): the create-fast auth overlay", () => {
     ).toBe(false);
     mkdirSync(join(dir, "node_modules/.bin"), { recursive: true });
     symlinkSync(CLI, join(dir, "node_modules/.bin/fast"));
-    const migration = Bun.spawnSync(["bun", "run", "db:migrate"], { cwd: dir });
+    const dbPath = join(dir, "db/app.db");
+    const migration = Bun.spawnSync(["bun", "run", "db:migrate"], {
+      cwd: dir,
+      env: { ...process.env, DATABASE_URL: dbPath },
+    });
     expect(migration.exitCode, migration.stderr.toString()).toBe(0);
-    const db = new Database(join(dir, "db/app.db"), { readonly: true });
+    const db = new Database(dbPath, { readonly: true });
     try {
       expect(db.query("SELECT count(*) AS n FROM posts").get()).toEqual({ n: 0 });
     } finally {

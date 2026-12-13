@@ -13,6 +13,20 @@ export function activeAuthBasePath(): string {
   return activeAuth?.basePath ?? "/auth";
 }
 
+export function normalizeAuthBasePath(basePath: string | undefined): string {
+  const path = basePath ?? "/auth";
+  let start = 0;
+  let end = path.length;
+  while (start < end && path[start] === "/") start++;
+  while (end > start && path[end - 1] === "/") end--;
+  return `/${path.slice(start, end)}`;
+}
+
+export function authEndpoint(basePath: string | undefined, endpoint: `/${string}`): string {
+  const prefix = normalizeAuthBasePath(basePath);
+  return prefix.length === 1 ? endpoint : `${prefix}${endpoint}`;
+}
+
 export function getActiveAuth(): AuthInstance {
   if (!activeAuth) {
     throw new Error(
