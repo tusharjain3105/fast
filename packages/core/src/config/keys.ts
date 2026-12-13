@@ -153,6 +153,14 @@ export const CONFIG_KEYS = [
     summary: "The folder of static files served at the site root. `false` serves none.",
   },
   {
+    path: "markdown",
+    type: "false",
+    accepts: ["false"],
+    defaultText: "on",
+    summary:
+      "Every page with a `.md` file serves it at `/x.md` and for `Accept: text/markdown`. `false` turns both off.",
+  },
+  {
     path: "routesDir",
     type: "string",
     accepts: ["string"],

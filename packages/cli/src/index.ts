@@ -926,6 +926,16 @@ export default function Page() {
       await import("./constant-routes");
     const { _leaveUncompressed, createCompressor, createStaticBudget, readCompression } =
       await import("./compression");
+    const { negotiateFormat } = await import("../../core/src/server/markdown-negotiation");
+    const {
+      MARKDOWN_DIST_DIR,
+      isMarkdownRouteFile,
+      markdownDistName,
+      markdownResponse,
+      pageRequest,
+      readMarkdownSwitch,
+      varyAccept,
+    } = await import("./markdown-serve");
     const { trackRequestReads } = await import("../../core/src/ssr/request-reads");
     const { serverStorage } = await import("../../core/src/server/context");
     // PRD-35.5 — production static-file serving + immutable client-asset caching.
@@ -1176,11 +1186,14 @@ export default function Page() {
     let constantRoutes: boolean;
     // PRD-143: whether `fast start` compresses text responses. `fast dev` never does.
     let compression: boolean;
+    // PRD-165: whether a page with a .md file is also served as markdown.
+    let markdownOn: boolean;
     try {
       cacheConfig = readCacheConfig(fastConfig?.cache, DEFAULT_CACHE_MAX_ENTRIES);
       fillOrigin = readFillOrigin(fastConfig?.server);
       constantRoutes = readConstantRoutes(fastConfig?.server);
       compression = readCompression(fastConfig?.server);
+      markdownOn = readMarkdownSwitch(fastConfig?.markdown);
     } catch (e) {
       console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
       process.exit(1);
@@ -2630,6 +2643,86 @@ startMiniStudio(${JSON.stringify({ mount: studioCfg.mountPath })});</script>`
         : privateIfCookie(response);
     }
 
+    // ---- PRD-165: a page backed by a .md file, served as markdown ----
+    // `fast build` copies each .md route as written, so `fast start` serves what the app was
+    // built from even where its sources are not deployed.
+    const markdownDistDir = pathResolve(projectPath, ".fast", "dist", MARKDOWN_DIST_DIR);
+    const markdownFiles = isDev || !markdownOn ? new Set<string>() : listFiles(markdownDistDir);
+    // Whether any built page has a markdown twin: with none, no page response varies by Accept.
+    const prodHasMarkdown =
+      !isDev && markdownOn && routes.some((r) => isMarkdownRouteFile(r.filePath));
+
+    /** The file holding a .md route's markdown, or null for a route that is not backed by one. */
+    function markdownFileOf(route: LoadableRoute): string | null {
+      if (!isMarkdownRouteFile(route.filePath)) return null;
+      const source = pathResolve(projectPath, route.filePath);
+      if (isDev) return source;
+      const built = pathResolve(markdownDistDir, markdownDistName(projectPath, source));
+      return markdownFiles.has(built) ? built : null;
+    }
+
+    /** The page's own response, for a route with a twin, saying it varies by Accept. */
+    function withTwinVary(
+      route: LoadableRoute | undefined,
+      req: Request,
+      response: Response | Promise<Response>,
+    ): Response | Promise<Response> {
+      if (route === undefined || !isMarkdownRouteFile(route.filePath)) return response;
+      // A Fast navigation's partial is the same whatever Accept says.
+      if (isNavigationFetch(req)) return response;
+      return response instanceof Promise ? response.then(varyAccept) : varyAccept(response);
+    }
+
+    /**
+     * The markdown answer for a request, or null when the page dispatch answers it as before:
+     * no .md suffix and no Accept for markdown, no twin, or a suffix no page claims (a file, a
+     * handler or a plain 404, which the dispatch already answers). The chain runs on the page's
+     * own URL, so a guard on /private/plan also guards /private/plan.md.
+     */
+    function answerMarkdown(req: Request, url: URL): Response | Promise<Response> | null {
+      if (!Object.is(req.method, "GET") && !Object.is(req.method, "HEAD")) return null;
+      // Dev rescans replace the route list; the matcher reads the registry.
+      let registered = !isDev;
+      const twinFor = (pathname: string): string | null => {
+        if (!registered) {
+          _routes.length = 0;
+          registerRoutes(routes);
+          registered = true;
+        }
+        // A dotfile is never served as a page, so it has no twin either.
+        if (pathname.split("/").some((segment) => segment.startsWith("."))) return null;
+        const match = matchRoute(pathname);
+        if (match === null) return null;
+        return markdownFileOf(match.route as LoadableRoute);
+      };
+      const found: { file: string | null } = { file: null };
+      const decision = negotiateFormat(url.pathname, req.headers, {
+        enabled: true,
+        hasTwin: (pathname) => {
+          found.file = twinFor(pathname);
+          return found.file !== null;
+        },
+      });
+      if (Object.is(decision.format, "html")) return null;
+      if (Object.is(decision.format, "not-found")) {
+        // Only a param or catch-all page would have rendered this URL as html; an exact route
+        // (a handler, feed.md.ts, or a page, y.md.tsx) owns its URL and is answered as before.
+        const claimed = matchRoute(url.pathname);
+        if (claimed === null || isStaticPattern(claimed.route.path)) return null;
+        return afterChain(withMiddleware(req, () => new Response("Not Found", { status: 404 })));
+      }
+      const file = found.file as string;
+      return afterChain(
+        withMiddleware(pageRequest(req, url, decision.pathname), async () => {
+          try {
+            return markdownResponse(await Bun.file(file).text());
+          } catch {
+            return new Response("Not Found", { status: 404 });
+          }
+        }),
+      );
+    }
+
     // A failure names the path, parsed only then on the paths that never parse it.
     // `handler` is the route handler answering, when one ran: only its own response check
     // is answered with declared fields.
@@ -3039,6 +3132,11 @@ startMiniStudio(${JSON.stringify({ mount: studioCfg.mountPath })});</script>`
           ),
         );
       }
+      // Before the html/api split: markdown is a third answer for the same URL (PRD-165).
+      if (markdownOn) {
+        const markdown = answerMarkdown(req, url);
+        if (markdown !== null) return markdown;
+      }
       const decision = decideApi(plan, method, () => getRequestType(req));
       if (decision.kind === "handler") {
         const params = freshParams(plan.params);
@@ -3065,15 +3163,19 @@ startMiniStudio(${JSON.stringify({ mount: studioCfg.mountPath })});</script>`
       if (plan.staticHtml !== null && !isNavigationFetch(req)) {
         const htmlFile = Bun.file(plan.staticHtml);
         // A pre-rendered page is still a page, so its chain still runs.
-        return afterChain(
+        const prerendered = afterChain(
           withMiddleware(req, () => prerenderedResponse(htmlFile, plan.staticHtml as string)),
         );
+        return prodHasMarkdown ? withTwinVary(plan.page?.route, req, prerendered) : prerendered;
       }
       if (plan.page !== null) {
         const { route, step } = plan.page;
         const params = freshParams(plan.page.params);
         // After the chain: a middleware may have set a cookie on a cacheable page.
-        return afterChain(withMiddleware(req, () => renderMatched(req, url, route, params, step)));
+        const rendered = afterChain(
+          withMiddleware(req, () => renderMatched(req, url, route, params, step)),
+        );
+        return prodHasMarkdown ? withTwinVary(route, req, rendered) : rendered;
       }
       // Paths no route claims still run their chain: a middleware adding
       // security headers or refusing a caller has to cover the 404 too.
@@ -4264,6 +4366,13 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
           if (generated !== null) return generated;
         }
 
+        // PRD-165: a page with a .md file, as markdown. Ahead of the handler dispatch, as
+        // getRequestType's html/api split would otherwise decide first.
+        if (isDev && markdownOn) {
+          const markdown = answerMarkdown(req, url);
+          if (markdown !== null) return markdown;
+        }
+
         // --- File-based API routes (GET/POST/... exports) ---
         // Dispatch a matching route handler. For GET, defer to the page when one
         // exists at this path and the client wants HTML (dual-response GET, PRD-25).
@@ -4636,7 +4745,8 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
             renderMatched(req, url, route, routeParams, match?.step),
           );
           // After the chain: a middleware may have set a cookie on a cacheable page.
-          return privateIfCookie(pageResponse);
+          const page = privateIfCookie(pageResponse);
+          return markdownOn ? withTwinVary(route, req, page) : page;
         }
 
         // Paths no route claims still run their chain: a middleware adding
@@ -4855,6 +4965,8 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
        */
       function prebuiltPage(path: string, plan: ProdPlan): MethodRoutes | null {
         if (plan.staticHtml === null || plan.clientFile !== null) return null;
+        // A static Response cannot vary by Accept: a page with a markdown twin is planned.
+        if (prodHasMarkdown && isTwinPlan(plan)) return null;
         // A server-nav page answers a navigation with a partial: the planned route tells them apart.
         if (Object.is(plan.page?.route.serverNav, true)) return null;
         if (plan.entry?.methods.GET !== undefined || plan.entry?.methods.HEAD !== undefined) {
@@ -4870,6 +4982,10 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
         }
         const page = prerenderedResponse(readFileSync(plan.staticHtml), plan.staticHtml);
         return byMethod(routeFor(plan, path), { GET: page, HEAD: page });
+      }
+
+      function isTwinPlan(plan: ProdPlan): boolean {
+        return plan.page !== null && isMarkdownRouteFile(plan.page.route.filePath);
       }
 
       type PageComponent = (props: Record<string, unknown>) => Node;
@@ -4920,6 +5036,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
        */
       function ssrPage(path: string, plan: ProdPlan): MethodRoutes | null {
         if (plan.page === null || plan.clientFile !== null || plan.staticHtml !== null) return null;
+        if (prodHasMarkdown && isTwinPlan(plan)) return null;
         if (logRenders || manifest === undefined) return null;
         if (middlewareLoadError !== null) return null;
         if (plan.entry?.methods.GET !== undefined || plan.entry?.methods.HEAD !== undefined) {
@@ -7176,6 +7293,22 @@ export const flowLinkPage = ${flowLinkEntry};
         }
         for (const res of staticResults) {
           console.log(kleur.dim(`  [static] ${res.path.padEnd(25, " ")} → ${res.file}`));
+        }
+      }
+      // PRD-165: each .md route as written, for fast start to serve as markdown. Copied for
+      // every .md route, static or not, since the built server may not have the sources.
+      const markdownServe = await import("./markdown-serve");
+      if (markdownServe.readMarkdownSwitch(fastConfig?.markdown)) {
+        for (const route of routes) {
+          if (!markdownServe.isMarkdownRouteFile(route.filePath)) continue;
+          const source = pathResolve(projectPath, route.filePath);
+          const target = pathResolve(
+            outDir,
+            markdownServe.MARKDOWN_DIST_DIR,
+            markdownServe.markdownDistName(projectPath, source),
+          );
+          mkdirSync(dirname(target), { recursive: true });
+          writeFileSync(target, readFileSync(source));
         }
       }
       const autoRecord = new Map<string, import("./build-render-modes").RecordedPage>();
