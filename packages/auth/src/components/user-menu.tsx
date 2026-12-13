@@ -66,7 +66,7 @@ export function SignOutButton(props: SignOutButtonProps): Node {
   const auth = props.auth ?? getActiveAuth();
   const redirectTo = props.redirectTo ?? "/";
   const onClick = async (): Promise<void> => {
-    await fetch("/auth/sign-out", {
+    await fetch(`${auth.basePath ?? "/auth"}/sign-out`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
     });

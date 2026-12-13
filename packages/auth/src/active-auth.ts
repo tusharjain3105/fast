@@ -9,6 +9,10 @@ export function setActiveAuth(instance: AuthInstance): void {
   activeAuth = instance;
 }
 
+export function activeAuthBasePath(): string {
+  return activeAuth?.basePath ?? "/auth";
+}
+
 export function getActiveAuth(): AuthInstance {
   if (!activeAuth) {
     throw new Error(

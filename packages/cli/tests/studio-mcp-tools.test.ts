@@ -989,6 +989,30 @@ describe("create_entity(): PRD-162 column kinds and references", () => {
 });
 
 describe("add_auth(): the create-fast auth overlay", () => {
+  it("can create and migrate an entity after adding auth to a blank app", async () => {
+    const dir = baseApp();
+    const ctx = context(dir);
+    expect((await call(ctx, "add_auth")).isError).toBe(false);
+    expect(
+      (
+        await call(ctx, "create_entity", {
+          name: "post",
+          fields: [{ name: "title", type: "text" }],
+        })
+      ).isError,
+    ).toBe(false);
+    mkdirSync(join(dir, "node_modules/.bin"), { recursive: true });
+    symlinkSync(CLI, join(dir, "node_modules/.bin/fast"));
+    const migration = Bun.spawnSync(["bun", "run", "db:migrate"], { cwd: dir });
+    expect(migration.exitCode, migration.stderr.toString()).toBe(0);
+    const db = new Database(join(dir, "db/app.db"), { readonly: true });
+    try {
+      expect(db.query("SELECT count(*) AS n FROM posts").get()).toEqual({ n: 0 });
+    } finally {
+      db.close();
+    }
+  });
+
   it("writes the overlay's files byte for byte, the tailwind variant when the app uses it", async () => {
     const dir = baseApp();
     const result = await call(context(dir), "add_auth");

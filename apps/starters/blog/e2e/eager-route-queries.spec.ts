@@ -13,7 +13,7 @@ function watch(page: Page): Seen {
   const seen: Seen = { api: [], pages: [] };
   page.on("request", (request) => {
     const url = new URL(request.url());
-    if (url.pathname === "/__fast/data/") seen.api.push(HOME_QUERY);
+    if (Object.is(url.pathname, "/__fast/data/")) seen.api.push(HOME_QUERY);
     if (url.pathname.startsWith("/api/")) seen.api.push(url.pathname + url.search);
     // Dev serves each module at its source path; a page module is a routes/ file not under _ui.
     if (/^\/routes\/(?!_)[^?]*\.tsx$/.test(url.pathname) && !url.pathname.endsWith("_layout.tsx")) {

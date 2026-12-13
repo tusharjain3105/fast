@@ -550,7 +550,7 @@ async function addAuth(ctx: ToolContext, input: Record<string, unknown>): Promis
       kind: "create",
       path: DB_MODULE,
       content:
-        'import { join } from "node:path";\nimport { createDb } from "@fast/core/server";\n\nexport default createDb({ url: Bun.env.DATABASE_URL ?? join(import.meta.dir, "app.db"), schema: {} });\n',
+        'import { join } from "node:path";\nimport { column, createDb, table } from "@fast/core/server";\n\nexport default createDb({ url: Bun.env.DATABASE_URL ?? join(import.meta.dir, "app.db"), schema: {} });\n',
     });
   }
   const pkg = JSON.parse(readAppFile(ctx.root, "package.json") ?? "{}");
@@ -567,7 +567,12 @@ async function addAuth(ctx: ToolContext, input: Record<string, unknown>): Promis
   changes.push({
     kind: "edit",
     path: "package.json",
-    content: JSON.stringify({ ...pkg, dependencies }, null, 2) + "\n",
+    content:
+      JSON.stringify(
+        { ...pkg, dependencies, scripts: { "db:migrate": "fast db:migrate", ...pkg.scripts } },
+        null,
+        2,
+      ) + "\n",
   });
   const files = apply(ctx, "add_auth", changes, {
     overwrite: input.overwrite,

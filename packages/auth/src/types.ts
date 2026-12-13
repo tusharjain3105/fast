@@ -198,6 +198,8 @@ export interface AuthRouteHost {
   ): unknown;
 }
 
+export type SessionAccount = { user: AuthUser; session: AuthSession } | null;
+
 export interface AuthInstance {
   /** HTTP path used by the client forms. Defaults to /auth. */
   basePath?: string;
@@ -221,4 +223,11 @@ export interface AuthInstance {
   role: (role: string) => Guard;
   /** Route guard factory: 402 unless user.plan matches. */
   plan: (plan: string) => Guard;
+}
+
+/** Auth instance returned by createAuth, including the Fetch server integration. */
+export interface ServerAuthInstance extends AuthInstance {
+  handler(request: Request): Promise<Response>;
+  getSession(request: Request): Promise<SessionAccount>;
+  getSessionWithHeaders(request: Request): Promise<{ response: SessionAccount; headers: Headers }>;
 }

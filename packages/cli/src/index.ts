@@ -2105,11 +2105,16 @@ startMiniStudio(${JSON.stringify({ mount: studioCfg.mountPath })});</script>`
       middlewareLoadError = error;
     }
 
+    let middlewareRevision = 0;
     async function reloadMiddleware(): Promise<void> {
+      const revision = ++middlewareRevision;
       try {
-        setMiddleware(await loadMiddleware());
+        const entries = await loadMiddleware();
+        if (revision !== middlewareRevision) return;
+        setMiddleware(entries);
         middlewareLoadError = null;
       } catch (error: unknown) {
+        if (revision !== middlewareRevision) return;
         console.error(
           kleur.red(`[middleware] ${error instanceof Error ? error.message : String(error)}`),
         );
@@ -6347,6 +6352,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
         routes = pageRoutesFrom(routeIndex.entries());
         writeRouteMap(projectPath, routeIndex.files(), { typedObject });
         refreshRoutesMap();
+        devModes.changedAll();
         refreshEndpointIssues(true);
       }
       announceReady();

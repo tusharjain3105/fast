@@ -493,7 +493,7 @@ describe("create-fast: --auth adds a protected admin area", () => {
       const login = readFileSync(join(appDir, "routes/login.tsx"), "utf8");
       expect(login).toContain("export default");
       expect(login).toContain("@fast/auth/client");
-      expect(middleware).toContain("getAuth().getSession(ctx.request)");
+      expect(middleware).toContain("getAuth().getSessionWithHeaders(ctx.request)");
       expect(existsSync(join(appDir, "routes/signup.tsx"))).toBe(true);
       expect(readFileSync(join(appDir, "routes/logout.ts"), "utf8")).toContain(
         "export async function POST",

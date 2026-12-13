@@ -18,6 +18,8 @@ import type {
   MagicLinkProvider,
   OtpPayload,
   OtpProvider,
+  ServerAuthInstance,
+  SessionAccount,
 } from "./types";
 
 const MIN_SECRET_LENGTH = 32;
@@ -225,7 +227,7 @@ function buildBetterAuthOptions(config: CreateAuthConfig): BetterAuthOptions {
  * app.use(auth.plugin)
  * ```
  */
-export function createAuth(config: CreateAuthConfig) {
+export function createAuth(config: CreateAuthConfig): ServerAuthInstance {
   const secret = config.session.secret ?? Bun.env.AUTH_SECRET ?? "";
 
   if (!secret || secret.length < MIN_SECRET_LENGTH) {
@@ -313,13 +315,22 @@ export function createAuth(config: CreateAuthConfig) {
 
   const instance = {
     basePath: config.basePath ?? "/auth",
-    async handler(request: Request) {
+    async handler(request: Request): Promise<Response> {
       await ready();
       return getBetterAuth().handler(request);
     },
-    async getSession(request: Request) {
+    async getSessionWithHeaders(
+      request: Request,
+    ): Promise<{ response: SessionAccount; headers: Headers }> {
       await ready();
-      return getBetterAuth().api.getSession({ headers: request.headers });
+      return getBetterAuth().api.getSession({ headers: request.headers, returnHeaders: true });
+    },
+    async getSession(request: Request): Promise<SessionAccount> {
+      await ready();
+      return getBetterAuth().api.getSession({
+        headers: request.headers,
+        query: { disableRefresh: true, disableCookieCache: true },
+      });
     },
     plugin,
     providers: listProviderIds(config.providers),

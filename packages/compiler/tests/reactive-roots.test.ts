@@ -222,3 +222,16 @@ it("adds reactive helpers to the core import when another named import precedes 
   expect(code).toContain('import { Widget } from "./widget"');
   expect(code).toMatch(/import \{[^}]*_readImported[^}]*\} from "@fast\/core"/);
 });
+
+it("reuses a core helper imported beside a comment with a closing brace", () => {
+  const { code } = transform(
+    "test.tsx",
+    `
+    import { state, /* } */ compute } from "@fast/core";
+    const count = state(1);
+    export function Page() { return <p>{count.value * 2}</p>; }
+  `,
+  );
+  expect(code).toContain("compute(() =>");
+  expect(code.match(/from "@fast\/core"/g)).toHaveLength(1);
+});

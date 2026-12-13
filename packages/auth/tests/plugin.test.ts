@@ -164,6 +164,15 @@ describe("auth on a Fetch server", () => {
         .join("; ");
       const request = new Request(BASE_URL + "/admin", { headers: { cookie } });
       expect((await auth.getSession(request))?.user.email).toBe(credentials.email);
+      const account = await auth.getSession(request);
+      const expiresAt = new Date(Date.now() + 4 * 86400000);
+      db.query("UPDATE session SET expiresAt = ? WHERE id = ?").run(
+        expiresAt.toISOString(),
+        account!.session.id,
+      );
+      const refreshed = await auth.getSessionWithHeaders(request);
+      expect(refreshed.response?.session.expiresAt.getTime()).toBeGreaterThan(expiresAt.getTime());
+      expect(refreshed.headers.getSetCookie().length).toBeGreaterThan(0);
       expect((await post("sign-out", {}, cookie)).status).toBe(200);
       expect(await auth.getSession(request)).toBeNull();
     } finally {

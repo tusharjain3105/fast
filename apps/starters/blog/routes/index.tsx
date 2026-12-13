@@ -1,22 +1,22 @@
 import { For, routes, Show } from "@fast/core";
 
-import { listArticles } from "../lib/articles.server";
+import { type Article, listArticles } from "../lib/articles.server";
 import type { PageProps } from "./$types";
 
-export function loader() {
+export function loader(): { articles: Article[] } {
   return { articles: listArticles("published") };
 }
 
 export const title = "Articles";
 
-export default function Home({ data }: PageProps<typeof loader>) {
+export default function Home({ data }: PageProps<typeof loader>): Node {
   const articles = data.articles;
 
   return (
     <div className="space-y-6">
       <h1 className="text-3xl font-bold tracking-tight">Articles</h1>
 
-      <Show when={articles.length === 0}>
+      <Show when={Object.is(articles.length, 0)}>
         <p className="text-muted-foreground" data-testid="empty">
           No articles yet.{" "}
           <a href={routes.new.index} className="underline">
