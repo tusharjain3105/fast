@@ -347,14 +347,19 @@ async function resolveConfirm(key: string, message: string, def: boolean): Promi
 }
 
 const useTailwind = start === null ? await resolveStyling() : true;
-const useDb =
+const requestedDb =
   start === null
     ? await resolveConfirm("db", "Add a SQLite database (createDb from @fast/core)?", false)
     : false;
 const useAuth =
   start === null
-    ? await resolveConfirm("auth", "Add a protected /admin area (middleware demo)?", false)
+    ? await resolveConfirm(
+        "auth",
+        "Add email and password accounts with SQLite and a protected /admin area?",
+        false,
+      )
     : false;
+const useDb = requestedDb || useAuth;
 // PRD-127: placeholders for search and link previews, which `fast build` reminds about.
 const useSeo = start === null ? await resolveConfirm("seo", "Set up SEO?", true) : false;
 // PRD-130: a Dockerfile, a CI workflow and the health route they poll. Starters get them too.
@@ -427,6 +432,9 @@ try {
   const steps =
     start === null
       ? [
+          ...(useAuth
+            ? ["Set SESSION_SECRET in .env to the output of openssl rand -base64 48."]
+            : []),
           ...(useDb ? ["bun run db:migrate   # create the todos table"] : []),
           ...(useDb ? ["bun run db:seed      # add two example todos"] : []),
         ]

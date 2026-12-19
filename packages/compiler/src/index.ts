@@ -1894,24 +1894,20 @@ export function transform(
       }
     }
 
-    // Filter out symbols already imported from @fast/core
-    const existingImportMatch = source.match(/import\s*{([\s\S]*?)}\s*from\s*['"]@fast\/core['"]/);
-    let symbolsToInject = symbols;
-
-    if (existingImportMatch) {
-      const existingSymbols = existingImportMatch[1].split(",").map((sym) => sym.trim());
-      symbolsToInject = symbols.filter((sym) => !existingSymbols.includes(sym));
-
-      if (symbolsToInject.length > 0) {
-        // Append to existing import
-        const lastSymbolIndex =
-          (existingImportMatch.index ?? 0) + existingImportMatch[0].indexOf("}");
-        // A multi-line list may already end in a comma; a second one is a syntax error.
-        const separator = existingImportMatch[1].trimEnd().endsWith(",") ? " " : ", ";
-        s.appendLeft(lastSymbolIndex, `${separator}${symbolsToInject.join(", ")}`);
-      }
-    } else {
-      prependInLine(s, source, `import { ${symbolsToInject.join(", ")} } from "@fast/core";`);
+    const named = program.body.flatMap((node) =>
+      node.type === "ImportDeclaration" &&
+      node.importKind !== "type" &&
+      node.source.value === "@fast/core"
+        ? node.specifiers.filter(
+            (spec) => spec.type === "ImportSpecifier" && spec.importKind !== "type",
+          )
+        : [],
+    );
+    const missing = symbols.filter((name) => !named.some((spec) => spec.local.name === name));
+    if (missing.length > 0) {
+      const last = named.at(-1);
+      if (last) s.appendLeft(last.end, `, ${missing.join(", ")}`);
+      else prependInLine(s, source, `import { ${missing.join(", ")} } from "@fast/core";`);
     }
   }
 

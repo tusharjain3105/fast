@@ -1,7 +1,7 @@
 import { compute, form, navigate, Show, state } from "@fast/core";
 
 import { getActiveAuth } from "../active-auth";
-import type { AuthInstance } from "../types";
+import type { AuthFormClient, AuthInstance } from "../types";
 
 export interface SignUpProps {
   providers?: string[];
@@ -15,7 +15,7 @@ export interface SignUpProps {
   inputClass?: string;
   buttonClass?: string;
   errorClass?: string;
-  auth?: AuthInstance;
+  auth?: AuthFormClient;
 }
 
 export function SignUp(props: SignUpProps): Node {
@@ -36,7 +36,7 @@ export function SignUp(props: SignUpProps): Node {
       if (password !== String(values.confirmPassword)) {
         throw new Error("Passwords do not match");
       }
-      const res = await fetch("/auth/sign-up/email", {
+      const res = await fetch(`${auth.basePath ?? "/auth"}/sign-up/email`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -63,7 +63,7 @@ export function SignUp(props: SignUpProps): Node {
   });
 
   const formView = (
-    <form>
+    <form method="post">
       <label class={props.labelClass}>
         Name
         <input

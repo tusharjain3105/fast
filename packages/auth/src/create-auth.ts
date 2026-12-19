@@ -2,23 +2,24 @@ import type { ColumnDef } from "@fast/core/server";
 import { betterAuth, type BetterAuthOptions } from "better-auth";
 import { emailOTP } from "better-auth/plugins/email-otp";
 import { magicLink as betterMagicLink } from "better-auth/plugins/magic-link";
-import type { Elysia } from "elysia";
 
-import { setActiveAuth } from "./active-auth";
+import { authEndpoint, normalizeAuthBasePath, setActiveAuth } from "./active-auth";
 import { createAuthState } from "./auth-state";
 import { ConfigError } from "./errors";
 import { createGuards } from "./guards";
 import { buildAdditionalFields, resolveAuthDatabase, runAuthMigrations } from "./migrate";
 import type {
-  AuthInstance,
   AuthPages,
   AuthProvider,
+  AuthRouteHost,
   CreateAuthConfig,
   EmailPasswordProvider,
   MagicLinkPayload,
   MagicLinkProvider,
   OtpPayload,
   OtpProvider,
+  ServerAuthInstance,
+  SessionAccount,
 } from "./types";
 
 const MIN_SECRET_LENGTH = 32;
@@ -173,7 +174,7 @@ function buildBetterAuthOptions(config: CreateAuthConfig): BetterAuthOptions {
     secret: config.session.secret,
     baseURL: Bun.env.BETTER_AUTH_URL ?? Bun.env.APP_URL ?? "http://localhost:3000",
     // Mount auth routes at /auth/* — matches Fast's route conventions.
-    basePath: "/auth",
+    basePath: config.basePath ?? "/auth",
     // Better Auth's built-in bun:sqlite support. No db falls back to its in-memory store.
     ...(config.db ? { database: resolveAuthDatabase(config.db) } : {}),
     // Custom user fields (config.user.fields) so Better Auth reads/writes them.
@@ -226,7 +227,7 @@ function buildBetterAuthOptions(config: CreateAuthConfig): BetterAuthOptions {
  * app.use(auth.plugin)
  * ```
  */
-export function createAuth(config: CreateAuthConfig): AuthInstance {
+export function createAuth(config: CreateAuthConfig): ServerAuthInstance {
   const secret = config.session.secret ?? Bun.env.AUTH_SECRET ?? "";
 
   if (!secret || secret.length < MIN_SECRET_LENGTH) {
@@ -242,6 +243,7 @@ export function createAuth(config: CreateAuthConfig): AuthInstance {
   // Resolve the secret into the config so internal code always reads from one place.
   const resolvedConfig: CreateAuthConfig = {
     ...config,
+    basePath: normalizeAuthBasePath(config.basePath),
     session: { ...config.session, secret },
   };
 
@@ -286,7 +288,7 @@ export function createAuth(config: CreateAuthConfig): AuthInstance {
   }
 
   // Elysia plugin: starts the migration, then forwards all /auth/* requests to Better Auth.
-  function plugin(app: Elysia): Elysia {
+  function plugin<T extends AuthRouteHost>(app: T): T {
     // Better Auth's migrator is async, so mounting starts it and every auth
     // request waits for it: the tables exist before the first one is answered.
     const migrated = ready();
@@ -297,12 +299,9 @@ export function createAuth(config: CreateAuthConfig): AuthInstance {
     // branch where no case matches "none", leaving the body stream untouched.
     // `parse: "none"` looks equivalent but in dynamic mode (aot: false) the fallback
     // parser still fires (`if (body === void 0) switch(contentType)`), draining the
-    // stream before our clone reaches Better Auth. Elysia v1.4 dropped `type` from
-    // LocalHook types while keeping the runtime handling — hence the cast.
-    // Cast to unknown then Elysia because the wildcard route inflates the
-    // generic type parameters beyond what the declared return type expects.
-    return app.all(
-      "/auth/*",
+    // stream before our clone reaches Better Auth.
+    app.all(
+      authEndpoint(resolvedConfig.basePath, "/*"),
       // Clone the request so Elysia's internals don't drain the body stream
       // before Better Auth reads it.
       async ({ request }: { request: Request }) => {
@@ -310,12 +309,30 @@ export function createAuth(config: CreateAuthConfig): AuthInstance {
         await migrated;
         return ba.handler(forwarded);
       },
-      // oxlint-disable-next-line typescript/no-explicit-any -- Elysia v1.4 omits `type` from LocalHook types but runtime still handles it
-      { type: "none" } as any,
-    ) as unknown as Elysia;
+      { type: "none" },
+    );
+    return app;
   }
 
-  const instance: AuthInstance = {
+  const instance = {
+    basePath: resolvedConfig.basePath,
+    async handler(request: Request): Promise<Response> {
+      await ready();
+      return getBetterAuth().handler(request);
+    },
+    async getSessionWithHeaders(
+      request: Request,
+    ): Promise<{ response: SessionAccount; headers: Headers }> {
+      await ready();
+      return getBetterAuth().api.getSession({ headers: request.headers, returnHeaders: true });
+    },
+    async getSession(request: Request): Promise<SessionAccount> {
+      await ready();
+      return getBetterAuth().api.getSession({
+        headers: request.headers,
+        query: { disableRefresh: true, disableCookieCache: true },
+      });
+    },
     plugin,
     providers: listProviderIds(config.providers),
     user,

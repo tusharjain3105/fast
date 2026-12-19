@@ -49,6 +49,8 @@ export type {
   OtpOptions,
   OtpPayload,
   OtpProvider,
+  ServerAuthInstance,
+  SessionAccount,
   OtpVia,
   UserModelConfig,
 } from "./types";

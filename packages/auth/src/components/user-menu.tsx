@@ -1,6 +1,6 @@
 import { compute, navigate, Show } from "@fast/core";
 
-import { getActiveAuth } from "../active-auth";
+import { authEndpoint, getActiveAuth } from "../active-auth";
 import type { AuthInstance } from "../types";
 
 interface BaseProps {
@@ -66,7 +66,7 @@ export function SignOutButton(props: SignOutButtonProps): Node {
   const auth = props.auth ?? getActiveAuth();
   const redirectTo = props.redirectTo ?? "/";
   const onClick = async (): Promise<void> => {
-    await fetch("/auth/sign-out", {
+    await fetch(authEndpoint(auth.basePath, "/sign-out"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
     });

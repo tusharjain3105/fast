@@ -1,7 +1,7 @@
 import { compute, form, navigate, Show } from "@fast/core";
 
 import { getActiveAuth } from "../active-auth";
-import type { AuthInstance } from "../types";
+import type { AuthFormClient, AuthInstance } from "../types";
 import { OAuthButtons } from "./oauth-buttons";
 
 const PASSWORDLESS = new Set(["magicLink", "otp"]);
@@ -18,7 +18,7 @@ export interface SignInProps {
   inputClass?: string;
   buttonClass?: string;
   errorClass?: string;
-  auth?: AuthInstance;
+  auth?: AuthFormClient;
   /** Redirect seam forwarded to OAuthButtons (testing). */
   redirect?: (url: string) => void;
 }
@@ -34,7 +34,7 @@ export function SignIn(props: SignInProps): Node {
   const f = form({
     fields: { email: { value: "" }, password: { value: "" } },
     onSubmit: async (values) => {
-      const res = await fetch("/auth/sign-in/email", {
+      const res = await fetch(`${auth.basePath ?? "/auth"}/sign-in/email`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: String(values.email), password: String(values.password) }),
@@ -55,7 +55,7 @@ export function SignIn(props: SignInProps): Node {
   return (
     <div class={props.class} style={props.style}>
       {showEmail ? (
-        <form>
+        <form method="post">
           <label class={props.labelClass}>
             Email
             <input

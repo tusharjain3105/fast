@@ -22,7 +22,7 @@ function keysFor(options: { useDb: boolean; useAuth: boolean }): EnvKey[] {
     keys.push({
       key: "SESSION_SECRET",
       comment:
-        "Signs session cookies once the demo login moves to @fast/session. Use a random\n    // value of 32+ characters in production: openssl rand -base64 48",
+        "Signs email and password sessions for @fast/auth. Use a random\n    // value of 32+ characters in production: openssl rand -base64 48",
       type: "string",
     });
   }
