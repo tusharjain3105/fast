@@ -2,10 +2,12 @@
 // dev child and these tests read that line as "ready", and a file written right
 // after it has to be seen.
 import { afterAll, describe, expect, it } from "bun:test";
-import { rmSync, writeFileSync } from "node:fs";
+import { existsSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { CLI, writeApp } from "./helpers/app-server";
+import { readDevRenderModesRecord } from "../src/build-render-modes";
+import { smokeRoutes } from "../src/studio/build-checks";
+import { CLI, serveApp, writeApp } from "./helpers/app-server";
 
 const FILES: Record<string, string> = {
   "routes/index.tsx": `export default function Home() {
@@ -88,3 +90,75 @@ describe("fast dev: the ready line", () => {
     }
   }, 60_000);
 });
+
+it("serves a nested route created between the initial scan and watcher installation", async () => {
+  const dir = writeApp("dev-startup-route", {
+    "routes/index.tsx": "export default function Home() { return <p>home</p>; }",
+    // Server modules are registered after route discovery and before dev arms its watchers.
+    "setup.server.ts": `
+      import { mkdirSync, writeFileSync } from "node:fs";
+      import { join } from "node:path";
+      const team = join(import.meta.dir, "routes/team");
+      mkdirSync(team, { recursive: true });
+      writeFileSync(join(team, "index.tsx"), "export default function Team() { return <p>Team roster</p>; }");
+    `,
+  });
+  dirs.push(dir);
+  const dev = await serveApp(dir, "dev");
+  try {
+    const smoke = await smokeRoutes(dev.origin, [{ pattern: "/team", kind: "page" }], {
+      roles: ["owner", "member"],
+      firstIds: {},
+    });
+    expect(smoke.hits.map(({ role, status }) => [role, status])).toEqual([
+      [null, 200],
+      ["owner", 200],
+      ["member", 200],
+    ]);
+    const response = await fetch(dev.origin + "/team");
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain("Team roster");
+    const mode = () =>
+      readDevRenderModesRecord(join(dir, ".fast"))?.get("routes/team/index.tsx")?.mode;
+    await waitFor(() => mode() === "static", 10_000);
+    expect(mode()).toBe("static");
+  } finally {
+    await dev.stop();
+  }
+}, 30_000);
+
+it("keeps the latest middleware when an earlier module finishes loading later", async () => {
+  const middleware = (value: string) => `export default () => new Response("${value}");`;
+  const dir = writeApp("middleware-order", {
+    "routes/index.tsx": "export default function Home() { return <p>home</p>; }",
+    "routes/_middleware.ts": middleware("initial"),
+  });
+  dirs.push(dir);
+  const dev = await serveApp(dir, "dev");
+  const path = join(dir, "routes/_middleware.ts");
+  try {
+    writeFileSync(
+      path,
+      `
+      import { existsSync, writeFileSync } from "node:fs";
+      writeFileSync("older-loading", "");
+      while (!existsSync("continue-loading")) await Bun.sleep(10);
+      writeFileSync("older-loaded", "");
+      ${middleware("older")}
+    `,
+    );
+    await waitFor(() => existsSync(join(dir, "older-loading")), 5000);
+    expect(existsSync(join(dir, "older-loading"))).toBe(true);
+    writeFileSync(path, middleware("latest"));
+    const body = async () => (await fetch(dev.origin)).text();
+    const deadline = Date.now() + 5000;
+    while ((await body()) !== "latest" && Date.now() < deadline) await Bun.sleep(20);
+    expect(await body()).toBe("latest");
+    writeFileSync(join(dir, "continue-loading"), "");
+    await waitFor(() => existsSync(join(dir, "older-loaded")), 5000);
+    expect(existsSync(join(dir, "older-loaded"))).toBe(true);
+    expect(await body()).toBe("latest");
+  } finally {
+    await dev.stop();
+  }
+}, 30_000);

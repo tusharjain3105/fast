@@ -18,6 +18,7 @@ import { compute } from "../../core/src/reactivity/compute";
 import { state } from "../../core/src/reactivity/state";
 import { _clearISRCache } from "../../core/src/ssr/isr";
 import { prerenderStaticRoutes } from "../src/build";
+import { readDevRenderModesRecord } from "../src/build-render-modes";
 import { type CachedPage, renderForMode } from "../src/render-modes";
 
 // PRD-77 FR1: a CSP hash over Fast's inline content only holds if the same page
@@ -326,6 +327,12 @@ describe("fast build and fast start: byte-stable pages", () => {
   it("fast dev: a page's document, with every inline block, is the same bytes on every request", async () => {
     const dev = await start("dev");
     try {
+      // The ready line precedes background render-mode resolution. Compare documents
+      // after the inferred route settles, not across the intended resolving transition.
+      const liveMode = () => readDevRenderModesRecord(join(dir, ".fast"))?.get("routes/live.tsx");
+      const deadline = Date.now() + 10_000;
+      while (liveMode() === undefined && Date.now() < deadline) await Bun.sleep(20);
+      expect(liveMode()?.source).toBe("auto");
       for (const path of ["/still", "/fresh", "/partial", "/live?who=ada"]) {
         const first = withoutNonces(await (await fetch(dev.origin + path)).text());
         const second = withoutNonces(await (await fetch(dev.origin + path)).text());

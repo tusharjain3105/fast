@@ -2105,11 +2105,29 @@ startMiniStudio(${JSON.stringify({ mount: studioCfg.mountPath })});</script>`
       middlewareLoadError = error;
     }
 
-    async function reloadMiddleware(): Promise<void> {
+    let middlewareRevision = 0;
+    let activeMiddlewareReload = Promise.resolve();
+    function reloadMiddleware(): Promise<void> {
+      activeMiddlewareReload = applyMiddlewareReload(++middlewareRevision);
+      return activeMiddlewareReload;
+    }
+
+    async function waitForMiddlewareReload(): Promise<void> {
+      let current: Promise<void>;
+      do {
+        current = activeMiddlewareReload;
+        await current;
+      } while (current !== activeMiddlewareReload);
+    }
+
+    async function applyMiddlewareReload(revision: number): Promise<void> {
       try {
-        setMiddleware(await loadMiddleware());
+        const entries = await loadMiddleware();
+        if (revision !== middlewareRevision) return;
+        setMiddleware(entries);
         middlewareLoadError = null;
       } catch (error: unknown) {
+        if (revision !== middlewareRevision) return;
         console.error(
           kleur.red(`[middleware] ${error instanceof Error ? error.message : String(error)}`),
         );
@@ -6339,6 +6357,19 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
       });
       // Unconfirmed after the limit, dev starts anyway: a slow watcher beats no server.
       await Promise.all([routesProbe.armed(), projectProbe.armed()]);
+      // Studio can create pages while this server imports app modules, before the
+      // recursive watcher is listening. Reconcile the on-disk tree at handoff.
+      if (routeIndex !== null) {
+        routeIndex.update(routesDir);
+        await reloadMiddleware();
+        routes = pageRoutesFrom(routeIndex.entries());
+        writeRouteMap(projectPath, routeIndex.files(), { typedObject });
+        refreshRoutesMap();
+        devModes.changedAll();
+        refreshEndpointIssues(true);
+        // A watcher can supersede the handoff reload while its imports are pending.
+        await waitForMiddlewareReload();
+      }
       announceReady();
     }
     break;

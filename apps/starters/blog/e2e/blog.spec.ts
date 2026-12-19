@@ -107,7 +107,9 @@ test.describe("Fast Blog - authoring (signed in)", () => {
   }) => {
     const author = await signInAuthor(page);
 
-    await page.goto("/new");
+    await page.goto("/");
+    await expect(page.getByText("My E2E Post")).toHaveCount(0);
+    await page.getByTestId("nav-new").click();
     await page.getByPlaceholder("Title").fill("My E2E Post");
     await page.getByTestId("body-input").fill("Written by an end-to-end test.");
     await page.getByTestId("publish-btn").click();
@@ -116,7 +118,7 @@ test.describe("Fast Blog - authoring (signed in)", () => {
     await expect(page.getByTestId("article-title")).toHaveText("My E2E Post");
     await expect(page.getByText(`by ${author}`)).toBeVisible();
 
-    await page.goto("/");
+    await page.getByTestId("nav-home").click();
     await expect(page.getByText("My E2E Post")).toBeVisible();
   });
 

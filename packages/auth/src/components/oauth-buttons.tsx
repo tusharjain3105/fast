@@ -1,7 +1,7 @@
 import { state } from "@fast/core";
 
 import { getActiveAuth } from "../active-auth";
-import type { AuthInstance } from "../types";
+import type { AuthFormClient } from "../types";
 
 // Default human labels per provider. Doubles as the allow-list of renderable
 // OAuth provider ids (anything not here is ignored).
@@ -23,7 +23,7 @@ export interface OAuthButtonsProps {
   labelClass?: string;
   buttonClass?: string;
   /** Override the active auth instance. */
-  auth?: AuthInstance;
+  auth?: AuthFormClient;
   /** Redirect seam (defaults to window.location); overridable for tests. */
   redirect?: (url: string) => void;
 }
@@ -48,7 +48,7 @@ export function OAuthButtons(props: OAuthButtonsProps): Node {
         const onClick = async (): Promise<void> => {
           loading.value = true;
           try {
-            const res = await fetch("/auth/sign-in/social", {
+            const res = await fetch(`${auth.basePath ?? "/auth"}/sign-in/social`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ provider, callbackURL: redirectTo }),

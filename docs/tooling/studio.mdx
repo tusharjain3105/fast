@@ -431,7 +431,7 @@ Caveats:
 
 - `recent_requests`, `trace` and `last_error` need the supervised dev server; `fast studio mcp`
   without a running Studio says so.
-- `add_auth` installs the demo login (a plain cookie). Move it to `@fast/session` before shipping.
+- `add_auth` adds SQLite-backed email signup and sign-in with `@fast/auth`. Run `bun install` and set `SESSION_SECRET` in the app environment.
 - `create_entity` writes the migration but does not run it: `bun run db:migrate`.
 - The build tools need create-fast beside `@fast/cli`, as in this repository.
 

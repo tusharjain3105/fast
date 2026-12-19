@@ -45,7 +45,7 @@ export const TERMINAL_RUNS: TerminalRun[] = [
     args: ["--db", "--no-git", "--no-install"],
     answers: [
       { question: "Styling", keys: "\n" },
-      { question: "Add a protected /admin area", keys: "\n" },
+      { question: "Add email and password accounts with SQLite", keys: "\n" },
       { question: "Set up SEO?", keys: "\n" },
       { question: "Add deployment files", keys: "\n" },
     ],

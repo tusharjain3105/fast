@@ -1,6 +1,5 @@
 import { compute, For, Show, state, type TitleContext } from "@fast/core";
 
-import { articleListChanged } from "../../../lib/article-list";
 import { type Article, articleForRequest, type Comment } from "../../../lib/articles.server";
 import { Button } from "../../_ui/button";
 import { inputClass } from "../../_ui/input";
@@ -50,8 +49,6 @@ export default function ArticlePage({ params, data }: PageProps<typeof loader>) 
       body: "{}",
     });
     await refresh();
-    // Home shows like counts from its own query, which refetches on this.
-    articleListChanged.value++;
   }
 
   async function addComment(): Promise<void> {
