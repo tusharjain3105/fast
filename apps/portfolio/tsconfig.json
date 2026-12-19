@@ -1,0 +1,23 @@
+{
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "jsxImportSource": "@fast/core",
+    "moduleResolution": "bundler",
+    "target": "ESNext",
+    "module": "ESNext",
+    "strict": true,
+    "paths": {
+      "@fast/core": ["../../packages/core/src/index.ts"],
+      "@fast/core/*": ["../../packages/core/src/*"]
+    },
+    "skipLibCheck": true,
+    "types": ["bun"]
+  },
+  "include": [
+    "routes/**/*.tsx",
+    "routes/**/*.ts",
+    ".fast/routes.d.ts",
+    ".fast/icons.d.ts",
+    "../../packages/core/src/assets.d.ts"
+  ]
+}

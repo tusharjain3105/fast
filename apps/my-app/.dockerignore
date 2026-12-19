@@ -1,0 +1,24 @@
+# Secrets: environment variables come from `docker run`, never the image.
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+# Local databases, such as db/app.db with its users and sessions.
+**/*.db
+**/*.db-*
+**/*.sqlite*
+data
+# Made inside the image.
+**/node_modules
+.fast
+dist
+# Version control, editors and test output.
+**/.git
+**/.DS_Store
+.vscode
+.idea
+coverage
+test-results
+playwright-report
+Dockerfile
+.dockerignore

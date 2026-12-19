@@ -1,0 +1,47 @@
+[
+  {
+    "category": "functional",
+    "description": "Design and tests: classify static pages and layouts and define the partial-navigation path that runs no static page or layout function",
+    "steps": [
+      "Step 1: Write the failing unit and ssrThenHydrate tests for the partial path",
+      "Step 2: Write the design note for the partial path"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Classification of route and layout modules, and their client stubs in build and dev",
+    "steps": [
+      "Step 1: Write compiler and build tests",
+      "Step 2: Implement"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "Navigation and Outlet: adopt the server partial and Outlet anchors without the layout code, keep persistence, scroll, back and forward, NotFound and ErrorPage",
+    "steps": [
+      "Step 1: Write the Playwright specs",
+      "Step 2: Implement the navigation change"
+    ],
+    "passes": false
+  },
+  {
+    "category": "functional",
+    "description": "HMR and Studio handling for static layouts and pages",
+    "steps": [
+      "Step 1: Write the tests",
+      "Step 2: Implement"
+    ],
+    "passes": false
+  },
+  {
+    "category": "non-functional",
+    "description": "Off switch, docs, bundle bench, every suite green",
+    "steps": [
+      "Step 1: Write the off-switch tests",
+      "Step 2: Implement, write the docs, record the bench numbers and run every suite"
+    ],
+    "passes": false
+  }
+]

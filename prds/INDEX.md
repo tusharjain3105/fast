@@ -4,7 +4,7 @@
 > version drifted into claiming 41 of 45 against 50 directories, and this file
 > exists so that cannot happen again.
 
-**124 of 145 PRDs complete**, 496 of 551 tasks ticked.
+**124 of 148 PRDs complete**, 498 of 566 tasks ticked.
 
 ## Duplicate numbers (3)
 
@@ -20,7 +20,7 @@ its own commits and solution note saying the old number.
 | 38 | `prd-38-ppr-stability`, `prd-38-unified-routes` |
 | 39 | `prd-39-dev-server-render-modes`, `prd-39-production-routing` |
 
-## Open (21)
+## Open (24)
 
 | # | PRD | Title | Status |
 |---|-----|-------|--------|
@@ -45,6 +45,9 @@ its own commits and solution note saying the old number.
 | 147 | [server-hygiene](./prd-147-server-hygiene/) | A slow handler cannot hold a connection forever, every request leaves one log line, and only your hostnames are served | Not started |
 | 148 | [sanitize-html](./prd-148-sanitize-html/) | User-written HTML can be rendered safely with one allowlist-based call | Not started |
 | 159 | [security-patches](./prd-159-security-patches/) | Autopatch: security fixes reach running apps without a redeploy | In progress (4/5) |
+| 165 | [markdown-for-agents](./prd-165-markdown-for-agents/) | Every page has a markdown twin for agents | In progress (1/5) |
+| 166 | [static-components](./prd-166-static-components/) | A component that never changes ships no JavaScript | In progress (1/5) |
+| 167 | [static-layouts](./prd-167-static-layouts/) | A layout that never changes ships no JavaScript, and navigation stops needing it | Not started |
 
 ## Complete (124)
 

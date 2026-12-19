@@ -1,0 +1,27 @@
+{
+  "name": "fast-portfolio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "fast dev",
+    "build": "fast build",
+    "start": "fast start",
+    "types": "fast types"
+  },
+  "dependencies": {
+    "@fast/cli": "workspace:*",
+    "@fast/core": "workspace:*"
+  },
+  "fast": {
+    "bundleAudit": {
+      "_why": "Docs quote SQL, Bun SQLite, and Bun.password as inert code samples. No authentication or SQL executes on the client.",
+      "allow": [
+        "the sqlite driver",
+        "SQL",
+        "a schema table reference",
+        "password hashing"
+      ]
+    }
+  }
+}

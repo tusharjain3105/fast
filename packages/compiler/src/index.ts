@@ -28,6 +28,16 @@ import { compileSSRTemplates, prependInLine } from "./ssr-templates";
 
 export { type RpcParam, type RpcSignature, rpcSignatures } from "./signatures";
 export { compileSSRTemplates } from "./ssr-templates";
+export {
+  type ComponentClassification,
+  type ComponentReason,
+  classifyComponents,
+  type ClassifyOptions,
+  type ImportResolution,
+  type ImportResolver,
+  type ShipsReason,
+  type SourceFile,
+} from "./static-components";
 export { type EnvReadOptions, inlineEnvReads } from "./env-reads";
 export {
   compileMarkdown,
