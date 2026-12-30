@@ -140,7 +140,11 @@ export interface FastServerConfig {
    * Default: none, the origin the server listens on
    */
   origin?: string;
-  /** Exact hostnames without ports. Local names in dev, unrestricted in production. */
+  /**
+   * Exact hostnames without ports. Set false to disable the host check.
+   *
+   * Default: local hosts in dev, any in production
+   */
   allowedHosts?: readonly string[] | false;
   /**
    * `state()` and `store()` are constants on the server, so one visitor's write never
