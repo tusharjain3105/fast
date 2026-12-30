@@ -132,3 +132,55 @@ Running the full contract against a real server:
 docker run --rm -p 6379:6379 redis:7-alpine
 bun test packages/cache
 ```
+
+## Atomic rate limit counters
+
+Create one store per policy at startup and share it across requests.
+
+```ts
+import { MemoryAdapter } from "@fast/cache";
+
+const store = new MemoryAdapter().rateLimitStore({
+  namespace: "support:ticket-create",
+  windowMs: 60_000,
+  max: 30,
+});
+```
+
+Call `await store.consume(accountId)` with a server-verified identity.
+An allowed decision consumes one unit and returns `remaining` and `retryAfterMs: 0`.
+A refusal consumes nothing. Wait at least `retryAfterMs` before trying again.
+Concurrent traffic can consume newly available units first.
+
+The counter weights the previous fixed window by the fraction of the current
+window still to run. It approximates a sliding window. Each memory store is
+independent, lasts for the process lifetime and uses the adapter's `maxEntries`
+as its own bound. A full store refuses new identities with an error until a
+counter expires. Handle storage errors explicitly and keep protected operations
+closed while the store is unavailable.
+
+For multiple processes use `new RedisAdapter({ url }).rateLimitStore(policy)`.
+Use a unique namespace per application and operation. Processes with the same
+namespace, window and maximum share counters. Use Redis 7 or later with EVAL,
+TIME, HMGET, HSET and PEXPIREAT permitted and a no-eviction policy. The script
+uses the Redis clock. Idle keys expire after the following window.
+
+This API counts requests only. It does not install HTTP middleware or change
+any route by default.
+
+To limit requests under `routes/api`, add `routes/api/_middleware.ts`:
+
+```ts
+import { rateLimit } from "@fast/core/server";
+
+export default rateLimit({ window: "1m", max: 60 });
+```
+
+The default counter is per process and uses the socket IP unless you explicitly
+configure `server.trustProxy`. For multiple workers, pass a RedisAdapter as
+`store` and set a distinct `namespace` per app and policy. Responses are
+uncacheable and include RateLimit and RateLimit-Policy on quota decisions.
+A full bucket returns 429 with Retry-After in seconds. Missing identity or
+a failed or stalled store returns 503 before the handler runs. The default
+shared store wait is 1500 ms (`storeTimeoutMs`). A timed-out operation may
+still count against the quota.

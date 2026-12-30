@@ -36,6 +36,9 @@
     "test": "bun test",
     "test:dom": "bun test tests/dom/"
   },
+  "dependencies": {
+    "@fast/cache": "workspace:*"
+  },
   "devDependencies": {
     "@elysiajs/html": "^1.4.0",
     "@happy-dom/global-registrator": "^20.8.3",

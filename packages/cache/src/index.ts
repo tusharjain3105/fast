@@ -3,3 +3,4 @@ export { type BunRedisLike, RedisAdapter, type RedisAdapterOptions } from "./ada
 export type { CacheAdapter, CacheSubscriber } from "./adapters/types";
 export type { Cache, CacheOptions, RememberOptions } from "./cache";
 export { createCache } from "./cache";
+export type { RateLimitPolicy, RateLimitResult, RateLimitStore } from "./rate-limit";

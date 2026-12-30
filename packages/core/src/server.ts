@@ -42,6 +42,7 @@ export {
 export { compose } from "./middleware/compose";
 export { cors, type CorsOptions, type CorsOrigin } from "./middleware/cors";
 export { MiddlewareError } from "./middleware/errors";
+export { rateLimit, type RateLimitOptions } from "./middleware/rate-limit";
 export { isRedirectResponse, redirectResponse, toNavRedirect } from "./middleware/redirect";
 export { coveredPrefixes, isCoveredPath, resolveChain } from "./middleware/resolve";
 export { runChain, type RunChainOptions } from "./middleware/run";

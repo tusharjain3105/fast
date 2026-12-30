@@ -1163,3 +1163,119 @@ describe("server.trustProxy", () => {
     }
   }
 });
+
+describe("rateLimit at the HTTP boundary", () => {
+  for (const command of ["dev", "start"] as const) {
+    for (const trusted of [false, true]) {
+      it(`fast ${command} uses ${trusted ? "trusted proxy" : "socket"} identity and accepts a later retry`, async () => {
+        const dir = writeApp(
+          "quota-" + command + String(trusted),
+          {
+            "routes/index.tsx": APP["routes/index.tsx"] ?? "",
+            "routes/api/_middleware.ts": `import {rateLimit} from "@fast/core/server";export default rateLimit({window:"1s",max:1});`,
+            "routes/api/data.ts": `export function GET(){return Response.json({ok:true},{headers:{"X-App":"kept"}})}`,
+          },
+          trusted ? 'export default { server:{trustProxy:"loopback"} };' : undefined,
+        );
+        if (command === "start") build(dir);
+        const server = await serve(dir, command);
+        try {
+          const read = (ip: string) =>
+            fetch(server.origin + "/api/data", { headers: { "X-Forwarded-For": ip } });
+          const first = await read("192.0.2.1");
+          expect(first.status).toBe(200);
+          expect(first.headers.get("RateLimit-Policy")).toBe('"default";q=1;w=1');
+          expect(first.headers.get("RateLimit")).toBe('"default";r=0');
+          expect(first.headers.get("X-App")).toBe("kept");
+          expect(await first.json()).toEqual({ ok: true });
+          const other = await read("192.0.2.2");
+          expect(other.status).toBe(trusted ? 200 : 429);
+          await other.text();
+          const denied = await read("192.0.2.1");
+          expect(denied.status).toBe(429);
+          expect(denied.headers.get("content-type")).toContain("application/problem+json");
+          const retry = Number(denied.headers.get("retry-after"));
+          expect([1, 2]).toContain(retry);
+          expect(denied.headers.get("ratelimit")).toBe('"default";r=0;t=' + retry);
+          expect(await denied.json()).toMatchObject({
+            status: 429,
+            requestId: denied.headers.get("x-request-id"),
+          });
+          const home = await fetch(server.origin);
+          expect(home.headers.has("ratelimit")).toBe(false);
+          await home.text();
+          await Bun.sleep(retry * 1000 + 25);
+          const later = await read("192.0.2.1");
+          expect(later.status).toBe(200);
+          await later.text();
+        } finally {
+          await server.stop();
+        }
+      }, 30000);
+    }
+  }
+  for (const redis of [false, true]) {
+    it.skipIf(redis && !process.env.REDIS_TEST_URL)(
+      `fast start enforces concurrent ${redis ? "Redis" : "memory"} limits`,
+      async () => {
+        const dir = writeApp("burst-" + String(redis), {
+          "routes/index.tsx": APP["routes/index.tsx"] ?? "",
+          "routes/api/_middleware.ts":
+            (redis ? 'import { RedisAdapter } from "@fast/cache";' : "") +
+            `import {rateLimit} from "@fast/core/server";export default rateLimit({max:4,window:"1m",${redis ? 'namespace:"' + crypto.randomUUID() + '",store:new RedisAdapter({url:process.env.REDIS_TEST_URL})' : ""}});`,
+          "routes/api/data.ts": `export function GET(){return {ok:true}}`,
+          "routes/offline/_middleware.ts": `import {rateLimit} from "@fast/core/server";export default rateLimit({max:1,window:"1m",namespace:"offline",store:{rateLimitStore(){return {async consume(){throw new Error("unavailable backend")}}}}});`,
+          "routes/offline/data.ts": `export function GET(){return {ok:true}}`,
+        });
+        if (redis)
+          symlinkSync(join(REPO, "packages", "cache"), join(dir, "node_modules", "@fast", "cache"));
+        build(dir);
+        const server = await serve(dir, "start");
+        try {
+          const results = await Promise.all(
+            Array.from({ length: 24 }, async () => {
+              const response = await fetch(server.origin + "/api/data");
+              await response.text();
+              return response.status;
+            }),
+          );
+          expect(results.filter((code) => code === 200)).toHaveLength(4);
+          expect(results.filter((code) => code === 429)).toHaveLength(20);
+          const unavailable = await fetch(server.origin + "/offline/data");
+          expect(unavailable.status).toBe(503);
+          expect(await unavailable.text()).not.toContain("unavailable backend");
+        } finally {
+          await server.stop();
+        }
+      },
+      30000,
+    );
+  }
+});
+
+it("fast start refuses an invalid rateLimit policy before listening", async () => {
+  const dir = writeApp("quota-invalid", {
+    "routes/index.tsx": APP["routes/index.tsx"] ?? "",
+    "routes/_middleware.ts": `import {rateLimit} from "@fast/core/server";export default rateLimit({max:0,window:"1m"});`,
+  });
+  build(dir);
+  const proc = Bun.spawn(["bun", CLI, "start", "--port", "0"], {
+    cwd: dir,
+    env: { ...process.env, NODE_ENV: "production" },
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const timer = setTimeout(() => proc.kill(), 10000);
+  try {
+    const [code, out, err] = await Promise.all([
+      proc.exited,
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+    ]);
+    expect(code).toBe(1);
+    expect(out).not.toContain("Server active");
+    expect(err).toContain("Invalid rateLimit max");
+  } finally {
+    clearTimeout(timer);
+  }
+}, 20000);
