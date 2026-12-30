@@ -222,6 +222,13 @@ export const CONFIG_KEYS = [
     summary: "The http or https origin cache fills render against, in place of the Host header.",
   },
   {
+    path: "server.allowedHosts",
+    type: "string[] or false",
+    accepts: ["array", "false"],
+    defaultText: "local hosts in dev, any in production",
+    summary: "Only serve listed hostnames. Other hosts receive 421. `false` disables the check.",
+  },
+  {
     path: "server.constantState",
     type: "boolean",
     accepts: ["boolean"],
