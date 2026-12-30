@@ -59,6 +59,13 @@ export const ROUTE_EXPORTS = [
       "Needs a default export in the same file.",
   },
   {
+    name: "timeout",
+    kind: "config",
+    type: "number or false",
+    defaultValue: "`server.timeout`",
+    summary: "Overrides the request deadline in milliseconds for this route.",
+  },
+  {
     name: "path",
     kind: "config",
     type: 'string literal, `"/u/[id]"`',

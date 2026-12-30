@@ -108,6 +108,7 @@ import {
 import { HMR_REGISTRY_STUB, isHmrRegistryModule } from "./hmr-stub";
 import { ImportGraph, projectImports } from "./import-graph";
 import { readLatestRelease, shouldCheckForUpdate, updateNotice } from "./releases";
+import { readServerTimeout, requestSignal, routeTimeout, withDeadline } from "./request-timeout";
 import { resolveRelativeImport, resolveSourceFile } from "./resolve-source";
 import { cachedRenderMode, modeSource } from "./resolved-render-mode";
 import { loaderReply, navPartialReply, runLoader } from "./route-loader";
@@ -2241,7 +2242,7 @@ startMiniStudio(${JSON.stringify({ mount: studioCfg.mountPath })});</script>`
       });
     }
 
-    const { devLoader, fromManifest, loadExport, manifestLoader, readExport, tableFromEntries } =
+    const { devLoader, fromManifest, manifestLoader, readExport, tableFromEntries } =
       await import("./route-table");
     type RouteEntry = import("./route-table").RouteEntry;
     const manifestModules =
@@ -2815,6 +2816,7 @@ startMiniStudio(${JSON.stringify({ mount: studioCfg.mountPath })});</script>`
       }
       return {
         request: req,
+        signal: requestSignal(req),
         get url(): URL {
           return parse();
         },
@@ -2850,6 +2852,7 @@ startMiniStudio(${JSON.stringify({ mount: studioCfg.mountPath })});</script>`
       let query: Record<string, string> | undefined;
       return {
         request: req,
+        signal: requestSignal(req),
         url,
         params,
         get query(): Record<string, string> {
@@ -2979,7 +2982,9 @@ startMiniStudio(${JSON.stringify({ mount: studioCfg.mountPath })});</script>`
     }
 
     function directContext(req: Request, body: unknown, plain: boolean): unknown {
-      return plain ? { request: req, params: {}, body, locals: {} } : lazyContext(req, {}, body);
+      return plain
+        ? { request: req, signal: requestSignal(req), params: {}, body, locals: {} }
+        : lazyContext(req, {}, body);
     }
 
     // As callApiWithBody with no tracing and no URL, on one step after the body is read.
@@ -3019,13 +3024,19 @@ startMiniStudio(${JSON.stringify({ mount: studioCfg.mountPath })});</script>`
     ): Response | Promise<Response> {
       const preloaded = prodModules.get(handlerFile);
       if (preloaded === undefined) {
-        return loadExport(loadRouteModule, handlerFile, method).then(
-          (handler) => callApi(req, url, params, method, handlerFile, handler, readsBody),
-          (e: unknown) => apiFailure(url, e),
-        );
+        return loadRouteModule(handlerFile)
+          .then((mod) => {
+            routeTimeout(mod.timeout);
+            return readExport(mod, handlerFile, method);
+          })
+          .then(
+            (handler) => callApi(req, url, params, method, handlerFile, handler, readsBody),
+            (e: unknown) => apiFailure(url, e),
+          );
       }
       let handler: unknown;
       try {
+        routeTimeout(preloaded.timeout);
         handler = readExport(preloaded, handlerFile, method);
       } catch (e) {
         return apiFailure(url, e);
@@ -3570,6 +3581,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
           const metaModule = tracing
             ? await span(pageFile, "load", loadPageModule)
             : await loadPageModule();
+          routeTimeout(metaModule.timeout);
           // PRD-49: a form post's render is this visitor's alone, whatever the page caches.
           const formPostStatus = formPostRenders.get(req);
           const resolvedMode =
@@ -3614,6 +3626,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
             params: routeParams,
             query: isStaticPage ? {} : Object.fromEntries(url.searchParams),
             request: req,
+            signal: requestSignal(req),
             locals: {},
           };
 
@@ -4922,6 +4935,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
         if (middlewareLoadError !== null) return direct;
         for (const [method, file] of Object.entries(plan.entry.methods)) {
           if (file === undefined || (Object.is(method, "GET") && plan.hasPage)) continue;
+          if (prodModules.get(file)?.timeout !== undefined) continue;
           const handler = prodModules.get(file)?.[method];
           if (typeof handler !== "function") continue;
           // The bundled server's sources on disk may not be what it runs.
@@ -5229,6 +5243,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
         ) {
           return null;
         }
+        if (prodModules.get(file)?.timeout !== undefined) return null;
         const handler = prodModules.get(file)?.GET;
         if (typeof handler !== "function") return null;
         if (!isConstantRouteSource(pathResolve(projectPath, file), "GET")) return null;
@@ -5281,6 +5296,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
         // may read the body.
         const handlers = new Map<string, [string, string, ApiHandler, boolean]>();
         for (const [method, file] of Object.entries(entry.methods)) {
+          if (file !== undefined && prodModules.get(file)?.timeout !== undefined) return null;
           const handler = file === undefined ? undefined : prodModules.get(file)?.[method];
           if (file === undefined || typeof handler !== "function") continue;
           handlers.set(method, [method, file, handler as ApiHandler, readsBodyOf(entry, method)]);
@@ -5686,10 +5702,13 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
       };
     }
 
+    const timeout = readServerTimeout(fastConfig?.server, isDev);
+    const timed = (route: AppRoute) =>
+      withDeadline<AppServer>(timeout, route, (res) => secured(res, [], null));
     function secureRoute<R extends AppRoute | Response>(route: R): R {
       if (route instanceof Response) return secured(route, [], null) as R;
       const general = compressedAnswer(secureAnswer(limited(csrfChecked(route as AppRoute))));
-      return directRoute(route as AppRoute, general) as R;
+      return timed(directRoute(route as AppRoute, general)) as R;
     }
 
     /** Bun's static Responses, each compressed once now and answered per encoding. */
@@ -5754,10 +5773,12 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
 
     const securedOptions = {
       ...serveOptions,
-      fetch: compressedAnswer(
-        secureAnswer(
-          limited(
-            csrfChecked(serveOptions.fetch as (req: Request, server: AppServer) => AppAnswer),
+      fetch: timed(
+        compressedAnswer(
+          secureAnswer(
+            limited(
+              csrfChecked(serveOptions.fetch as (req: Request, server: AppServer) => AppAnswer),
+            ),
           ),
         ),
       ),

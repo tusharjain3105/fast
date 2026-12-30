@@ -175,6 +175,15 @@ export interface Route<P extends RoutePath | undefined = undefined> {
   loader?(args: LoaderArgs<P>): unknown;
 
   /**
+   * Overrides the request deadline in milliseconds for this route.
+   *
+   * Default: `server.timeout`
+   *
+   * @example export const timeout = 120_000;
+   */
+  timeout?: number | false;
+
+  /**
    * Serves the file at another URL. A string literal starting with `/`, built from plain
    * segments, `[name]` params and one trailing `[...name]`, as file and folder names are.
    *
