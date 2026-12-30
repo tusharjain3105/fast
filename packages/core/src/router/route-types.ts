@@ -33,6 +33,9 @@ export type RoutePath = [keyof RouteMap] extends [never] ? string : Extract<keyo
 type ParamsFor<P> = P extends string ? ParamsOf<P> : Record<string, string | string[]>;
 
 export interface RouteContextBase {
+  /** Present for live HTTP requests. Synthetic contexts can omit connection metadata. */
+  readonly ip?: string;
+  readonly protocol?: "http" | "https";
   request: Request;
   url: URL;
   query: Record<string, string>;

@@ -181,6 +181,12 @@ function lazyFillContext(
   let locale = boxed(ctx?.locale);
   return _markTrackedFill({
     ...shared,
+    get ip() {
+      return scope.ip;
+    },
+    get protocol() {
+      return scope.protocol;
+    },
     get session(): unknown {
       return session === null ? (scope.session ?? null) : session.value;
     },
@@ -221,6 +227,8 @@ function copyContext(
   if (ambient !== undefined && isTrackedFill(ambient)) return lazyFillContext(shared, ctx, ambient);
   return {
     ...shared,
+    ip: ambient?.ip,
+    protocol: ambient?.protocol,
     session: ctx?.session ?? ambient?.session ?? null,
     user: ctx?.user ?? ambient?.user ?? null,
     locale: ctx?.locale ?? ambient?.locale ?? "en",

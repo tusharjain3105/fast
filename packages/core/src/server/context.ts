@@ -10,6 +10,9 @@ export interface RouteUrl {
 }
 
 export interface FastServerContext {
+  /** Present for live HTTP requests. Synthetic contexts can omit connection metadata. */
+  readonly ip?: string;
+  readonly protocol?: "http" | "https";
   cookies: CookieAPI;
   headers: Record<string, string>;
   styles: Set<string>;

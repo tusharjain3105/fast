@@ -1092,3 +1092,74 @@ describe("security.csrf: false", () => {
     }
   }, 60_000);
 });
+
+describe("server.trustProxy", () => {
+  it("validates proxy settings before serving", () => {
+    expect(messageOf({ server: { trustProxy: ["invalid"] } })).toContain("trustProxy");
+  });
+  for (const command of ["dev", "start"] as const) {
+    for (const trusted of [false, true]) {
+      it(`fast ${command} reads ${trusted ? "forwarded" : "direct"} request details`, async () => {
+        const dir = writeApp(
+          "peer-" + command + String(trusted),
+          {
+            ...CSRF_APP,
+            "routes/api/peer.ts": `import { Fast } from "@fast/core/server";
+ export function GET({ip,protocol}) {
+ Fast.server.cookies.set("visitor","one");
+ return {ip, protocol, serverIp:Fast.server.ip, serverProtocol: Fast.server.protocol};
+ }`,
+            "routes/visitor.tsx": `export const renderMode="isr";
+ export const revalidate=60;
+ export function loader({ip,protocol}) {return {peer:protocol+"@"+ip};}
+ export default function Visitor({data}){return <p>{data.peer}</p>;}`,
+            "routes/seen/_middleware.ts": `export default function read(ctx){return Response.json({ip:ctx.ip,protocol:ctx.protocol});}`,
+            "routes/seen/index.tsx": `export default function Home(){return <p>seen</p>;}`,
+          },
+          trusted
+            ? 'export default { server: { trustProxy: ["loopback","10.0.0.0/8"] } };'
+            : undefined,
+        );
+        if (command === "start") build(dir);
+        const app = await serve(dir, command);
+        try {
+          const base = app.origin.replace("localhost", "127.0.0.1");
+          const headers = {
+            "x-forwarded-for": "192.0.2.21, 10.0.0.2",
+            "x-forwarded-proto": "https",
+          };
+          const ip = trusted ? "192.0.2.21" : "127.0.0.1";
+          const protocol = trusted ? "https" : "http";
+          const response = await fetch(base + "/api/peer", { headers });
+          expect(await response.json()).toEqual({
+            ip,
+            protocol,
+            serverIp: ip,
+            serverProtocol: protocol,
+          });
+          const secure = trusted || command === "start";
+          expect(response.headers.get("set-cookie")?.includes("Secure")).toBe(secure);
+          expect(await (await fetch(base + "/seen", { headers })).json()).toEqual({ ip, protocol });
+          const form = await fetch(base + "/form", { headers });
+          expect(form.headers.get("set-cookie")).toContain(
+            secure ? "__Host-fast-csrf=" : "fast-csrf=",
+          );
+          await form.text();
+          expect(await (await fetch(base + "/visitor", { headers })).text()).toContain(
+            protocol + "@" + ip,
+          );
+          expect(await (await fetch(base + "/visitor")).text()).toContain("http@127.0.0.1");
+          const direct = await fetch(base + "/api/peer");
+          expect(await direct.json()).toEqual({
+            ip: "127.0.0.1",
+            protocol: "http",
+            serverIp: "127.0.0.1",
+            serverProtocol: "http",
+          });
+        } finally {
+          await app.stop();
+        }
+      }, 30000);
+    }
+  }
+});
