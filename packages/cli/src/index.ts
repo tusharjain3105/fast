@@ -107,7 +107,7 @@ import {
 } from "./hmr";
 import { HMR_REGISTRY_STUB, isHmrRegistryModule } from "./hmr-stub";
 import { ImportGraph, projectImports } from "./import-graph";
-import { compileProxyTrust } from "./proxy-resolution";
+import { readProxyTrust } from "./proxy-resolution";
 import { readLatestRelease, shouldCheckForUpdate, updateNotice } from "./releases";
 import { resolveRelativeImport, resolveSourceFile } from "./resolve-source";
 import { cachedRenderMode, modeSource } from "./resolved-render-mode";
@@ -1199,9 +1199,7 @@ export default function Page() {
       console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
       process.exit(1);
     }
-    const resolvePeer = compileProxyTrust(
-      (fastConfig?.server as { trustProxy?: unknown } | undefined)?.trustProxy,
-    );
+    const resolvePeer = readProxyTrust(fastConfig?.server);
     // Capture the original connection before navigation or body handling replaces the Request.
     function responseCookies(request: Request, server: AppServer): ResponseCookies {
       const address = server.requestIP(request)?.address;
