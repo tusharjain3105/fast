@@ -41,7 +41,7 @@ function gitOut(dir: string, args: string[]): string {
 
 async function runIn(
   args: string[],
-  input: { pty?: boolean; answers?: Answer[]; failStep?: string } = {},
+  input: { target?: string; pty?: boolean; answers?: Answer[]; failStep?: string } = {},
 ): Promise<{ code: number; output: string; app: string }> {
   const work = mkdtempSync(join(tmpdir(), "fast-entry-"));
   dirs.push(work);
@@ -65,7 +65,7 @@ async function runIn(
       { mode: 0o755 },
     );
   }
-  const command = [process.execPath, CREATE_FAST, "app", ...args];
+  const command = [process.execPath, CREATE_FAST, input.target ?? "app", ...args];
   // A pseudo-terminal, so create-fast sees an interactive session. Python's pty works with a
   // piped stdin on macOS and Linux alike, where `script` wants a terminal of its own.
   const argv = input.pty
@@ -94,7 +94,7 @@ async function runIn(
   const code = await proc.exited;
   clearTimeout(timer);
   if (input.pty) await proc.stdin.end();
-  return { code, output: `${out}${err}`, app: join(cwd, "app") };
+  return { code, output: `${out}${err}`, app: join(cwd, input.target ?? "app") };
 }
 
 describe("create-fast setup failures", () => {
@@ -223,4 +223,18 @@ describe("create-fast entry: the question in a terminal", () => {
     expect(code).toBe(0);
     expect(output).not.toContain("Build in Studio or in the terminal?");
   }, 60_000);
+});
+
+describe("create-fast nested targets", () => {
+  for (const mode of ["--studio", "--terminal"]) {
+    it(mode + " keeps the directory path out of the package name", async () => {
+      const { app, code, output } = await runIn(
+        [mode, "--no-install", ...(mode === "--terminal" ? ["--yes", "--no-git"] : [])],
+        { target: "apps/desk" },
+      );
+      expect(code).toBe(0);
+      expect(JSON.parse(readFileSync(join(app, "package.json"), "utf8")).name).toBe("desk");
+      expect(output).toContain("cd apps/desk");
+    });
+  }
 });

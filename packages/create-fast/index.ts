@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 
 import kleur from "kleur";
@@ -114,7 +114,7 @@ if (!projectName && !yes) {
   projectName = (answer as string | undefined)?.trim();
 }
 if (!projectName) abort();
-const name: string = projectName;
+const name = basename(projectName);
 
 const targetDir = join(process.cwd(), projectName);
 if (existsSync(targetDir)) {
@@ -229,7 +229,7 @@ async function createForStudio(): Promise<void> {
   console.log(kleur.dim("  Included: ") + summary({ ...STUDIO_BASE, useGit: true }));
   console.log();
   console.log(kleur.cyan("Open it in Fast Studio:\n"));
-  console.log(kleur.cyan(`  cd ${name}`));
+  console.log(kleur.cyan(`  cd ${projectName}`));
   if (!doInstall) console.log(kleur.cyan("  bun install"));
   console.log(kleur.cyan("  bunx fast studio --open\n"));
   console.log(
