@@ -1,5 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
@@ -49,14 +57,16 @@ function page(mode: string, redirect: string | null): string {
 
 const APP: Record<string, string> = {
   "server/signup.server.ts":
+    `import { appendFileSync } from "node:fs";\n` +
+    `function record(line: string) { appendFileSync(process.env.ACTION_LOG!, line + "\\n"); }\n` +
     `import { error, rpc } from "@fast/core/server";\nimport { z } from "zod";\n` +
     `const Values = z.object({ handle: z.string(), email: z.string(), age: z.number().nullable(), agree: z.boolean(), address: z.object({ city: z.string() }) });\n` +
     `export const createAccount = rpc(z.tuple([Values]), async (values) => {\n` +
-    `  console.log("ACTION RAN " + JSON.stringify(values));\n` +
+    `  record("ACTION RAN " + JSON.stringify(values));\n` +
     `  if (values.handle === "taken") throw error(409, "That handle is taken.");\n` +
     `  if (values.handle === "crash") throw new Error("database is down at db.internal:5432");\n` +
     `});\n` +
-    `export const other = rpc(async () => { console.log("OTHER RAN"); });\n`,
+    `export const other = rpc(async () => { record("OTHER RAN"); });\n`,
   "routes/index.tsx": `export default function Home() { return <p>home</p>; }\n`,
   "routes/welcome.tsx": `export default function Welcome() { return <p>welcome</p>; }\n`,
   "routes/signup.tsx": page("ssr", "/welcome"),
@@ -121,7 +131,11 @@ interface Server {
 
 async function serve(command: "start" | "dev"): Promise<Server> {
   // As a deploy runs it: bun test's NODE_ENV=test would keep fast start out of production.
-  const env = { ...process.env };
+  // The response can arrive before a subprocess log line. Record each action before it
+  // returns so a later request never inherits the previous request's output.
+  const actions = join(root, command + "-actions.log");
+  writeFileSync(actions, "");
+  const env: NodeJS.ProcessEnv = { ...process.env, ACTION_LOG: actions };
   delete env.NODE_ENV;
   const proc = Bun.spawn(["bun", CLI, command, "--port", "0"], {
     cwd: dir,
@@ -150,7 +164,7 @@ async function serve(command: "start" | "dev"): Promise<Server> {
     await stop();
     throw new Error(`fast ${command} did not come up:\n${out}`);
   }
-  return { origin: found, output: () => out, stop };
+  return { origin: found, output: () => readFileSync(actions, "utf8"), stop };
 }
 
 interface Page {
@@ -237,7 +251,6 @@ for (const command of ["dev", "start"] as const) {
       );
       expect(res.status).toBe(303);
       expect(res.headers.get("location")).toBe("/welcome");
-      await Bun.sleep(50);
       expect(ranCount(server)).toBe(before + 1);
       expect(server.output()).toContain(
         'ACTION RAN {"handle":"ada","email":"ada@fast.dev","age":36,"agree":true,"address":{"city":"Paris"}}',
@@ -245,6 +258,7 @@ for (const command of ["dev", "start"] as const) {
     });
 
     it("without a redirect the 303 goes back to the same page", async () => {
+      const before = ranCount(server);
       const same = await open(server.origin, "/same?ref=x", signup.cookie);
       const res = await post(
         server.origin,
@@ -254,6 +268,7 @@ for (const command of ["dev", "start"] as const) {
       );
       expect(res.status).toBe(303);
       expect(res.headers.get("location")).toBe("/same?ref=x");
+      expect(ranCount(server)).toBe(before + 1);
     });
 
     it("an invalid post is a 422 re-render with the values kept and the errors in place", async () => {
@@ -279,7 +294,6 @@ for (const command of ["dev", "start"] as const) {
       expect(html).toMatch(/<input value="Lyon" name="address.city"/);
       expect(html).toMatch(/data-for="handle"[^>]*>(<!--[^>]*-->)?At least 3 characters\./);
       expect(html).toMatch(/data-for="email"[^>]*>(<!--[^>]*-->)?That is not an email address\./);
-      await Bun.sleep(50);
       expect(ranCount(server)).toBe(before);
     });
 
@@ -335,7 +349,6 @@ for (const command of ["dev", "start"] as const) {
         "",
       );
       expect(noCookie.status).toBe(403);
-      await Bun.sleep(50);
       expect(ranCount(server)).toBe(before);
     });
 
@@ -350,7 +363,6 @@ for (const command of ["dev", "start"] as const) {
       expect(unknown.status).toBe(400);
       const otherId = await fetch(`${server.origin}/__fast/rpc`, { method: "GET" });
       expect(otherId.status).toBe(405);
-      await Bun.sleep(50);
       expect(ranCount(server)).toBe(before);
       expect(server.output()).not.toContain("OTHER RAN");
     });
@@ -364,7 +376,6 @@ for (const command of ["dev", "start"] as const) {
         signup.cookie,
       );
       expect(res.status).toBe(413);
-      await Bun.sleep(50);
       expect(ranCount(server)).toBe(before);
     });
 
