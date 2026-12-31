@@ -14,9 +14,14 @@ import { createCache, MemoryAdapter, RedisAdapter } from "@fast/cache";
 interface Cache {
   get<T>(key: string): Promise<T | undefined>;
   set<T>(key: string, value: T, ttlSeconds?: number): Promise<void>;
-  del(...keys: string[]): Promise<void>;
-  remember<T>(key: string, fn: () => Promise<T>, options?: RememberOptions): Promise<T>;
-  bump(tag: string): Promise<void>;
+  del(...keys: string[]): Promise<number>;
+  remember<T>(
+    key: string,
+    ttlSeconds: number,
+    load: () => Promise<T>,
+    options?: { tag?: string },
+  ): Promise<T>;
+  bump(tag: string): Promise<number>;
   // plus subscribe/publish where the adapter supports it
 }
 ```
@@ -57,7 +62,7 @@ import { createCache, MemoryAdapter, RedisAdapter } from "@fast/cache";
 export const cache = createCache({
   adapter: process.env.REDIS_URL
     ? new RedisAdapter({ url: process.env.REDIS_URL })
-    : new MemoryAdapter({ maxSize: 5000 }),
+    : new MemoryAdapter({ maxEntries: 5000 }),
 });
 ```
 
@@ -65,9 +70,10 @@ Read the URL from the environment, never from a literal. That rule applies to ev
 
 ```ts
 const feed = await cache.remember(
-  `feed:${userId}:v${await cache.version("feed")}`,
+  `feed:${userId}`,
+  30,
   () => buildFeed(db, userId),
-  { ttlSeconds: 30 },
+  { tag: "feed" },
 );
 ```
 
@@ -99,15 +105,15 @@ Caching an expensive ranking computation:
 
 ```ts
 export async function trendingHashtags(): Promise<Tag[]> {
-  return cache.remember("hashtags:trending", () => computeTrending(db), { ttlSeconds: 120 });
+  return cache.remember("hashtags:trending", 120, () => computeTrending(db));
 }
 ```
 
 Per-user keys with tag invalidation:
 
 ```ts
-const key = `profile:${handle}:v${await cache.version("profiles")}`;
-const profile = await cache.remember(key, () => loadProfile(db, handle), { ttlSeconds: 300 });
+const key = `profile:${handle}`;
+const profile = await cache.remember(key, 300, () => loadProfile(db, handle), { tag: "profiles" });
 
 // after any profile edit
 await cache.bump("profiles");
@@ -116,9 +122,9 @@ await cache.bump("profiles");
 Testing against the memory adapter with no infrastructure:
 
 ```ts
-const cache = createCache({ adapter: new MemoryAdapter({ maxSize: 10 }) });
+const cache = createCache({ adapter: new MemoryAdapter({ maxEntries: 10 }) });
 await cache.set("k", null);
-expect(await cache.get("k")).toBe(null); // a hit, not a miss
+expect(await cache.get("k")).toBeNull(); // a hit, not a miss
 expect(await cache.get("absent")).toBe(undefined);
 ```
 
