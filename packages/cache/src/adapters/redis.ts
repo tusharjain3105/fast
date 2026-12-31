@@ -1,3 +1,4 @@
+import { type RateLimitPolicy, type RateLimitStore, redisQuota } from "../rate-limit";
 import type { CacheAdapter, CacheSubscriber } from "./types";
 
 /**
@@ -29,6 +30,8 @@ export interface RedisAdapterOptions {
 
 /** The slice of Bun.RedisClient this adapter uses. */
 export interface BunRedisLike {
+  readonly connected?: boolean;
+  send?(command: string, args: string[]): Promise<unknown>;
   connect(): Promise<unknown>;
   get(key: string): Promise<string | null>;
   set(key: string, value: string, ...args: (string | number)[]): Promise<unknown>;
@@ -115,6 +118,16 @@ export class RedisAdapter implements CacheAdapter {
     if (keys.length === 0) return [];
     const values = await (await this.#conn()).mget(...keys);
     return values.map((v) => (v === null ? undefined : v));
+  }
+
+  rateLimitStore(policy: RateLimitPolicy): RateLimitStore {
+    return redisQuota(policy, async (args) => {
+      const client = await this.#conn();
+      // Never queue a quota decision for replay after the caller has gone away.
+      if (client.connected === false) throw new Error("Rate limit store disconnected");
+      if (!client.send) throw new Error("Rate limiting requires Redis EVAL support");
+      return client.send("EVAL", args);
+    });
   }
 
   async incrBy(key: string, by: number): Promise<number> {

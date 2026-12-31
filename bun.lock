@@ -200,6 +200,9 @@
     "packages/core": {
       "name": "@fast/core",
       "version": "0.4.4",
+      "dependencies": {
+        "@fast/cache": "workspace:*",
+      },
       "devDependencies": {
         "@elysiajs/html": "^1.4.0",
         "@happy-dom/global-registrator": "^20.8.3",

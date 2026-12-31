@@ -140,7 +140,11 @@ export interface FastServerConfig {
    * Default: none, the origin the server listens on
    */
   origin?: string;
-  /** Only trust forwarded addresses from these proxies. Disabled unless configured. */
+  /**
+   * Only trust forwarded addresses from the listed proxies.
+   *
+   * Default: direct connection
+   */
   trustProxy?: "loopback" | number | readonly string[];
   /**
    * `state()` and `store()` are constants on the server, so one visitor's write never

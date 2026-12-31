@@ -1,3 +1,4 @@
+import { memoryQuota, type RateLimitPolicy, type RateLimitStore } from "../rate-limit";
 import type { CacheAdapter, CacheSubscriber } from "./types";
 
 interface Entry {
@@ -92,6 +93,11 @@ export class MemoryAdapter implements CacheAdapter {
 
   mget(keys: string[]): Promise<(string | undefined)[]> {
     return Promise.all(keys.map((key) => this.get(key)));
+  }
+
+  /** Create once per policy and share the returned store across requests. */
+  rateLimitStore(policy: RateLimitPolicy): RateLimitStore {
+    return memoryQuota(policy, this.#now, this.#maxEntries);
   }
 
   incrBy(key: string, by: number): Promise<number> {

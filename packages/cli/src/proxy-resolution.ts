@@ -74,3 +74,8 @@ export function compileProxyTrust(value: unknown): ResolvePeer {
     };
   };
 }
+
+/** Read the server block consistently with the CLI's other server settings. */
+export function readProxyTrust(server: unknown): ResolvePeer {
+  return compileProxyTrust((server as { trustProxy?: unknown } | undefined)?.trustProxy);
+}
