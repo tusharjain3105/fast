@@ -1092,3 +1092,56 @@ describe("security.csrf: false", () => {
     }
   }, 60_000);
 });
+
+describe("server.allowedHosts", () => {
+  it("validates each hostname when loading config", () => {
+    for (const entry of ["", "https://app.test", "app.test:443", 42]) {
+      expect(messageOf({ server: { allowedHosts: [entry] } })).toContain("server.allowedHosts");
+    }
+  });
+  for (const command of ["dev", "start"] as const) {
+    for (const policy of ["default", "false", '["app.test"]']) {
+      it(`fast ${command} with ${policy}`, async () => {
+        const dir = writeApp(
+          "hosts-" +
+            command +
+            (policy === "default" ? "default" : policy === "false" ? "off" : "list"),
+          {
+            ...APP,
+            "public/info.txt": "ok",
+          },
+          policy === "default"
+            ? undefined
+            : `export default { server: { allowedHosts: ${policy} } };`,
+        );
+        if (command === "start") build(dir);
+        const server = await serve(dir, command);
+        try {
+          for (const path of ["/", "/info.txt", "/missing"]) {
+            for (const host of [
+              "localhost",
+              "[::1]:8000",
+              "127.0.0.1",
+              "APP.test:8080",
+              "other.test",
+            ]) {
+              const allowed =
+                policy === "default"
+                  ? command === "start" || ["localhost", "[::1]:8000", "127.0.0.1"].includes(host)
+                  : policy === "false" || host === "APP.test:8080";
+              const status = await rawRequest(
+                server.port,
+                `GET ${path} HTTP/1.1\r\nHost: ${host}\r\nConnection: close\r\n\r\n`,
+              );
+              expect(status).toContain(
+                allowed ? (path === "/missing" ? " 404 " : " 200 ") : " 421 ",
+              );
+            }
+          }
+        } finally {
+          await server.stop();
+        }
+      }, 30000);
+    }
+  }
+});

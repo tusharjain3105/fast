@@ -30,6 +30,7 @@ Every key Fast reads:
 | `cache.maxEntries` | number | 1000 | Entries each page cache holds before evicting the least recently used. |
 | `server` | object | each field's default | How the server renders and answers. |
 | `server.origin` | string | none, the origin the server listens on | The http or https origin cache fills render against, in place of the Host header. |
+| `server.allowedHosts` | string[] or false | local hosts in dev, any in production | Only serve listed hostnames. Other hosts receive 421. `false` disables the check. |
 | `server.constantState` | boolean | true | `state()` and `store()` are constants on the server. `false` lets server code write them. |
 | `server.constantRoutes` | boolean | true | `fast start` serves handlers proven constant as static responses. |
 | `server.compression` | boolean | true | `fast start` compresses text responses with Brotli or gzip. `false` leaves it to a proxy. |
@@ -217,6 +218,7 @@ publicMaxMemoryBytes.file                   262144                              
 publicMaxMemoryBytes.total                  33554432                                                     default
 cache.maxEntries                            1000                                                         default
 server.origin                               none, the origin the server listens on                       default
+server.allowedHosts                         local hosts in dev, any in production                        default
 server.constantState                        true                                                         default
 server.constantRoutes                       true                                                         default
 server.compression                          true                                                         default
@@ -268,3 +270,14 @@ Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
 Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Resource-Policy: same-origin
 ```
+
+## Running in production
+
+Set `server.allowedHosts: ["app.example.com"]` to accept only that hostname.
+List exact names without schemes or ports. Matching ignores case and the request port.
+A reverse proxy must preserve the public Host header. Include the names used by health probes.
+An empty list rejects every host. Omit the setting in production to accept any host.
+
+In development the default accepts localhost, loopback addresses, the machine name,
+its local name and available interface addresses. A list replaces those defaults.
+Include localhost for local Studio requests. Set `allowedHosts: false` to disable the check.
