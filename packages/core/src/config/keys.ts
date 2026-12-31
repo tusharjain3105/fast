@@ -256,6 +256,13 @@ export const CONFIG_KEYS = [
       'A path such as "/healthz" answering 200, or 503 once shutting down, ahead of middleware.',
   },
   {
+    path: "server.timeout",
+    type: "number or false",
+    accepts: ["number", "false"],
+    defaultText: "30000 in fast start, off in fast dev",
+    summary: "Milliseconds to produce a response. Set false to disable the deadline.",
+  },
+  {
     path: "ssr",
     type: "object",
     accepts: ["object"],

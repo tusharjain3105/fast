@@ -34,6 +34,7 @@ Every key Fast reads:
 | `server.constantRoutes` | boolean | true | `fast start` serves handlers proven constant as static responses. |
 | `server.compression` | boolean | true | `fast start` compresses text responses with Brotli or gzip. `false` leaves it to a proxy. |
 | `server.health` | string | none, no health route | A path such as "/healthz" answering 200, or 503 once shutting down, ahead of middleware. |
+| `server.timeout` | number or false | 30000 in fast start, off in fast dev | Milliseconds to produce a response. Set false to disable the deadline. |
 | `ssr` | object | each field's default | Server rendering. |
 | `ssr.templates` | boolean | true | Compile server markup to string templates. `FAST_SSR_TEMPLATES` overrides it. |
 | `render` | object | each field's default | How pages that declare no `renderMode` are rendered. |
@@ -268,3 +269,20 @@ Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
 Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Resource-Policy: same-origin
 ```
+
+## Running in production
+
+By default, `fast start` allows 30 seconds to return a response. Development
+has no application deadline unless configured. Set `server.timeout` to a
+positive whole number of milliseconds (up to 2147483647) or `false`.
+A handler or page module can export `const timeout = 120_000` or `false`.
+The override takes effect when the module is selected, counting from request
+entry. Earlier middleware and module loading still use the server setting.
+
+A deadline returns 503 problem JSON with a request ID. Pass `ctx.signal`
+to cancellable operations in handlers and loaders, or use `Fast.server.signal`
+inside RPCs. Cancellation is cooperative. Blocking code can delay the timer,
+and work that ignores the signal can finish after the response. A timeout
+does not roll back writes. The deadline ends when the response is returned,
+so streaming bodies and upgraded connections can continue. Infrastructure
+and transport timeouts still apply.

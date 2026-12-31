@@ -34,6 +34,7 @@ type ParamsFor<P> = P extends string ? ParamsOf<P> : Record<string, string | str
 
 export interface RouteContextBase {
   request: Request;
+  readonly signal?: AbortSignal;
   url: URL;
   query: Record<string, string>;
   locals: Locals;

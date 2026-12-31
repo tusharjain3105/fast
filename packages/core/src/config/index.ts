@@ -171,6 +171,11 @@ export interface FastServerConfig {
    * Default: none, no health route
    */
   health?: string;
+  /**
+   * Maximum milliseconds to produce a response, or false to disable the application deadline.
+   * Default: 30000 in fast start, off in fast dev
+   */
+  timeout?: number | false;
 }
 
 /** Server rendering. */

@@ -1092,3 +1092,99 @@ describe("security.csrf: false", () => {
     }
   }, 60_000);
 });
+
+describe("request deadlines", () => {
+  it("validates the defaults and explicit values", async () => {
+    const { readTimeout } = await import("../src/request-timeout");
+    expect(readTimeout(undefined, false)).toBe(30000);
+    expect(readTimeout(undefined, true)).toBe(false);
+    expect(readTimeout(false, false)).toBe(false);
+    for (const timeout of [0, -1, 2.5, Infinity, NaN, true, "30", 2147483648]) {
+      expect(() => validateFastConfig({ server: { timeout } }, REPO)).toThrow();
+    }
+  });
+  for (const command of ["start", "dev"] as const) {
+    it(
+      command +
+        " stops waiting, signals handlers, loaders and RPC, and leaves streaming bodies alone",
+      async () => {
+        const slow = `async function wait(signal,tag){return await new Promise(resolve=>{signal.addEventListener("abort",()=>{console.log("ABORTED-"+tag); resolve({late:true})},{once:true})})}`;
+        const dir = writeApp(
+          "deadline-" + command,
+          {
+            ...APP,
+            "routes/api/slow.ts":
+              slow + `\nexport function GET({signal}){return wait(signal,"handler")}`,
+            "routes/api/later.ts": `export const timeout=900; export async function GET({signal}){await Bun.sleep(420);return {aborted:signal.aborted}}`,
+            "routes/api/off.ts": `export const timeout=false; export async function GET({signal}){await Bun.sleep(420);return {aborted:signal.aborted}}`,
+            "routes/api/stream.ts": `export function GET({signal}){return new Response(new ReadableStream({async start(c){c.enqueue(new TextEncoder().encode("first"));await Bun.sleep(450);c.enqueue(new TextEncoder().encode(signal.aborted?"aborted":"last"));c.close()}}),{headers:{"Content-Type":"text/event-stream"}})}`,
+            "routes/slow.tsx":
+              slow +
+              `\nexport const renderMode="ssr";export function loader({signal}){return wait(signal,"loader")} export default function Slow(){return <p>slow</p>}`,
+            "server/size.server.ts":
+              `import {Fast,rpc} from "@fast/core/server";\n` +
+              slow +
+              `\nexport const size=rpc(async(text:string)=>wait(Fast.server.signal,"rpc"));`,
+          },
+          "export default { server:{timeout:300} };",
+        );
+        if (command === "start") build(dir);
+        const s = await serve(dir, command);
+        try {
+          const get = (path: string) => fetch(s.origin + path);
+          const check = async (r: Response) => {
+            expect(r.status).toBe(503);
+            expect(r.headers.get("content-type")).toContain("application/problem+json");
+            expect(r.headers.get("cache-control")).toBe("no-store");
+            expect(r.headers.get("x-request-id")).toBeTruthy();
+            expect(await r.json()).toMatchObject({
+              status: 503,
+              requestId: r.headers.get("x-request-id"),
+            });
+          };
+          await check(await get("/api/slow"));
+          await check(await fetch(s.origin + "/slow", { headers: { "X-Fast-Loader": "1" } }));
+          await check(await callRpc(s.origin, "x"));
+          expect(await (await get("/api/stream")).text()).toBe("firstlast");
+          for (const route of ["later", "off"])
+            expect(await (await get("/api/" + route)).json()).toEqual({ aborted: false });
+          for (const tag of ["handler", "loader", "rpc"])
+            expect(s.output()).toContain("ABORTED-" + tag);
+        } finally {
+          await s.stop();
+        }
+      },
+      25000,
+    );
+  }
+});
+
+for (const command of ["start", "dev"] as const) {
+  it(
+    "request deadlines " + command + " allows a route to opt in with the server deadline off",
+    async () => {
+      const dir = writeApp(
+        "off-" + command,
+        {
+          ...APP,
+          "routes/api/patient.ts": `export async function GET({signal}){await Bun.sleep(450);return {aborted:signal.aborted}}`,
+          "routes/api/short.ts": `export const timeout=150;export async function GET(){await Bun.sleep(450);return {late:true}}`,
+        },
+        command === "start" ? "export default {server:{timeout:false}};" : undefined,
+      );
+      if (command === "start") build(dir);
+      const s = await serve(dir, command);
+      try {
+        const [short, patient] = await Promise.all([
+          fetch(s.origin + "/api/short"),
+          fetch(s.origin + "/api/patient"),
+        ]);
+        expect(short.status).toBe(503);
+        expect(await patient.json()).toEqual({ aborted: false });
+      } finally {
+        await s.stop();
+      }
+    },
+    15000,
+  );
+}

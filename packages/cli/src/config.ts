@@ -12,6 +12,7 @@ import { readIconScale, readIconSets } from "./icon-config";
 import { checkPreferences, preferencesForDisplay } from "./preferences-config";
 import { readMemoryLimits, resolvePublicDir } from "./public-dir";
 import { readCacheConfig, readFillOrigin } from "./render-modes";
+import { readTimeout } from "./request-timeout";
 import { editDistance } from "./route-export-warnings";
 import { resolveRoutesDir } from "./routes-dir";
 import { SECURITY_VALUE_CHECKS } from "./security-config";
@@ -40,6 +41,7 @@ const OWN_CHECKS: Record<string, Check> = {
     constantStateEnabled({ server });
     readConstantRoutes(server);
   },
+  "server.timeout": (value) => readTimeout(value, false),
   "server.health": (health) => readHealthPath({ health }),
   "ssr.templates": (templates) => resolveSsrTemplates({ ssr: { templates } }, {}),
   "icons.sets": (sets) => readIconSets(sets),

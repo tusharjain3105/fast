@@ -5,8 +5,12 @@
 // different inside a server function than inside a page, every authentication
 // check would have two versions, and the second is the one nobody audits.
 
+import { AsyncLocalStorage } from "node:async_hooks";
+
 import { _markIncomingRequest, type FastServerContext, serverStorage } from "../server/context";
 import { _cookiesForRequest, type CookieAPI } from "../server/cookie";
+
+export const requestSignals = new AsyncLocalStorage<AbortSignal>();
 
 /** The context withRequestContext runs in, for a caller that opens the scope itself. */
 export function createRequestContext(request: Request): FastServerContext {
@@ -21,6 +25,7 @@ export function createRequestContext(request: Request): FastServerContext {
     user: null,
     locale: "en",
     request,
+    signal: requestSignals.getStore() ?? request.signal,
   };
 }
 
@@ -59,6 +64,7 @@ export function lazyRequestContext(request: Request): FastServerContext {
     user: null,
     locale: "en",
     request,
+    signal: requestSignals.getStore() ?? request.signal,
   };
   unreadHeaders.add(context);
   return context;

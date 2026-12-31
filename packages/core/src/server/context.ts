@@ -17,6 +17,7 @@ export interface FastServerContext {
   user: unknown;
   locale: string;
   request: Request;
+  readonly signal?: AbortSignal;
   routeUrl?: RouteUrl;
 }
 
