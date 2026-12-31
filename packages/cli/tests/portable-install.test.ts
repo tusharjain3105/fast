@@ -13,7 +13,7 @@ import { join, resolve } from "node:path";
 import { envSource } from "../../create-fast/env-files";
 
 const REPO_ROOT = resolve(import.meta.dir, "..", "..", "..");
-const PACKAGES = ["core", "cli", "compiler"] as const;
+const PACKAGES = ["core", "cli", "compiler", "cache"] as const;
 
 async function run(cmd: string[], cwd: string): Promise<{ code: number; output: string }> {
   const proc = Bun.spawn(cmd, { cwd, stdout: "pipe", stderr: "pipe" });

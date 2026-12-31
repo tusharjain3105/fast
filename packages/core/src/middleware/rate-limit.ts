@@ -5,7 +5,7 @@ import {
   type RateLimitStore,
 } from "@fast/cache";
 
-import { parseDuration } from "../flow/duration";
+import { parseDuration } from "../duration";
 import { newRequestId } from "../server/hidden-error";
 import type { Middleware, MiddlewareContext } from "./types";
 
