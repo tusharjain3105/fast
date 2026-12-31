@@ -1,5 +1,5 @@
 // PRD-159 FR4: shields at the request boundary of `fast start` and `fast dev`, outermost, ahead
-// of routing and every app middleware. With no active shield the server's options are left
+// of routing and every app middleware. Without a host check or active shield, options are left
 // exactly as they were (no wrapper, Bun's static routes untouched); when a feed brings shields,
 // the servers are reloaded with every route and the fetch wrapped, and reloaded back when the
 // shields retire.
@@ -256,7 +256,10 @@ function staticAnswer(fixed: Response): Answer {
   };
 }
 
-export function createShieldStage(log: (line: string) => void): ShieldStage {
+export function createShieldStage(
+  log: (line: string) => void,
+  acceptsHost?: (req: Request) => boolean,
+): ShieldStage {
   let shields: CompiledShield[] = [];
   let signature = "[]";
   const counts = new Map<string, number>();
@@ -277,6 +280,12 @@ export function createShieldStage(log: (line: string) => void): ShieldStage {
 
   function guard(next: Answer): Answer {
     return (req, server) => {
+      if (acceptsHost && !acceptsHost(req))
+        return new Response("Misdirected Request", {
+          status: 421,
+          headers: { "Cache-Control": "no-store" },
+        });
+      if (shields.length === 0) return next(req, server);
       const decision = decide(shields, shieldRequest(req), (shield) =>
         hit(shield, req, "stripped a header from", newRequestId()),
       );
@@ -297,12 +306,13 @@ export function createShieldStage(log: (line: string) => void): ShieldStage {
     };
   }
 
-  // A static Response no active shield could match stays Bun's own static route, byte for
+  // Without a host check, a Response no shield could match stays Bun's own static route, byte for
   // byte; one that some shield could match is answered by staticAnswer behind the guard.
   function wrapRoute(route: unknown, key: string, method: string | null): unknown {
     if (typeof route === "function") return guard(route as Answer);
     if (route instanceof Response) {
-      if (!shields.some((shield) => couldMatchRoute(shield, key, method))) return route;
+      if (!acceptsHost && !shields.some((shield) => couldMatchRoute(shield, key, method)))
+        return route;
       return guard(staticAnswer(route));
     }
     if (typeof route === "object" && route !== null) {
@@ -336,7 +346,7 @@ export function createShieldStage(log: (line: string) => void): ShieldStage {
       return shields.length;
     },
     wrap<O extends ServeLike>(options: O): O {
-      if (shields.length === 0) return options;
+      if (!acceptsHost && shields.length === 0) return options;
       const routes = options.routes as Record<string, unknown> | undefined;
       return {
         ...options,

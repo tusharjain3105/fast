@@ -4,6 +4,7 @@
 
 import { CONFIG_KEYS, type ConfigKeyInfo, type ConfigValueKind } from "../../core/src/config/keys";
 import { DEFAULT_CACHE_MAX_ENTRIES } from "../../core/src/ssr/isr";
+import { readAllowedHosts } from "./allowed-hosts";
 import { APP_VALUE_CHECKS } from "./app-manifest";
 import { readConstantRoutes } from "./constant-routes";
 import { constantStateEnabled } from "./dev-config";
@@ -40,6 +41,7 @@ const OWN_CHECKS: Record<string, Check> = {
     constantStateEnabled({ server });
     readConstantRoutes(server);
   },
+  "server.allowedHosts": (value) => readAllowedHosts(value),
   "server.health": (health) => readHealthPath({ health }),
   "ssr.templates": (templates) => resolveSsrTemplates({ ssr: { templates } }, {}),
   "icons.sets": (sets) => readIconSets(sets),

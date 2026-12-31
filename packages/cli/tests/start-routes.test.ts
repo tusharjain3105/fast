@@ -110,15 +110,17 @@ const ORIGIN_PAGES: Record<string, string> = {
  * the Host header the first visitor sent, and the next visitor is served it.
  */
 async function expectPinnedFill(base: string, expected: string, dev = false): Promise<void> {
+  // Use an allowed alternative to localhost in dev so the request reaches the cache.
+  const visitorHost = dev ? "127.0.0.1" : "evil.example";
   // The Host header does reach the request, as the handler shows.
-  const echoed = await fetch(`${base}/api/host`, { headers: { host: "evil.example" } });
-  expect(((await echoed.json()) as { url: string }).url).toContain("evil.example");
+  const echoed = await fetch(`${base}/api/host`, { headers: { host: visitorHost } });
+  expect(((await echoed.json()) as { url: string }).url).toContain(visitorHost);
 
-  const first = await fetch(`${base}/origin?q=1`, { headers: { host: "evil.example" } });
+  const first = await fetch(`${base}/origin?q=1`, { headers: { host: visitorHost } });
   expect(first.headers.get("x-fast-cache")).toBe("MISS");
   const firstBody = await first.text();
   expect(firstBody).toContain(`${expected}/origin?q=1 ${expected}`);
-  expect(firstBody).not.toContain("evil.example");
+  expect(firstBody).not.toContain(visitorHost);
   const second = await fetch(`${base}/origin?q=1`);
   expect(second.headers.get("x-fast-cache")).toBe("HIT");
   // fast dev lends each response of a hashed page its own nonce (PRD-77 task 4) and names its
@@ -132,10 +134,10 @@ async function expectPinnedFill(base: string, expected: string, dev = false): Pr
   expect(unnonced(await second.text())).toBe(unnonced(firstBody));
 
   // A static page's fill sees its path without the query.
-  const still = await fetch(`${base}/still/1?q=2`, { headers: { host: "evil.example" } });
+  const still = await fetch(`${base}/still/1?q=2`, { headers: { host: visitorHost } });
   const stillBody = await still.text();
   expect(stillBody).toContain(`${expected}/still/1 ${expected}`);
-  expect(stillBody).not.toContain("evil.example");
+  expect(stillBody).not.toContain(visitorHost);
 }
 
 const MAIN_APP: Record<string, string> = {
@@ -624,6 +626,12 @@ describe("cache fill origin - server.origin and fast dev", () => {
 
   it("a configured server.origin is the origin every fill sees", async () => {
     await expectPinnedFill(configured.origin, "https://shop.example");
+  });
+
+  it("fast dev rejects an unlisted host before the cache fill", async () => {
+    const refused = await fetch(`${dev.origin}/origin?q=1`, { headers: { host: "evil.example" } });
+    expect(refused.status).toBe(421);
+    expect(refused.headers.has("x-fast-cache")).toBe(false);
   });
 
   it("fast dev pins a fill to the server's own origin too", async () => {

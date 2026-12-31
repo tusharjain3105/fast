@@ -5971,7 +5971,11 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
     // PRD-159 FR4: shields from the verified feed, outermost. Empty until a feed brings some,
     // and then the servers are reloaded with the stage in front (applyShields below).
     const { createShieldStage } = await import("./shield-stage");
-    const shieldStage = createShieldStage((line) => console.warn(kleur.yellow(line)));
+    const { hostCheck } = await import("./allowed-hosts");
+    const shieldStage = createShieldStage(
+      (line) => console.warn(kleur.yellow(line)),
+      hostCheck(fastConfig?.server, isDev),
+    );
     const { readAutoPatch } = await import("./security-config");
     const shieldSettings = readAutoPatch(fastConfig?.security);
     const shieldSeverities = new Set(
