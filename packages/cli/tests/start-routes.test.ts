@@ -234,7 +234,7 @@ describe("fast start - route handlers through Bun's router", () => {
     expect(await res.json()).toEqual({
       query: { a: "1" },
       path: "/elsewhere",
-      keys: ["request", "url", "params", "query", "body", "locals"],
+      keys: ["request", "ip", "protocol", "url", "params", "query", "body", "locals"],
     });
   });
 
