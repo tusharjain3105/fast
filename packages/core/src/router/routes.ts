@@ -66,6 +66,9 @@ export type HttpMethod = "GET" | "POST" | "PUT" | "DELETE" | "PATCH" | "HEAD" | 
  * can destructure `params`, `query`, `body`, and reach the raw `request`.
  */
 export interface RouteHandlerContext {
+  /** Present for live HTTP requests. Synthetic contexts can omit connection metadata. */
+  readonly ip?: string;
+  readonly protocol?: "http" | "https";
   request: Request;
   url: URL;
   // A catch-all param is an array of its decoded segments.

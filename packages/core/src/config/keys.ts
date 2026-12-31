@@ -248,6 +248,13 @@ export const CONFIG_KEYS = [
       "`fast start` compresses text responses with Brotli or gzip. `false` leaves it to a proxy.",
   },
   {
+    path: "server.trustProxy",
+    type: "loopback, hop count or CIDR list",
+    accepts: ["string", "number", "array"],
+    defaultText: "direct connection",
+    summary: "Trust forwarded addresses and protocol only from configured proxies.",
+  },
+  {
     path: "server.health",
     type: "string",
     accepts: ["string"],

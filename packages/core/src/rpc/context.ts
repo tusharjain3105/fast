@@ -7,6 +7,7 @@
 
 import { _markIncomingRequest, type FastServerContext, serverStorage } from "../server/context";
 import { _cookiesForRequest, type CookieAPI } from "../server/cookie";
+import { _responseScope } from "../server/response-scope";
 
 /** The context withRequestContext runs in, for a caller that opens the scope itself. */
 export function createRequestContext(request: Request): FastServerContext {
@@ -21,6 +22,7 @@ export function createRequestContext(request: Request): FastServerContext {
     user: null,
     locale: "en",
     request,
+    ..._responseScope()?.cookies?.peer,
   };
 }
 
@@ -59,6 +61,7 @@ export function lazyRequestContext(request: Request): FastServerContext {
     user: null,
     locale: "en",
     request,
+    ..._responseScope()?.cookies?.peer,
   };
   unreadHeaders.add(context);
   return context;

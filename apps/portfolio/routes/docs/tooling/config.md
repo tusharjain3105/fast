@@ -36,6 +36,7 @@ Every key Fast reads:
 | `server.constantState`                       | boolean                 | true                                               | `state()` and `store()` are constants on the server. `false` lets server code write them.                                                                                                                                           |
 | `server.constantRoutes`                      | boolean                 | true                                               | `fast start` serves handlers proven constant as static responses.                                                                                                                                                                   |
 | `server.compression`                         | boolean                 | true                                               | `fast start` compresses text responses with Brotli or gzip. `false` leaves it to a proxy.                                                                                                                                           |
+| `server.trustProxy` | loopback, hop count or CIDR list | direct connection | Trust forwarded addresses and protocol only from configured proxies. |
 | `server.health`                              | string                  | none, no health route                              | A path such as "/healthz" answering 200, or 503 once shutting down, ahead of middleware.                                                                                                                                            |
 | `ssr`                                        | object                  | each field's default                               | Server rendering.                                                                                                                                                                                                                   |
 | `ssr.templates`                              | boolean                 | true                                               | Compile server markup to string templates. `FAST_SSR_TEMPLATES` overrides it.                                                                                                                                                       |
@@ -271,3 +272,20 @@ Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=()
 Cross-Origin-Opener-Policy: same-origin
 Cross-Origin-Resource-Policy: same-origin
 ```
+
+## Trusted proxies
+
+By default Fast uses the direct connection for `ctx.ip` and `ctx.protocol` and ignores
+forwarding headers. These fields are available on live HTTP requests in middleware,
+route handlers, page loaders and `Fast.server`. Synthetic contexts may omit them.
+
+Set `server.trustProxy` only when you control the proxy. For example,
+`trustProxy: ["10.0.0.0/8"]` trusts that network. Use `"loopback"` only for a
+trusted local proxy. A list may contain IPv4 or IPv6 CIDRs and `"loopback"`.
+A hop count is suitable only when every route to the server has the same proxy
+chain length. Zero disables forwarding.
+
+The proxy must append the actual client address to `X-Forwarded-For` and overwrite
+`X-Forwarded-Proto` with a single `http` or `https` value. Fast walks addresses from
+right to left until the first untrusted address. HTTPS enables secure defaults for
+response and CSRF cookies. Production retains secure defaults even over HTTP.

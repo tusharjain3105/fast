@@ -30,7 +30,9 @@ function defaultOptions(): CookieSetOptions {
   return {
     path: "/",
     httpOnly: true,
-    secure: Object.is(Bun.env.NODE_ENV, "production"),
+    secure:
+      Object.is(Bun.env.NODE_ENV, "production") ||
+      _responseScope()?.cookies?.peer?.protocol === "https",
     sameSite: "lax",
   };
 }
@@ -192,6 +194,7 @@ export function createElysiaCookieAPI(cookieJar: Record<string, any>): CookieAPI
 /** The cookie jar of one request the server is answering. */
 export interface ResponseCookies {
   readonly request: Request;
+  readonly peer?: { ip: string; protocol: "http" | "https" };
   jar: CookieAPI | undefined;
   /** Set when csrfToken() ran for the request: the response holds the token (PRD-143). */
   csrfIssued?: boolean;

@@ -61,7 +61,7 @@ import {
   isHttpError,
   isRedirectError,
 } from "../../core/src/server/http-error";
-import { _runInResponseScope } from "../../core/src/server/response-scope";
+import { _responseScope, _runInResponseScope } from "../../core/src/server/response-scope";
 import {
   annotateTrace,
   createTraceBuffer,
@@ -107,6 +107,7 @@ import {
 } from "./hmr";
 import { HMR_REGISTRY_STUB, isHmrRegistryModule } from "./hmr-stub";
 import { ImportGraph, projectImports } from "./import-graph";
+import { compileProxyTrust } from "./proxy-resolution";
 import { readLatestRelease, shouldCheckForUpdate, updateNotice } from "./releases";
 import { resolveRelativeImport, resolveSourceFile } from "./resolve-source";
 import { cachedRenderMode, modeSource } from "./resolved-render-mode";
@@ -1197,6 +1198,17 @@ export default function Page() {
     } catch (e) {
       console.error(kleur.red(`✗ ${e instanceof Error ? e.message : String(e)}`));
       process.exit(1);
+    }
+    const resolvePeer = compileProxyTrust(
+      (fastConfig?.server as { trustProxy?: unknown } | undefined)?.trustProxy,
+    );
+    // Capture the original connection before navigation or body handling replaces the Request.
+    function responseCookies(request: Request, server: AppServer): ResponseCookies {
+      const address = server.requestIP(request)?.address;
+      const peer = address
+        ? resolvePeer(address, request.url.startsWith("https:") ? "https" : "http", request.headers)
+        : undefined;
+      return { request, jar: undefined, peer };
     }
     const routesDir = routesDirInfo.dir;
     // The URL segment the browser imports route modules under, in dev and in a
@@ -2815,6 +2827,7 @@ startMiniStudio(${JSON.stringify({ mount: studioCfg.mountPath })});</script>`
       }
       return {
         request: req,
+        ..._responseScope()?.cookies?.peer,
         get url(): URL {
           return parse();
         },
@@ -2850,6 +2863,7 @@ startMiniStudio(${JSON.stringify({ mount: studioCfg.mountPath })});</script>`
       let query: Record<string, string> | undefined;
       return {
         request: req,
+        ..._responseScope()?.cookies?.peer,
         url,
         params,
         get query(): Record<string, string> {
@@ -2979,7 +2993,9 @@ startMiniStudio(${JSON.stringify({ mount: studioCfg.mountPath })});</script>`
     }
 
     function directContext(req: Request, body: unknown, plain: boolean): unknown {
-      return plain ? { request: req, params: {}, body, locals: {} } : lazyContext(req, {}, body);
+      return plain
+        ? { ..._responseScope()?.cookies?.peer, request: req, params: {}, body, locals: {} }
+        : lazyContext(req, {}, body);
     }
 
     // As callApiWithBody with no tracing and no URL, on one step after the body is read.
@@ -3610,6 +3626,12 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
 
           // A static page ignores the query string, so its loader never sees one.
           const loaderArgs = {
+            get ip() {
+              return serverStorage.getStore()?.ip;
+            },
+            get protocol() {
+              return serverStorage.getStore()?.protocol;
+            },
             url: isStaticPage ? new URL(url.pathname, url.origin) : url,
             params: routeParams,
             query: isStaticPage ? {} : Object.fromEntries(url.searchParams),
@@ -3743,7 +3765,19 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
               metaModule,
               fillRequest === undefined
                 ? loaderArgs
-                : { ...loaderArgs, request: fillRequest, url: new URL(fillRequest.url) },
+                : {
+                    params: loaderArgs.params,
+                    query: loaderArgs.query,
+                    locals: loaderArgs.locals,
+                    get ip() {
+                      return loaderArgs.ip;
+                    },
+                    get protocol() {
+                      return loaderArgs.protocol;
+                    },
+                    request: fillRequest,
+                    url: new URL(fillRequest.url),
+                  },
               route.path,
             );
             // A loader may answer for the page: a redirect, a 404.
@@ -5474,12 +5508,12 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
       }
     }
 
-    function secureAnswer<A extends unknown[]>(
+    function secureAnswer<A extends [AppServer, ...unknown[]]>(
       answer: (req: Request, ...rest: A) => AppAnswer,
     ): (req: Request, ...rest: A) => AppAnswer {
       return (req, ...rest) => {
         const collected: InlineSources[] = [];
-        const cookies: ResponseCookies = { request: req, jar: undefined };
+        const cookies = responseCookies(req, rest[0]);
         // One scope for the jar and the inline sources (PRD-153).
         const result = _runInResponseScope({ cookies, inline: collected }, () =>
           answer(req, ...rest),
@@ -5671,7 +5705,7 @@ ${prodCssLinks}    <style${_INLINE_MARK}>
           if (limit !== false && !passesUnread(req, limit)) return general(req, server);
         }
         const collected: InlineSources[] = [];
-        const cookies: ResponseCookies = { request: req, jar: undefined };
+        const cookies = responseCookies(req, server);
         const result = _runInResponseScope({ cookies, inline: collected }, () =>
           answer(req, server),
         );

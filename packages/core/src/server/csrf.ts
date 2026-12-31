@@ -11,6 +11,7 @@
 import { _isPrebuild } from "../ssr/prebuild";
 import { serverStorage } from "./context";
 import { _markCsrfIssued, parseCookieHeader } from "./cookie";
+import { _responseScope } from "./response-scope";
 
 /** The form field a post carries its token in. */
 export const CSRF_FIELD = "_csrf";
@@ -81,7 +82,11 @@ function bindingOf(token: string): string {
 
 /** The cookie the token lives in for `request`: __Host- in production or over https. */
 export function _csrfCookieName(request: Request): string {
-  if (Object.is(Bun.env.NODE_ENV, "production")) return CSRF_COOKIE;
+  if (
+    Object.is(Bun.env.NODE_ENV, "production") ||
+    _responseScope()?.cookies?.peer?.protocol === "https"
+  )
+    return CSRF_COOKIE;
   return new URL(request.url).protocol === "https:" ? CSRF_COOKIE : DEV_CSRF_COOKIE;
 }
 
